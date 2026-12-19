@@ -1,0 +1,105 @@
+name: Ops heartbeat
+
+# Bridges Supabase-side failures into the ops-alert issue stream.
+#
+# pg_cron jobs fire Edge Functions through pg_net's *asynchronous*
+# net.http_post, so a job "succeeds" even when the function it calls
+# returns 401/500 — the response only lands in net._http_response, which
+# pg_net prunes after ~6 hours. Nothing looked there, so a CRON_SECRET drift
+# or a broken function could go unnoticed indefinitely. This job looks every
+# 6 hours and fails (→ ops-alert issue) when it finds:
+#   1. pg_cron runs with status 'failed'
+#   2. non-2xx / timed-out / errored pg_net responses
+#   3. bursts of function_errors (≥ 5 of one function+code)
+#   4. daily-or-faster cron jobs that have not run in 26 hours
+#
+# Only job names, status codes and counts are printed: Actions logs of a
+# public repo are public, so response bodies and error messages stay in
+# the database (Console → Errors / Cron).
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ops-heartbeat
+  cancel-in-progress: false
+
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check cron, pg_net and function_errors
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL secret is not set; the heartbeat cannot see the database."
+            exit 1
+          fi
+          q() { psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At -c "$1"; }
+
+          cron_failed=$(q "
+            SELECT j.jobname || ' ×' || count(*)
+            FROM cron.job_run_details r JOIN cron.job j USING (jobid)
+            WHERE r.start_time > now() - interval '6 hours' AND r.status = 'failed'
+            GROUP BY j.jobname ORDER BY count(*) DESC")
+
+          http_failed=$(q "
+            SELECT label || ' ×' || n FROM (
+              SELECT CASE
+                       WHEN coalesce(timed_out, false) THEN 'timeout'
+                       WHEN status_code IS NULL THEN 'transport-error'
+                       ELSE 'HTTP ' || status_code
+                     END AS label,
+                     count(*) AS n
+              FROM net._http_response
+              WHERE created > now() - interval '6 hours'
+                AND (status_code >= 400 OR coalesce(timed_out, false) OR error_msg IS NOT NULL)
+              GROUP BY 1) s
+            ORDER BY n DESC")
+
+          fn_errors=$(q "
+            SELECT function_name || '/' || code || ' ×' || n FROM (
+              SELECT function_name, code, count(*) AS n
+              FROM public.function_errors
+              WHERE created_at > now() - interval '6 hours'
+              GROUP BY 1, 2) s
+            WHERE n >= 5 ORDER BY n DESC")
+
+          stalled=$(q "
+            SELECT j.jobname
+            FROM cron.job j
+            LEFT JOIN LATERAL (
+              SELECT max(start_time) AS last_run
+              FROM cron.job_run_details r WHERE r.jobid = j.jobid) lr ON true
+            WHERE j.active
+              AND split_part(j.schedule, ' ', 3) = '*'
+              AND split_part(j.schedule, ' ', 4) = '*'
+              AND split_part(j.schedule, ' ', 5) = '*'
+              AND coalesce(lr.last_run, '-infinity') < now() - interval '26 hours'
+            ORDER BY 1")
+
+          status=0
+          report() {
+            local title="$1" body="$2"
+            if [ -n "$body" ]; then
+              status=1
+              echo "::error::$title"
+              { echo "### ❌ $title"; echo '```'; echo "$body"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+              echo "$body"
+            else
+              echo "### ✅ $title: none" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          report "pg_cron runs failed (6h)" "$cron_failed"
+          report "pg_net non-2xx responses (6h) — cron → Edge Function calls" "$http_failed"
+          report "function_errors bursts (6h, ≥5 per function/code)" "$fn_errors"
+          report "Daily cron jobs with no run in 26h" "$stalled"
+          exit "$status"

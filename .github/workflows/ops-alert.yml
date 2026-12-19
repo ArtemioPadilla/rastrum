@@ -1,0 +1,89 @@
+name: Ops alert
+
+# Turns failures of unattended workflows (schedules + deploys on main) into a
+# single open GitHub issue per workflow, labelled `ops-alert`, and closes it
+# automatically on the next green run. Before this, "Smoke Test – Nightly"
+# failed every night for weeks and db-advisor-smoke failed every Monday
+# without anyone noticing — a red X in the Actions tab is not an alert.
+#
+# One issue per workflow (not per run) keeps the inbox quiet: repeat
+# failures add a comment with a running count instead of a new issue.
+
+on:
+  workflow_run:
+    workflows:
+      - Nightly Smoke Test
+      - Smoke Test – Nightly
+      - CodeQL
+      - Scheduled scans
+      - db-advisor-smoke
+      - Enrich taxa lineage from GBIF
+      - vision-providers-smoke
+      - Admin observability dry-run
+      - Deploy to GitHub Pages
+      - Deploy Supabase Edge Functions
+      - db-apply
+      - WDPA Import
+      - Keepalive (re-enable scheduled workflows)
+      - Ops heartbeat
+    types: [completed]
+
+permissions:
+  issues: write
+  actions: read
+
+jobs:
+  alert:
+    if: >-
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ops-alert-${{ github.event.workflow_run.workflow_id }}
+      cancel-in-progress: false
+    steps:
+      - name: Open, update or close the alert issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          title="ops-alert: ${WF_NAME}"
+          existing=$(gh api "repos/$REPO/issues?labels=ops-alert&state=open&per_page=100" \
+            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n1)
+
+          if [ "$CONCLUSION" = "success" ]; then
+            if [ -n "$existing" ]; then
+              gh api -X POST "repos/$REPO/issues/$existing/comments" \
+                -f body="Recovered: [green run]($RUN_URL). Closing automatically." >/dev/null
+              gh api -X PATCH "repos/$REPO/issues/$existing" -f state=closed -f state_reason=completed >/dev/null
+              echo "closed #$existing"
+            fi
+            exit 0
+          fi
+
+          short_sha="${HEAD_SHA:0:7}"
+          if [ -n "$existing" ]; then
+            count=$(gh api "repos/$REPO/issues/$existing" --jq '.comments')
+            gh api -X POST "repos/$REPO/issues/$existing/comments" \
+              -f body="Still failing (\`$CONCLUSION\`, trigger \`$RUN_EVENT\`, $short_sha): [run]($RUN_URL). Consecutive failure #$((count + 2))." >/dev/null
+            echo "commented on #$existing"
+          else
+            body=$(printf '%s\n' \
+              "**${WF_NAME}** finished with \`${CONCLUSION}\` on \`main\` (trigger \`${RUN_EVENT}\`, ${short_sha})." \
+              "" \
+              "- Run: ${RUN_URL}" \
+              "- This issue stays open while the workflow keeps failing and closes itself on the next green run." \
+              "- Runbook: docs/runbooks/ops-alerts.md")
+            gh api -X POST "repos/$REPO/issues" \
+              -f title="$title" -f body="$body" -f 'labels[]=ops-alert' >/dev/null
+            echo "opened alert for $WF_NAME"
+          fi

@@ -24,3 +24,9 @@
 - name: help-wanted
   color: 008672
   description: Extra attention is needed
+- name: ops-alert
+  color: b60205
+  description: Opened/closed automatically by ops-alert.yml when an unattended job fails/recovers
+- name: dependencies
+  color: 0366d6
+  description: Dependency update (Dependabot)
