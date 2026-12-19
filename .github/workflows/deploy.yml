@@ -3,6 +3,13 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  schedule:
+    # Weekly rebuild from main. Ships merges that did not fire a push
+    # deploy (Dependabot auto-merges use GITHUB_TOKEN, which never
+    # triggers workflows) and refreshes anything fetched at build time
+    # (triage stats, sitemap, future build-time data) even in months
+    # with no commits.
+    - cron: '41 9 * * 3'
   workflow_dispatch:
 
 permissions:
@@ -47,8 +54,10 @@ jobs:
           VERSION="${YEAR}.${MONTH}.${PATCH}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "[version] Generated: $VERSION"
-          if [ "$PATCH" -lt 1 ]; then
-            echo "::error::CalVer patch count is $PATCH — likely a shallow checkout regression. Ensure actions/checkout has fetch-depth: 0."
+          # A month with no commits legitimately yields PATCH=0 on the
+          # scheduled rebuild, so guard on the real failure mode instead.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            echo "::error::Shallow checkout — CalVer patch count would be wrong. Ensure actions/checkout has fetch-depth: 0."
             exit 1
           fi
       - name: Typecheck

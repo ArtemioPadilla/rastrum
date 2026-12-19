@@ -1,0 +1,51 @@
+# Dependency updates without maintainer toil.
+#
+# minor + patch are grouped into ONE PR per ecosystem per cycle and merged
+# automatically by dependabot-automerge.yml once every required check is
+# green (typecheck, unit, e2e, build + size budgets, db-validate, CodeQL,
+# GitGuardian). Majors arrive as individual PRs and wait for a human.
+#
+# Dependabot-triggered workflows cannot read Actions secrets. CI's build
+# step needs the four PUBLIC_* values (they ship in the public bundle
+# anyway), so copy them into Settings → Secrets → Dependabot once, or the
+# e2e job will fail and nothing will auto-merge. See docs/runbooks/ops-alerts.md.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '10:00'
+      timezone: America/Mexico_City
+    open-pull-requests-limit: 5
+    labels: [dependencies]
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /cli
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    commit-message:
+      prefix: chore(deps-cli)
+    groups:
+      cli-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    commit-message:
+      prefix: ci(deps)
+    groups:
+      actions-all:
+        patterns: ['*']
