@@ -150,15 +150,23 @@ ops-heartbeat (6 h) ──lee──────────► cron.job_run_deta
        │                             function_errors
        ▼
 ops-alert ──► issue `ops-alert: <workflow>` (uno por workflow; se cierra solo)
-       ▲
-       └── cualquier schedule o deploy en main que falle
+   ▲   │
+   │   └── reconcilia cada 6 h (por si el evento nunca llegó)
+   └── cualquier schedule o deploy en main que falle
+       (los de solo lectura: un reintento antes de abrir el issue)
 
-Fase 2: pg_cron ──workflow_dispatch──► keepalive   (el reloj durable revive al frágil)
+ops-heartbeat (6 h) ──compara──► build-sha de rastrum.org vs main
+
+Siguiente: Worker de Cloudflare (cron) ──workflow_dispatch──► allowlist fija
+           (el reloj externo revive al de GitHub; ver §8)
 ```
 
-El último eslabón (pg_cron re-disparando a GitHub) necesita un token
-*fine-grained* (`actions:write` solo sobre este repo) guardado en Vault. Es
-una decisión de seguridad del dueño, así que no está en esta rama.
+El último eslabón necesita un token *fine-grained* (`actions:write` solo
+sobre este repo). La versión de Watchboard lo guarda como secreto de un
+Worker de Cloudflare, no en la base de datos, y ninguna ruta HTTP puede
+disparar nada: es mejor que la idea original de guardarlo en Vault para
+pg_cron. Sigue siendo una decisión de seguridad del dueño, así que no está
+en esta rama.
 
 ---
 
@@ -258,8 +266,12 @@ registrar la primera observación.
 | `tests/unit/cron-secret-headers.test.ts` | Ratchet: todo cron que llame a una EF con `requireCronSecret` manda el header. Verificado: falla si se revierte S3 |
 | `tests/unit/required-checks-unscheduled.test.ts` | Ratchet: ningún workflow que produzca un check requerido tiene `schedule:`. Verificado: falla con el `lhci.yml` original |
 | `docs/runbooks/ops-alerts.md` | Runbook y pasos únicos de configuración |
+| `scripts/ops-alert.sh` + `tests/unit/ops-alert-script.test.ts` | La lógica de ops-alert sale a un script probado contra un `gh` falso. Agrega (de Watchboard, §8) un reintento único para workflows de solo lectura y una reconciliación cada 6 h. El test también falla si un nombre vigilado ya no existe |
+| `.github/workflows/ops-heartbeat.yml` (job `deployed-site`) | Verifica el resultado y no el estado del job: rastrum.org debe servir `main`, o como mucho 8 días atrás. Probado en vivo en los tres caminos |
+| `playwright.smoke.config.ts` + `smoke-nightly.yml` | El smoke nocturno contra producción encontraba 0 tests (`testDir` equivocado) y fallaba cada noche. Con su propio config, los 3 tests pasan contra rastrum.org |
+| `docs/silent-failure-patterns.md` | Catálogo de 13 fallas silenciosas verificadas, más 2 por confirmar, con su guarda o "ninguna todavía" |
 
-Typecheck limpio; 3050/3050 tests unitarios en verde; `actionlint` limpio en
+Typecheck limpio; todos los tests unitarios en verde; `actionlint` limpio en
 los workflows nuevos.
 
 ### Fase 1 — desbloqueo (1 semana, casi todo clics)
@@ -291,8 +303,9 @@ los workflows nuevos.
 
 ### Fase 3 — autonomía completa (backlog)
 
-13. pg_cron → `workflow_dispatch` de keepalive (el reloj durable revive al
-    frágil; necesita un token en Vault).
+13. Reloj externo: Worker de Cloudflare con cron que dispara una allowlist
+    fija (keepalive, reconcile, heartbeat); necesita un PAT *fine-grained*
+    como secreto del Worker (§8).
 14. Golden-set mensual + modelos configurables (S10).
 15. Email semanal al mantenedor (salud + crecimiento + IA).
 16. Ciclo issue → agente → PR para `ops-alert` y `auto-fix-candidate`.
@@ -327,3 +340,57 @@ Todo lo demás debería ocurrir solo.
   ≥ 10k (especie × país).
 - **Observaciones nuevas por semana**: hoy 0. Es la métrica que importa;
   todo lo demás existe para moverla.
+
+---
+
+## 8. Patrones replicables de Watchboard
+
+La otra sesión del dueño ("Watchboard Plataforma review y auditoría",
+repo `ArtemioPadilla/watchboard`) resolvió los mismos problemas en cuatro
+capas: **detectar → reparar (con topes) → prevenir (un test por cada falla)
+→ mejorar (retro semanal)**. Revisé su plan, `scripts/self-heal/watchdog.ts`,
+`worker/handlers/dispatch.ts`, `credential-canary.yml`, `self-review.yml`,
+`metrics-daily.yml`, la cola social y `docs/silent-failure-patterns.md`.
+
+### 8.1 Qué se replicó en esta rama
+
+| Patrón | En Watchboard | En Rastrum |
+|---|---|---|
+| Un reintento antes de alertar | El watchdog hace un `rerun-failed-jobs` si el error parece transitorio. Nunca lo hace en workflows que publican | `RERUN_SAFE` en `scripts/ops-alert.sh`: solo workflows de solo lectura, solo en el intento 1 y solo si no hay alerta abierta. Nunca deploys, `db-apply`, escrituras ni nada que se cobre |
+| Dos relojes | El watchdog corre por evento y además cada hora | `ops-alert` reconcilia cada 6 h desde el último run de cada workflow vigilado |
+| Verificar el artefacto, no el exit code | El job `delivery` del canario revisa el último scan, que haya un deploy después del último commit de datos y el tamaño del artifact | `deployed-site`: el `build-sha` que sirve rastrum.org contra `main` |
+| Catálogo de fallas silenciosas | `docs/silent-failure-patterns.md`, 11 casos | `docs/silent-failure-patterns.md`, 13 casos propios verificados |
+| Una alerta en cada run no es señal | Una alerta por caída, luego un digest | Un issue por workflow con contador; se cierra solo |
+| La lógica de alertas se prueba sin actuar | `replay --from --to` sobre la historia real | El script corre contra un `gh` falso en vitest (los dos *mutantes* que probé fallan el test) |
+
+### 8.2 Qué se recomienda (no implementado: necesita secretos, cuota o una decisión)
+
+| # | Patrón | Cómo se vería en Rastrum | Por qué no está |
+|---|---|---|---|
+| W1 | **Reloj externo durable.** Worker cron `*/15` que dispara una allowlist fija con un PAT *fine-grained* `actions:write`. Ninguna ruta HTTP dispara nada; sin el secreto solo registra un aviso. `/health` muestra el último despacho y el canario lo vigila | Reusar `cloudflare-workers/og-card` (hoy es solo un `wrangler.toml` cuyo `src/index.ts` no existe). El mismo Worker sirve el HTML OG de R1 con el `content-type` correcto en `og.rastrum.org` y dispara keepalive, reconcile y heartbeat. Motivo en Watchboard: el 2026-12-06 GitHub solo corrió 3–4 de 96 slots de un cron | Necesita un PAT y el secreto en Cloudflare |
+| W2 | **Canario de credenciales y de entrega**, diario, con un input `break_check` que rompe una pieza a propósito para probar que la alarma suena | Probar `SUPABASE_DB_URL`, el `CRON_SECRET` (una llamada a una EF cron debe dar 2xx, no 403), R2, PlantNet y la llave de Anthropic (`validateAnthropicKey()`, `max_tokens:1`). Entrega: último deploy, último `weekly-digest`, último `award-badges` | Las llamadas a proveedores de pago cuestan casi nada, pero cuentan como "algo que factura al operador" |
+| W3 | **Auto-revisión rotativa con retiro.** Una dimensión por semana (`dimensions.json`), máximo 3 hallazgos, y un paso que cierra los hallazgos viejos que ya no aplican | Dimensiones: falla silenciosa, paridad EN/ES, contraste/a11y, cobertura RLS, SEO/reach, código muerto | Gasta cuota de Claude |
+| W4 | **Retro semanal y digest al dueño.** Postmortems en `docs/incidents/`, actualizar el catálogo de fallas, hasta 3 PRs con números antes/después | Igual, con salida a un issue semanal: no hay canal privado como el Telegram de Watchboard | Gasta cuota; depende de W3 |
+| W5 | **Métricas públicas donde `null` ≠ 0.** `metrics-daily.yml` escribe `public/_metrics/*.json`; si falta una credencial queda `null` con aviso, nunca 0 | Página `/metrics/`: observaciones por semana, usuarios activos, especies, MTTD y tráfico. Mostrar "sin datos" en vez de 0 | Fase 2; requiere decidir qué se publica |
+| W6 | **Cola social para reach.** Claude cura y un juez aprueba solo arriba de 0.85; topes por red, ventana anti-duplicados, UTM, una cuenta en español que prioriza LatAm, revisión semanal de engagement por tipo de post | "Observación de la semana", especie del día y Wrapped hacia Bluesky/Mastodon, en español primero. Solo observaciones CC-BY/CC0, nunca coordenadas de especies sensibles | Publica en público: necesita cuentas, topes y el OK del dueño. Nunca se reintenta sola |
+| W7 | **Lint estático de workflows.** En Watchboard, un error de parseo paró `daily-video` 7.5 semanas sin un solo log | `actionlint` (y `zizmor`) en CI, y acciones fijadas por SHA. Un workflow solo programado que no parsea no genera ningún run, así que ni ops-alert ni la reconciliación lo ven | El siguiente paso más barato: sin secretos ni cuota |
+| W8 | **Reparación por agente con topes.** Tras 3 fallas idénticas en 90 min o más, una sola sesión de Claude escribe un arreglo mínimo en un PR que nunca se mergea solo (máximo 2 por día; la misma falla no se reintenta en 7 días) | Sobre los issues `ops-alert` (Fase 3, ítem 16) | Gasta cuota; conviene después de W1–W3 |
+
+### 8.3 Lo que el sistema nunca hace solo
+
+Adaptado de la lista de límites de Watchboard. Vale para cualquier
+automatización futura (agentes, Worker, crons):
+
+- Mergear un PR. Única excepción: Dependabot no-major con todos los checks
+  requeridos en verde, que esta rama ya arma.
+- Tocar secretos, permisos, branch protection o la configuración de
+  GitHub, Supabase o Cloudflare.
+- Re-correr o re-disparar algo que despliega, escribe datos, manda
+  email o push, o que se cobra: deploys, `db-apply`, `gc-orphan-media`,
+  `vision-providers-smoke`, `weekly-digest`.
+- Cambiar RLS, el modelo de llaves BYO o el firewall de consenso (R1–R3 de
+  la tarjeta progresiva).
+- Borrar datos: filas, blobs de R2, issues.
+- Publicar en redes sin juez y sin topes, o subir topes de gasto (pools,
+  cuotas, posts por día).
+

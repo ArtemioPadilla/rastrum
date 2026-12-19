@@ -772,13 +772,14 @@ These three lessons came out of a single multi-hour session that restored the si
 
 ### Pitfalls discovered 2026-12-19 — unattended operation
 
-Full context: [`docs/autonomy-audit-2026-12-19.md`](docs/autonomy-audit-2026-12-19.md). Runbook: [`docs/runbooks/ops-alerts.md`](docs/runbooks/ops-alerts.md).
+Full context: [`docs/autonomy-audit-2026-12-19.md`](docs/autonomy-audit-2026-12-19.md). Runbook: [`docs/runbooks/ops-alerts.md`](docs/runbooks/ops-alerts.md). Every verified case of "green but did nothing" is catalogued in [`docs/silent-failure-patterns.md`](docs/silent-failure-patterns.md): read it before adding an unattended job, add a row when you find a new one. The rule: verify the artefact (row written, page served, 2xx response), not the exit code.
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Every new PR waits forever on `CodeQL` / `Analyze` / `audit`; nightly smoke, LHCI, enrich-taxa etc. silently stop | GitHub disables any workflow with a `schedule:` trigger after 60 days without commits (public repos), and a disabled workflow also stops reporting on `pull_request`. Hit on 2026-08-17. | `keepalive.yml` re-enables everything on the 1st/15th. **Never put `schedule:` in a workflow that produces a required check** — schedule it from `scheduled-scans.yml` via `workflow_call`. Guarded by `tests/unit/required-checks-unscheduled.test.ts`. |
 | pg_cron job shows `succeeded` but the Edge Function never ran | `net.http_post` is async: the job succeeds as soon as the request is queued; a 401/403/500 only lands in `net._http_response` (pruned after ~6 h). `retry-unidentified` (no header) and `gc_orphan_media` (Bearer instead of `X-Cron-Secret`) were 403 for months. | Every cron → EF call uses the vault `X-Cron-Secret` header pattern — guarded by `tests/unit/cron-secret-headers.test.ts`. `ops-heartbeat.yml` checks `net._http_response` every 6 h. |
-| A scheduled workflow fails for weeks and nobody notices | A red X in the Actions tab is not an alert | Add the workflow's exact `name:` to `ops-alert.yml`'s `workflow_run.workflows` list; failures then open/close an `ops-alert` issue automatically. |
+| A scheduled workflow fails for weeks and nobody notices | A red X in the Actions tab is not an alert | Add the workflow's exact `name:` to `ops-alert.yml`'s `workflow_run.workflows` list; failures then open/close an `ops-alert` issue automatically (a 6-hourly reconcile catches missed events). Read-only workflows may join `RERUN_SAFE` in `scripts/ops-alert.sh` for one retry before alerting; never deploys, writes or anything billed. |
+| `playwright test tests/smoke/` reports "No tests found" and the nightly smoke fails every night | A path argument outside the config's `testDir` matches no files | Each test root outside `tests/e2e` gets its own config (`playwright.smoke.config.ts`). |
 | Push-triggered deploy never runs after a bot merge | Merges done with `GITHUB_TOKEN` (Dependabot auto-merge) never fire other workflows | `deploy.yml` also rebuilds weekly on a schedule. |
 
 ## Things you should NOT do without asking
