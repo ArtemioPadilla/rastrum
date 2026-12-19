@@ -12,6 +12,8 @@ name: Ops heartbeat
 #   2. non-2xx / timed-out / errored pg_net responses
 #   3. bursts of function_errors (≥ 5 of one function+code)
 #   4. daily-or-faster cron jobs that have not run in 26 hours
+# and, in a second job that needs no secret, when rastrum.org has not served
+# a commit of main for more than 8 days (deploys green but shipping nothing).
 #
 # Only job names, status codes and counts are printed: Actions logs of a
 # public repo are public, so response bodies and error messages stay in
@@ -103,3 +105,50 @@ jobs:
           report "function_errors bursts (6h, ≥5 per function/code)" "$fn_errors"
           report "Daily cron jobs with no run in 26h" "$stalled"
           exit "$status"
+
+  deployed-site:
+    # Outcome, not exit code: rastrum.org must actually serve a recent build
+    # of main. Deploys can stay green while shipping nothing — merges made
+    # with GITHUB_TOKEN (Dependabot) never fire the push deploy, and a
+    # disabled schedule never runs. Fails only when the oldest commit the
+    # site lacks is older than MAX_LAG_H (the weekly rebuild should have
+    # shipped it by then). Needs no secret.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: rastrum.org serves a recent build of main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SITE: https://rastrum.org/en/   # / is a language redirect with no build-sha
+          MAX_LAG_H: '192'
+        run: |
+          set -euo pipefail
+          live=$(curl -fsSL --retry 3 --max-time 30 "$SITE" \
+            | grep -o '<meta name="build-sha" content="[0-9a-f]\{40\}"' \
+            | grep -o '[0-9a-f]\{40\}' | head -n1 || true)
+          if [ -z "$live" ]; then
+            echo "::error::$SITE did not answer, or serves no build-sha meta tag"
+            exit 1
+          fi
+          head=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$live" = "$head" ]; then
+            echo "### ✅ $SITE serves main (${head:0:7})" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cmp=$(gh api "repos/$REPO/compare/$live...$head")
+          rel=$(jq -r .status <<<"$cmp")
+          if [ "$rel" != ahead ]; then
+            echo "::error::$SITE serves ${live:0:7}, which is '$rel' relative to main (${head:0:7}), not an older build of it"
+            exit 1
+          fi
+          behind=$(jq -r .ahead_by <<<"$cmp")
+          oldest=$(jq -r '.commits[0].commit.committer.date' <<<"$cmp")
+          lag_h=$(( ( $(date -u +%s) - $(date -u -d "$oldest" +%s) ) / 3600 ))
+          msg="$SITE serves ${live:0:7}: $behind commit(s) behind main, the oldest undeployed one is ${lag_h} h old (limit ${MAX_LAG_H} h)"
+          if [ "$lag_h" -gt "$MAX_LAG_H" ]; then
+            echo "::error::$msg"
+            echo "### ❌ $msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "### ✅ $msg" >> "$GITHUB_STEP_SUMMARY"
