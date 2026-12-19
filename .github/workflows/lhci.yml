@@ -3,9 +3,10 @@ name: Lighthouse CI
 on:
   pull_request:
     branches: [main]
-  schedule:
-    # Nightly trend run — uses 3 runs per URL for stable medians.
-    - cron: '13 6 * * *'
+  # The nightly trend run lives in scheduled-scans.yml, which calls this
+  # file. `audit` is a required status check, so this workflow must never
+  # carry a `schedule:` trigger of its own (see codeql.yml).
+  workflow_call: {}
   workflow_dispatch:
 
 permissions:
@@ -46,7 +47,8 @@ jobs:
       - name: Run Lighthouse CI
         run: npm run test:lhci
         env:
-          # 3 runs per URL on nightly, 1 on PRs.
+          # 3 runs per URL on the nightly trend run, 1 on PRs. Inside a
+          # called workflow, github.event_name is the caller's event.
           LHCI_RUNS: ${{ github.event_name == 'schedule' && '3' || '1' }}
 
       - name: Upload LHCI artifacts

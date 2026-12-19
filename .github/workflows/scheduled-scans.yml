@@ -1,0 +1,29 @@
+name: Scheduled scans
+
+# Scheduled entry point for the two workflows that also back required PR
+# checks (CodeQL → `Analyze (…)`, Lighthouse CI → `audit`). Keeping their
+# schedules here means GitHub's 60-day inactivity rule can only ever disable
+# this file, never the PR checks. keepalive.yml re-enables it regardless.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # CodeQL, weekly on Monday
+    - cron: '13 6 * * *'  # Lighthouse trend run, nightly
+  workflow_dispatch: {}
+
+jobs:
+  codeql:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1'
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    uses: ./.github/workflows/codeql.yml
+
+  lighthouse:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 6 * * *'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lhci.yml
+    secrets: inherit
