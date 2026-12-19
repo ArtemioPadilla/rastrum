@@ -1,0 +1,329 @@
+# Auditoría de autonomía — 2026-12-19
+
+> **Pregunta:** ¿puede Rastrum seguir funcionando, mejorando y creciendo con
+> poco mantenimiento? Ejes: *self-healing*, *self-improvement* y *reach*
+> automático.
+>
+> **Alcance:** complementa, sin repetirla, la auditoría de sitio y código del
+> 2026-06-09 (PR #1220, `docs/site-and-code-audit-2026-06-09.md`), cuyos
+> hallazgos siguen vigentes. Aquí se mira el sistema como organismo: qué pasa
+> cuando nadie lo vigila.
+>
+> **Método:** sondas en vivo a rastrum.org, a la API pública de Supabase (con
+> la *publishable key* del bundle) y a la API de GitHub; lectura del código en
+> `main` @ `ed5ca2e`; tres revisiones paralelas (operación, ciclos de mejora,
+> alcance). **[V]** = verificado; **[I]** = inferido.
+
+---
+
+## 0. Resumen ejecutivo
+
+**Diagnóstico.** Rastrum está bien construido, pero **su operación asume a un
+mantenedor que mira todos los días**. El último commit a `main` es del
+2026-05-29. Desde entonces el sistema se fue apagando por partes y no avisó de
+ninguna:
+
+1. **Se apagó la vigilancia.** El 2026-08-17, GitHub deshabilitó 8 workflows
+   programados por 60 días sin commits [V]. El smoke nocturno duplicado ya
+   fallaba todas las noches desde antes y `db-advisor-smoke` fallaba cada
+   lunes, sin que nadie actuara [V].
+2. **Se bloqueó el merge.** `CodeQL`/`Analyze` (de `codeql.yml`) y `audit` (de
+   `lhci.yml`) son *checks requeridos*, y ambos workflows tienen `schedule:`,
+   así que también se deshabilitaron [V]. Hoy **ningún PR nuevo puede ponerse
+   verde**, ni siquiera los de Dependabot o un agente.
+3. **Se atascó el plan.** Los cinco PRs de la Fase 1 de junio, entre ellos dos
+   P0 de seguridad e integridad de datos (#1219, #1217), están **verdes y
+   mergeables desde el 2026-06-12** [V].
+4. **Se rompieron crons y nadie se enteró.** `retry-unidentified` y
+   `gc-orphan-media` reciben 403 en cada corrida porque mandan el header
+   equivocado [V], pero pg_cron los reporta como "succeeded" porque
+   `net.http_post` es asíncrono. Con `gc-orphan-media` roto, **las fotos que
+   los usuarios borraron siguen servidas públicamente** en media.rastrum.org.
+5. **El producto está dormido.** Hay 62 observaciones públicas y 12 usuarios.
+   La última observación es del 2026-08-20 y no hay ninguna desde septiembre
+   [V]. El sitio público no se redespliega desde mayo [V].
+
+**Tesis.** Hay tres ciclos que deben cerrarse **en este orden**: *mantenerse
+vivo* → *mejorar solo* → *crecer solo*. Automatizar alcance ahora sería
+prematuro: hoy el link para compartir una observación muestra HTML crudo, y el
+smoke que lo habría detectado está apagado.
+
+**Hecho en esta rama (Fase 0, §5).** Keepalive de workflows, alertas
+convertidas en issues que se cierran solas, heartbeat de pg_cron/pg_net,
+Dependabot con auto-merge acotado, separación de schedules y checks
+requeridos, deploy semanal, el arreglo de `retry-unidentified` y dos
+*ratchets* que impiden que vuelvan los dos modos de falla que causaron todo
+lo anterior.
+
+---
+
+## 1. Estado verificado (2026-12-19)
+
+| Señal | Valor | Fuente |
+|---|---|---|
+| Último commit en `main` | 2026-05-29 (`ed5ca2e`) | git [V] |
+| Último deploy del sitio | 2026-05-29: el `build-sha` del HTML es `ed5ca2e` | rastrum.org [V] |
+| Workflows `disabled_inactivity` | 8: CodeQL, Lighthouse CI, Nightly Smoke Test, Smoke Test – Nightly, db-advisor-smoke, enrich-taxa, vision-providers-smoke, admin-observability-dryrun | API Actions [V] |
+| Checks requeridos que hoy no pueden reportar | `audit`, `CodeQL`, `Analyze (javascript-typescript)` | branch protection [V] |
+| PRs listos sin mergear | #1215–#1219 (todos los checks en verde, `mergeable_state=clean`), más #1220 (doc) | API PRs [V] |
+| Observaciones públicas / usuarios | 62 / 12 | PostgREST anon [V] |
+| Observaciones por mes | abr 4 · may 37 · jun 19 · jul 1 · ago 1 · sep–dic 0 | PostgREST anon [V] |
+| Taxones / lugares | 14 / 23 (solo 1 viene de WDPA). Los 14 taxones tienen vacíos los nombres comunes y la descripción | revisión de alcance [V] |
+| Sitemap | 253 URLs: 150 son privadas o noindex, 0 llevan `lastmod`, 0 son de especie, lugar u observación | sitemap en vivo [V] |
+| Share-card de observación | se sirve como `content-type: text/plain` + `nosniff` (Supabase reescribe el HTML de las EF) | curl [V] |
+| Triage automático | "Could not auto-classify" en los últimos 3 issues | API issues [V] |
+| Dominio `rastrum.org` | expira el 2027-04-26 (RDAP); no se pudo ver si tiene auto-renovación | RDAP [V] |
+| Repo en GitHub | 1 estrella, 0 forks, sin *topics* ni *homepage* | API repo [V] |
+| Coordenadas precisas de especies sensibles (C1 de junio) | hoy 0 filas sensibles visibles para anon. El agujero es **latente**: se abre con la primera especie NOM-059 | PostgREST anon, sin imprimir coordenadas [V] |
+
+---
+
+## 2. Self-healing: mantenerse vivo sin que nadie mire
+
+### 2.1 Causa raíz
+
+El sistema tiene dos relojes y ninguno vigila al otro:
+
+- **GitHub Actions** (smokes, scans, enriquecimiento, deploys). Es frágil:
+  GitHub deshabilita los schedules tras 60 días sin commits, y un fallo sin
+  alerta es solo una X roja que nadie mira.
+- **pg_cron en Supabase** (~30 jobs). Es durable, porque nunca se deshabilita
+  solo, pero es **ciego**: llama a las Edge Functions con `net.http_post`
+  asíncrono, así que un 401/403/500 nunca convierte el job en "failed". La
+  respuesta queda en `net._http_response`, que pg_net purga a las ~6 h.
+
+La documentación además promete alertas que no existen.
+`docs/runbooks/ci-smoke-checks.md` decía que el smoke nocturno abre issues
+automáticamente y corre el smoke de assets; `nightly-smoke.yml` no hace
+ninguna de las dos cosas [V]. `docs/qa-policy.md` menciona un `pr-audit.yml`
+inexistente y llama "informativos" a e2e y lhci, que son requeridos [V].
+
+### 2.2 Hallazgos
+
+**P0**
+
+| # | Hallazgo | Evidencia | Estado |
+|---|---|---|---|
+| S1 | Los checks requeridos `audit`, `CodeQL` y `Analyze` viven en workflows con `schedule:`. Al deshabilitarse, ningún PR nuevo puede mergearse sin override de admin | `lhci.yml:19`, `codeql.yml:8`, branch protection [V] | **Arreglado en esta rama**: schedules movidos a `scheduled-scans.yml` (vía `workflow_call`) + ratchet `required-checks-unscheduled.test.ts`. Antes de mergear cualquier cosa hay que re-habilitar a mano `codeql.yml` y `lhci.yml` (§6) |
+| S2 | 8 schedules muertos desde agosto, sin aviso | API Actions [V] | **Arreglado**: `keepalive.yml` (días 1 y 15 de cada mes) + `ops-alert.yml` |
+| S3 | `retry-unidentified`: el cron no manda `X-Cron-Secret` y la EF exige `requireCronSecret` → 403 cada 30 min desde mayo. El reintento para usuarios dormidos y el paso a `abandoned` tras 30 días nunca ocurrieron | `cron-schedules.sql:369-374`, `retry-unidentified/index.ts:34` [V] | **Arreglado** + ratchet `cron-secret-headers.test.ts` |
+| S4 | `gc-orphan-media`: el cron manda `Authorization: Bearer` y la EF valida `X-Cron-Secret` → 403. Los borrados suaves de fotos no llegan a R2: **las fotos borradas siguen públicas** y los huérfanos se acumulan contra el free tier | `cron-schedules.sql:346-357`, `gc-orphan-media/index.ts:207` [V] | **Pendiente de decisión** (§6): la primera corrida real borra blobs de forma irreversible. Hay que correrla antes con `GC_DRY_RUN=true`. Está en el allowlist del ratchet con su justificación |
+| S5 | Fallos de cron → EF invisibles (pg_net asíncrono) | `cron-schedules.sql` [V] | **Arreglado**: `ops-heartbeat.yml` revisa cada 6 h `cron.job_run_details`, `net._http_response`, ráfagas en `function_errors` y jobs diarios sin correr en 26 h. Probado contra tablas stub en Postgres 16 |
+
+**P1**
+
+| # | Hallazgo | Evidencia | Arreglo propuesto |
+|---|---|---|---|
+| S6 | La telemetría de sync del cliente está muerta: `sendBeacon` sin auth hacia `sync-error`, pero la EF exige JWT → 401 | `sync.ts:738-750`, `deploy-functions.yml:245` (`OTHER_NO_JWT`) [V] | Agregar `sync-error` a `OTHER_NO_JWT` y `verify_jwt=false` (ya limita por IP). Va después de #1215, que toca el mismo archivo |
+| S7 | Los dos monitores que "fallaban" estaban rotos desde el día uno: `smoke-nightly.yml` corre `tests/smoke/` con `testDir: tests/e2e` ("No tests found"); `db-advisor-smoke` usa un secret probablemente vacío y un endpoint `/advisors/lint` dudoso | anotaciones de los check runs [V]; endpoint [I] | #1215 borra el smoke duplicado. Para el advisor: hardcodear el ref y llamar `/advisors/security` + `/advisors/performance` |
+| S8 | Trabajo programado que no existe: `recompute-taxa-cache` (el schema dice "nightly 03:00"), `weekly-expert-lottery` y `sync-gbif-regional-baseline` (comentados) | `schema.sql:11916, 12765, 12839` [V] | Pasarlos a `cron-schedules.sql` con el patrón `X-Cron-Secret`. El ratchet S3 los cubre automáticamente |
+| S9 | Bomba de tiempo: `wdpa-import.yml` corre el **1 de enero de 2027** con `WDPA_May2026_Public_shp.zip` hardcodeado, que **ya devuelve 404** | `scripts/import-wdpa.ts:43`, curl [V] | Resolver el nombre vigente en runtime. Mientras tanto `ops-alert` lo vigila, así que el fallo al menos llega como issue |
+| S10 | Modelos de IA hardcodeados (`claude-haiku-4-5`, `gemini-1.5-*`/`2.0-*` en `VALID_MODELS`). Cuando un modelo se retire, la ID en la nube cae en silencio a solo PlantNet | `identify/index.ts:175,298,623`, `_shared/vision-provider.ts:104-145` [V] | Modelo en env o `app_feature_flags`. `vision-providers-smoke` revive con keepalive, pero hoy solo valida credenciales (§3) |
+| S11 | La cuota de PlantNet es drenable (la key va en el bundle) y su alerta depende de un webhook opcional. Nadie mide la cuota de Resend (100/día) contra el fan-out del digest semanal | `rotate-secret.md:21`, `plantnet-monitor/index.ts:97-103` [V] | Enviar la alerta de cuota a `function_errors` (el heartbeat ya la recoge) y mover la key a la EF |
+| S12 | Supabase puede dejar de servir EFs aunque el dashboard las marque ACTIVE (incidente documentado) | `ef-serving-layer-recovery.md` [V]; hoy todas responden [V] | Agregar al heartbeat un `OPTIONS` a cada EF: un 404 hace fallar el job → issue |
+
+**P2**
+
+- **S13** `cron.job_run_details` crece sin poda (~1.2k filas/día [I]) y
+  `vertex_token_expiry_monitor` sigue programado aunque #155 ya lo volvió
+  innecesario. Arreglo: un `DELETE` diario de filas con más de 14 días y
+  `unschedule` del monitor.
+- **S14** Toolchain que deriva. `supabase/setup-cli@latest` hace que los
+  deploys no sean reproducibles. CI corre Deno 1.x mientras el runtime hospedado
+  es Deno 2. Hay seis handlers con `supabase-js@2` flotante y el resto con
+  `@2.39.7`. Node 22 llega a EOL el 2027-04-30. Dependabot (ya agregado) cubre
+  npm y Actions, pero no las URLs de Deno.
+- **S15** El dominio expira el 2027-04-26. Confirmar la auto-renovación y
+  agregar una comprobación mensual vía RDAP (falla cuando quedan menos de 60
+  días).
+- **S16** El service worker se recupera solo en el siguiente deploy
+  (network-first para HTML, cache por versión), pero no tiene un *kill switch*
+  remoto. Es aceptable mientras el deploy semanal exista.
+
+### 2.3 Diseño objetivo: dos relojes que se vigilan entre sí
+
+```
+GitHub Actions                              Supabase pg_cron
+──────────────                              ────────────────
+keepalive (1 y 15) ──re-habilita──► todos los schedules
+ops-heartbeat (6 h) ──lee──────────► cron.job_run_details, net._http_response,
+       │                             function_errors
+       ▼
+ops-alert ──► issue `ops-alert: <workflow>` (uno por workflow; se cierra solo)
+       ▲
+       └── cualquier schedule o deploy en main que falle
+
+Fase 2: pg_cron ──workflow_dispatch──► keepalive   (el reloj durable revive al frágil)
+```
+
+El último eslabón (pg_cron re-disparando a GitHub) necesita un token
+*fine-grained* (`actions:write` solo sobre este repo) guardado en Vault. Es
+una decisión de seguridad del dueño, así que no está en esta rama.
+
+---
+
+## 3. Self-improvement: ciclos de retroalimentación
+
+| Ciclo | Estado | Evidencia | Qué falta |
+|---|---|---|---|
+| Precisión de la ID con IA (consenso → proveedores) | **Abierto** | `recompute_consensus` nunca compara la ID de máquina con la ganadora research-grade. Umbrales y techos son constantes puestas a mano (`cascade.ts:24`, `confidence-ceiling.ts`). La predicción del corredor más lento de la carrera se descarta (`identify/index.ts:381-407`) [V] | Vista de acuerdo (máquina vs. RG) por fuente × reino × banda de confianza; snapshot semanal; calibración y ruteo basados en datos |
+| IDs on-device persistidas | **Roto** | `identifications_source_check` no incluye `webllm_phi35_vision`, `onnx_gemma4_vision` ni `speciesnet_distilled`, así que el insert falla y `sync.ts` solo emite `console.warn`. El techo usa la clave `speciesnet` en vez de `speciesnet_distilled`, así que ese plugin queda **sin techo** (`ceilingForSource` → 1) [V] | Ampliar el CHECK, corregir la clave y agregar un test de paridad registro ↔ CHECK ↔ techos ↔ source-trust. Toca el firewall R2: revisar con cuidado |
+| Golden-set eval | **Ausente** | `vision-providers-smoke` solo llama a `validateCredential` y pasa si no hay secrets [V]. `tests/fixtures/` solo tiene `tiny.png` [V] | Eval mensual: top-1/top-5, latencia y costo por proveedor sobre un set CC0/CC-BY de observaciones RG; alerta cuando haya regresión |
+| Analítica de producto | **Parcial** | PostHog vivo en prod [V]. El runbook del funnel depende de una EF `onboarding-events` que no existe; los pasos 3/6/7 nunca se disparan [V]. Nadie recibe un reporte [V] | Construir la EF (o calcular en SQL) y un email semanal al mantenedor |
+| Errores → issues | **Abierto** → **parcialmente cerrado en esta rama** | `function_errors` solo lo escriben el dispatcher admin e `identify` [V] | Hecho: heartbeat + ops-alert. Falta: que las EFs no-admin reporten a `function_errors` |
+| Issue → triage → PR de agente | **Roto** | `triage.yml` falla en todos los issues; probablemente porque `2>/dev/null` oculta el error de `gh models` (`triage.yml:66`) [I]. Nunca se ha etiquetado un issue `auto-fix-candidate` [V] | Arreglar triage (`actions/ai-inference` o mostrar el error). Etiquetar los `ops-alert` como candidatos y asignar el agente al issue (necesita PAT/App) → PR → CI requerida → merge humano |
+| Ratchets de calidad | **Aplicados, pero estáticos** | Coverage floor 47 (se sube a mano), size-limit, contraste, consenso congelado [V]. LHCI solo falla por a11y < 0.85 (antes 0.95); perf, LCP y CLS solo advierten [V]. El allowlist de RLS (184 entradas) solo se vacía a mano [V] | Un job post-merge que abra un PR subiendo el piso cuando el valor actual lo supere con margen |
+| Roadmap | **Manual, desfasado** | `progress.json` dice `updated: 2026-05-12` aunque se siguió mergeando hasta #1214 [V] | Al mergear: `Closes #N` → PR que marque la subtarea en `tasks.json`; test de frescura |
+| Calidad de datos | **Mayormente cerrado** | `enrich-taxon` corre inline en `identify` [V]; conservación (mensual) y rangos (semanal) por pg_cron [V]. El outlier de rango es solo un aviso en cliente y nunca se guarda (`outlier-alert.ts:96`) [V]. No hay detección de duplicados ni moderación automática [V] | Guardar el outlier y usarlo en el ruteo de la cola (columna agregada al final de `validation_queue`); hash perceptual en `media_files` |
+
+**Prioridades de mejora continua**
+
+1. **P0: paridad de fuentes de ID** (fila 2). Sin ella no hay datos para
+   ningún otro ciclo de IA.
+2. **P1: vista `ai_accuracy` + snapshot semanal.** Sin tocar
+   `recompute_consensus`, que `consensus-untouched.test.ts` congela. Es la
+   base para calibrar techos y rutear por reino con datos en vez de
+   constantes.
+3. **P1: golden-set mensual + modelo configurable.** Convierte el retiro de
+   un modelo (S10) en un issue en lugar de una degradación silenciosa.
+4. **P1: email semanal al mantenedor.** Extender
+   `compute_admin_health_digest` (hoy solo visible en consola) con
+   `_shared/email.ts`: errores, salud de crons, precisión de la IA, funnel y
+   crecimiento.
+5. **P2: pisos que suben solos** y sincronización del roadmap.
+
+---
+
+## 4. Reach automático
+
+### 4.1 Contexto que cambia el plan
+
+Con 62 observaciones y 14 taxa, las páginas generadas solo con datos propios
+no pasarían de unas 100. **El alcance orgánico necesita un catálogo semilla
+de datos abiertos**, como GBIF, para que cada especie de la región tenga una
+página aunque nadie en Rastrum la haya observado aún. Esa página invita a
+registrar la primera observación.
+
+### 4.2 Hallazgos
+
+**P0**
+
+| # | Hallazgo | Evidencia | Arreglo (sin esfuerzo recurrente) |
+|---|---|---|---|
+| R1 | **El ciclo de compartir está roto.** El botón comparte la URL de la EF `share-card`, que Supabase sirve como `text/plain` + `nosniff`: el humano ve HTML crudo y el meta-refresh nunca dispara. La imagen del card es SVG, que Facebook, WhatsApp, X y LinkedIn no renderizan [I]. "Compartir Wrapped" apunta a una página que exige sesión, justo en diciembre | `share/obs/index.astro:174-177`, `share-card/index.ts:132,181`, `profile/wrapped/index.astro:232`, curl [V] | Cloudflare Worker gratuito en `o.rastrum.org/<id>`: HTML con OG para scrapers y 302 a `/share/obs/?id=` para humanos; PNG (resvg-wasm o renderizado al sincronizar, cacheado en R2); Wrapped público como PNG; `?ref=` en todo link compartido (PostHog ya está vivo) |
+| R2 | **No hay páginas de entidad indexables.** Especie, lugar y observación se renderizan en cliente desde `?slug=`/`?id=`. El canonical de cualquier observación es `/share/obs/`. El JSON-LD solo cubre Organization/WebSite/Breadcrumb | `ExploreSpeciesView.astro:334`, `BaseLayout.astro:65`, `StructuredData.astro:14-42` [V] | `getStaticPaths` para `/{en,es}/species/<slug>/`, `/places/<slug>/` y `/o/<id>/`, con JSON-LD Taxon/Place y OG PNG del pipeline existente (`generate-og.ts`). El build ya puede leer Supabase (`fetch-about-stats.ts` lo hace) [V]. `noindex` mientras una página no tenga nombre común o descripción (evita *thin content*) |
+| R3 | **El catálogo semilla no existe y el enriquecimiento no llena lo que importa para SEO**: los 14 taxones tienen `gbif_taxon_key`, `common_name_*` y `description_*` vacíos. `regional_taxa_baseline` tiene 0 filas y su clave (`region_code, kingdom`) no admite listas de especies | revisión de alcance [V] | Extender `enrich-taxon` (usageKey, vernáculos es/en/pt, resumen de Wikipedia con atribución CC BY-SA); sembrar `taxa` desde el facet de especies de GBIF para MX y los otros 9 países que ya lista el baseline. Son **decenas de miles de páginas "Especie X en México"** [I]: la palanca de SEO más grande |
+| R4 | El sitio no cambia entre deploys y solo se despliega en push: los buscadores no ven contenido fresco | `deploy.yml` [V] | **Hecho**: rebuild semanal. Con R2/R3, cada rebuild publica especies nuevas y `lastmod` real |
+
+**P1**
+
+| # | Hallazgo | Evidencia | Arreglo |
+|---|---|---|---|
+| R5 | El sitemap está contaminado: 150 de 253 URLs son consola, perfil, inbox, sign-in, share-target, `/u/` o stubs noindex; ninguna lleva `lastmod`. El único filtro es `/auth/callback` | `astro.config.mjs:19`, sitemap en vivo [V] | Extender el `filter`, agregar `lastmod`. Junio ya señaló además el hreflang roto en ~9 pares asimétricos (§2.3 de junio) |
+| R6 | Publicar en GBIF es manual (`publish-to-ipt.sh`). `occurrenceID` es un UUID sin URI resoluble y no hay `dcterms:references`. El meta description de `/observe` dice que sincroniza con GBIF y CONABIO, y **no es cierto** | `docs/gbif-ipt.md`, `darwin-core.ts:103` [V] | pg_cron → `export-dwca` → ZIP estable en R2, registrado una vez en GBIF como endpoint DwC-A; GBIF re-rastrea solo [I]. Hacer `occurrenceID` una URI de rastrum.org **antes** de la primera publicación (cambiarla después rompe la identidad de los registros). Quitar la afirmación falsa ya |
+| R7 | Los agentes de IA no pueden descubrir Rastrum: `/llms.txt`, `/openapi.json`, `/.well-known/*` y `/rss.xml` devuelven 404. El MCP server (`identify_species`) no está en ningún registro | curl [V] | Generar `llms.txt` + OpenAPI en build; publicar `server.json` en el MCP Registry oficial una vez |
+| R8 | El repo es invisible en GitHub: sin *topics*, sin *homepage*, y la descripción en inglés no menciona LATAM ni PWA | API repo [V] | `gh api -X PATCH` con homepage + topics (`biodiversity`, `citizen-science`, `inaturalist-alternative`, `latin-america`, `pwa`, `gbif`, `darwin-core`, `mcp`) |
+
+**P2**
+
+- **R9 Play Store.** `tauri-android.yml` nunca ha corrido y solo sube al
+  track interno; `assetlinks.json` da 404 [V]. Para una PWA existente, una
+  **Trusted Web Activity** (Bubblewrap) es más simple que Tauri. Release
+  automático mensual a producción; la cuenta de Play y el keystore son un
+  paso humano único.
+- **R10 pt-BR.** Es caro hoy: 3,438 claves, 576 ternarios
+  `lang === 'es' ? …` fuera del JSON, 301 tipos `'en' | 'es'` y hreflang
+  binario [V]. Recomendación: construir R2 con el idioma como parámetro desde
+  el inicio. Así las páginas de especie en portugués salen casi gratis, porque
+  GBIF tiene vernáculos en pt.
+- **R11 Embeds y feeds.** Atom de observaciones y especies en build, y un
+  iframe con la lista de especies de un lugar o proyecto. ONGs y ANPs lo
+  incrustan y eso da backlinks.
+
+---
+
+## 5. Plan por fases
+
+### Fase 0 — hecho en esta rama (`claude/magical-ramanujan-5x1c0z`)
+
+| Archivo | Qué hace |
+|---|---|
+| `.github/workflows/keepalive.yml` | Días 1 y 15: `PUT …/enable` a todo workflow no deshabilitado a mano. Reinicia el contador de 60 días y revive lo ya deshabilitado |
+| `.github/workflows/ops-alert.yml` | Un fallo de un schedule o de un deploy en `main` abre un issue `ops-alert: <workflow>` (uno por workflow, con contador de fallos consecutivos); se cierra solo con el siguiente verde |
+| `.github/workflows/ops-heartbeat.yml` | Cada 6 h: crons fallidos, respuestas pg_net no-2xx, ráfagas en `function_errors` y jobs diarios estancados. Si encuentra algo, falla y ops-alert abre el issue. Solo imprime nombres y conteos (los logs del repo son públicos) |
+| `.github/workflows/scheduled-scans.yml` + `codeql.yml`/`lhci.yml` | Los schedules de CodeQL y LHCI salen de los workflows que producen checks requeridos (`workflow_call`) |
+| `.github/dependabot.yml` + `dependabot-automerge.yml` | Un PR agrupado minor+patch por semana (npm) o por mes (`cli/`, Actions); auto-merge solo con todos los checks requeridos en verde; majors quedan para un humano |
+| `.github/workflows/deploy.yml` | Rebuild semanal (miércoles). La guarda CalVer ahora detecta el clon superficial real, así que un mes sin commits ya no rompe el deploy |
+| `docs/specs/infra/cron-schedules.sql` | `retry-unidentified` manda `X-Cron-Secret` (S3) |
+| `tests/unit/cron-secret-headers.test.ts` | Ratchet: todo cron que llame a una EF con `requireCronSecret` manda el header. Verificado: falla si se revierte S3 |
+| `tests/unit/required-checks-unscheduled.test.ts` | Ratchet: ningún workflow que produzca un check requerido tiene `schedule:`. Verificado: falla con el `lhci.yml` original |
+| `docs/runbooks/ops-alerts.md` | Runbook y pasos únicos de configuración |
+
+Typecheck limpio; 3050/3050 tests unitarios en verde; `actionlint` limpio en
+los workflows nuevos.
+
+### Fase 1 — desbloqueo (1 semana, casi todo clics)
+
+1. Re-habilitar `codeql.yml` y `lhci.yml` (y con ellos, de una vez, los otros
+   seis) para que los checks requeridos vuelvan a reportar (§6).
+2. Mergear #1215 → #1216 → #1217 → #1218 → #1219 (y #1220). Están en verde
+   desde junio; #1219 cierra el agujero latente de coordenadas sensibles.
+3. Mergear esta rama. Correr *Keepalive* a mano una vez. Copiar los 4
+   `PUBLIC_*` a los secrets de Dependabot.
+4. Decidir sobre `gc-orphan-media` (S4): una corrida con `GC_DRY_RUN=true`,
+   revisar los logs, quitar el flag, arreglar el header y sacar la entrada del
+   allowlist.
+5. Arreglar `sync-error` (S6), el triage (§3) y la paridad de fuentes de ID
+   (§3, fila 2).
+6. Quitar el claim falso de "sincroniza con GBIF/CONABIO" (R6) y poner
+   topics + homepage al repo (R8).
+
+### Fase 2 — motor de crecimiento (2–4 semanas)
+
+7. Worker de share (R1) + Wrapped público.
+8. Catálogo semilla GBIF + páginas de especie y lugar estáticas con JSON-LD
+   (R2/R3), sitemap limpio con `lastmod` (R5).
+9. `llms.txt` + OpenAPI + MCP Registry (R7).
+10. DwC-A automático a GBIF con `occurrenceID` resoluble (R6).
+11. Vista `ai_accuracy` + snapshot semanal (§3).
+12. Programar `recompute-taxa-cache`, lotería de expertos y baseline GBIF
+    (S8); WDPA dinámico (S9); OPTIONS a cada EF en el heartbeat (S12).
+
+### Fase 3 — autonomía completa (backlog)
+
+13. pg_cron → `workflow_dispatch` de keepalive (el reloj durable revive al
+    frágil; necesita un token en Vault).
+14. Golden-set mensual + modelos configurables (S10).
+15. Email semanal al mantenedor (salud + crecimiento + IA).
+16. Ciclo issue → agente → PR para `ops-alert` y `auto-fix-candidate`.
+17. Pisos de calidad que suben solos; sincronización del roadmap.
+18. TWA en Play Store (R9), pt-BR sobre las páginas de entidad (R10), embeds
+    y feeds (R11).
+
+---
+
+## 6. Lo irreducible: qué necesita a una persona
+
+| Acción | Frecuencia | Tiempo |
+|---|---|---|
+| Re-habilitar workflows hoy (`gh workflow enable` o Actions → Enable) | una vez | 2 min |
+| Mergear #1215–#1220 y esta rama | una vez | 15 min |
+| Secrets de Dependabot (4 valores públicos) | una vez | 3 min |
+| `gc-orphan-media` en dry-run → revisar → activar | una vez | 20 min |
+| Confirmar auto-renovación de `rastrum.org` | una vez | 2 min |
+| Token *fine-grained* en Vault (Fase 3) | anual (rotación) | 5 min |
+| Endorsement de publicador GBIF, cuenta de Play Console | una vez cada uno | horas |
+| Leer los issues `ops-alert` y mergear majors de Dependabot | ~mensual | 15–30 min |
+
+Todo lo demás debería ocurrir solo.
+
+## 7. KPIs de autonomía (para la próxima auditoría)
+
+- **MTTD** (tiempo hasta detectar una falla): hoy, infinito. Meta: ≤ 6 h.
+- **Workflows programados activos**: hoy 1 de 9 (solo WDPA Import, cuya
+  URL ya da 404). Meta: 100 % sin intervención.
+- **PRs listos con más de 7 días sin mergear**: hoy 6. Meta: 0.
+- **Páginas indexables con contenido propio**: hoy ~100 estáticas. Meta:
+  ≥ 10k (especie × país).
+- **Observaciones nuevas por semana**: hoy 0. Es la métrica que importa;
+  todo lo demás existe para moverla.
