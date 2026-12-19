@@ -8,6 +8,13 @@ name: Ops alert
 #
 # One issue per workflow (not per run) keeps the inbox quiet: repeat
 # failures add a comment with a running count instead of a new issue.
+#
+# Two clocks: `alert` reacts to each finished run; `reconcile` runs every
+# 6 hours and checks the latest run of every watched workflow, so a missed
+# event (ops-alert disabled, a re-run whose completion GitHub did not
+# report) still opens or closes the issue. Read-only, flake-prone workflows
+# get one rerun-failed-jobs before an issue opens (list in the script).
+# Logic: scripts/ops-alert.sh, tested in tests/unit/ops-alert-script.test.ts.
 
 on:
   workflow_run:
@@ -27,63 +34,70 @@ on:
       - Keepalive (re-enable scheduled workflows)
       - Ops heartbeat
     types: [completed]
+  schedule:
+    - cron: '37 */6 * * *'
+  workflow_dispatch: {}
 
-permissions:
-  issues: write
-  actions: read
+permissions: {}
 
 jobs:
   alert:
     if: >-
+      github.event_name == 'workflow_run' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.event != 'pull_request' &&
       github.event.workflow_run.conclusion != 'cancelled' &&
       github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: write   # one rerun-failed-jobs for the read-only allowlist
     concurrency:
       group: ops-alert-${{ github.event.workflow_run.workflow_id }}
       cancel-in-progress: false
     steps:
+      # Default branch, never the triggering run's head: no untrusted code.
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ops-alert.sh
+          sparse-checkout-cone-mode: false
       - name: Open, update or close the alert issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           WF_NAME: ${{ github.event.workflow_run.name }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          title="ops-alert: ${WF_NAME}"
-          existing=$(gh api "repos/$REPO/issues?labels=ops-alert&state=open&per_page=100" \
-            | jq -r --arg t "$title" '.[] | select(.title == $t) | .number' | head -n1)
+        run: bash scripts/ops-alert.sh event
 
-          if [ "$CONCLUSION" = "success" ]; then
-            if [ -n "$existing" ]; then
-              gh api -X POST "repos/$REPO/issues/$existing/comments" \
-                -f body="Recovered: [green run]($RUN_URL). Closing automatically." >/dev/null
-              gh api -X PATCH "repos/$REPO/issues/$existing" -f state=closed -f state_reason=completed >/dev/null
-              echo "closed #$existing"
-            fi
-            exit 0
-          fi
-
-          short_sha="${HEAD_SHA:0:7}"
-          if [ -n "$existing" ]; then
-            count=$(gh api "repos/$REPO/issues/$existing" --jq '.comments')
-            gh api -X POST "repos/$REPO/issues/$existing/comments" \
-              -f body="Still failing (\`$CONCLUSION\`, trigger \`$RUN_EVENT\`, $short_sha): [run]($RUN_URL). Consecutive failure #$((count + 2))." >/dev/null
-            echo "commented on #$existing"
-          else
-            body=$(printf '%s\n' \
-              "**${WF_NAME}** finished with \`${CONCLUSION}\` on \`main\` (trigger \`${RUN_EVENT}\`, ${short_sha})." \
-              "" \
-              "- Run: ${RUN_URL}" \
-              "- This issue stays open while the workflow keeps failing and closes itself on the next green run." \
-              "- Runbook: docs/runbooks/ops-alerts.md")
-            gh api -X POST "repos/$REPO/issues" \
-              -f title="$title" -f body="$body" -f 'labels[]=ops-alert' >/dev/null
-            echo "opened alert for $WF_NAME"
-          fi
+  reconcile:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    concurrency:
+      group: ops-alert-reconcile
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ops-alert.sh
+            .github/workflows/ops-alert.yml
+          sparse-checkout-cone-mode: false
+      - name: Reconcile alert issues with the latest runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/ops-alert.sh reconcile
