@@ -42,6 +42,7 @@
  * Tokens are issued at https://rastrum.org/profile/tokens.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -514,7 +515,7 @@ export async function handler(req: Request): Promise<Response> {
   return rpcError(body.id, -32601, `Method not found: ${body.method}`);
 }
 
-Deno.serve(handler);
+Deno.serve(withErrorReporting('mcp', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

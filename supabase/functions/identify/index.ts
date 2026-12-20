@@ -128,6 +128,7 @@ type CascadeAttempt = {
 };
 
 import { isPlantLikeHint } from './_helpers.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CONFIDENCE_THRESHOLD = 0.7;
 const RACE_TIMEOUT_MS = 30_000;
@@ -1033,7 +1034,7 @@ export async function handler(req: Request): Promise<Response> {
   });
 }
 
-serve(handler);
+serve(withErrorReporting('identify', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

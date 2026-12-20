@@ -16,6 +16,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // ---------------------------------------------------------------------------
 // Types matching DB rows
@@ -89,7 +90,7 @@ function buildShareUrl(shareToken: string | null, obsId: string): string {
 // Main handler
 // ---------------------------------------------------------------------------
 
-serve(async (req) => {
+serve(withErrorReporting('weekly-digest', async (req) => {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -277,7 +278,7 @@ serve(async (req) => {
     }),
     { headers: { 'content-type': 'application/json' } }
   );
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

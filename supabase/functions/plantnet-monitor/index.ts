@@ -23,6 +23,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 interface PlantNetUsage {
   remaining: number;
@@ -50,7 +51,7 @@ async function postWebhook(url: string, message: string): Promise<void> {
   });
 }
 
-serve(async (req) => {
+serve(withErrorReporting('plantnet-monitor', async (req) => {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -107,7 +108,7 @@ serve(async (req) => {
     JSON.stringify({ provider: 'plantnet', used, quota, remaining, percent, db_error: error?.message ?? null }),
     { headers: { 'content-type': 'application/json' } },
   );
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

@@ -3,6 +3,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { detectKind, detectAnyKind, validateAnthropicCredential } from '../_shared/anthropic-validate.ts';
 import { decryptCredential } from '../_shared/sponsorship.ts';
 import { assertValidModel, type CredentialKind } from '../_shared/vision-provider.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const SUPABASE_URL            = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE   = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -918,7 +919,7 @@ export async function handler(req: Request): Promise<Response> {
   }
 }
 
-serve(handler);
+serve(withErrorReporting('sponsorships', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

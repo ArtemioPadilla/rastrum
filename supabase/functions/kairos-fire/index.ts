@@ -27,6 +27,7 @@ import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '.
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { getRecentRainfallMm } from '../_shared/weather.ts';
 import { captureServerEvent } from '../_shared/analytics.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // Ngeohash-compatible 5-char encode (pure, no deps).
 function encodeGeohash5(lat: number, lng: number): string {
@@ -432,7 +433,7 @@ if (anyOk) {
   });
 }
 
-serve(handler);
+serve(withErrorReporting('kairos-fire', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane
