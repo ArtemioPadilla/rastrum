@@ -18,6 +18,8 @@ import {
 
 const NOW = new Date('2026-12-20T12:00:00Z');
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
+/** A folder that is an observation with media rows (the fake store says every uuid is). */
+const OF = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const URL_OF = (key: string) => `https://media.rastrum.org/${key}`;
 
 /** A soft-deleted row whose observation_id is the key's own folder. */
@@ -50,10 +52,15 @@ interface World {
   objects?: Record<string, R2Object[]>;
   failRefs?: boolean;
   failRemove?: string[];
+  /** keys whose R2 object is already gone (quarantine answers 'gone'). */
+  gone?: string[];
+  /** observation ids with at least one media_files row; undefined = every uuid folder. */
+  observationIds?: string[];
 }
 
 function setup(w: World) {
   const removed: string[] = [];
+  const purged: string[] = [];
   const hardDeleted: string[][] = [];
   const rechecks: Array<{ key: string; excludeMediaId?: string }> = [];
   const store: GcStore = {
@@ -66,16 +73,23 @@ function setup(w: World) {
     stillSoftDeleted: (id) => Promise.resolve(!(w.restored ?? []).includes(id)),
     isUserId: (id) => Promise.resolve((w.userIds ?? []).includes(id)),
     hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
+    observationHasMedia: (id) => Promise.resolve(w.observationIds ? w.observationIds.includes(id) : true),
   };
   const storage: GcStorage = {
     list: (prefix) => Promise.resolve(w.objects?.[prefix] ?? []),
-    remove: (key) => {
+    quarantine: (key) => {
       if ((w.failRemove ?? []).includes(key)) return Promise.reject(new Error(`R2 delete failed for ${key}`));
+      if ((w.gone ?? []).includes(key)) return Promise.resolve('gone' as const);
       removed.push(key);
+      return Promise.resolve('moved' as const);
+    },
+    purge: (key) => {
+      if ((w.failRemove ?? []).includes(key)) return Promise.reject(new Error(`R2 purge failed for ${key}`));
+      purged.push(key);
       return Promise.resolve();
     },
   };
-  return { store, storage, removed, hardDeleted, rechecks };
+  return { store, storage, removed, purged, hardDeleted, rechecks };
 }
 
 // ── mode: dry run unless explicitly asked ───────────────────────────
@@ -95,6 +109,14 @@ Deno.test('resolveMaxDeletes: default 500, never above 500', () => {
   assertEquals(resolveMaxDeletes('100'), 100);
   assertEquals(resolveMaxDeletes('5000'), 500);
   assertEquals(resolveMaxDeletes('0'), 500);
+});
+
+Deno.test('resolveMaxDeletes: delete mode defaults to 50; the env can still set 1..500', () => {
+  assertEquals(resolveMaxDeletes(undefined, 'delete'), 50);
+  assertEquals(resolveMaxDeletes('', 'delete'), 50);
+  assertEquals(resolveMaxDeletes('5000', 'delete'), 50);
+  assertEquals(resolveMaxDeletes('200', 'delete'), 200);
+  assertEquals(resolveMaxDeletes(undefined, 'dry_run'), 500);
 });
 
 Deno.test('dry run: nothing is removed from R2 and no row is hard-deleted, counts are reported', async () => {
@@ -229,14 +251,14 @@ Deno.test('resolveOrphanMinDays: default 30, never below 7', () => {
 Deno.test('phase 2 deletes old unreferenced objects and keeps one a re-check finds', async () => {
   const w = setup({
     referenced: ['avatars/u1/me.jpg'],
-    other: ['observations/o2/raced.jpg'],
+    other: [`observations/${OF}/raced.jpg`],
     objects: {
-      'observations/': [obj('observations/o1/orphan.jpg', 30), obj('observations/o2/raced.jpg', 30), obj('observations/o3/fresh.jpg', 1)],
+      'observations/': [obj(`observations/${OF}/orphan.jpg`, 30), obj(`observations/${OF}/raced.jpg`, 30), obj('observations/o3/fresh.jpg', 1)],
       'avatars/': [obj('avatars/u1/me.jpg', 300), obj('avatars/u2/old.jpg', 300)],
     },
   });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
-  assertEquals(w.removed.sort(), ['avatars/u2/old.jpg', 'observations/o1/orphan.jpg']);
+  assertEquals(w.removed.sort(), ['avatars/u2/old.jpg', `observations/${OF}/orphan.jpg`]);
   assertEquals(report.orphans['observations/'].kept_on_recheck, 1);
   assertEquals(report.orphans['observations/'].too_new, 1);
   assertEquals(report.orphans['avatars/'].referenced, 1);
@@ -254,7 +276,7 @@ Deno.test('phase 2 fails closed: no reference set, nothing in phase 2 is deleted
 Deno.test('at most maxDeletes objects per run, phase 1 first, capped is reported', async () => {
   const w = setup({
     soft: [row('r1', 'observations/s/1.jpg', 9), row('r2', 'observations/s/2.jpg', 9)],
-    objects: { 'observations/': ['a', 'b', 'c', 'd'].map((k) => obj(`observations/o/${k}.jpg`, 30)) },
+    objects: { 'observations/': ['a', 'b', 'c', 'd'].map((k) => obj(`observations/${OF}/${k}.jpg`, 30)) },
   });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 3 }, w.store, w.storage);
   assertEquals(w.removed.length, 3);
@@ -486,7 +508,7 @@ Deno.test('parseListPage: per-object parsing, XML entities, truncation', () => {
     <NextContinuationToken>tok&amp;1</NextContinuationToken></ListBucketResult>`;
   const page = parseListPage(xml);
   assertEquals(page.objects.map((o) => [o.key, o.size]), [['observations/o1/a&b.jpg', 12], ['observations/o2/c.jpg', 5]]);
-  assertEquals(page.objects[1].lastModified.toISOString(), '2026-10-01T00:00:00.000Z');
+  assertEquals(page.objects[1].lastModified?.toISOString(), '2026-10-01T00:00:00.000Z');
   assertEquals(page.nextToken, 'tok&1');
   assertEquals(parseListPage('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>').nextToken, null);
 });
@@ -523,7 +545,198 @@ Deno.test('runGc records why a phase aborted: fixed label, status, code', async 
   assertEquals(report.abort_details, [
     { phase: 'list:observations/', status: 403, code: 'AccessDenied' },
     { phase: 'list:avatars/', status: 404, code: 'NoSuchBucket' },
+    { phase: 'list:trash/', status: 403, code: 'AccessDenied' },
   ]);
   assertEquals(errorClass(new Error('reference read failed')), { status: 0, code: 'db_read' });
   assertEquals(errorClass('weird'), { status: 0, code: 'unknown' });
+});
+
+// ── step 2: quarantine to trash/, purge after 30 days ───────────────
+
+import { copyR2Object, expiredTrash, purgeR2Object, quarantineR2Object, trashKeyFor } from './index.ts';
+
+Deno.test('an object with no LastModified or Size is kept, never treated as 1970', () => {
+  const objects: R2Object[] = [
+    { key: 'observations/a/no-date.jpg', lastModified: null, size: 10 },
+    { key: 'observations/a/bad-date.jpg', lastModified: new Date('nope'), size: 10 },
+    { key: 'observations/a/no-size.jpg', lastModified: daysAgo(90), size: null },
+    obj('observations/a/old.jpg', 90, 7),
+  ];
+  const plan = orphanCandidates(objects, new Set(), NOW);
+  assertEquals(plan.candidates.map((o) => o.key), ['observations/a/old.jpg']);
+  assertEquals([plan.unknownAge, plan.unknownSize], [2, 1]);
+  const trash = expiredTrash([{ key: 'trash/2026-01-01/x/observations/a.jpg', lastModified: null, size: 1 }], NOW);
+  assertEquals([trash.expired.length, trash.unknownAge], [0, 1]);
+});
+
+Deno.test('parseListPage: a missing or invalid date or size is null', () => {
+  const xml = '<ListBucketResult><IsTruncated>false</IsTruncated>'
+    + '<Contents><Key>observations/a.jpg</Key></Contents>'
+    + '<Contents><Key>observations/b.jpg</Key><LastModified>garbage</LastModified><Size>x</Size></Contents>'
+    + '</ListBucketResult>';
+  const { objects } = parseListPage(xml);
+  assertEquals(objects.map((o) => [o.lastModified, o.size]), [[null, null], [null, null]]);
+});
+
+Deno.test('trash/ objects are purged at 30 days or more, only under trash/', () => {
+  const objects = [
+    obj('trash/2026-11-01/aa/observations/o/old.jpg', 30),
+    obj('trash/2026-11-01/bb/observations/o/new.jpg', 29),
+    obj('observations/o/not-trash.jpg', 400),
+  ];
+  assertEquals(expiredTrash(objects, NOW).expired.map((o) => o.key), ['trash/2026-11-01/aa/observations/o/old.jpg']);
+});
+
+Deno.test('trash age is the later of the move date in the key and LastModified', () => {
+  // Moved today but the copy kept the source's old LastModified: not expired.
+  const keptOldDate = obj('trash/2026-12-20/aa/observations/o/a.jpg', 90);
+  // Old move date, fresh LastModified: not expired either.
+  const freshCopy = obj('trash/2026-10-01/bb/observations/o/b.jpg', 1);
+  const both = obj('trash/2026-10-01/cc/observations/o/c.jpg', 90);
+  const noDate = obj('trash/zzz/dd/observations/o/d.jpg', 90);
+  const plan = expiredTrash([keptOldDate, freshCopy, both, noDate], NOW);
+  assertEquals(plan.expired.map((o) => o.key), [both.key]);
+  assertEquals(plan.unknownAge, 1);
+});
+
+Deno.test('runGc purges expired trash in delete mode under its own cap, counts only in a dry run', async () => {
+  const objects = {
+    'observations/': [obj(`observations/${OF}/orphan.jpg`, 40, 5)],
+    'trash/': [obj('trash/2026-10-01/aa/observations/o/x.jpg', 60, 3), obj('trash/2026-12-19/bb/observations/o/y.jpg', 1, 3)],
+  };
+  const live = setup({ objects });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, live.store, live.storage);
+  assertEquals(live.removed, [`observations/${OF}/orphan.jpg`]);
+  assertEquals(live.purged, ['trash/2026-10-01/aa/observations/o/x.jpg']);
+  assertEquals(report.trash, { scanned: 2, unknown_age: 0, expired: 1, bytes: 3, purged: 1, errors: 0, capped: false });
+
+  const dry = setup({ objects });
+  const dr = await runGc({ mode: 'dry_run', now: NOW, maxDeletes: 500 }, dry.store, dry.storage);
+  assertEquals([dry.removed, dry.purged], [[], []]);
+  assertEquals(dr.trash.purged, 1);
+
+  // The purge has its own budget: a full run of moves does not starve it.
+  const busy = setup({ objects: { ...objects, 'observations/': [obj(`observations/${OF}/a.jpg`, 40), obj(`observations/${OF}/b.jpg`, 40)] } });
+  const br = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, busy.store, busy.storage);
+  assertEquals([busy.removed.length, busy.purged.length, br.capped, br.trash.capped], [1, 1, true, false]);
+
+  const many = setup({ objects: { 'trash/': [obj('trash/2026-11-01/a/observations/x/1.jpg', 40), obj('trash/2026-11-01/b/observations/x/2.jpg', 40)] } });
+  const mr = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, many.store, many.storage);
+  assertEquals([many.purged.length, mr.trash.capped, mr.capped], [1, true, true]);
+});
+
+const OBS = '11111111-2222-4333-8444-555555555555';
+const OTHER = '99999999-2222-4333-8444-555555555555';
+const USER = '77777777-2222-4333-8444-555555555555';
+
+import { MAX_ORPHAN_CHECKS } from './index.ts';
+
+Deno.test('an orphan whose folder is not an observation with media rows is kept for 180 days: it may be waiting to sync', async () => {
+  const w = setup({
+    observationIds: [OBS],
+    userIds: [USER],
+    objects: {
+      'observations/': [
+        obj(`observations/${OBS}/synced.jpg`, 40),
+        obj(`observations/${OTHER}/pending.jpg`, 40),
+        obj('observations/not-a-uuid/pending.jpg', 40),
+        obj(`observations/${OTHER}/abandoned.jpg`, 180),
+        obj(`observations/${USER}/cli.jpg`, 40),
+      ],
+    },
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed.sort(), [`observations/${OBS}/synced.jpg`, `observations/${OTHER}/abandoned.jpg`, `observations/${USER}/cli.jpg`].sort());
+  assertEquals(report.orphans['observations/'].pending_sync, 2);
+});
+
+Deno.test('phase 2 examines at most MAX_ORPHAN_CHECKS candidates per run, kept ones included', async () => {
+  const kept = Array.from({ length: MAX_ORPHAN_CHECKS + 5 }, (_, i) => obj(`observations/${OTHER}/${i}.jpg`, 40));
+  const w = setup({ observationIds: [], objects: { 'observations/': kept, 'avatars/': [obj('avatars/u/x.png', 40)] } });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(report.orphans['observations/'].pending_sync, MAX_ORPHAN_CHECKS);
+  assertEquals([w.removed, report.capped], [[], true]);
+});
+
+Deno.test('avatars/ orphans do not wait for a sync', async () => {
+  const w = setup({ observationIds: [], objects: { 'avatars/': [obj('avatars/u1/old.png', 40)] } });
+  await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, ['avatars/u1/old.png']);
+});
+
+Deno.test('a soft-deleted row whose object is already gone is still hard-deleted', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 10)], gone: ['observations/o1/a.jpg'] });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.hardDeleted, [['r1']]);
+  assertEquals([report.soft_deleted.already_gone, report.soft_deleted.deleted, report.soft_deleted.errors], [1, 0, 0]);
+});
+
+Deno.test('trashKeyFor: trash/<date>/<random>/<original key>; the random part is 16 hex', () => {
+  assertEquals(trashKeyFor('observations/o1/a.jpg', NOW, () => 'r'), 'trash/2026-12-20/r/observations/o1/a.jpg');
+  assert(/^trash\/2026-12-20\/[0-9a-f]{16}\/avatars\/u\/x\.png$/.test(trashKeyFor('avatars/u/x.png', NOW)));
+});
+
+// botocore reference for CopyObject: PUT to the trash key with the source
+// header signed (SignedHeaders includes x-amz-copy-source).
+Deno.test('copyR2Object signs x-amz-copy-source exactly like botocore', async () => {
+  let seen: { url: string; headers: Record<string, string> } | null = null;
+  const fake = (url: string, init: RequestInit) => {
+    seen = { url, headers: init.headers as Record<string, string> };
+    return Promise.resolve(new Response('<CopyObjectResult><ETag>"e"</ETag></CopyObjectResult>'));
+  };
+  await copyR2Object(CFG, 'observations/o1/a b.jpg', 'trash/2026-12-20/0123456789abcdef/observations/o1/a b.jpg',
+    fake as unknown as typeof fetch, new Date('2026-12-20T20:12:00Z'));
+  const s = seen as unknown as { url: string; headers: Record<string, string> };
+  assertEquals(s.url, 'https://acct123.r2.cloudflarestorage.com/rastrum-media/trash/2026-12-20/0123456789abcdef/observations/o1/a%20b.jpg');
+  assertEquals(s.headers['x-amz-copy-source'], '/rastrum-media/observations/o1/a%20b.jpg');
+  assert(s.headers.Authorization.includes('SignedHeaders=host;x-amz-content-sha256;x-amz-copy-source;x-amz-date'));
+  assertEquals(sigOf(s.headers), '6a6d856f6031453717988de8796a7e486cea459c4e5d434c890ab09ad082b715');
+});
+
+function r2Fake(copyReply: () => Response) {
+  const calls: string[] = [];
+  const fake = (url: string, init: RequestInit) => {
+    calls.push(`${init.method} ${new URL(url).pathname}`);
+    return Promise.resolve(init.method === 'PUT' ? copyReply() : new Response(null, { status: 204 }));
+  };
+  return { calls, fake: fake as unknown as typeof fetch };
+}
+
+Deno.test('quarantine copies to trash first, then deletes the original', async () => {
+  const f = r2Fake(() => new Response('<CopyObjectResult></CopyObjectResult>'));
+  assertEquals(await quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r'), 'moved');
+  assertEquals(f.calls, ['PUT /rastrum-media/trash/2026-12-20/r/observations/o1/a.jpg', 'DELETE /rastrum-media/observations/o1/a.jpg']);
+});
+
+Deno.test('quarantine never deletes the original when the copy fails, even a 200 with <Error>', async () => {
+  for (const reply of [
+    () => new Response('<Error><Code>InternalError</Code></Error>', { status: 200 }),
+    () => new Response('<Error><Code>AccessDenied</Code></Error>', { status: 403 }),
+    () => new Response('', { status: 200 }),
+  ]) {
+    const f = r2Fake(reply);
+    await assertRejects(() => quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r'), R2Error);
+    assert(f.calls.length > 0 && f.calls.every((c) => c.startsWith('PUT ')), f.calls.join(','));
+  }
+});
+
+Deno.test('quarantine: a copy whose source is missing (404 NoSuchKey) is "gone", without retries or a delete', async () => {
+  const f = r2Fake(() => new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 }));
+  assertEquals(await quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r'), 'gone');
+  assertEquals(f.calls, ['PUT /rastrum-media/trash/2026-12-20/r/observations/o1/a.jpg']);
+  const b = r2Fake(() => new Response('<Error><Code>NoSuchBucket</Code></Error>', { status: 404 }));
+  await assertRejects(() => quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, b.fake, () => 'r'), R2Error, 'NoSuchBucket');
+});
+
+Deno.test('quarantine and purge refuse keys outside their prefixes, without any request', async () => {
+  const f = r2Fake(() => new Response('<CopyObjectResult/>'));
+  for (const key of ['trash/2026-01-01/r/observations/a.jpg', 'exports/x.zip', 'observations/../exports/x.zip', '']) {
+    await assertRejects(() => quarantineR2Object(CFG, key, NOW, f.fake), R2Error, 'forbidden_prefix');
+  }
+  for (const key of ['observations/o1/a.jpg', 'avatars/u/a.png', 'trash/../observations/a.jpg']) {
+    await assertRejects(() => purgeR2Object(CFG, key, f.fake), R2Error, 'forbidden_prefix');
+  }
+  assertEquals(f.calls, []);
+  await purgeR2Object(CFG, 'trash/2026-01-01/r/observations/a.jpg', f.fake);
+  assertEquals(f.calls, ['DELETE /rastrum-media/trash/2026-01-01/r/observations/a.jpg']);
 });

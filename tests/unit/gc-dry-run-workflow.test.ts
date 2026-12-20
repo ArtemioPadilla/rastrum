@@ -38,9 +38,17 @@ describe('gc-orphan-media dry run workflow', () => {
   });
 
   it('prints abort reasons only as fixed labels and closed-pattern codes', () => {
-    const labels = '"soft_deleted", "orphans", "list:observations/", "list:avatars/"';
+    const labels = '"soft_deleted", "orphans", "list:observations/", "list:avatars/", "list:trash/"';
     expect(body.split(labels).length - 1).toBe(2);
     expect(body).toContain('test("^[A-Za-z_]{1,64}$")');
     expect(body).toContain('status: (.status | numbers)');
+  });
+
+  it('labels every phase the function can abort, so no abort prints blank', () => {
+    const src = readFileSync(join(__dirname, '../../supabase/functions/gc-orphan-media/index.ts'), 'utf8');
+    const prefixes = [...src.matchAll(/export const (?:PREFIXES|TRASH_PREFIX) = ([^;]+);/g)]
+      .flatMap((m) => [...m[1].matchAll(/'([a-z]+\/)'/g)].map((x) => x[1]));
+    expect(prefixes.sort()).toEqual(['avatars/', 'observations/', 'trash/']);
+    for (const p of prefixes) expect(body.split(`"list:${p}"`).length - 1).toBe(2);
   });
 });

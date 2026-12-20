@@ -411,14 +411,18 @@ SELECT cron.unschedule('gc_orphan_media')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'gc_orphan_media');
 -- 2026-12-20: the EF checks X-Cron-Secret, but this job sent a Bearer
 --   token, so every run got 403 since v9 and deleted photos stayed public
---   on R2 (audit 1.6 / S4). Same header as the other jobs. The empty body
---   keeps the EF in DRY RUN: it only reports counts. Deleting needs
---   body {"mode":"delete"}, which is a separate, reviewed change.
+--   on R2 (audit 1.6 / S4). Same header as the other jobs.
+-- 2026-12-20 (step 2): body {"mode":"delete"} turns deleting on. "Delete"
+--   is reversible: objects are copied to trash/<date>/<random>/<key> and
+--   the original is removed only after a confirmed copy; trash/ is purged
+--   after 30 days. At most 50 objects per run (GC_MAX_DELETES). Restore:
+--   docs/runbooks/gc-orphan-media-trash.md. To go back to counting only,
+--   set the EF secret GC_DRY_RUN=true (wins over this body).
 SELECT cron.schedule('gc_orphan_media', '30 4 * * 0',
   $$SELECT net.http_post(
     url     := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/gc-orphan-media',
     headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-    body    := '{}'::jsonb,
+    body    := '{"mode":"delete"}'::jsonb,
     timeout_milliseconds := 120000
   )$$);
 

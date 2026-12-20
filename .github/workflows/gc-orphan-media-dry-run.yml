@@ -57,13 +57,14 @@ jobs:
             capped,
             duration_ms,
             aborted_phases: (.aborted | length),
-            aborted: [.aborted[]? | select(IN("soft_deleted", "orphans", "list:observations/", "list:avatars/"))],
+            aborted: [.aborted[]? | select(IN("soft_deleted", "orphans", "list:observations/", "list:avatars/", "list:trash/"))],
             abort_details: [.abort_details[]?
-              | select(.phase | IN("soft_deleted", "orphans", "list:observations/", "list:avatars/"))
+              | select(.phase | IN("soft_deleted", "orphans", "list:observations/", "list:avatars/", "list:trash/"))
               | select((.code | type) == "string" and (.code | test("^[A-Za-z_]{1,64}$")))
               | {phase, status: (.status | numbers), code}],
             soft_deleted: (.soft_deleted | with_entries(select(.value | type == "number"))),
-            orphans: (.orphans | with_entries(.value |= with_entries(select(.value | type == "number"))))
+            orphans: (.orphans | with_entries(.value |= with_entries(select(.value | type == "number")))),
+            trash: (.trash // {} | with_entries(select(.value | type == "number")))
           }' "$report")
           echo "$counts"
           {
