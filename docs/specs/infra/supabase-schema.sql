@@ -13277,6 +13277,109 @@ CREATE UNIQUE INDEX IF NOT EXISTS taxa_scientific_name_key
   ON public.taxa (scientific_name);
 
 -- ════════════════════════════════════════════════════════════════════════
+-- AI ACCURACY (autonomy plan 2.7)
+-- ════════════════════════════════════════════════════════════════════════
+-- How often a machine identifier's top taxon matches the taxon the
+-- community later promoted to research grade. Read-only over
+-- identifications/taxa: it does not touch recompute_consensus or the RG
+-- floor. "Final" = the research-grade identification of the observation
+-- (set only by recompute_consensus, which needs >= 2 human validators).
+-- "Machine top" = per (observation, source) the highest-confidence non-human
+-- identification. kingdom is the kingdom of the final taxon.
+--   n            observations where that source made a call and RG exists
+--   n_exact      machine taxon = final taxon
+--   n_ancestor   machine taxon is a strict ancestor of the final taxon
+--                (right lineage, coarser rank)
+-- Access: service_role only. The table has RLS enabled and NO policy, and
+-- both objects are REVOKEd from anon/authenticated, so no new policy ships.
+CREATE OR REPLACE VIEW public.ai_accuracy
+WITH (security_invoker = true) AS
+WITH final AS (
+  SELECT DISTINCT ON (i.observation_id) i.observation_id, i.taxon_id
+    FROM public.identifications i
+   WHERE i.is_research_grade = true
+     AND i.taxon_id IS NOT NULL
+   ORDER BY i.observation_id, i.created_at DESC
+),
+machine AS (
+  SELECT DISTINCT ON (i.observation_id, i.source)
+         i.observation_id, i.source, i.taxon_id
+    FROM public.identifications i
+   WHERE i.source <> 'human'
+     AND i.taxon_id IS NOT NULL
+   ORDER BY i.observation_id, i.source, i.confidence DESC NULLS LAST, i.created_at ASC
+)
+SELECT m.source,
+       COALESCE(t.kingdom, 'unknown')                              AS kingdom,
+       count(*)::integer                                           AS n,
+       count(*) FILTER (WHERE m.taxon_id = f.taxon_id)::integer    AS n_exact,
+       count(*) FILTER (
+         WHERE m.taxon_id <> f.taxon_id
+           AND m.taxon_id = ANY (COALESCE(t.ancestor_path, '{}'::uuid[]))
+       )::integer                                                  AS n_ancestor,
+       round(count(*) FILTER (WHERE m.taxon_id = f.taxon_id)::numeric
+             / count(*), 4)                                        AS exact_rate
+  FROM machine m
+  JOIN final f        ON f.observation_id = m.observation_id
+  LEFT JOIN public.taxa t ON t.id = f.taxon_id
+ GROUP BY m.source, COALESCE(t.kingdom, 'unknown');
+
+REVOKE ALL ON public.ai_accuracy FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.ai_accuracy TO service_role;
+
+COMMENT ON VIEW public.ai_accuracy IS
+  'Plan 2.7: per identification source and kingdom, how often the machine top '
+  'taxon matches the research-grade taxon. Cumulative over all time. '
+  'service_role only; weekly snapshots in ai_accuracy_weekly.';
+
+-- One row set per ISO week (iso_week = the Monday, UTC). Each row is the
+-- cumulative ai_accuracy view as of the snapshot, so week-over-week
+-- deltas show drift.
+CREATE TABLE IF NOT EXISTS public.ai_accuracy_weekly (
+  iso_week    date        NOT NULL CHECK (extract(isodow FROM iso_week) = 1),
+  source      text        NOT NULL,
+  kingdom     text        NOT NULL,
+  n           integer     NOT NULL,
+  n_exact     integer     NOT NULL,
+  n_ancestor  integer     NOT NULL,
+  exact_rate  numeric(5,4),
+  computed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (iso_week, source, kingdom)
+);
+
+ALTER TABLE public.ai_accuracy_weekly ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ai_accuracy_weekly FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_accuracy_weekly TO service_role;
+
+-- Replaces the given week's rows with the current view, so a re-run in the
+-- same week (manual or a retried cron) converges on one row set. Returns
+-- the number of rows written.
+CREATE OR REPLACE FUNCTION public.snapshot_ai_accuracy(
+  p_week date DEFAULT date_trunc('week', now() AT TIME ZONE 'UTC')::date
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_week date := date_trunc('week', p_week)::date;
+  v_rows integer;
+BEGIN
+  DELETE FROM public.ai_accuracy_weekly WHERE iso_week = v_week;
+  INSERT INTO public.ai_accuracy_weekly
+    (iso_week, source, kingdom, n, n_exact, n_ancestor, exact_rate)
+  SELECT v_week, a.source, a.kingdom, a.n, a.n_exact, a.n_ancestor, a.exact_rate
+    FROM public.ai_accuracy a;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) TO service_role;
+
+-- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)
 -- ════════════════════════════════════════════════════════════════════════
 -- RLS gates rows, not columns. obs_public_read admits sensitive rows (the

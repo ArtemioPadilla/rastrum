@@ -1364,3 +1364,134 @@ BEGIN
 
   RAISE NOTICE '#866 streak-freeze assertions passed (day1 preserved, day2 reset)';
 END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- ai_accuracy view + ai_accuracy_weekly snapshot (autonomy plan 2.7)
+-- service_role only: RLS on the table with NO policy, and both objects
+-- REVOKEd from anon/authenticated. There is deliberately no policy to cover.
+-- Own transaction: the suite's main one ends at the ROLLBACK above, and
+-- SET LOCAL ROLE is a silent no-op outside a transaction block.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+-- Test ai_accuracy-1: the view counts exact and ancestor matches per source.
+DO $$
+DECLARE
+  g    CONSTANT uuid := 'acc00000-0000-0000-0000-000000000001';
+  s    CONSTANT uuid := 'acc00000-0000-0000-0000-000000000002';
+  x    CONSTANT uuid := 'acc00000-0000-0000-0000-000000000003';
+  o1   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a1';
+  o2   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a2';
+  o3   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a3';
+  uid  CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f1';
+  r    record;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (uid, 'acc@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (uid, 'rls_acc', 'Acc')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.taxa (id, scientific_name, kingdom, parent_id) VALUES
+    (g, 'Accuratus',         'AccTestKingdom', NULL),
+    (s, 'Accuratus verus',   'AccTestKingdom', g),
+    (x, 'Accuratus falsus',  'AccTestKingdom', g);
+  INSERT INTO public.observations (id, observer_id, sync_status) VALUES
+    (o1, uid, 'synced'), (o2, uid, 'synced'), (o3, uid, 'synced');
+
+  -- o1: claude_haiku exact; plantnet's top (0.8) is the genus = ancestor.
+  -- o2: claude_haiku wrong. o3: no research grade yet, so excluded.
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary) VALUES
+    (o1, s, 0.90, 'claude_haiku', false),
+    (o1, g, 0.80, 'plantnet',     false),
+    (o1, x, 0.30, 'plantnet',     false),
+    (o2, x, 0.70, 'claude_haiku', false),
+    (o3, s, 0.90, 'claude_haiku', false);
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, is_research_grade) VALUES
+    (o1, s, 0.95, 'human', true, true),
+    (o2, s, 0.95, 'human', true, true);
+
+  SELECT * INTO r FROM public.ai_accuracy WHERE kingdom = 'AccTestKingdom' AND source = 'claude_haiku';
+  IF r.n <> 2 OR r.n_exact <> 1 OR r.n_ancestor <> 0 OR r.exact_rate <> 0.5 THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy-1 claude_haiku]: got n=% exact=% ancestor=% rate=%',
+      r.n, r.n_exact, r.n_ancestor, r.exact_rate;
+  END IF;
+  SELECT * INTO r FROM public.ai_accuracy WHERE kingdom = 'AccTestKingdom' AND source = 'plantnet';
+  IF r.n <> 1 OR r.n_exact <> 0 OR r.n_ancestor <> 1 THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy-1 plantnet]: got n=% exact=% ancestor=%', r.n, r.n_exact, r.n_ancestor;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ai_accuracy WHERE kingdom = 'AccTestKingdom' AND source = 'human') THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy-1]: human identifications must not be scored';
+  END IF;
+END $$;
+
+-- Test ai_accuracy-2: snapshot is one row set per ISO week, replay-safe.
+DO $$
+DECLARE
+  n1 integer;
+  n2 integer;
+  rows_in_week integer;
+BEGIN
+  n1 := public.snapshot_ai_accuracy('2026-12-16');  -- a Wednesday
+  n2 := public.snapshot_ai_accuracy('2026-12-14');  -- the same ISO week
+  SELECT count(*) INTO rows_in_week FROM public.ai_accuracy_weekly WHERE iso_week = '2026-12-14';
+  IF n1 = 0 OR n1 <> n2 OR rows_in_week <> n1 THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy-2]: snapshot not idempotent per week (n1=% n2=% rows=%)',
+      n1, n2, rows_in_week;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ai_accuracy_weekly WHERE iso_week <> '2026-12-14') THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy-2]: snapshot wrote outside its ISO week';
+  END IF;
+END $$;
+
+-- Test ai_accuracy-3: anon cannot read the view or the table.
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM 1 FROM public.ai_accuracy LIMIT 1;
+    RAISE EXCEPTION 'FAIL [ai_accuracy-3]: anon read public.ai_accuracy';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM 1 FROM public.ai_accuracy_weekly LIMIT 1;
+    RAISE EXCEPTION 'FAIL [ai_accuracy-3]: anon read public.ai_accuracy_weekly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Test ai_accuracy-4: authenticated cannot read either, nor run the snapshot.
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
+DO $$
+BEGIN
+  BEGIN
+    PERFORM 1 FROM public.ai_accuracy LIMIT 1;
+    RAISE EXCEPTION 'FAIL [ai_accuracy-4]: authenticated read public.ai_accuracy';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM 1 FROM public.ai_accuracy_weekly LIMIT 1;
+    RAISE EXCEPTION 'FAIL [ai_accuracy-4]: authenticated read public.ai_accuracy_weekly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM public.snapshot_ai_accuracy();
+    RAISE EXCEPTION 'FAIL [ai_accuracy-4]: authenticated executed snapshot_ai_accuracy()';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Test ai_accuracy-5: service_role has the grants (the intended consumer).
+-- Grant check only: the CI stub role lacks Supabase's BYPASSRLS, so the
+-- rows behind the security_invoker view are not visible to it here.
+SET LOCAL ROLE service_role;
+DO $$
+BEGIN
+  PERFORM 1 FROM public.ai_accuracy LIMIT 1;
+  PERFORM 1 FROM public.ai_accuracy_weekly LIMIT 1;
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE EXCEPTION 'FAIL [ai_accuracy-5]: service_role cannot read ai_accuracy / ai_accuracy_weekly';
+END $$;
+RESET ROLE;
+
+ROLLBACK;

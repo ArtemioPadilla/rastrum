@@ -39,6 +39,8 @@
 --   v11 (2026-12-20): added 'recompute-taxa-cache-nightly' (03:20 UTC). The
 --                     EF and its schema comment always said nightly, but no
 --                     job existed, so probable_taxa_cache never refreshed.
+--                     Added 'ai-accuracy-weekly' (Mondays 09:30 UTC), plain
+--                     SQL, snapshots public.ai_accuracy (plan 2.7).
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -227,6 +229,17 @@ BEGIN
     );
   $body$, v_base || '/recompute-taxa-cache'));
 
+  -- 15. ai-accuracy-weekly — Mondays 09:30 UTC (plan 2.7)
+  --     Plain SQL, no Edge Function: snapshot_ai_accuracy() replaces the
+  --     current ISO week's rows in ai_accuracy_weekly, so a re-run is safe.
+  PERFORM cron.unschedule('ai-accuracy-weekly')
+    FROM cron.job WHERE jobname = 'ai-accuracy-weekly';
+  PERFORM cron.schedule(
+    'ai-accuracy-weekly',
+    '30 9 * * 1',
+    $$ SELECT public.snapshot_ai_accuracy(); $$
+  );
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -241,7 +254,8 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'reconcile-webhook-deliveries',
                   'kairos-fire-15min',
                   'refresh-taxon-ranges-weekly',
-                  'recompute-taxa-cache-nightly')
+                  'recompute-taxa-cache-nightly',
+                  'ai-accuracy-weekly')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
