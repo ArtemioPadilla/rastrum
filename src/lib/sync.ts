@@ -744,26 +744,59 @@ export async function processIdQueue(): Promise<void> {
   }
 }
 
-async function sendSyncErrorBeacon(opts: { message: string; blob_count: number }): Promise<void> {
+/**
+ * sendBeacon only skips the CORS preflight for a safelisted content type;
+ * `application/json` is not one, so the browser preflights or drops the
+ * beacon. The sync-error Edge Function parses the body as JSON regardless.
+ */
+export const SYNC_ERROR_BEACON_TYPE = 'text/plain;charset=UTF-8';
+
+const SYNC_ERROR_VERSION_RE = /^[A-Za-z0-9._+-]{1,64}$/;
+
+/** Coerces a build label into the Edge Function's app_version pattern, or null. */
+export function sanitizeAppVersion(v: string | undefined | null): string | null {
+  if (!v) return null;
+  const cleaned = v.replace(/[^A-Za-z0-9._+-]/g, '-').slice(0, 64);
+  return SYNC_ERROR_VERSION_RE.test(cleaned) ? cleaned : null;
+}
+
+/**
+ * Body for the sync-error Edge Function. It rejects unknown keys and
+ * out-of-range values with a 400, so every field is clamped to its schema:
+ * error_message 1..500 chars, blob_count int 0..10000, sync_attempts 1..1000.
+ */
+export function buildSyncErrorPayload(opts: {
+  message: string;
+  blob_count: number;
+  user_id: string | null;
+  app_version: string | undefined | null;
+}): string {
+  const message = opts.message.trim() || 'unknown sync error';
+  const count = Number.isFinite(opts.blob_count) ? Math.trunc(opts.blob_count) : 0;
+  return JSON.stringify({
+    user_id: opts.user_id,
+    error_message: message.slice(0, 500),
+    blob_count: Math.min(Math.max(count, 0), 10_000),
+    sync_attempts: 1,
+    app_version: sanitizeAppVersion(opts.app_version),
+  });
+}
+
+export async function sendSyncErrorBeacon(opts: { message: string; blob_count: number }): Promise<void> {
   if (typeof navigator === 'undefined') return;
   try {
-    const supabase = getSupabase();
     const user = await getCachedUser();
     const supabaseUrl = (import.meta.env.PUBLIC_SUPABASE_URL as string | undefined) ?? '';
     if (!supabaseUrl) return;
     const url = `${supabaseUrl.replace(/\/$/, '')}/functions/v1/sync-error`;
-    const body = JSON.stringify({
-      user_id: user?.id ?? null,
-      error_message: opts.message.slice(0, 500),
+    const body = buildSyncErrorPayload({
+      message: opts.message,
       blob_count: opts.blob_count,
-      sync_attempts: 1,
-      app_version: (import.meta.env.PUBLIC_BUILD_VERSION as string | undefined) ?? 'unknown',
+      user_id: user?.id ?? null,
+      app_version: import.meta.env.PUBLIC_BUILD_VERSION as string | undefined,
     });
     if (typeof navigator.sendBeacon === 'function') {
-      // sendBeacon is the right API for telemetry — survives navigation
-      // and avoids the keepalive-fetch limit. Content-Type defaults to
-      // text/plain;charset=utf-8 which is fine for our function.
-      navigator.sendBeacon(url, new Blob([body], { type: 'application/json' }));
+      navigator.sendBeacon(url, new Blob([body], { type: SYNC_ERROR_BEACON_TYPE }));
     } else {
       fetch(url, {
         method: 'POST', body, keepalive: true,
