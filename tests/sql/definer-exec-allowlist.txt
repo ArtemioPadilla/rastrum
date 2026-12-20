@@ -14,32 +14,11 @@
 # This list only shrinks: check 4 also fails on an entry that no longer
 # exists or is no longer executable by anon/authenticated. Remove it then.
 public.add_karma_simple(uuid,numeric,text)  # grandfathered 2026-12-20, review
-public.admin_platform_metrics()  # grandfathered 2026-12-20, review
-public.auto_revoke_expired_roles()  # grandfathered 2026-12-20, review
-public.award_karma(uuid,uuid,uuid,text,numeric)  # grandfathered 2026-12-20, review
-public.badge_eligible_birthday_observation(uuid)  # grandfathered 2026-12-20, review
-public.badge_eligible_kingdom_diversity(integer)  # grandfathered 2026-12-20, review
-public.badge_eligible_kingdom_first(text)  # grandfathered 2026-12-20, review
-public.badge_eligible_midnight_observation(uuid)  # grandfathered 2026-12-20, review
-public.badge_eligible_rg_count(text,text,integer)  # grandfathered 2026-12-20, review
-public.badge_eligible_species_count(integer)  # grandfathered 2026-12-20, review
-public.badge_eligible_state_diversity(integer)  # grandfathered 2026-12-20, review
-public.badge_eligible_streak(integer)  # grandfathered 2026-12-20, review
 public.chat_find_location(text,integer)  # grandfathered 2026-12-20, review
 public.claude_eligibility()  # grandfathered 2026-12-20, review
-public.compute_admin_health_digest()  # grandfathered 2026-12-20, review
 public.compute_moderator_trust_score(uuid)  # grandfathered 2026-12-20, review
 public.compute_user_impact(uuid)  # grandfathered 2026-12-20, review
-public.consume_pool_slot(uuid)  # grandfathered 2026-12-20, review
-public.consume_rate_limit_token(uuid,numeric,numeric,numeric)  # grandfathered 2026-12-20, review
-public.create_vault_secret(text,text)  # grandfathered 2026-12-20, review
 public.daily_challenge_for_user(uuid)  # grandfathered 2026-12-20, review
-public.delete_photo_atomic(uuid,uuid,boolean)  # grandfathered 2026-12-20, review
-public.delete_vault_secret(uuid)  # grandfathered 2026-12-20, review
-public.detect_admin_anomalies()  # grandfathered 2026-12-20, review
-public.digest_recipients()  # grandfathered 2026-12-20, review
-public.dispatch_admin_webhooks(text,jsonb)  # grandfathered 2026-12-20, review
-public.expire_stale_proposals()  # grandfathered 2026-12-20, review
 public.get_my_percentiles()  # grandfathered 2026-12-20, review
 public.get_my_percentiles(text)  # grandfathered 2026-12-20, review
 public.get_own_observation_locations(uuid[])  # grandfathered 2026-12-20, review
@@ -47,13 +26,11 @@ public.get_species_stats(uuid)  # grandfathered 2026-12-20, review
 public.has_active_sponsorship(public.ai_provider)  # grandfathered 2026-12-20, review
 public.has_karma_privilege(uuid,text)  # grandfathered 2026-12-20, review
 public.has_role(uuid,public.user_role)  # grandfathered 2026-12-20, review
-public.increment_rate_limit_bucket(uuid,public.ai_provider,timestamp with time zone)  # grandfathered 2026-12-20, review
 public.is_first_in_sector(uuid)  # grandfathered 2026-12-20, review
 public.is_project_member(uuid,uuid)  # grandfathered 2026-12-20, review
 public.is_project_owner(uuid,uuid)  # grandfathered 2026-12-20, review
 public.is_user_banned(uuid)  # grandfathered 2026-12-20, review
 public.karma_leaderboard_window(timestamp with time zone,integer,uuid[],text)  # grandfathered 2026-12-20, review
-public.list_admin_cron_runs(integer)  # grandfathered 2026-12-20, review
 public.list_admin_cron_runs_guarded(integer)  # grandfathered 2026-12-20, review
 public.list_user_impact_obs(uuid,text,integer,integer)  # grandfathered 2026-12-20, review
 public.nearby_observations(numeric,numeric,numeric,integer)  # grandfathered 2026-12-20, review
@@ -62,24 +39,14 @@ public.place_top_observers(uuid,integer)  # grandfathered 2026-12-20, review
 public.place_top_species(uuid,integer)  # grandfathered 2026-12-20, review
 public.places_map_geojson(integer)  # grandfathered 2026-12-20, review
 public.places_near(double precision,double precision,integer,integer)  # grandfathered 2026-12-20, review
-public.platform_status_metrics()  # grandfathered 2026-12-20, review
 public.pool_beneficiaries(uuid,date)  # grandfathered 2026-12-20, review
 public.pool_daily_usage(uuid)  # grandfathered 2026-12-20, review
 public.pool_top_taxa(uuid)  # grandfathered 2026-12-20, review
 public.profile_karma_breakdown(uuid,interval)  # grandfathered 2026-12-20, review
 public.profile_pokedex_with_missing(uuid,text,integer)  # grandfathered 2026-12-20, review
-public.read_vault_secret(uuid)  # grandfathered 2026-12-20, review
 public.recompute_consensus(uuid)  # grandfathered 2026-12-20, review
-public.recompute_probable_taxa_cache()  # grandfathered 2026-12-20, review
 public.recompute_streak(uuid)  # grandfathered 2026-12-20, review
-public.recompute_taxa_rarity()  # grandfathered 2026-12-20, review
-public.recompute_user_metrics_percentile()  # grandfathered 2026-12-20, review
-public.recompute_user_stats()  # grandfathered 2026-12-20, review
-public.reconcile_webhook_deliveries()  # grandfathered 2026-12-20, review
 public.record_surprise_event(uuid,text,jsonb)  # grandfathered 2026-12-20, review
-public.refresh_taxon_ranges()  # grandfathered 2026-12-20, review
-public.refresh_taxon_rarity()  # grandfathered 2026-12-20, review
-public.resolve_sponsorship(uuid,public.ai_provider)  # grandfathered 2026-12-20, review
 public.set_credential_personal(uuid,boolean)  # grandfathered 2026-12-20, review
 public.suggest_nearby_species(uuid,double precision,double precision,integer,integer,integer)  # grandfathered 2026-12-20, review
 public.suggest_pokedex_target(uuid)  # grandfathered 2026-12-20, review
@@ -88,4 +55,3 @@ public.touch_user_activity()  # grandfathered 2026-12-20, review
 public.update_observation_location(uuid,double precision,double precision)  # grandfathered 2026-12-20, review
 public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)  # grandfathered 2026-12-20, review
 public.upsert_project(text,text,text,text,text,text,jsonb)  # grandfathered 2026-12-20, review
-public.upsert_vault_secret_by_name(text,text)  # grandfathered 2026-12-20, review

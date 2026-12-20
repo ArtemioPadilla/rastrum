@@ -5051,7 +5051,6 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.delete_photo_atomic(uuid, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.delete_photo_atomic(uuid, uuid, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_photo_atomic(uuid, uuid, boolean) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
@@ -13441,6 +13440,73 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) TO service_role;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- SERVICE_ROLE-ONLY DEFINER FUNCTIONS
+-- ════════════════════════════════════════════════════════════════════════
+-- Functions whose definition grants EXECUTE only to service_role (or that
+-- are only called from Edge Functions with the service-role client, from
+-- pg_cron, or from other SECURITY DEFINER functions). The blanket grant above
+-- re-adds `authenticated` on every apply, so service_role-only EXECUTE is
+-- restored here, after it and after every definition (some of these are
+-- created further down the file than the blanket grant). Verified per function: every Edge Function caller
+-- uses a service-role client; no SECURITY INVOKER function, view, policy or
+-- trigger running as anon/authenticated calls it; src/ has no .rpc() to it.
+-- Enforced by check 4 in infra/lint-schema-security.sql.
+DO $restore_service_role_only$
+DECLARE
+  v_fn text;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.admin_platform_metrics()',
+    'public.auto_revoke_expired_roles()',
+    'public.award_karma(uuid,uuid,uuid,text,numeric)',
+    'public.badge_eligible_birthday_observation(uuid)',
+    'public.badge_eligible_kingdom_diversity(integer)',
+    'public.badge_eligible_kingdom_first(text)',
+    'public.badge_eligible_midnight_observation(uuid)',
+    'public.badge_eligible_rg_count(text,text,integer)',
+    'public.badge_eligible_species_count(integer)',
+    'public.badge_eligible_state_diversity(integer)',
+    'public.badge_eligible_streak(integer)',
+    'public.compute_admin_health_digest()',
+    'public.consume_pool_slot(uuid)',
+    'public.consume_rate_limit_token(uuid,numeric,numeric,numeric)',
+    'public.create_vault_secret(text,text)',
+    'public.delete_vault_secret(uuid)',
+    'public.detect_admin_anomalies()',
+    'public.digest_recipients()',
+    'public.dispatch_admin_webhooks(text,jsonb)',
+    'public.expire_stale_proposals()',
+    'public.increment_rate_limit_bucket(uuid,public.ai_provider,timestamp with time zone)',
+    'public.list_admin_cron_runs(integer)',
+    'public.platform_status_metrics()',
+    'public.read_vault_secret(uuid)',
+    'public.recompute_probable_taxa_cache()',
+    'public.recompute_taxa_rarity()',
+    'public.recompute_user_metrics_percentile()',
+    'public.recompute_user_stats()',
+    'public.reconcile_webhook_deliveries()',
+    'public.refresh_taxon_ranges()',
+    'public.refresh_taxon_rarity()',
+    'public.resolve_sponsorship(uuid,public.ai_provider)',
+    'public.upsert_vault_secret_by_name(text,text)',
+    'public.delete_photo_atomic(uuid,uuid,boolean)'
+  ] LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', v_fn);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_fn);
+  END LOOP;
+END
+$restore_service_role_only$;
+
+-- prune_old_notifications() is cron-only; its earlier revoke covers
+-- authenticated but not anon's explicit default-privilege grant.
+REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
+
+-- get_own_observation_locations() is for signed-in owners (2026-06 audit F1,
+-- asserted in tests/sql/rls.sql); its definition revokes only PUBLIC, which
+-- leaves anon's default-privilege grant in place.
+REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)
