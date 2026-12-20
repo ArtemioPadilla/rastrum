@@ -10,6 +10,9 @@ export const CONFIDENCE_CEILING: Readonly<Record<string, number>> = {
   webllm_phi35_vision: 0.35,
   phi_vision: 0.35,
   onnx_gemma4_vision: 0.35,
+  speciesnet_distilled: 0.85,
+  // Not a persisted source (the plugin writes speciesnet_distilled); kept
+  // for callers/fixtures that pass the short name.
   speciesnet: 0.85,
 };
 

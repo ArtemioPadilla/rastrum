@@ -15,6 +15,10 @@ describe('#1128 R2 — confidence ceiling', () => {
     expect(capConfidence(null, 0.8)).toBe(0.8);
   });
 
+  it('caps speciesnet_distilled (the id the plugin writes) at its declared 0.85', () => {
+    expect(capConfidence('speciesnet_distilled', 0.99)).toBe(0.85);
+  });
+
   it('clamps negative confidence to 0', () => {
     expect(capConfidence('onnx_efficientnet_lite0', -1)).toBe(0);
   });

@@ -5,7 +5,7 @@
  * queue ordering/visibility.
  */
 const CLOUD = new Set(['plantnet', 'claude_haiku', 'claude_sonnet', 'bedrock', 'openai', 'azure_openai', 'gemini', 'vertex_ai']);
-const CAPPED_ON_DEVICE = new Set(['onnx_efficientnet_lite0', 'camera_trap_megadetector', 'phi_vision', 'webllm_phi35_vision', 'onnx_gemma4_vision', 'birdnet_lite', 'onnx_offline']);
+const CAPPED_ON_DEVICE = new Set(['onnx_efficientnet_lite0', 'camera_trap_megadetector', 'phi_vision', 'webllm_phi35_vision', 'onnx_gemma4_vision', 'speciesnet_distilled', 'birdnet_lite', 'onnx_offline']);
 
 export function sourceTrustRank(source: string | null | undefined): number {
   if (source === 'human') return 0;       // a human primary needing more validators
