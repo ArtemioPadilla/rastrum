@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { capConfidence, ceilingForSource, CONFIDENCE_CEILING } from './confidence-ceiling';
+import { capConfidence, ceilingForSource, CONFIDENCE_CEILING, isCappedSource } from './confidence-ceiling';
 
 describe('#1128 R2 — confidence ceiling', () => {
   it('caps on-device sources below the research-grade floor', () => {
@@ -15,8 +15,18 @@ describe('#1128 R2 — confidence ceiling', () => {
     expect(capConfidence(null, 0.8)).toBe(0.8);
   });
 
-  it('caps speciesnet_distilled (the id the plugin writes) at its declared 0.85', () => {
-    expect(capConfidence('speciesnet_distilled', 0.99)).toBe(0.85);
+  it('caps speciesnet_distilled (the id the plugin writes) below the floor', () => {
+    expect(capConfidence('speciesnet_distilled', 0.99)).toBe(0.35);
+  });
+
+  it('isCappedSource marks on-device sources capped and cloud/human/unknown not', () => {
+    for (const s of ['onnx_efficientnet_lite0', 'camera_trap_megadetector', 'phi_vision',
+      'webllm_phi35_vision', 'onnx_gemma4_vision', 'speciesnet_distilled']) {
+      expect(isCappedSource(s), s).toBe(true);
+    }
+    for (const s of ['plantnet', 'claude_haiku', 'human', 'birdnet_lite', null]) {
+      expect(isCappedSource(s), String(s)).toBe(false);
+    }
   });
 
   it('clamps negative confidence to 0', () => {
@@ -35,6 +45,8 @@ describe('#1128 R2 — confidence ceiling', () => {
       'phi_vision',
       'webllm_phi35_vision',
       'onnx_gemma4_vision',
+      'speciesnet_distilled',
+      'speciesnet',
     ]) {
       expect(CONFIDENCE_CEILING[key]).toBeLessThanOrEqual(0.4);
     }
