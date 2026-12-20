@@ -72,10 +72,12 @@
 | `dex` | /en/profile/dex | /es/perfil/dex | authed | R | journey-falta-dex-region-pool.spec.ts | 2026-05-16 |  |
 | `discover` | /en/discover | /es/descubrir | anon | R | — | 2026-05-17 |  |
 | `docs` | /en/docs | /es/docs | anon | R | — | 2026-05-17 |  |
+| `docsSurprises` | /en/docs/surprises | /es/docs/sorpresas | anon | R | — | never |  |
 | `explore` | /en/explore | /es/explorar | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreMap` | /en/explore/map | /es/explorar/mapa | anon | R | — | 2026-05-16 | #1113 |
 | `explorePits` | /en/explore/pits | /es/explorar/pits | anon | R | — | 2026-05-17 |  |
 | `explorePlaces` | /en/explore/places | /es/explorar/lugares | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
+| `explorePlacesCompare` | /en/explore/places/compare | /es/explorar/lugares/comparar | anon | R | — | never |  |
 | `exploreRecent` | /en/explore/recent | /es/explorar/recientes | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreSpecies` | /en/explore/species | /es/explorar/especies | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreSpeciesDetail` | /en/explore/species | /es/explorar/especies | anon | R | — | 2026-05-17 |  |
@@ -86,9 +88,11 @@
 | `fieldGuide` | /en/explore/trails/field-guide | /es/explorar/senderos/guia-de-campo | anon | R | — | 2026-05-17 | #1130 |
 | `home` | /en | /es | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `identify` | /en/observe | /es/observar | anon | R+W | — | 2026-05-17 |  |
+| `identifyLegacy` | /en/identify | /es/identificar | anon | R | — | never |  |
 | `inbox` | /en/inbox | /es/bandeja | authed | R | — | 2026-05-17 |  |
 | `leaderboard` | /en/community/leaderboard | /es/comunidad/tabla-de-lideres | anon | R | — | 2026-05-17 |  |
 | `observe` | /en/observe | /es/observar | anon | R+W | journey-observer-first-obs.spec.ts | 2026-05-16 |  |
+| `observeClassic` | /en/observe/classic | /es/observar/clasico | anon | R+W | — | never |  |
 | `privacy` | /en/privacy | /es/privacidad | anon | R | — | 2026-05-17 |  |
 | `profile` | /en/profile | /es/perfil | authed | R | — | 2026-05-17 |  |
 | `profileAdminExperts` | /en/profile/admin/experts | /es/perfil/admin/expertos | authed | R | — | 2026-05-17 |  |
@@ -96,13 +100,14 @@
 | `profileEdit` | /en/profile/edit | /es/perfil/editar | authed | R+W | — | 2026-05-17 |  |
 | `profileExpertApply` | /en/profile/expert-apply | /es/perfil/aplicar-experto | authed | R+W | — | 2026-05-17 |  |
 | `profileExport` | /en/profile/export | /es/perfil/exportar | authed | R | journey-researcher-export.spec.ts | 2026-05-16 |  |
-| `profileFollowers` | /en/profile/u | /es/perfil/u | authed | R | — | 2026-05-17 |  |
-| `profileFollowing` | /en/profile/u | /es/perfil/u | authed | R | — | 2026-05-17 |  |
+| `profileFollowers` | /en/profile/u/followers | /es/perfil/u/seguidores | authed | R | — | 2026-05-17 |  |
+| `profileFollowing` | /en/profile/u/following | /es/perfil/u/siguiendo | authed | R | — | 2026-05-17 |  |
 | `profileImpact` | /en/profile/impact | /es/perfil/impacto | authed | R | — | 2026-05-17 |  |
 | `profileImport` | /en/profile/import | /es/perfil/importar | authed | R+W | — | 2026-05-17 |  |
 | `profileImportCameraTrap` | /en/profile/import/camera-trap | /es/perfil/importar/camara-trampa | authed | R+W | — | 2026-05-17 |  |
 | `profileNotifications` | /en/profile/notifications | /es/perfil/notificaciones | authed | R | — | 2026-05-17 |  |
 | `profileObservations` | /en/profile/observations | /es/perfil/observaciones | authed | R | — | 2026-05-17 |  |
+| `profileObservationsLocal` | /en/profile/observations/local | /es/perfil/observaciones/local | anon | R | — | never |  |
 | `profileSettings` | /en/profile/settings | /es/perfil/ajustes | authed | R | — | 2026-05-17 |  |
 | `profileSettingsData` | /en/profile/settings/data | /es/perfil/ajustes/data | authed | R+W | — | 2026-05-17 |  |
 | `profileSettingsDeveloper` | /en/profile/settings/developer | /es/perfil/ajustes/developer | authed | R+W | — | 2026-05-17 |  |
@@ -111,11 +116,15 @@
 | `profileSettingsProfile` | /en/profile/settings/profile | /es/perfil/ajustes/profile | authed | R+W | — | 2026-05-17 |  |
 | `profileTokens` | /en/profile/tokens | /es/perfil/tokens | authed | R+W | — | 2026-05-17 |  |
 | `profileUser` | /en/profile/u | /es/perfil/u | authed | R | — | 2026-05-17 |  |
+| `profileUserLists` | /en/profile/u/lists | /es/perfil/u/listas | anon | R | — | never |  |
 | `profileValidate` | /en/profile/validate | /es/perfil/validar | authed | R+W | — | 2026-05-17 |  |
+| `profileWrapped` | /en/profile/wrapped | /es/perfil/wrapped | authed | R | — | never |  |
+| `projectDetail` | /en/projects/detail | /es/proyectos/detail | anon | R | — | never |  |
 | `projectNew` | /en/projects/new | /es/proyectos/nuevo | authed | R+W | — | 2026-05-17 |  |
 | `projects` | /en/projects | /es/proyectos | anon | R | — | 2026-05-16 |  |
 | `publicProfile` | /en/u | /es/u | anon | R | — | 2026-05-16 |  |
 | `signIn` | /en/sign-in | /es/ingresar | anon | R | journey-magic-link-pkce-callback.spec.ts | 2026-05-17 |  |
+| `species` | /en/species | /es/especies | anon | R | — | never |  |
 | `sponsoredBy` | /en/profile/sponsored-by | /es/perfil/patrocinado-por | anon | R | — | 2026-05-17 |  |
 | `sponsoring` | /en/profile/sponsoring | /es/perfil/patrocinios | authed | R+W | — | 2026-05-17 |  |
 | `terms` | /en/terms | /es/terminos | anon | R | — | 2026-05-17 |  |
