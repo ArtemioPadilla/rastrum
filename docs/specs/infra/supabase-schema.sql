@@ -1583,7 +1583,7 @@ CREATE TABLE IF NOT EXISTS public.sync_failures (
   first_seen_at  timestamptz NOT NULL DEFAULT now(),
   last_seen_at   timestamptz NOT NULL DEFAULT now(),
   hit_count      int NOT NULL DEFAULT 1,
-  UNIQUE (user_id, error_hash, failure_day)
+  UNIQUE NULLS NOT DISTINCT (user_id, error_hash, failure_day)
 );
 
 CREATE INDEX IF NOT EXISTS idx_sync_failures_day
@@ -1610,6 +1610,59 @@ DROP TRIGGER IF EXISTS sync_failures_upsert_trigger ON public.sync_failures;
 CREATE TRIGGER sync_failures_upsert_trigger
   BEFORE UPDATE ON public.sync_failures
   FOR EACH ROW EXECUTE FUNCTION public.tg_sync_failures_upsert();
+
+-- Anonymous reports (user_id NULL; sync-error accepts them since #1258) must
+-- dedupe too, but a plain UNIQUE treats NULLs as distinct. Existing tables
+-- get UNIQUE NULLS NOT DISTINCT (PG15+) after collapsing any anonymous
+-- duplicates: one merged row per (error_hash, failure_day) with hit_count
+-- summed, first/last seen widened and the latest message/app version kept.
+-- Insert-then-delete, because the BEFORE UPDATE trigger above would
+-- overwrite a summed hit_count. Both steps are no-ops once applied.
+WITH dup AS (
+  SELECT error_hash, failure_day
+    FROM public.sync_failures
+   WHERE user_id IS NULL
+   GROUP BY error_hash, failure_day
+  HAVING count(*) > 1
+), merged AS (
+  INSERT INTO public.sync_failures
+    (user_id, error_hash, error_message, blob_count, sync_attempts, app_version,
+     failure_day, first_seen_at, last_seen_at, hit_count)
+  SELECT NULL, f.error_hash,
+         (array_agg(f.error_message ORDER BY f.last_seen_at DESC))[1],
+         max(f.blob_count), max(f.sync_attempts),
+         (array_agg(f.app_version ORDER BY f.last_seen_at DESC))[1],
+         f.failure_day, min(f.first_seen_at), max(f.last_seen_at), sum(f.hit_count)
+    FROM public.sync_failures f
+    JOIN dup USING (error_hash, failure_day)
+   WHERE f.user_id IS NULL
+   GROUP BY f.error_hash, f.failure_day
+  RETURNING id
+)
+DELETE FROM public.sync_failures f
+ USING dup
+ WHERE f.user_id IS NULL
+   AND f.error_hash = dup.error_hash
+   AND f.failure_day = dup.failure_day
+   AND f.id NOT IN (SELECT id FROM merged);
+
+DO $sync_failures_nnd$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+      JOIN pg_index i ON i.indexrelid = c.conindid
+     WHERE c.conrelid = 'public.sync_failures'::regclass
+       AND c.conname = 'sync_failures_user_id_error_hash_failure_day_key'
+       AND i.indnullsnotdistinct
+  ) THEN
+    ALTER TABLE public.sync_failures
+      DROP CONSTRAINT IF EXISTS sync_failures_user_id_error_hash_failure_day_key;
+    ALTER TABLE public.sync_failures
+      ADD CONSTRAINT sync_failures_user_id_error_hash_failure_day_key
+      UNIQUE NULLS NOT DISTINCT (user_id, error_hash, failure_day);
+  END IF;
+END
+$sync_failures_nnd$;
 
 ALTER TABLE public.sync_failures ENABLE ROW LEVEL SECURITY;
 
