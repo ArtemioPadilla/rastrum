@@ -37,6 +37,7 @@ re-discovering it the hard way.
 | 22 | `plantnet-monitor` reports the quota | If PlantNet's `/v2/usage` changed shape the monitor would read 0 used of 0 forever and never warn. | 2026-12-20, lane L2 (#1242) | #1242 writes `plantnet_usage_unparsed` when no usable quota is found (and `plantnet_usage_failed` / `plantnet_quota_low`); the heartbeat's single-row rule alerts on them. |
 | 23 | The heartbeat watches `function_errors` | It alerted only on bursts of 5 or more rows of one function and code in 6 h. Since #1242, daily monitors and one-off failures write exactly one row (`plantnet_quota_low`, `digest_send_failed`, any `unhandled_exception` …), so none of them could ever open an issue. | 2026-12-20, reading #1242 against `ops-heartbeat.yml` | `scripts/sql/heartbeat-fn-errors-single.sql`: any unacknowledged row in 24 h with `context.severity = 'error'` or a monitored code fails the heartbeat (24 h, not 6, so a late scheduled run leaves no gap); the burst rule covers the rest. `tests/unit/heartbeat-function-errors.test.ts` runs both queries on a throwaway Postgres with fixture rows. |
 | 24 | `kairos-fire` and `recompute-user-stats` run nightly | `kairos-fire` read `sub.user_id` with no `sub` in scope (a ReferenceError, so a 500 before any push the first time a user qualified). `recompute-user-stats` chained `.catch()` on a PostgREST builder (a TypeError after the recompute, so every run answered 500). Neither was visible: tests ran with `--no-check` on Deno 1.x. | 2026-12-20, the first Deno 2 `deno check` run (#1238) | Fixed with tests in #1242. The `deno-check` CI job stays report-only until the remaining type errors are gone (see #1242). |
+| 25 | `db-advisor-smoke` checks the Database Advisor weekly | It never read a single finding. It requested `/v1/projects//advisors/lint`: the project ref came from a secret that was never set, and `/advisors/lint` is not a Management API endpoint anyway (404 once the ref was fixed). It failed every Monday on curl exit 22, which looked like a flaky API. On its first working run (2026-12-20) it reported one real ERROR and 9 WARN lint types. | 2026-12-20, ops-alert (see #1234) and dispatched runs | #1247 and #1252: the ref defaults to the public value, the documented `/advisors/security` and `/advisors/performance` are called, 401/403/404 and unknown shapes fail with a named reason. `.github/advisor-accepted.txt` accepts findings by exact `cache_key` with a justification (`scripts/advisor-summary.py`, `tests/unit/advisor-summary.test.ts`). |
 
 ## To check (not yet confirmed)
 
@@ -44,7 +45,6 @@ re-discovering it the hard way.
   names the source `speciesnet_distilled`. If rows are written with the
   latter, `ceilingForSource()` returns 1 and the cap does not apply. Find
   the string the SpeciesNet runner actually writes before changing either.
-- `db-advisor-smoke` failed every Monday: `SUPABASE_PROJECT_REF` is not a repo secret, so the URL had an empty project (curl exit 22, see #1234). The ref now defaults to the public value; confirm the next run is green.
 
 ## What catches these
 
