@@ -147,7 +147,6 @@ const resolvedOgImage = ogImage ?? `${SITE_URL}/og/${ogLang}/${ogSlugForPath(cur
     <title>{title}</title>
     <StructuredData type="organization" />
     {currentPath === `/${lang}/` && <StructuredData type="website" lang={lang === 'es' ? 'es' : 'en'} />}
-    <slot name="head" />
     <!-- Open Graph -->
     <meta property="og:type" content={ogTypeFinal} />
     <meta property="og:site_name" content="Rastrum" />
