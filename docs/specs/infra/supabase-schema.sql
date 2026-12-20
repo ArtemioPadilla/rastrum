@@ -7870,13 +7870,14 @@ BEGIN
     SELECT i.taxon_id,
            SUM(
              CASE
+               -- Expertise anywhere in the taxon's lineage (self || ancestors).
+               -- Joined rather than `= ANY (SELECT array…)`, which compares
+               -- uuid with uuid[] and failed every call.
                WHEN EXISTS (
                  SELECT 1 FROM public.user_expertise ue
+                 JOIN public.taxa t ON t.id = i.taxon_id
                  WHERE ue.user_id = i.validated_by
-                   AND ue.taxon_id = ANY(
-                     SELECT array_prepend(t.id, t.ancestor_path)
-                     FROM public.taxa t WHERE t.id = i.taxon_id
-                   )
+                   AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                )
                THEN 3.0
                ELSE 1.0
@@ -7903,11 +7904,9 @@ BEGIN
              SUM(CASE
                    WHEN EXISTS (
                      SELECT 1 FROM public.user_expertise ue
+                     JOIN public.taxa t ON t.id = i.taxon_id
                      WHERE ue.user_id = i.validated_by
-                       AND ue.taxon_id = ANY(
-                         SELECT array_prepend(t.id, t.ancestor_path)
-                         FROM public.taxa t WHERE t.id = i.taxon_id
-                       )
+                       AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                    )
                    THEN 3.0
                    ELSE 1.0
