@@ -5,13 +5,18 @@
  * random active validator and awards them an expert_id_lottery_win karma
  * event plus a notification.
  *
- *   - Active validator: ≥3 community votes (is_primary=false) cast in the
- *     last 7 days that agree with a research-grade primary identification.
- *     Banned (active user_bans) and deleted accounts are skipped.
- *   - One winner per ISO week. If this week already has a ledger row, the
- *     run only completes whatever part of that award is missing (karma,
- *     notification). Two overlapping runs resolve to the earliest ledger
- *     row; the later one removes its own row.
+ *   - Active validator: ≥3 consensus_win karma events in the last 7 days.
+ *     recompute_consensus writes one for every voter who agreed when an
+ *     observation became research grade, with a server timestamp, so the
+ *     count cannot be forged or backdated from the client (vote rows'
+ *     validated_at can). Banned (active user_bans) and merged-away
+ *     (deleted_merged_ username) accounts are skipped.
+ *   - One winner per ISO week, enforced by a unique index on week_iso
+ *     (weekly_validator_rewards_one_per_week); a 23505 means another run won.
+ *     If this week already has a winner, a run only completes whatever part
+ *     of that award is missing (karma, notification). Without the index (it
+ *     is skipped when old duplicates exist) the earliest row by server time
+ *     wins and a later one removes itself.
  *   - Last week's winner is excluded, unless nobody else is eligible.
  *   - Every write is checked; a failure is a function_errors row and a 500.
  *   - The response carries no user id.
@@ -74,25 +79,12 @@ export function isoWeekStart(d: Date): Date {
   return day;
 }
 
-export interface Vote { validated_by: string; observation_id: string; taxon_id: string | null }
-
-/** A vote is accepted when its observation's primary identification is
- *  research grade with the same taxon. Votes are is_primary=false rows and
- *  never carry is_research_grade themselves. */
-export function acceptedVotes(votes: Vote[], rgTaxonByObservation: Map<string, string | null>): Array<{ validated_by: string }> {
-  return votes.filter((v) => v.taxon_id !== null && rgTaxonByObservation.get(v.observation_id) === v.taxon_id);
-}
 
 /** Where the notification sends the winner: their observations, in their language. */
 export function ctaFor(lang: string | null | undefined): string {
   return lang === 'en' ? '/en/profile/observations/' : '/es/perfil/observaciones/';
 }
 
-function chunks<T>(xs: T[], n: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n));
-  return out;
-}
 
 const NOTIFICATION = {
   title_es: '¡Ganaste un ID experto gratis! 🎉',
@@ -126,11 +118,15 @@ async function completeAward(db: Db, winner: string, weekStart: Date): Promise<{
     .eq('user_id', winner).eq('kind', 'expert_id_lottery_win').gte('created_at', since);
   if (notifReadErr || typeof notifCount !== 'number') return { error: 'notification_read_failed', wrote };
   if (notifCount === 0) {
-    const { data: u } = await db.from('users').select('preferred_language').eq('id', winner).maybeSingle();
+    const { data: u, error: langErr } = await db.from('users').select('preferred_lang').eq('id', winner).maybeSingle();
+    if (langErr) {
+      // Not worth failing the award over: fall back to Spanish, but say so.
+      await recordFunctionError(FN, 'language_read_failed', { severity: 'warn' });
+    }
     const { error } = await db.from('notifications').insert({
       user_id: winner,
       kind: 'expert_id_lottery_win',
-      payload: { ...NOTIFICATION, cta_url: ctaFor(u?.preferred_language) },
+      payload: { ...NOTIFICATION, cta_url: ctaFor(u?.preferred_lang) },
     });
     if (error) return { error: 'notification_insert_failed', wrote };
     wrote.push('notification');
@@ -163,39 +159,28 @@ export async function handler(req: Request, now: () => Date = () => new Date()):
     return json({ awarded: false, reason: 'already_awarded', week, completed: done.wrote });
   }
 
-  // 2. Community votes cast in the last 7 days...
+  // 2. Accepted validations in the last 7 days: consensus_win karma events,
+  //    written by recompute_consensus with a server timestamp.
   const since = new Date(at.getTime() - 7 * 86_400_000).toISOString();
-  const votes: Vote[] = [];
+  const wins: Array<{ validated_by: string }> = [];
   for (let from = 0; ; from += PAGE) {
-    const { data, error } = await db.from('identifications')
-      .select('validated_by, observation_id, taxon_id')
-      .eq('source', 'human')
-      .eq('is_primary', false)
-      .not('validated_by', 'is', null)
-      .gte('validated_at', since)
-      .order('validated_at', { ascending: true })
+    const { data, error } = await db.from('karma_events')
+      .select('user_id')
+      .eq('reason', 'consensus_win')
+      .gte('created_at', since)
+      .order('id', { ascending: true })
       .range(from, from + PAGE - 1);
     if (error) return fail('candidate_query_failed', error);
-    votes.push(...(data ?? []));
+    for (const r of data ?? []) wins.push({ validated_by: r.user_id });
     if ((data ?? []).length < PAGE) break;
   }
-  // ...that agree with a research-grade primary identification.
-  const rg = new Map<string, string | null>();
-  for (const ids of chunks([...new Set(votes.map((v) => v.observation_id))], 100)) {
-    const { data, error } = await db.from('identifications')
-      .select('observation_id, taxon_id')
-      .in('observation_id', ids)
-      .eq('is_primary', true)
-      .eq('is_research_grade', true);
-    if (error) return fail('candidate_query_failed', error);
-    for (const r of data ?? []) rg.set(r.observation_id, r.taxon_id);
-  }
-  let eligible = eligibleValidators(acceptedVotes(votes, rg));
+  let eligible = eligibleValidators(wins);
 
-  // 3. No banned or deleted accounts.
+  // 3. No banned or merged-away accounts.
   if (eligible.length > 0) {
     const { data: active, error: usersErr } = await db.from('users')
-      .select('id').in('id', eligible).is('deleted_at', null);
+      .select('id').in('id', eligible)
+      .or('username.is.null,username.not.like.deleted_merged_*');
     if (usersErr) return fail('candidate_query_failed', usersErr);
     const { data: bans, error: bansErr } = await db.from('user_bans')
       .select('user_id, expires_at').in('user_id', eligible).is('revoked_at', null);
@@ -220,15 +205,21 @@ export async function handler(req: Request, now: () => Date = () => new Date()):
   // 5. Ledger row, then make sure it is the only one this week: two
   //    overlapping runs can both pass step 1 (the UNIQUE key is
   //    (week_iso, user_id)). The earliest row wins; a later one removes itself.
+  // awarded_at is left to the database (server time) so the tie-break
+  // below orders by when rows were really written.
   const { error: ledgerErr } = await db.from('weekly_validator_rewards')
-    .insert({ week_iso: week, user_id: winner, awarded_at: at.toISOString() });
+    .insert({ week_iso: week, user_id: winner });
+  if (ledgerErr && (ledgerErr as { code?: string }).code === '23505') {
+    return json({ awarded: false, reason: 'already_awarded', week });
+  }
   if (ledgerErr) return fail('ledger_insert_failed', ledgerErr);
   const { data: rowsNow, error: rowsErr } = await db.from('weekly_validator_rewards')
     .select('user_id, awarded_at').eq('week_iso', week)
     .order('awarded_at', { ascending: true }).order('user_id', { ascending: true });
   if (rowsErr) return fail('ledger_read_failed', rowsErr);
   if ((rowsNow ?? []).length > 0 && rowsNow[0].user_id !== winner) {
-    await db.from('weekly_validator_rewards').delete().eq('week_iso', week).eq('user_id', winner);
+    const { error: delErr } = await db.from('weekly_validator_rewards').delete().eq('week_iso', week).eq('user_id', winner);
+    if (delErr) return fail('ledger_delete_failed', delErr);
     return json({ awarded: false, reason: 'already_awarded', week });
   }
 

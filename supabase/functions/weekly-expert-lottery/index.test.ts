@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { acceptedVotes, chooseWinner, ctaFor, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek } from './index.ts';
+import { chooseWinner, ctaFor, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 
 const NOW = new Date('2026-12-20T17:47:00Z'); // Sunday of 2026-W51
@@ -35,17 +35,6 @@ Deno.test("chooseWinner: last week's winner is skipped unless nobody else is eli
 
 // ── pure helpers added for eligibility and the CTA ──────────────────
 
-Deno.test('acceptedVotes: a vote counts only when it agrees with a research-grade primary', () => {
-  const rg = new Map([['o1', 't1'], ['o2', 't2']]);
-  const votes = [
-    { validated_by: 'a', observation_id: 'o1', taxon_id: 't1' }, // agrees
-    { validated_by: 'a', observation_id: 'o2', taxon_id: 't9' }, // disagrees
-    { validated_by: 'a', observation_id: 'o3', taxon_id: 't1' }, // not research grade
-    { validated_by: 'a', observation_id: 'o1', taxon_id: null },
-  ];
-  assertEquals(acceptedVotes(votes, rg).length, 1);
-});
-
 Deno.test('isoWeekStart and ctaFor', () => {
   assertEquals(isoWeekStart(NOW).toISOString(), '2026-12-14T00:00:00.000Z');
   assertEquals(ctaFor('en'), '/en/profile/observations/');
@@ -58,17 +47,18 @@ Deno.test('isoWeekStart and ctaFor', () => {
 interface Ledger { week_iso: string; user_id: string; awarded_at: string }
 interface World {
   ledger?: Ledger[];
-  /** validator → number of accepted votes this week */
+  /** validator → consensus_win karma events in the last 7 days */
   votes?: Record<string, number>;
-  /** validators whose votes disagree with the research-grade taxon */
-  disagreeing?: Record<string, number>;
   banned?: string[];
   expiredBan?: string[];
+  /** merged-away accounts (deleted_merged_ username) */
   deleted?: string[];
   karma?: string[];          // users with a karma row this week
   notified?: string[];       // users with a notification this week
   lang?: Record<string, string>;
   fail?: 'karma_events' | 'notifications' | 'weekly_validator_rewards';
+  failCode?: string;
+  failDelete?: boolean;
   /** another run inserts an earlier ledger row for this user at the same time */
   rival?: string;
 }
@@ -84,16 +74,9 @@ async function run(w: World) {
   Deno.env.set('SUPABASE_URL', 'http://pg.test');
   Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'role');
 
-  // Votes: each accepted vote on its own research-grade observation.
-  const votes: Array<{ validated_by: string; observation_id: string; taxon_id: string }> = [];
-  const primaries: Array<{ observation_id: string; taxon_id: string }> = [];
-  let n = 0;
-  for (const [u, c] of Object.entries(w.votes ?? {})) {
-    for (let i = 0; i < c; i++) { const o = `o${n++}`; votes.push({ validated_by: u, observation_id: o, taxon_id: 't' }); primaries.push({ observation_id: o, taxon_id: 't' }); }
-  }
-  for (const [u, c] of Object.entries(w.disagreeing ?? {})) {
-    for (let i = 0; i < c; i++) { const o = `o${n++}`; votes.push({ validated_by: u, observation_id: o, taxon_id: 'other' }); primaries.push({ observation_id: o, taxon_id: 't' }); }
-  }
+  const wins: Array<{ user_id: string }> = [];
+  for (const [u, c] of Object.entries(w.votes ?? {})) for (let i = 0; i < c; i++) wins.push({ user_id: u });
+  const seen: URL[] = [];
   const inList = (v: string | null) => (v ?? '').replace(/^in\.\(/, '').replace(/\)$/, '').split(',').map((x) => x.replace(/^"|"$/g, ''));
   const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   const count = (c: number) => new Response(null, { status: 200, headers: { 'content-range': `*/${c}` } });
@@ -104,17 +87,19 @@ async function run(w: World) {
     const u = new URL(req.url);
     const table = u.pathname.replace('/rest/v1/', '');
     const q = (k: string) => u.searchParams.get(k);
+    seen.push(u);
     if (req.method === 'POST') {
       const row = await req.json();
-      if (w.fail === table) return new Response(JSON.stringify({ code: '23514', message: 'x' }), { status: 400, headers: { 'content-type': 'application/json' } });
+      if (w.fail === table) return new Response(JSON.stringify({ code: w.failCode ?? '23514', message: 'x' }), { status: 409, headers: { 'content-type': 'application/json' } });
       inserts.push({ table, row });
       if (table === 'weekly_validator_rewards') {
-        ledger.push(row);
-        if (w.rival) ledger.push({ week_iso: row.week_iso, user_id: w.rival, awarded_at: '2026-12-20T17:46:59.000Z' });
+        ledger.push({ ...row, awarded_at: row.awarded_at ?? '2026-12-20T17:47:00.500Z' });
+        if (w.rival) ledger.push({ week_iso: row.week_iso, user_id: w.rival, awarded_at: '2026-12-20T17:47:00.100Z' });
       }
       return new Response(null, { status: 201 });
     }
     if (req.method === 'DELETE' && table === 'weekly_validator_rewards') {
+      if (w.failDelete) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
       const week = q('week_iso')!.slice(3), user = q('user_id')!.slice(3);
       for (let i = ledger.length - 1; i >= 0; i--) if (ledger[i].week_iso === week && ledger[i].user_id === user) ledger.splice(i, 1);
       return new Response(null, { status: 204 });
@@ -124,15 +109,18 @@ async function run(w: World) {
       return ok(ledger.filter((l) => l.week_iso === week)
         .sort((a, b) => a.awarded_at.localeCompare(b.awarded_at) || a.user_id.localeCompare(b.user_id)));
     }
-    if (table === 'identifications') {
-      if (q('is_primary') === 'eq.false') return ok(votes);
-      const ids = new Set(inList(q('observation_id')));
-      return ok(primaries.filter((p) => ids.has(p.observation_id)));
+    if (table === 'karma_events' && req.method === 'GET') {
+      assertEquals(q('reason'), 'eq.consensus_win');
+      return ok(wins);
     }
     if (table === 'users' && q('select') === 'id') {
+      assertEquals(q('or'), '(username.is.null,username.not.like.deleted_merged_*)');
       return ok(inList(q('id')).filter((id) => !(w.deleted ?? []).includes(id)).map((id) => ({ id })));
     }
-    if (table === 'users') return ok(w.lang?.[q('id')!.slice(3)] ? [{ preferred_language: w.lang[q('id')!.slice(3)] }] : []);
+    if (table === 'users') {
+      assertEquals(q('select'), 'preferred_lang');
+      return ok(w.lang?.[q('id')!.slice(3)] ? [{ preferred_lang: w.lang[q('id')!.slice(3)] }] : []);
+    }
     if (table === 'user_bans') {
       return ok([
         ...(w.banned ?? []).map((user_id) => ({ user_id, expires_at: null })),
@@ -145,7 +133,7 @@ async function run(w: World) {
   };
   try {
     const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }), () => NOW);
-    return { status: res.status, body: await res.json(), inserts, errors, ledger };
+    return { status: res.status, body: await res.json(), inserts, errors, ledger, seen };
   } finally {
     globalThis.fetch = original;
     setErrorSinkClientForTests(undefined);
@@ -165,10 +153,13 @@ Deno.test('lottery: ledger, karma (expert_id_lottery_win), notification, in that
   assert(!JSON.stringify(r.body).includes('"a"'), 'response carries no user id');
 });
 
-Deno.test('lottery: only votes agreeing with a research-grade primary count', async () => {
-  const r = await run({ votes: { a: 2 }, disagreeing: { a: 5, b: 9 } });
+Deno.test('lottery: eligibility is ≥3 server-written consensus_win events in 7 days', async () => {
+  const r = await run({ votes: { a: 2, b: 2 } });
   assertEquals(r.body.reason, 'no_eligible_validators');
   assertEquals(r.inserts, []);
+  const q = r.seen.find((u) => u.pathname === '/rest/v1/karma_events')!;
+  assertEquals(q.searchParams.get('created_at'), 'gte.2026-12-13T17:47:00.000Z');
+  assert(!r.seen.some((u) => u.pathname === '/rest/v1/identifications'), 'client-written vote rows are not trusted');
 });
 
 Deno.test('lottery: banned and deleted accounts never win; an expired ban does not block', async () => {
@@ -198,10 +189,24 @@ Deno.test('lottery: a rerun the same week awards nobody new and completes a part
 });
 
 Deno.test('lottery: two overlapping runs resolve to one winner (the later row removes itself)', async () => {
-  const r = await run({ votes: { a: 3 }, rival: '0-earlier' });
+  const r = await run({ votes: { a: 3 }, rival: 'z-earlier' });
   assertEquals(r.body.reason, 'already_awarded');
-  assertEquals(r.ledger.map((l) => l.user_id), ['0-earlier']);
+  assertEquals(r.ledger.map((l) => l.user_id), ['z-earlier']);
   assertEquals(tables(r), ['weekly_validator_rewards']);
+  assert(!('awarded_at' in r.inserts[0].row), 'awarded_at is left to the database clock');
+});
+
+Deno.test('lottery: the one-per-week index (23505) means another run already won', async () => {
+  const r = await run({ votes: { a: 3 }, fail: 'weekly_validator_rewards', failCode: '23505' });
+  assertEquals(r.status, 200);
+  assertEquals(r.body.reason, 'already_awarded');
+  assertEquals(r.errors, []);
+});
+
+Deno.test('lottery: a failed self-removal is reported, not hidden', async () => {
+  const r = await run({ votes: { a: 3 }, rival: 'z-earlier', failDelete: true });
+  assertEquals(r.status, 500);
+  assertEquals(r.body.error, 'ledger_delete_failed');
 });
 
 Deno.test('lottery: a rejected write is a 500 and a function_errors row, never a silent 200', async () => {
