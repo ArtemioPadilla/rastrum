@@ -32,6 +32,11 @@ re-discovering it the hard way.
 | 17 | Community validation promotes research grade | `public.recompute_consensus` (schema ~L7837) compares `ue.taxon_id = ANY(SELECT array_prepend(t.id, t.ancestor_path) …)`, uuid against uuid[], so every call fails when it runs (reproduced on Postgres 16). `SuggestIdModal` only `console.warn`s the RPC error. Production has 0 validated votes, so it is latent. | 2026-12-20, found by lane L1, reproduced by the orchestrator | **None yet.** Consensus is frozen (`tests/unit/consensus-untouched.test.ts`); the fix is the owner's decision. |
 | 18 | `tests/sql/rls.sql` asserts per-role access | The main transaction ends at a ROLLBACK in the middle of the file. After it, `SET LOCAL ROLE` outside a transaction is a no-op, so every role assertion below it runs as the connecting superuser and passes whatever the policies say. | 2026-12-20, found by lane L1 | Being fixed in lane L1's PR. |
 | 19 | `WDPA Import` reports "Done" with counts | Three ways it could finish green with wrong data, all fixed together. (a) Since 2026 the release is split into three `_shp_N` parts and the script used only the first polygon file it found, so most protected areas would never be imported. (b) The Dec2026 release renamed `WDPAID` to `SITE_ID`; the script read only `WDPAID`, skipped every feature, and exited 0 with `Inserted: 0`. (c) Each upsert passed its SQL and geometry as one `psql -c` argument (capped at 128 KB on Linux) and a failed upsert only bumped `Skipped`. | 2026-12-20, zip central directories and `.dbf` header read with HTTP range requests | `scripts/lib/wdpa-archive.ts` (every part, `SITE_ID` or `WDPAID`, OECMs skipped; `tests/unit/wdpa-archive.test.ts` against the real listing). The import fails when no site is importable or any upsert fails; SQL goes on stdin. |
+| 20 | The `report` function emails the operator | The operator email's Resend response was never checked, so a rejected or failed send looked like a delivered one. | 2026-12-20, lane L2 (#1242) | #1242 writes `operator_email_failed` (non-2xx or throw) and `resend_daily_budget_exceeded`; the heartbeat's single-row rule (row 23) alerts on both. |
+| 21 | `weekly-digest` answered 200 | Per-user send failures were swallowed: the run answered 200 and nothing was recorded, however many digests failed. | 2026-12-20, lane L2 (#1242) | #1242 writes one `digest_send_failed` row per run with counts; the heartbeat's single-row rule alerts on it. |
+| 22 | `plantnet-monitor` reports the quota | If PlantNet's `/v2/usage` changed shape the monitor would read 0 used of 0 forever and never warn. | 2026-12-20, lane L2 (#1242) | #1242 writes `plantnet_usage_unparsed` when no usable quota is found (and `plantnet_usage_failed` / `plantnet_quota_low`); the heartbeat's single-row rule alerts on them. |
+| 23 | The heartbeat watches `function_errors` | It alerted only on bursts of 5 or more rows of one function and code in 6 h. Since #1242, daily monitors and one-off failures write exactly one row (`plantnet_quota_low`, `digest_send_failed`, any `unhandled_exception` …), so none of them could ever open an issue. | 2026-12-20, reading #1242 against `ops-heartbeat.yml` | `scripts/sql/heartbeat-fn-errors-single.sql`: any unacknowledged row in 24 h with `context.severity = 'error'` or a monitored code fails the heartbeat (24 h, not 6, so a late scheduled run leaves no gap); the burst rule covers the rest. `tests/unit/heartbeat-function-errors.test.ts` runs both queries on a throwaway Postgres with fixture rows. |
+| 24 | `kairos-fire` and `recompute-user-stats` run nightly | `kairos-fire` read `sub.user_id` with no `sub` in scope (a ReferenceError, so a 500 before any push the first time a user qualified). `recompute-user-stats` chained `.catch()` on a PostgREST builder (a TypeError after the recompute, so every run answered 500). Neither was visible: tests ran with `--no-check` on Deno 1.x. | 2026-12-20, the first Deno 2 `deno check` run (#1238) | Fixed with tests in #1242. The `deno-check` CI job stays report-only until the remaining type errors are gone (see #1242). |
 
 ## To check (not yet confirmed)
 
@@ -39,14 +44,6 @@ re-discovering it the hard way.
   names the source `speciesnet_distilled`. If rows are written with the
   latter, `ceilingForSource()` returns 1 and the cap does not apply. Find
   the string the SpeciesNet runner actually writes before changing either.
-- Found by the first Deno 2 `deno check` run (2026-12-20, `ci.yml` job
-  `deno-check`, report-only): `kairos-fire/index.ts:382` reads `sub.user_id`
-  outside the loop that declares `sub`, so it would throw a ReferenceError
-  each time a golden-hour push is due; `recompute-user-stats/index.ts:49`
-  chains `.catch()` on a Postgrest builder, which has no such method, so the
-  MV refresh would throw a TypeError instead of falling back. Check the
-  functions' logs / `net._http_response` before fixing (lane L2 owns them).
-  Guard once fixed: drop `continue-on-error` from the `deno-check` step.
 - `db-advisor-smoke` failed every Monday: `SUPABASE_PROJECT_REF` is not a repo secret, so the URL had an empty project (curl exit 22, see #1234). The ref now defaults to the public value; confirm the next run is green.
 
 ## What catches these
