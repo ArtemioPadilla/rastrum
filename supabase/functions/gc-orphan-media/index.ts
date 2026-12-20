@@ -12,10 +12,12 @@
  *   only if it is on the R2 public host (or a bare key) and its key is
  *   under that row's own observation or observer
  *   (observations/<observation_id|observer_id>/…); photo URLs can be set by
- *   users, so anything else ("foreign") is never touched in R2. A key that
- *   a live row or avatar still references is kept (re-checked right before
- *   each delete): it belongs to that other row. The soft-deleted row is
- *   hard-deleted once none of its own objects is left to delete.
+ *   users, so anything else ("foreign") is never touched in R2. Observation
+ *   ids are chosen by clients, so an observation folder whose id is another
+ *   user's id is foreign too. Right before deleting, the row must still be
+ *   soft-deleted past the cutoff (a restore wins), and a key any other row
+ *   references, in any state, is kept: it belongs to that row. The
+ *   soft-deleted row is then hard-deleted (still filtered on deleted_at).
  * Phase 2 — orphan blobs: R2 objects under observations/ and avatars/ that
  *   no row references at all (media_files url / thumbnail_url in any state,
  *   users.avatar_url, featured_observers.custom_photo_url,
@@ -247,9 +249,16 @@ export function cutoffFor(now: Date, days: number): Date {
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 }
 
+export interface OwnedKey {
+  key: string;
+  /** Which id the folder matched; 'observation' folders need a users check. */
+  via: 'observer' | 'observation';
+  folderId: string;
+}
+
 /** The bucket key this row owns behind `url`, or null when the URL is on
  *  another host or outside the row's own observations/<obs|observer>/ path. */
-export function ownedKey(url: string, row: Pick<SoftDeletedRow, 'observation_id' | 'observer_id'>): string | null {
+export function ownedKey(url: string, row: Pick<SoftDeletedRow, 'observation_id' | 'observer_id'>): OwnedKey | null {
   let key: string | null;
   if (/^https?:\/\//i.test(url)) {
     let host: string;
@@ -260,26 +269,31 @@ export function ownedKey(url: string, row: Pick<SoftDeletedRow, 'observation_id'
     key = url.replace(/^\/+/, '');
   }
   if (!key || key.includes('..')) return null;
-  const owners = [row.observation_id, row.observer_id].filter((x): x is string => !!x);
-  return owners.some((id) => key!.startsWith(`observations/${id}/`)) ? key : null;
+  if (row.observer_id && key.startsWith(`observations/${row.observer_id}/`)) {
+    return { key, via: 'observer', folderId: row.observer_id };
+  }
+  if (row.observation_id && key.startsWith(`observations/${row.observation_id}/`)) {
+    return { key, via: 'observation', folderId: row.observation_id };
+  }
+  return null;
 }
 
 /** Rows soft-deleted at least SOFT_DELETE_MIN_DAYS ago, with the keys they
  *  own (deletable) and how many of their URLs were foreign (never touched). */
-export function eligibleSoftDeleted(rows: SoftDeletedRow[], now: Date): Array<{ row: SoftDeletedRow; keys: string[]; foreign: number }> {
+export function eligibleSoftDeleted(rows: SoftDeletedRow[], now: Date): Array<{ row: SoftDeletedRow; keys: OwnedKey[]; foreign: number }> {
   const cutoff = cutoffFor(now, SOFT_DELETE_MIN_DAYS).getTime();
-  const out: Array<{ row: SoftDeletedRow; keys: string[]; foreign: number }> = [];
+  const out: Array<{ row: SoftDeletedRow; keys: OwnedKey[]; foreign: number }> = [];
   for (const row of rows) {
     const at = Date.parse(row.deleted_at);
     if (!Number.isFinite(at) || at > cutoff) continue;
-    const keys = new Set<string>();
+    const keys = new Map<string, OwnedKey>();
     let foreign = 0;
     for (const u of [row.url, row.thumbnail_url]) {
       if (!u) continue;
       const k = ownedKey(u, row);
-      if (k) keys.add(k); else foreign++;
+      if (k) keys.set(k.key, k); else foreign++;
     }
-    out.push({ row, keys: [...keys], foreign });
+    out.push({ row, keys: [...keys.values()], foreign });
   }
   return out;
 }
@@ -322,9 +336,15 @@ export interface GcStore {
   softDeletedRows(cutoff: Date, limit: number): Promise<SoftDeletedRow[]>;
   /** Every key any row references (media in any state, avatars, other tables). Throws on error. */
   allReferencedKeys(): Promise<Set<string>>;
-  /** Re-check one key. liveOnly: only rows that are not soft-deleted count. Throws on error. */
-  isReferenced(key: string, opts: { liveOnly: boolean }): Promise<boolean>;
-  hardDeleteRows(ids: string[]): Promise<number>;
+  /** Re-check one key against every row in any state (optionally ignoring
+   *  one media_files row). Throws on error. */
+  isReferenced(key: string, opts: { excludeMediaId?: string }): Promise<boolean>;
+  /** Is the row still soft-deleted at or before the cutoff? Throws on error. */
+  stillSoftDeleted(mediaId: string, cutoff: Date): Promise<boolean>;
+  /** Is this id a users.id? Throws on error. */
+  isUserId(id: string): Promise<boolean>;
+  /** Hard-deletes only rows still soft-deleted at or before the cutoff. */
+  hardDeleteRows(ids: string[], cutoff: Date): Promise<number>;
 }
 
 export interface GcStorage {
@@ -337,8 +357,8 @@ export interface GcReport {
   max_deletes: number;
   capped: boolean;
   soft_deleted: {
-    eligible_rows: number; objects: number; bytes: number; foreign_url: number;
-    deleted: number; kept_live_reference: number; rows_hard_deleted: number; errors: number;
+    eligible_rows: number; objects: number; bytes: number; foreign_url: number; restored: number;
+    deleted: number; kept_other_reference: number; rows_hard_deleted: number; errors: number;
   };
   orphans: Record<string, {
     scanned: number; too_new: number; referenced: number; candidates: number; bytes: number;
@@ -358,7 +378,7 @@ export async function runGc(
     mode: opts.mode,
     max_deletes: opts.maxDeletes,
     capped: false,
-    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, deleted: 0, kept_live_reference: 0, rows_hard_deleted: 0, errors: 0 },
+    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, restored: 0, deleted: 0, kept_other_reference: 0, rows_hard_deleted: 0, errors: 0 },
     orphans: {},
     aborted: [],
   };
@@ -371,34 +391,38 @@ export async function runGc(
 
   // Phase 1 — soft-deleted rows.
   try {
-    const rows = eligibleSoftDeleted(
-      await store.softDeletedRows(cutoffFor(opts.now, SOFT_DELETE_MIN_DAYS), opts.maxDeletes),
-      opts.now,
-    );
+    const softCutoff = cutoffFor(opts.now, SOFT_DELETE_MIN_DAYS);
+    const rows = eligibleSoftDeleted(await store.softDeletedRows(softCutoff, opts.maxDeletes), opts.now);
     const sd = report.soft_deleted;
     sd.eligible_rows = rows.length;
     const hardDelete: string[] = [];
     for (const { row, keys, foreign } of rows) {
       if (budget < keys.length) { report.capped = true; break; }
-      sd.objects += keys.length;
+      // A restore since the read wins: leave the row and its objects alone.
+      if (!(await store.stillSoftDeleted(row.id, softCutoff))) { sd.restored++; continue; }
       sd.foreign_url += foreign;
       sd.bytes += row.file_size_bytes ?? 0;
-      // A key a live row uses belongs to that row: keep the object, but this
-      // row has nothing left to delete. Only an R2 failure keeps the row.
+      // Only an R2 failure keeps the row for the next run. A key another row
+      // uses belongs to that row: the object stays, this row still goes.
       let failed = false;
-      for (const key of keys) {
-        if (await store.isReferenced(key, { liveOnly: true })) {
-          sd.kept_live_reference++;
+      for (const k of keys) {
+        if (k.via === 'observation' && k.folderId !== row.observer_id && await store.isUserId(k.folderId)) {
+          sd.foreign_url++;
+          continue;
+        }
+        sd.objects++;
+        if (await store.isReferenced(k.key, { excludeMediaId: row.id })) {
+          sd.kept_other_reference++;
           continue;
         }
         budget--;
-        if ((await removeOne(key)) === 'deleted') sd.deleted++;
+        if ((await removeOne(k.key)) === 'deleted') sd.deleted++;
         else { sd.errors++; failed = true; }
       }
       if (!failed) hardDelete.push(row.id);
     }
     if (hardDelete.length > 0) {
-      sd.rows_hard_deleted = dry ? hardDelete.length : await store.hardDeleteRows(hardDelete);
+      sd.rows_hard_deleted = dry ? hardDelete.length : await store.hardDeleteRows(hardDelete, softCutoff);
     }
   } catch {
     report.aborted.push('soft_deleted');
@@ -426,7 +450,7 @@ export async function runGc(
       for (const obj of plan.candidates) {
         if (budget <= 0) { report.capped = true; break; }
         try {
-          if (await store.isReferenced(obj.key, { liveOnly: false })) { r.kept_on_recheck++; continue; }
+          if (await store.isReferenced(obj.key, {})) { r.kept_on_recheck++; continue; }
         } catch {
           r.errors++;
           continue;
@@ -469,9 +493,9 @@ const OTHER_REFERENCES: Array<{ table: string; column: string }> = [
 ];
 
 export function supabaseStore(db: Db): GcStore {
-  const countMatches = async (table: string, column: string, key: string, liveOnly: boolean): Promise<number> => {
+  const countMatches = async (table: string, column: string, key: string, excludeMediaId?: string): Promise<number> => {
     let q = db.from(table).select(column, { count: 'exact', head: true }).like(column, likeContains(key));
-    if (liveOnly && table === 'media_files') q = q.is('deleted_at', null);
+    if (excludeMediaId && table === 'media_files') q = q.neq('id', excludeMediaId);
     const { count, error } = await q;
     if (error) throw new Error('re-check failed');
     return count ?? 0;
@@ -512,17 +536,34 @@ export function supabaseStore(db: Db): GcStore {
       }
       return keys;
     },
-    async isReferenced(key, { liveOnly }) {
+    async isReferenced(key, { excludeMediaId }) {
       const checks = [
-        countMatches('media_files', 'url', key, liveOnly),
-        countMatches('media_files', 'thumbnail_url', key, liveOnly),
-        ...OTHER_REFERENCES.map(({ table, column }) => countMatches(table, column, key, liveOnly)),
+        countMatches('media_files', 'url', key, excludeMediaId),
+        countMatches('media_files', 'thumbnail_url', key, excludeMediaId),
+        ...OTHER_REFERENCES.map(({ table, column }) => countMatches(table, column, key)),
       ];
       const counts = await Promise.all(checks);
       return counts.some((c) => c > 0);
     },
-    async hardDeleteRows(ids) {
-      const { error, count } = await db.from('media_files').delete({ count: 'exact' }).in('id', ids);
+    async stillSoftDeleted(mediaId, cutoff) {
+      const { count, error } = await db.from('media_files')
+        .select('id', { count: 'exact', head: true })
+        .eq('id', mediaId)
+        .not('deleted_at', 'is', null)
+        .lte('deleted_at', cutoff.toISOString());
+      if (error) throw new Error('row re-check failed');
+      return (count ?? 0) > 0;
+    },
+    async isUserId(id) {
+      const { count, error } = await db.from('users').select('id', { count: 'exact', head: true }).eq('id', id);
+      if (error) throw new Error('user check failed');
+      return (count ?? 0) > 0;
+    },
+    async hardDeleteRows(ids, cutoff) {
+      const { error, count } = await db.from('media_files').delete({ count: 'exact' })
+        .in('id', ids)
+        .not('deleted_at', 'is', null)
+        .lte('deleted_at', cutoff.toISOString());
       if (error) throw new Error('hard-delete failed');
       return count ?? ids.length;
     },

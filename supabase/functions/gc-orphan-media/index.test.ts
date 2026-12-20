@@ -41,9 +41,12 @@ function obj(key: string, ageDays: number, size = 10): R2Object {
 interface World {
   soft?: SoftDeletedRow[];
   referenced?: string[];
-  /** keys a re-check reports as referenced (live rows or any row). */
-  live?: string[];
-  any?: string[];
+  /** keys a re-check finds in some other row (any state). */
+  other?: string[];
+  /** soft-deleted rows restored since the read. */
+  restored?: string[];
+  /** ids that are users.id values. */
+  userIds?: string[];
   objects?: Record<string, R2Object[]>;
   failRefs?: boolean;
   failRemove?: string[];
@@ -52,11 +55,16 @@ interface World {
 function setup(w: World) {
   const removed: string[] = [];
   const hardDeleted: string[][] = [];
+  const rechecks: Array<{ key: string; excludeMediaId?: string }> = [];
   const store: GcStore = {
     softDeletedRows: () => Promise.resolve(w.soft ?? []),
     allReferencedKeys: () => w.failRefs ? Promise.reject(new Error('db')) : Promise.resolve(new Set(w.referenced ?? [])),
-    isReferenced: (key, { liveOnly }) =>
-      Promise.resolve((w.live ?? []).includes(key) || (!liveOnly && (w.any ?? []).includes(key))),
+    isReferenced: (key, { excludeMediaId }) => {
+      rechecks.push({ key, excludeMediaId });
+      return Promise.resolve((w.other ?? []).includes(key));
+    },
+    stillSoftDeleted: (id) => Promise.resolve(!(w.restored ?? []).includes(id)),
+    isUserId: (id) => Promise.resolve((w.userIds ?? []).includes(id)),
     hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
   };
   const storage: GcStorage = {
@@ -67,7 +75,7 @@ function setup(w: World) {
       return Promise.resolve();
     },
   };
-  return { store, storage, removed, hardDeleted };
+  return { store, storage, removed, hardDeleted, rechecks };
 }
 
 // ── mode: dry run unless explicitly asked ───────────────────────────
@@ -118,12 +126,39 @@ Deno.test('phase 1 deletes url + thumbnail, then hard-deletes the row', async ()
   assertEquals(report.soft_deleted.rows_hard_deleted, 1);
 });
 
-Deno.test('phase 1 keeps an object a live row still references (re-check); the soft-deleted row goes', async () => {
-  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], live: ['observations/o1/a.jpg'] });
+Deno.test('phase 1 keeps an object any other row references (any state); this row still goes', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], other: ['observations/o1/a.jpg'] });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
   assertEquals(w.removed, []);
   assertEquals(w.hardDeleted, [['r1']]);
-  assertEquals(report.soft_deleted.kept_live_reference, 1);
+  assertEquals(report.soft_deleted.kept_other_reference, 1);
+  assertEquals(w.rechecks, [{ key: 'observations/o1/a.jpg', excludeMediaId: 'r1' }]);
+});
+
+Deno.test('phase 1: a row restored since the read is left alone (objects and row)', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], restored: ['r1'] });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(w.hardDeleted, []);
+  assertEquals(report.soft_deleted.restored, 1);
+});
+
+Deno.test('phase 1: an observation folder named after another user is foreign (spoofed id)', async () => {
+  const victim = 'victim-user';
+  const w = setup({
+    soft: [row('r1', `observations/${victim}/blob.jpg`, 400, undefined, { observation_id: victim, observer_id: 'attacker' })],
+    userIds: [victim, 'attacker'],
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(report.soft_deleted.foreign_url, 1);
+  // The observer's own folder is still theirs.
+  const own = setup({
+    soft: [row('r2', 'observations/attacker/mine.jpg', 9, undefined, { observation_id: 'obs-9', observer_id: 'attacker' })],
+    userIds: ['attacker'],
+  });
+  await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, own.store, own.storage);
+  assertEquals(own.removed, ['observations/attacker/mine.jpg']);
 });
 
 Deno.test('phase 1 never touches a URL the row does not own (other host, other folder)', async () => {
@@ -142,9 +177,9 @@ Deno.test('phase 1 never touches a URL the row does not own (other host, other f
 
 Deno.test('ownedKey: own observation or observer folder on the R2 host, nothing else', () => {
   const owner = { observation_id: 'obs-1', observer_id: 'user-1' };
-  assertEquals(ownedKey(URL_OF('observations/obs-1/a.jpg'), owner), 'observations/obs-1/a.jpg');
-  assertEquals(ownedKey(URL_OF('observations/user-1/a.jpg'), owner), 'observations/user-1/a.jpg');
-  assertEquals(ownedKey('observations/obs-1/a.jpg', owner), 'observations/obs-1/a.jpg');
+  assertEquals(ownedKey(URL_OF('observations/obs-1/a.jpg'), owner), { key: 'observations/obs-1/a.jpg', via: 'observation', folderId: 'obs-1' });
+  assertEquals(ownedKey(URL_OF('observations/user-1/a.jpg'), owner), { key: 'observations/user-1/a.jpg', via: 'observer', folderId: 'user-1' });
+  assertEquals(ownedKey('observations/obs-1/a.jpg', owner)?.key, 'observations/obs-1/a.jpg');
   assertEquals(ownedKey(URL_OF('observations/obs-2/a.jpg'), owner), null);
   assertEquals(ownedKey(URL_OF('avatars/user-1/me.png'), owner), null);
   assertEquals(ownedKey(URL_OF('observations/obs-1/../obs-2/a.jpg'), owner), null);
@@ -183,7 +218,7 @@ Deno.test('resolveOrphanMinDays: default 30, never below 7', () => {
 Deno.test('phase 2 deletes old unreferenced objects and keeps one a re-check finds', async () => {
   const w = setup({
     referenced: ['avatars/u1/me.jpg'],
-    any: ['observations/o2/raced.jpg'],
+    other: ['observations/o2/raced.jpg'],
     objects: {
       'observations/': [obj('observations/o1/orphan.jpg', 30), obj('observations/o2/raced.jpg', 30), obj('observations/o3/fresh.jpg', 1)],
       'avatars/': [obj('avatars/u1/me.jpg', 300), obj('avatars/u2/old.jpg', 300)],
@@ -302,22 +337,42 @@ async function withPostgrest<T>(
 
 const countResponse = (n: number) => new Response(null, { status: 200, headers: { 'content-range': `*/${n}` } });
 
-Deno.test('store.isReferenced: live-only filters media_files on deleted_at, and any match keeps the key', async () => {
+Deno.test('store.isReferenced: every row in any state counts, except the excluded media row', async () => {
   const key = 'observations/o1/a_b.jpg';
   await withPostgrest(
     (u) => countResponse(u.pathname === '/rest/v1/users' ? 1 : 0),
     async (store, seen) => {
-      assertEquals(await store.isReferenced(key, { liveOnly: true }), true);
+      assertEquals(await store.isReferenced(key, { excludeMediaId: 'r1' }), true);
       const media = seen.filter((u) => u.pathname === '/rest/v1/media_files');
       assertEquals(media.length, 2);
-      for (const u of media) assertEquals(u.searchParams.get('deleted_at'), 'is.null');
+      for (const u of media) {
+        assertEquals(u.searchParams.get('id'), 'neq.r1');
+        assert(!u.searchParams.has('deleted_at'), 'soft-deleted rows must count too');
+      }
       const users = seen.find((u) => u.pathname === '/rest/v1/users')!;
       assertEquals(users.searchParams.get('avatar_url'), 'like.%observations/o1/a\\_b.jpg%');
     },
   );
   await withPostgrest(() => countResponse(0), async (store, seen) => {
-    assertEquals(await store.isReferenced(key, { liveOnly: false }), false);
-    assert(seen.every((u) => !u.searchParams.has('deleted_at')));
+    assertEquals(await store.isReferenced(key, {}), false);
+    assert(seen.every((u) => !u.searchParams.has('id')));
+  });
+});
+
+Deno.test('store: restore check and hard delete both require deleted_at at or before the cutoff', async () => {
+  const cutoff = new Date('2026-12-13T12:00:00Z');
+  await withPostgrest(() => countResponse(1), async (store, seen) => {
+    assertEquals(await store.stillSoftDeleted('r1', cutoff), true);
+    await store.hardDeleteRows(['r1', 'r2'], cutoff);
+    for (const u of seen) {
+      const filters = u.searchParams.getAll('deleted_at');
+      assert(filters.includes('not.is.null'), u.search);
+      assert(filters.some((f) => f.startsWith('lte.2026-12-13')), u.search);
+    }
+    assertEquals(seen.length, 2);
+  });
+  await withPostgrest(() => countResponse(0), async (store) => {
+    assertEquals(await store.stillSoftDeleted('r1', cutoff), false);
   });
 });
 
@@ -325,7 +380,7 @@ Deno.test('store.isReferenced: a failed re-check throws instead of saying "unref
   await withPostgrest(
     () => new Response('{"message":"x"}', { status: 500, headers: { 'content-type': 'application/json' } }),
     async (store) => {
-      await assertRejects(() => store.isReferenced('observations/a/b.jpg', { liveOnly: false }));
+      await assertRejects(() => store.isReferenced('observations/a/b.jpg', {}));
     },
   );
 });
