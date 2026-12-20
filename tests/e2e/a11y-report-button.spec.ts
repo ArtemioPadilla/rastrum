@@ -14,7 +14,9 @@ for (const { path, base } of [
   test(`report button keeps its badge count in the accessible name (${path})`, async ({ page }) => {
     await page.goto(path);
     const btn = page.locator('#report-issue-btn');
-    await expect(btn).toHaveAttribute('aria-label', base);
+    // Not asserting the bare label here: a failed background request during
+    // load can already have raised the badge.
+    await expect(btn).toHaveAttribute('aria-label', new RegExp(`^${base}`));
 
     // The page's capture hook wraps console.error and refreshes the badge.
     await page.evaluate(() => { console.error('e2e: simulated error 1'); console.error('e2e: simulated error 2'); });
@@ -29,5 +31,10 @@ for (const { path, base } of [
       .withRules(['label-content-name-mismatch', 'aria-prohibited-attr'])
       .analyze();
     expect(results.violations).toEqual([]);
+
+    // Opening the panel clears the badge; the label must drop the count too.
+    await btn.click();
+    await expect(badge).toBeHidden();
+    await expect(btn).toHaveAttribute('aria-label', base);
   });
 }

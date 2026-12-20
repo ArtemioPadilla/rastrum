@@ -513,16 +513,19 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         fabBadge.classList.add('hidden');
       }
     }
-    // Keep the visible badge text inside the accessible name (WCAG 2.5.3).
+    syncFabLabel(errorCount > 0 ? count : null);
+  }
+  // Keep the visible badge text inside the accessible name (WCAG 2.5.3):
+  // the count is in the label exactly while the badge shows it.
+  function syncFabLabel(count) {
     var fabBtn = document.getElementById('report-issue-btn');
-    if (fabBtn) {
-      var base = fabBtn.getAttribute('data-label') || 'Report an issue';
-      // No parentheses: axe drops parenthetical text when matching label to name.
-      var withErrors = fabBtn.getAttribute('data-label-with-errors') || (base + ' — {count}');
-      var label = errorCount > 0 ? withErrors.replace('{count}', count) : base;
-      fabBtn.setAttribute('aria-label', label);
-      fabBtn.setAttribute('title', label);
-    }
+    if (!fabBtn) return;
+    var base = fabBtn.getAttribute('data-label') || 'Report an issue';
+    // No parentheses: axe drops parenthetical text when matching label to name.
+    var withErrors = fabBtn.getAttribute('data-label-with-errors') || (base + ' — {count}');
+    var label = count ? withErrors.replace('{count}', count) : base;
+    fabBtn.setAttribute('aria-label', label);
+    fabBtn.setAttribute('title', label);
   }
   // Register on window so the inline capture hooks can call it
   window.__rastrum_updateFabBadge = updateFabBadge;
@@ -535,6 +538,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     syncBugFields();
     // Clear FAB badge when user opens the report panel
     if (fabBadge) fabBadge.classList.add('hidden');
+    syncFabLabel(null);
     if (typeof dlg.showModal === 'function') dlg.showModal();
     else dlg.setAttribute('open', '');
   }
