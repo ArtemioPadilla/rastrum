@@ -151,7 +151,9 @@ serve(withErrorReporting('weekly-digest', async (req) => {
         .order('created_at', { ascending: false })
         .limit(3);
 
-      const follower_obs = ((followerObsRaw ?? []) as ObsRow[]).map((obs) => ({
+      // PostgREST types the many-to-one embed as an array; at runtime it is
+      // the single row ObsRow describes.
+      const follower_obs = ((followerObsRaw ?? []) as unknown as ObsRow[]).map((obs) => ({
         scientific_name: obs.scientific_name ?? 'Unknown',
         observer_name: obs.users?.display_name ?? 'Unknown',
         observed_at: obs.created_at,
