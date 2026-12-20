@@ -192,6 +192,54 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  deno-check:
+    # S14: Supabase Edge Functions run on Deno 2, but CI only runs their
+    # tests with Deno 1.x and --no-check. This type-checks every function
+    # entry point (and so _shared/) with Deno 2. Not a required check.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Deno 2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: v2.x
+
+      - name: deno check supabase/functions
+        run: |
+          set +e
+          failed=()
+          for f in supabase/functions/*/index.ts; do
+            fn=$(basename "$(dirname "$f")")
+            case "$fn" in _*) continue ;; esac
+            if deno check --quiet "$f" > "check-$fn.log" 2>&1; then
+              echo "ok   $fn"
+            else
+              echo "FAIL $fn ($(grep -c 'TS[0-9]' "check-$fn.log") type errors)"
+              failed+=("$fn")
+            fi
+          done
+          {
+            echo "## deno check (Deno $(deno --version | head -n1 | cut -d' ' -f2))"
+            if [ "${#failed[@]}" -eq 0 ]; then
+              echo "All functions type-check."
+            else
+              echo "Failing: ${failed[*]}"
+              for fn in "${failed[@]}"; do
+                echo "<details><summary>$fn</summary>"
+                echo; echo '```'; grep -E '^(TS|error|    at )' "check-$fn.log" | head -n 60; echo '```'
+                echo "</details>"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "${#failed[@]}" -eq 0 ]
+
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:
   #   runs-on: ubuntu-latest
