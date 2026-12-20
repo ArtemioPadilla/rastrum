@@ -11478,51 +11478,69 @@ DECLARE
   v_country_code text;
   v_doy          int := EXTRACT(DOY FROM CURRENT_DATE)::int;
 BEGIN
+  -- SECURITY DEFINER over a caller-supplied id: a signed-in user may only
+  -- ask for their own challenge (the result reveals which taxa that user
+  -- has observed). service_role has no auth.uid() and is allowed.
+  IF auth.uid() IS NOT NULL AND p_user_id IS DISTINCT FROM auth.uid() THEN
+    RAISE EXCEPTION 'daily_challenge_for_user: only for the calling user'
+      USING ERRCODE = '42501';
+  END IF;
+
   SELECT country_code INTO v_country_code
   FROM public.users WHERE id = p_user_id;
 
-  RETURN QUERY
-  SELECT
-    t.id,
-    t.scientific_name,
-    t.common_name_en,
-    t.common_name_es,
-    t.kingdom,
-    t.rarity_tier,
-    (SELECT mf.url FROM public.media_files mf
-       JOIN public.observations mo ON mo.id = mf.observation_id
-       JOIN public.identifications mi ON mi.observation_id = mo.id AND mi.taxon_id = t.id AND mi.is_primary
-       WHERE mf.is_primary AND mo.sync_status = 'synced'
-         -- #1221 + taxa_thumbnails parity: no fully obscured, graphic or
-         -- dead-organism photo as another user's challenge image.
-         AND mo.obscure_level <> 'full'
-         AND mo.content_sensitive = false
-         AND mo.vital_status IS DISTINCT FROM 'dead'
-       LIMIT 1) AS thumbnail_url,
-    CASE t.kingdom
-      WHEN 'Animalia' THEN COALESCE(t.common_name_es, t.scientific_name) || ' — animal de la región'
-      WHEN 'Plantae'  THEN COALESCE(t.common_name_es, t.scientific_name) || ' — planta local'
-      ELSE COALESCE(t.common_name_es, t.scientific_name) || ' — especie regional'
-    END AS why
-  FROM public.taxa t
-  WHERE (t.rarity_tier IS NULL OR t.rarity_tier <= 3)  -- NULL = unclassified, treat as common
-    AND (
-      v_country_code IS NULL
-      OR EXISTS (
-        SELECT 1 FROM public.observations o
-        JOIN public.identifications i ON i.observation_id = o.id AND i.taxon_id = t.id AND i.is_primary
-        WHERE o.sync_status = 'synced'
-          AND (o.country_code = v_country_code OR o.country_code IS NULL)
+  -- Region first: taxa with a public (not fully obscured) synced
+  -- observation in a place of the user's country. observations have no
+  -- country column; the country comes from the observation's place. If
+  -- nothing qualifies there (or the user has no country), any region.
+  FOR attempt IN 1..2 LOOP
+    RETURN QUERY
+    SELECT
+      t.id,
+      t.scientific_name,
+      t.common_name_en,
+      t.common_name_es,
+      t.kingdom,
+      t.rarity_tier,
+      (SELECT mf.url FROM public.media_files mf
+         JOIN public.observations mo ON mo.id = mf.observation_id
+         JOIN public.identifications mi ON mi.observation_id = mo.id AND mi.taxon_id = t.id AND mi.is_primary
+         WHERE mf.is_primary AND mo.sync_status = 'synced'
+           -- #1221 + taxa_thumbnails parity: no fully obscured, graphic or
+           -- dead-organism photo as another user's challenge image.
+           AND mo.obscure_level <> 'full'
+           AND mo.content_sensitive = false
+           AND mo.vital_status IS DISTINCT FROM 'dead'
+         LIMIT 1) AS thumbnail_url,
+      CASE t.kingdom
+        WHEN 'Animalia' THEN COALESCE(t.common_name_es, t.scientific_name) || ' — animal de la región'
+        WHEN 'Plantae'  THEN COALESCE(t.common_name_es, t.scientific_name) || ' — planta local'
+        ELSE COALESCE(t.common_name_es, t.scientific_name) || ' — especie regional'
+      END AS why
+    FROM public.taxa t
+    WHERE (t.rarity_tier IS NULL OR t.rarity_tier <= 3)  -- NULL = unclassified, treat as common
+      AND (
+        v_country_code IS NULL
+        OR EXISTS (
+          SELECT 1 FROM public.observations o
+          JOIN public.identifications i ON i.observation_id = o.id AND i.taxon_id = t.id AND i.is_primary
+          JOIN public.places pl ON pl.id = o.place_id
+          WHERE o.sync_status = 'synced'
+            AND o.obscure_level <> 'full'
+            AND upper(pl.country_code) = v_country_code
+        )
       )
-    )
-    AND t.id NOT IN (
-      SELECT DISTINCT i2.taxon_id
-      FROM public.observations o2
-      JOIN public.identifications i2 ON i2.observation_id = o2.id AND i2.is_primary
-      WHERE o2.observer_id = p_user_id AND i2.taxon_id IS NOT NULL
-    )
-  ORDER BY md5(p_user_id::text || v_doy::text || t.id::text)
-  LIMIT 1;
+      AND t.id NOT IN (
+        SELECT DISTINCT i2.taxon_id
+        FROM public.observations o2
+        JOIN public.identifications i2 ON i2.observation_id = o2.id AND i2.is_primary
+        WHERE o2.observer_id = p_user_id AND i2.taxon_id IS NOT NULL
+      )
+    ORDER BY md5(p_user_id::text || v_doy::text || t.id::text)
+    LIMIT 1;
+    EXIT WHEN FOUND OR v_country_code IS NULL;
+    v_country_code := NULL;
+  END LOOP;
 END;
 $$;
 
