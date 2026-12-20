@@ -1,0 +1,79 @@
+name: gc-orphan-media dry run
+
+# Runs the deployed gc-orphan-media Edge Function once in DRY RUN and shows
+# what a delete run would do, without waiting for the Sunday cron.
+#
+# It can never delete: there are no inputs and the body is always '{}',
+# which the function treats as a dry run (deleting needs {"mode":"delete"}).
+# tests/unit/gc-dry-run-workflow.test.ts keeps it that way.
+#
+# Actions logs of this repo are public, so only numeric fields of the
+# report are printed: never the raw response, object keys or URLs.
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: gc-orphan-media-dry-run
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    name: Dry run gc-orphan-media
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PROJECT_REF: reppvlqejgoqvitturxp
+    steps:
+      - name: Call the function with body '{}' and print counts only
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET:-}" ]; then
+            echo "::error::CRON_SECRET secret is not set."
+            exit 1
+          fi
+          url="https://${PROJECT_REF}.supabase.co/functions/v1/gc-orphan-media"
+          report="$(mktemp)"
+          status=$(curl -sS -o "$report" -w '%{http_code}' --max-time 300 -X POST \
+            -H "Content-Type: application/json" \
+            -H "X-Cron-Secret: ${CRON_SECRET}" \
+            -d '{}' \
+            "$url")
+          echo "HTTP $status"
+          if [ "$status" -lt 200 ] || [ "$status" -ge 300 ]; then
+            echo "::error::gc-orphan-media answered HTTP $status"
+            exit 1
+          fi
+
+          # Numbers and booleans only; labels are the fixed category names.
+          counts=$(jq '{
+            mode,
+            max_deletes,
+            capped,
+            duration_ms,
+            aborted_phases: (.aborted | length),
+            soft_deleted: (.soft_deleted | with_entries(select(.value | type == "number"))),
+            orphans: (.orphans | with_entries(.value |= with_entries(select(.value | type == "number"))))
+          }' "$report")
+          echo "$counts"
+          {
+            echo "## gc-orphan-media dry run"
+            echo
+            echo '```json'
+            echo "$counts"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          mode=$(jq -r '.mode' "$report")
+          if [ "$mode" != "dry_run" ]; then
+            echo "::error::expected mode dry_run, got $mode"
+            exit 1
+          fi
+          if [ "$(jq '.aborted | length' "$report")" -gt 0 ]; then
+            echo "::error::a phase aborted (a read failed); counts are incomplete"
+            exit 1
+          fi
