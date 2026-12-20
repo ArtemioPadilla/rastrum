@@ -6807,6 +6807,25 @@ CREATE POLICY sponsor_pools_insert_active_credential ON public.sponsor_pools
     )
   );
 
+-- RLS cannot see OLD, so moving an existing pool onto a revoked credential
+-- is blocked here; a revoked credential must not start serving a pool.
+CREATE OR REPLACE FUNCTION public.sponsor_pools_block_revoked_credential()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.credential_id IS DISTINCT FROM OLD.credential_id AND EXISTS (
+    SELECT 1 FROM public.sponsor_credentials c
+     WHERE c.id = NEW.credential_id AND c.revoked_at IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'sponsor_pools: credential % is revoked', NEW.credential_id
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_pools_block_revoked_credential ON public.sponsor_pools;
+CREATE TRIGGER sponsor_pools_block_revoked_credential
+  BEFORE UPDATE OF credential_id ON public.sponsor_pools
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_block_revoked_credential();
+
 -- pool_consumption is read-only for the user themselves; service role
 -- (the identify EF) does the increments via RPC.
 DROP POLICY IF EXISTS pool_consumption_self_read ON public.pool_consumption;

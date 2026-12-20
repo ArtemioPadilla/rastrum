@@ -1732,6 +1732,13 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
+  -- Test pools-4b: nor onto the sponsor's own revoked credential.
+  BEGIN
+    UPDATE public.sponsor_pools SET credential_id = 'cb000000-0000-0000-0000-0000000000c2' WHERE id = pool_id;
+    RAISE EXCEPTION 'FAIL [pools-4b]: pool repointed at a revoked credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
   -- Test pools-5: delete and re-create for the same credential pays no more karma.
   DELETE FROM public.sponsor_pools WHERE id = pool_id;
   INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
