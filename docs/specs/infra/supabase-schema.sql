@@ -7865,6 +7865,7 @@ DECLARE
   v_observer_id  uuid;
   v_other_rg_exists boolean;
   v_already_awarded boolean;
+  v_promoted_rows   integer := 0;
 BEGIN
   WITH weighted AS (
     SELECT i.taxon_id,
@@ -7922,6 +7923,12 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Serialize concurrent recomputes of one observation, so two calls cannot
+  -- both read "not yet research grade" and both pay the voters.
+  PERFORM 1 FROM public.identifications
+   WHERE observation_id = p_observation_id AND is_primary
+     FOR UPDATE;
+
   SELECT COALESCE(bool_or(is_research_grade), false)
     INTO prev_research_grade
     FROM public.identifications
@@ -7933,7 +7940,11 @@ BEGIN
      WHERE observation_id = p_observation_id
        AND taxon_id = winning_taxon
        AND is_primary;
-    was_promoted := NOT prev_research_grade;
+    -- Promoted only if a primary row actually took the flag: when the
+    -- community winner differs from the primary taxon nothing changes, and
+    -- karma must not be paid again on every call.
+    GET DIAGNOSTICS v_promoted_rows = ROW_COUNT;
+    was_promoted := v_promoted_rows > 0 AND NOT prev_research_grade;
   END IF;
 
   IF NOT was_promoted THEN RETURN; END IF;

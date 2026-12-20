@@ -8,7 +8,8 @@
 -- validated_by; a validator with expertise anywhere in the taxon's lineage
 -- weighs 3.0, anyone else 1.0; a unique top score >= 2.0 with >= 2
 -- validators promotes the primary row; the research-grade floor (confidence
--- >= 0.4, enforce_rg_quality_trigger) still blocks promotion.
+-- >= 0.4, enforce_rg_quality_trigger) still blocks promotion; karma is paid
+-- once, on an actual promotion, and never on a repeated call.
 --
 -- Run by db-validate.yml after the schema apply:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/consensus.sql
@@ -25,14 +26,14 @@ DECLARE
   ex CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000e1';  -- expert on g
   n  integer;
 BEGIN
-  -- Validators v01..v11 (…0000000000f01 style ids). Each case uses its own:
+  -- Validators v01..v13 (…0000000000f01 style ids). Each case uses its own:
   -- a win grants the winners lineage expertise (award_karma), which would
   -- otherwise change the weights of a later case.
   INSERT INTO auth.users (id, email) VALUES (obs, 'cons-obs@test.rastrum'), (ex, 'cons-ex@test.rastrum')
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.users (id, username, display_name) VALUES (obs, 'cons_obs', 'Obs'), (ex, 'cons_ex', 'Expert')
   ON CONFLICT (id) DO NOTHING;
-  FOR n IN 1..11 LOOP
+  FOR n IN 1..13 LOOP
     INSERT INTO auth.users (id, email)
       VALUES (format('c0c00000-0000-0000-0000-000000000f%s', lpad(n::text, 2, '0'))::uuid,
               format('cons-v%s@test.rastrum', n))
@@ -63,7 +64,8 @@ BEGIN
       ('two_validators', 'c0c00000-0000-0000-0000-0000000000a1'::uuid, 0.80),
       ('tie',            'c0c00000-0000-0000-0000-0000000000a2'::uuid, 0.80),
       ('expert_weight',  'c0c00000-0000-0000-0000-0000000000a3'::uuid, 0.80),
-      ('floor',          'c0c00000-0000-0000-0000-0000000000a4'::uuid, 0.30)
+      ('floor',          'c0c00000-0000-0000-0000-0000000000a4'::uuid, 0.30),
+      ('winner_not_primary', 'c0c00000-0000-0000-0000-0000000000a5'::uuid, 0.80)
     ) AS t(k, id, conf)
   LOOP
     INSERT INTO public.observations (id, observer_id, sync_status) VALUES (r.id, observer, 'synced');
@@ -80,13 +82,14 @@ DECLARE
   z  CONSTANT uuid := 'c0c00000-0000-0000-0000-000000000003';
   ex CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000e1';
   v  uuid[] := ARRAY(SELECT format('c0c00000-0000-0000-0000-000000000f%s', lpad(n::text, 2, '0'))::uuid
-                       FROM generate_series(1, 11) n);
-  a1 uuid; a2 uuid; a3 uuid; a4 uuid;
+                       FROM generate_series(1, 13) n);
+  a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid;
 BEGIN
   SELECT obs_id INTO a1 FROM pg_temp._cons_case WHERE k = 'two_validators';
   SELECT obs_id INTO a2 FROM pg_temp._cons_case WHERE k = 'tie';
   SELECT obs_id INTO a3 FROM pg_temp._cons_case WHERE k = 'expert_weight';
   SELECT obs_id INTO a4 FROM pg_temp._cons_case WHERE k = 'floor';
+  SELECT obs_id INTO a5 FROM pg_temp._cons_case WHERE k = 'winner_not_primary';
   INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by) VALUES
     -- two_validators: s 1+1 = 2.0, 2 validators -> RG
     (a1, s, 0.9, 'human', false, v[1]), (a1, s, 0.9, 'human', false, v[2]),
@@ -98,7 +101,10 @@ BEGIN
     (a3, s, 0.9, 'human', false, ex),   (a3, s, 0.9, 'human', false, v[7]),
     (a3, z, 0.9, 'human', false, v[8]), (a3, z, 0.9, 'human', false, v[9]),
     -- floor: s 2.0 with 2 validators, but the primary row is 0.30
-    (a4, s, 0.9, 'human', false, v[10]), (a4, s, 0.9, 'human', false, v[11]);
+    (a4, s, 0.9, 'human', false, v[10]), (a4, s, 0.9, 'human', false, v[11]),
+    -- winner_not_primary: z wins 2.0 but the primary row is s, so nothing
+    -- is promoted and no karma may be paid, however often it is called
+    (a5, z, 0.9, 'human', false, v[12]), (a5, z, 0.9, 'human', false, v[13]);
 END $$;
 
 -- Case 1: two agreeing validators promote the primary row. Called as
@@ -164,6 +170,39 @@ BEGIN
   END IF;
 END $$;
 
-DO $$ BEGIN RAISE NOTICE 'consensus suite: 4 of 4 cases passed'; END $$;
+-- Case 5: repeated calls when the winner is not the primary taxon pay nothing.
+SELECT public.recompute_consensus('c0c00000-0000-0000-0000-0000000000a5');
+SELECT public.recompute_consensus('c0c00000-0000-0000-0000-0000000000a5');
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.karma_events
+   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a5';
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [consensus winner_not_primary]: % karma_events paid without a promotion', n;
+  END IF;
+END $$;
+
+-- Case 6: re-running a promoted observation pays nothing new.
+DO $$
+DECLARE
+  before bigint;
+  after  bigint;
+BEGIN
+  SELECT count(*) INTO before FROM public.karma_events
+   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a1';
+  IF before = 0 THEN
+    RAISE EXCEPTION 'FAIL [consensus repeat]: the promotion in case 1 paid no karma';
+  END IF;
+  PERFORM public.recompute_consensus('c0c00000-0000-0000-0000-0000000000a1');
+  SELECT count(*) INTO after FROM public.karma_events
+   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a1';
+  IF after <> before THEN
+    RAISE EXCEPTION 'FAIL [consensus repeat]: a second call paid % more karma_events', after - before;
+  END IF;
+END $$;
+
+DO $$ BEGIN RAISE NOTICE 'consensus suite: 6 of 6 cases passed'; END $$;
 
 ROLLBACK;
