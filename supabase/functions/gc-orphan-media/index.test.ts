@@ -251,9 +251,9 @@ Deno.test('resolveOrphanMinDays: default 30, never below 7', () => {
 Deno.test('phase 2 deletes old unreferenced objects and keeps one a re-check finds', async () => {
   const w = setup({
     referenced: ['avatars/u1/me.jpg'],
-    other: ['observations/o2/raced.jpg'],
+    other: [`observations/${OF}/raced.jpg`],
     objects: {
-      'observations/': [obj(`observations/${OF}/orphan.jpg`, 30), obj('observations/o2/raced.jpg', 30), obj('observations/o3/fresh.jpg', 1)],
+      'observations/': [obj(`observations/${OF}/orphan.jpg`, 30), obj(`observations/${OF}/raced.jpg`, 30), obj('observations/o3/fresh.jpg', 1)],
       'avatars/': [obj('avatars/u1/me.jpg', 300), obj('avatars/u2/old.jpg', 300)],
     },
   });
@@ -627,22 +627,35 @@ Deno.test('runGc purges expired trash in delete mode under its own cap, counts o
 
 const OBS = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-2222-4333-8444-555555555555';
+const USER = '77777777-2222-4333-8444-555555555555';
+
+import { MAX_ORPHAN_CHECKS } from './index.ts';
 
 Deno.test('an orphan whose folder is not an observation with media rows is kept for 180 days: it may be waiting to sync', async () => {
   const w = setup({
     observationIds: [OBS],
+    userIds: [USER],
     objects: {
       'observations/': [
         obj(`observations/${OBS}/synced.jpg`, 40),
         obj(`observations/${OTHER}/pending.jpg`, 40),
         obj('observations/not-a-uuid/pending.jpg', 40),
         obj(`observations/${OTHER}/abandoned.jpg`, 180),
+        obj(`observations/${USER}/cli.jpg`, 40),
       ],
     },
   });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
-  assertEquals(w.removed.sort(), [`observations/${OBS}/synced.jpg`, `observations/${OTHER}/abandoned.jpg`]);
+  assertEquals(w.removed.sort(), [`observations/${OBS}/synced.jpg`, `observations/${OTHER}/abandoned.jpg`, `observations/${USER}/cli.jpg`].sort());
   assertEquals(report.orphans['observations/'].pending_sync, 2);
+});
+
+Deno.test('phase 2 examines at most MAX_ORPHAN_CHECKS candidates per run, kept ones included', async () => {
+  const kept = Array.from({ length: MAX_ORPHAN_CHECKS + 5 }, (_, i) => obj(`observations/${OTHER}/${i}.jpg`, 40));
+  const w = setup({ observationIds: [], objects: { 'observations/': kept, 'avatars/': [obj('avatars/u/x.png', 40)] } });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(report.orphans['observations/'].pending_sync, MAX_ORPHAN_CHECKS);
+  assertEquals([w.removed, report.capped], [[], true]);
 });
 
 Deno.test('avatars/ orphans do not wait for a sync', async () => {

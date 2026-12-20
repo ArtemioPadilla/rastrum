@@ -23,7 +23,10 @@ deleted for good.
   old (`pending_sync`) unless the folder is an observation that already
   has at least one `media_files` row: the PWA uploads photos before it
   writes the observation and its media rows, so a device whose sync keeps
-  failing may still claim it.
+  failing may still claim it. Folders named after a user id (the API/CLI
+  layout `observations/<user_id>/`) are not held. Side effect: leftovers
+  of a deleted observation whose R2 delete failed also wait 180 days.
+  Phase 2 examines at most 1000 candidates per run.
 - Objects whose LastModified or Size R2 does not report are kept
   (`unknown_age` / `unknown_size` in the report).
 - An object that is already missing when the move starts is counted as

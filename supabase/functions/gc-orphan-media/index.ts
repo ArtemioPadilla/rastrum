@@ -37,8 +37,9 @@
  *   re-checked right before deletion.
  *   An orphan under observations/<folder>/ is kept until
  *   PENDING_SYNC_MIN_DAYS (180) unless the folder is an observation with
- *   at least one media_files row: otherwise its rows may still be waiting
- *   in a device's outbox.
+ *   at least one media_files row, or a user id (the API/CLI layout):
+ *   otherwise its rows may still be waiting in a device's outbox. At most
+ *   MAX_ORPHAN_CHECKS (1000) candidates are examined per run.
  *   A copy whose source is already missing (404 NoSuchKey) counts as
  *   already_gone, so its row can still be hard-deleted.
  * Phase 3 — trash/ objects at least TRASH_RETENTION_DAYS (30) old are
@@ -80,6 +81,9 @@ export const TRASH_RETENTION_DAYS = 30;
  *  whose folder is not an observation with at least one media row may still
  *  be waiting in a device's outbox: keep it this long. */
 export const PENDING_SYNC_MIN_DAYS = 180;
+/** Phase 2 examines at most this many candidates per run (each costs DB
+ *  queries), so a large backlog of kept objects cannot run past the timeout. */
+export const MAX_ORPHAN_CHECKS = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
 const PAGE = 1000;
@@ -648,8 +652,12 @@ export async function runGc(
     if (obj.lastModified && obj.lastModified.getTime() <= ageCutoff) return false;
     const folder = obj.key.split('/')[1] ?? '';
     if (!UUID_RE.test(folder)) return true;
-    return !(await store.observationHasMedia(folder));
+    if (await store.observationHasMedia(folder)) return false;
+    // observations/<user_id>/ is the API/CLI layout: not a device outbox.
+    return !(await store.isUserId(folder));
   };
+
+  let checks = 0;
 
   // Phase 2 — orphans. No reference set, no phase.
   let referenced: Set<string> | null = null;
@@ -673,10 +681,12 @@ export async function runGc(
       r.candidates = plan.candidates.length;
       r.bytes = plan.candidates.reduce((s, o) => s + (o.size ?? 0), 0);
       for (const obj of plan.candidates) {
-        if (budget <= 0) { report.capped = true; break; }
+        if (budget <= 0 || checks >= MAX_ORPHAN_CHECKS) { report.capped = true; break; }
+        checks++;
         try {
-          if (await store.isReferenced(obj.key, {})) { r.kept_on_recheck++; continue; }
+          // One cheap query first; the full re-check is several LIKE counts.
           if (prefix === 'observations/' && await maybePendingSync(obj)) { r.pending_sync++; continue; }
+          if (await store.isReferenced(obj.key, {})) { r.kept_on_recheck++; continue; }
         } catch {
           r.errors++;
           continue;
