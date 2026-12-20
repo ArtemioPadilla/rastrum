@@ -110,6 +110,12 @@ type IdentifyRequest = {
    * PlantNet ignores this (plant-focused, no bbox hint support).
    */
   crop_bbox?: [number, number, number, number];
+  /**
+   * Server-to-server only (api, mcp): the token user the service-role
+   * caller acts for. When set, that user must own observation_id for the
+   * result to be written. Ignored for non-service callers.
+   */
+  actor_user_id?: string;
 };
 
 type IDResult = {
@@ -130,6 +136,7 @@ type CascadeAttempt = {
 };
 
 import { isPlantLikeHint } from './_helpers.ts';
+import { decideIdentificationWrite, timingSafeEqual, type ObserverLookup } from './write-auth.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CONFIDENCE_THRESHOLD = 0.7;
@@ -503,7 +510,7 @@ export async function handler(req: Request): Promise<Response> {
     const supabaseUrlForRl = Deno.env.get('SUPABASE_URL');
     const serviceRoleForRl = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (supabaseUrlForRl && serviceRoleForRl) {
-      const dbForRl = createClient(supabaseUrlForRl, serviceRoleForRl, { auth: { persistSession: false } });
+      const dbForRl = createClient(supabaseUrlForRl, serviceRoleForRl, { auth: { persistSession: false, autoRefreshToken: false } });
       const allowed = await checkAnonRateLimit(dbForRl, ip, 'identify', ANON_LIMIT, WINDOW_SEC);
       if (!allowed) {
         return corsResponse(
@@ -573,7 +580,7 @@ export async function handler(req: Request): Promise<Response> {
       if (!serviceRole || !supabaseUrl) {
         throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
       }
-      serviceDb = createClient(supabaseUrl, serviceRole);
+      serviceDb = createClient(supabaseUrl, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } });
     }
     return serviceDb;
   }
@@ -581,14 +588,48 @@ export async function handler(req: Request): Promise<Response> {
   // Resolve the JWT-bearing user (if any). Used as the sponsorship beneficiary
   // and as the rate-limit subject. Anonymous callers fall through to BYO-only.
   let beneficiaryId: string | null = null;
-  if (hasAuth && serviceRole && supabaseUrl) {
-    const jwt = req.headers.get('authorization')!.slice('Bearer '.length).trim();
+  const bearer = hasAuth ? req.headers.get('authorization')!.slice('Bearer '.length).trim() : '';
+  // Server-to-server callers (retry-unidentified, api, mcp) send the
+  // service-role key itself as the bearer.
+  const isServiceCaller = !!serviceRole && bearer.length > 0 && timingSafeEqual(bearer, serviceRole);
+  if (hasAuth && !isServiceCaller && serviceRole && supabaseUrl) {
     try {
-      const { data, error } = await db().auth.getUser(jwt);
+      const { data, error } = await db().auth.getUser(bearer);
       if (!error && data.user) beneficiaryId = data.user.id;
     } catch {
       beneficiaryId = null;
     }
+  }
+
+  // Write gate: decide up front whether a result may be written onto
+  // body.observation_id, so a caller who may not write is refused before
+  // any provider quota is spent. See ./write-auth.ts.
+  const writeDecision = await decideIdentificationWrite({
+    observationId: body.observation_id,
+    isServiceCaller,
+    userId: beneficiaryId,
+    actorUserId: isServiceCaller && typeof body.actor_user_id === 'string' && body.actor_user_id.length > 0
+      ? body.actor_user_id
+      : null,
+    lookupObserver: async (id: string): Promise<ObserverLookup> => {
+      const { data, error } = await db()
+        .from('observations')
+        .select('observer_id')
+        .eq('id', id)
+        .maybeSingle();
+      if (error) return { error: true };
+      if (!data) return { found: false };
+      return { found: true, observerId: (data as { observer_id: string | null }).observer_id };
+    },
+  });
+  if (writeDecision.kind === 'deny') {
+    return corsResponse(
+      JSON.stringify({ error: 'forbidden', reason: writeDecision.reason }),
+      { status: 403, headers: { 'content-type': 'application/json' } },
+    );
+  }
+  if (writeDecision.kind === 'skip' && writeDecision.reason === 'owner_lookup_failed') {
+    await recordFunctionError('identify', 'write_owner_lookup_failed', { severity: 'error' });
   }
 
   // Credential resolution — ordered fallback chain (#693).
@@ -975,7 +1016,7 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
-  if (body.observation_id !== 'cascade-only') {
+  if (writeDecision.kind === 'persist') {
     if (serviceRole && supabaseUrl) {
       // Upsert the taxon so observations.primary_taxon_id can be resolved.
       // The identify cascade returns enough metadata (scientific_name, kingdom,
