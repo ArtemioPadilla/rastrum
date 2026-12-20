@@ -256,7 +256,7 @@ registrar la primera observación.
 
 | Archivo | Qué hace |
 |---|---|
-| `.github/workflows/keepalive.yml` | Días 1 y 15: `PUT …/enable` a todo workflow no deshabilitado a mano. Reinicia el contador de 60 días y revive lo ya deshabilitado |
+| `.github/workflows/keepalive.yml` | Días 1 y 15: `PUT …/enable` a todo workflow no deshabilitado a mano. Reinicia el contador de 60 días y revive lo ya deshabilitado, salvo `vision-providers-smoke` (llama APIs de pago: solo vuelve si lo habilitas tú) |
 | `.github/workflows/ops-alert.yml` | Un fallo de un schedule o de un deploy en `main` abre un issue `ops-alert: <workflow>` (uno por workflow, con contador de fallos consecutivos); se cierra solo con el siguiente verde |
 | `.github/workflows/ops-heartbeat.yml` | Cada 6 h: crons fallidos, respuestas pg_net no-2xx, ráfagas en `function_errors` y jobs diarios estancados. Si encuentra algo, falla y ops-alert abre el issue. Solo imprime nombres y conteos (los logs del repo son públicos) |
 | `.github/workflows/scheduled-scans.yml` + `codeql.yml`/`lhci.yml` | Los schedules de CodeQL y LHCI salen de los workflows que producen checks requeridos (`workflow_call`) |
@@ -273,44 +273,72 @@ registrar la primera observación.
 Typecheck limpio; todos los tests unitarios en verde; `actionlint` limpio en
 los workflows nuevos.
 
-### Fase 1 — desbloqueo (1 semana, casi todo clics)
+### Cómo leer el plan
 
-1. Re-habilitar `codeql.yml` y `lhci.yml` (y con ellos, de una vez, los otros
-   seis) para que los checks requeridos vuelvan a reportar (§6).
-2. Mergear #1215 → #1216 → #1217 → #1218 → #1219 (y #1220). Están en verde
-   desde junio; #1219 cierra el agujero latente de coordenadas sensibles.
-3. Mergear esta rama. Correr *Keepalive* a mano una vez. Copiar los 4
-   `PUBLIC_*` a los secrets de Dependabot.
-4. Decidir sobre `gc-orphan-media` (S4): una corrida con `GC_DRY_RUN=true`,
-   revisar los logs, quitar el flag, arreglar el header y sacar la entrada del
-   allowlist.
-5. Arreglar `sync-error` (S6), el triage (§3) y la paridad de fuentes de ID
-   (§3, fila 2).
-6. Quitar el claim falso de "sincroniza con GBIF/CONABIO" (R6) y poner
-   topics + homepage al repo (R8).
+- **Quién.** *Agente*: un PR que escribe una sesión de Claude, con commits
+  atómicos y todos los checks requeridos en verde. *Tú*: un clic, un secreto
+  o una decisión. *Tras tu OK*: el agente no empieza sin tu sí explícito,
+  porque factura, publica, borra datos o cambia configuración (§8.3).
+- **Listo cuando.** Es la evidencia de que funcionó, no "se mergeó". Sigue la
+  regla de `docs/silent-failure-patterns.md`: verificar el resultado, no el
+  exit code.
 
-### Fase 2 — motor de crecimiento (2–4 semanas)
+### Fase 1 — Desbloqueo (semana del 2026-12-21)
 
-7. Worker de share (R1) + Wrapped público.
-8. Catálogo semilla GBIF + páginas de especie y lugar estáticas con JSON-LD
-   (R2/R3), sitemap limpio con `lastmod` (R5).
-9. `llms.txt` + OpenAPI + MCP Registry (R7).
-10. DwC-A automático a GBIF con `occurrenceID` resoluble (R6).
-11. Vista `ai_accuracy` + snapshot semanal (§3).
-12. Programar `recompute-taxa-cache`, lotería de expertos y baseline GBIF
-    (S8); WDPA dinámico (S9); OPTIONS a cada EF en el heartbeat (S12).
+| # | Qué | Quién | Listo cuando |
+|---|---|---|---|
+| 1.1 | Re-habilitar CodeQL, Lighthouse CI, Nightly Smoke Test, db-advisor-smoke, Enrich taxa y Admin observability dry-run. No se tocan `vision-providers-smoke` (llama APIs de pago; ver 1.14) ni `Smoke Test – Nightly` (#1215 lo borra) | Agente | **Hecho el 2026-12-20** |
+| 1.2 | PR de esta rama con auto-merge | Agente | **Abierto el 2026-12-20**; se mergea solo con los checks en verde |
+| 1.3 | Mergear #1215–#1220. Probados juntos con esta rama: sin conflictos, typecheck limpio y 3062 tests unitarios en verde. #1219 cierra el hueco latente de coordenadas sensibles | Tú decides; el agente arma auto-merge | Los 6 cerrados; `main` en verde |
+| 1.4 | Después del merge, disparar Keepalive una vez y revisar la primera reconciliación. La prueba en seco del 2026-12-20 sobre el historial real solo abriría `ops-alert: db-advisor-smoke` | Agente | Keepalive y Ops heartbeat en verde; issues `ops-alert` solo para fallas reales |
+| 1.5 | **WDPA antes del 1 de enero (S9).** Resolver en runtime el nombre del release vigente; el hardcodeado ya da 404 y el workflow corre el 2027-01-01 | Agente | `WDPA Import` en verde, o un `workflow_dispatch` de prueba en verde |
+| 1.6 | `gc-orphan-media` (S4): **las fotos borradas siguen públicas.** Primero un PR con header correcto y `GC_DRY_RUN=true`; tú lees el log; luego un PR que quita el flag y la entrada del allowlist | Agente tras tu OK; tú revisas el log (20 min) | Sin 403 en el heartbeat; las URLs de fotos borradas dan 404 |
+| 1.7 | `sync-error` sin JWT (S6). Va después de #1215, que toca el mismo archivo | Agente tras tu OK | Un POST anónimo da 2xx y aparecen filas |
+| 1.8 | Paridad de fuentes de ID: ampliar `identifications_source_check` (aditivo) y confirmar qué clave escribe SpeciesNet antes de tocar el techo de confianza | Agente; tú revisas (toca el firewall de consenso) | Un test recorre cada `source:` del cliente contra el CHECK |
+| 1.9 | Triage: mostrar el error de `gh models` en vez de `2>/dev/null`, o pasar a `actions/ai-inference` | Agente | El siguiente issue recibe etiquetas |
+| 1.10 | Quitar el claim falso "sincroniza con GBIF/CONABIO" (R6) | Agente | Meta description corregido en EN y ES |
+| 1.11 | Topics y homepage del repo (R8) | Agente tras tu OK (configuración del repo) | Visibles en GitHub |
+| 1.12 | Secrets de Dependabot: copiar los 4 `PUBLIC_*` | Tú (3 min) | El primer PR de Dependabot pasa y se mergea solo |
+| 1.13 | Confirmar la auto-renovación de rastrum.org (vence el 2027-04-26) | Tú (2 min) | El registrador muestra auto-renew |
+| 1.14 | Decidir si vuelve `vision-providers-smoke` (centavos por noche con llaves reales). Keepalive ya no lo revive solo | Tú | Habilitado a mano, o apagado a propósito |
 
-### Fase 3 — autonomía completa (backlog)
+### Fase 2 — Robustez y motor de crecimiento (enero 2027)
 
-13. Reloj externo: Worker de Cloudflare con cron que dispara una allowlist
-    fija (keepalive, reconcile, heartbeat); necesita un PAT *fine-grained*
-    como secreto del Worker (§8).
-14. Golden-set mensual + modelos configurables (S10).
-15. Email semanal al mantenedor (salud + crecimiento + IA).
-16. Ciclo issue → agente → PR para `ops-alert` y `auto-fix-candidate`.
-17. Pisos de calidad que suben solos; sincronización del roadmap.
-18. TWA en Play Store (R9), pt-BR sobre las páginas de entidad (R10), embeds
-    y feeds (R11).
+| # | Qué | Quién | Listo cuando |
+|---|---|---|---|
+| 2.1 | Lint de workflows (W7): `actionlint` y `zizmor` en `ci.yml`, acciones fijadas por SHA (Dependabot las mantiene) | Agente | Un workflow que no parsea hace fallar el PR |
+| 2.2 | Trabajo programado faltante (S8): `recompute-taxa-cache`, lotería de expertos, baseline GBIF. Más un ratchet: toda EF cron-only tiene schedule | Agente | El heartbeat ve sus corridas en 2xx |
+| 2.3 | Heartbeat más amplio: `OPTIONS` a cada EF (S12), poda de `cron.job_run_details` (S13), RDAP del dominio a 60 días (S15) | Agente | Cada chequeo probado contra un caso que falla |
+| 2.4 | Reloj externo + share (W1 + R1): Worker en `og.rastrum.org` que sirve el HTML OG con `content-type` correcto y la imagen en PNG, y por cron dispara keepalive, reconcile y heartbeat | Agente escribe; tú creas un PAT *fine-grained* (Actions:write, solo este repo) como secreto del Worker, y el DNS (15 min) | `/health` muestra un despacho de menos de 30 min; un link compartido en WhatsApp muestra la tarjeta |
+| 2.5 | Catálogo semilla GBIF y páginas estáticas de especie y lugar con JSON-LD (R2/R3); sitemap limpio con `lastmod` (R5) | Agente | Las páginas de especie están en el sitemap con `lastmod` y el rebuild semanal agrega nuevas |
+| 2.6 | `llms.txt` y OpenAPI en build; MCP Registry (R7) | Agente; tú publicas en el registro | `/llms.txt` y `/openapi.json` dan 200 |
+| 2.7 | Vista `ai_accuracy` y snapshot semanal (§3 P1), sin tocar `recompute_consensus` | Agente | La primera semana tiene precisión por proveedor y reino |
+| 2.8 | `/metrics/` público: "sin datos", nunca 0 (W5) | Agente, tras decidir qué se publica | La página se actualiza en cada rebuild |
+
+### Fase 3 — Autonomía completa (febrero–marzo 2027)
+
+| # | Qué | Quién | Necesita |
+|---|---|---|---|
+| 3.1 | DwC-A automático a GBIF con `occurrenceID` resoluble (R6) | Agente; tú consigues el endorsement de publicador GBIF | Horas, una vez |
+| 3.2 | Canario de credenciales y de entrega con `break_check` (W2) | Agente tras tu OK | Centavos al mes |
+| 3.3 | Golden-set mensual y modelos configurables (S10) | Agente tras tu OK | Cuota de proveedores |
+| 3.4 | Email semanal al mantenedor: salud, IA, funnel y crecimiento (§3 P1) | Agente | Cuota de Resend |
+| 3.5 | Auto-revisión rotativa con retiro (W3) y retro semanal con postmortems (W4) | Agente tras tu OK | Cuota de Claude, con tope semanal fijo |
+| 3.6 | Reparación por agente sobre issues `ops-alert` (W8): máximo 2 al día, nunca auto-merge | Agente tras tu OK | Cuota de Claude |
+| 3.7 | Cola social en español primero (W6): juez, topes, UTM, nunca coordenadas sensibles | Agente tras tu OK; tú creas las cuentas | Cuentas en Bluesky y Mastodon |
+| 3.8 | Pisos de calidad que suben solos y roadmap sincronizado | Agente | — |
+| 3.9 | Toolchain fija (S14): `setup-cli` versionado, Deno 2 en CI, `supabase-js` uniforme, Node 24 antes del 2027-04-30 | Agente | — |
+| 3.10 | Medir la cuota de PlantNet y la de Resend, con alerta (S11) | Agente | — |
+| 3.11 | TWA en Play Store (R9) | Agente; tú pones la cuenta de Play y el keystore | Pago único de la cuenta |
+| 3.12 | pt-BR sobre las páginas de entidad (R10); embeds y feeds (R11) | Agente | — |
+
+### Reglas mientras se ejecuta
+
+- Un PR por tema y commits atómicos. Nada se mergea con un check rojo, y
+  solo Dependabot no-major se mergea sin que tú digas sí.
+- Cada falla nueva que aparezca: una fila en
+  `docs/silent-failure-patterns.md` y, si se puede, su guarda en el mismo PR.
+- Próxima auditoría: 2027-01-19, contra los KPIs de §7.
 
 ---
 
@@ -318,12 +346,12 @@ los workflows nuevos.
 
 | Acción | Frecuencia | Tiempo |
 |---|---|---|
-| Re-habilitar workflows hoy (`gh workflow enable` o Actions → Enable) | una vez | 2 min |
-| Mergear #1215–#1220 y esta rama | una vez | 15 min |
+| Decir sí a #1215–#1220 (esta rama ya se mergea sola) | una vez | 1 min |
+| Decidir si vuelve `vision-providers-smoke` (factura) | una vez | 1 min |
 | Secrets de Dependabot (4 valores públicos) | una vez | 3 min |
 | `gc-orphan-media` en dry-run → revisar → activar | una vez | 20 min |
 | Confirmar auto-renovación de `rastrum.org` | una vez | 2 min |
-| Token *fine-grained* en Vault (Fase 3) | anual (rotación) | 5 min |
+| PAT *fine-grained* como secreto del Worker (2.4) | anual (rotación) | 5 min |
 | Endorsement de publicador GBIF, cuenta de Play Console | una vez cada uno | horas |
 | Leer los issues `ops-alert` y mergear majors de Dependabot | ~mensual | 15–30 min |
 
@@ -370,10 +398,10 @@ capas: **detectar → reparar (con topes) → prevenir (un test por cada falla)
 | W2 | **Canario de credenciales y de entrega**, diario, con un input `break_check` que rompe una pieza a propósito para probar que la alarma suena | Probar `SUPABASE_DB_URL`, el `CRON_SECRET` (una llamada a una EF cron debe dar 2xx, no 403), R2, PlantNet y la llave de Anthropic (`validateAnthropicKey()`, `max_tokens:1`). Entrega: último deploy, último `weekly-digest`, último `award-badges` | Las llamadas a proveedores de pago cuestan casi nada, pero cuentan como "algo que factura al operador" |
 | W3 | **Auto-revisión rotativa con retiro.** Una dimensión por semana (`dimensions.json`), máximo 3 hallazgos, y un paso que cierra los hallazgos viejos que ya no aplican | Dimensiones: falla silenciosa, paridad EN/ES, contraste/a11y, cobertura RLS, SEO/reach, código muerto | Gasta cuota de Claude |
 | W4 | **Retro semanal y digest al dueño.** Postmortems en `docs/incidents/`, actualizar el catálogo de fallas, hasta 3 PRs con números antes/después | Igual, con salida a un issue semanal: no hay canal privado como el Telegram de Watchboard | Gasta cuota; depende de W3 |
-| W5 | **Métricas públicas donde `null` ≠ 0.** `metrics-daily.yml` escribe `public/_metrics/*.json`; si falta una credencial queda `null` con aviso, nunca 0 | Página `/metrics/`: observaciones por semana, usuarios activos, especies, MTTD y tráfico. Mostrar "sin datos" en vez de 0 | Fase 2; requiere decidir qué se publica |
+| W5 | **Métricas públicas donde `null` ≠ 0.** `metrics-daily.yml` escribe `public/_metrics/*.json`; si falta una credencial queda `null` con aviso, nunca 0 | Página `/metrics/`: observaciones por semana, usuarios activos, especies, MTTD y tráfico. Mostrar "sin datos" en vez de 0 | Fase 2 (2.8); requiere decidir qué se publica |
 | W6 | **Cola social para reach.** Claude cura y un juez aprueba solo arriba de 0.85; topes por red, ventana anti-duplicados, UTM, una cuenta en español que prioriza LatAm, revisión semanal de engagement por tipo de post | "Observación de la semana", especie del día y Wrapped hacia Bluesky/Mastodon, en español primero. Solo observaciones CC-BY/CC0, nunca coordenadas de especies sensibles | Publica en público: necesita cuentas, topes y el OK del dueño. Nunca se reintenta sola |
 | W7 | **Lint estático de workflows.** En Watchboard, un error de parseo paró `daily-video` 7.5 semanas sin un solo log | `actionlint` (y `zizmor`) en CI, y acciones fijadas por SHA. Un workflow solo programado que no parsea no genera ningún run, así que ni ops-alert ni la reconciliación lo ven | El siguiente paso más barato: sin secretos ni cuota |
-| W8 | **Reparación por agente con topes.** Tras 3 fallas idénticas en 90 min o más, una sola sesión de Claude escribe un arreglo mínimo en un PR que nunca se mergea solo (máximo 2 por día; la misma falla no se reintenta en 7 días) | Sobre los issues `ops-alert` (Fase 3, ítem 16) | Gasta cuota; conviene después de W1–W3 |
+| W8 | **Reparación por agente con topes.** Tras 3 fallas idénticas en 90 min o más, una sola sesión de Claude escribe un arreglo mínimo en un PR que nunca se mergea solo (máximo 2 por día; la misma falla no se reintenta en 7 días) | Sobre los issues `ops-alert` (3.6) | Gasta cuota; conviene después de W1–W3 |
 
 ### 8.3 Lo que el sistema nunca hace solo
 
