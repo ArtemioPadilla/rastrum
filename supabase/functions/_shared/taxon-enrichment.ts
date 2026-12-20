@@ -31,6 +31,7 @@ export type TaxonRow = {
   common_name_en: string | null;
   description_es: string | null;
   description_en: string | null;
+  enrich_attempted_at?: string | null;
 };
 
 export type TaxonUpdate = Partial<{
@@ -45,8 +46,20 @@ export type EnrichmentPlan = {
   update: TaxonUpdate;
   /** Set separately: gbif_taxon_key is UNIQUE and may already belong to another row. */
   gbifKey: number | null;
+  /** False when GBIF did not answer (network/5xx): the attempt should not count. */
+  gbifAnswered: boolean;
   notes: string[];
 };
+
+const LINEAGE_COLUMNS = ['kingdom', 'phylum', 'class', 'order', 'family', 'genus'] as const;
+
+/** True when at least one column enrich-taxon can fill is empty. */
+export function needsEnrichment(row: TaxonRow): boolean {
+  return LINEAGE_COLUMNS.some((c) => empty(row[c]))
+    || row.gbif_taxon_key == null
+    || empty(row.common_name_es) || empty(row.common_name_en)
+    || empty(row.description_es) || empty(row.description_en);
+}
 
 const empty = (v: string | null | undefined) => v == null || v.trim() === '';
 
@@ -120,11 +133,14 @@ export async function fetchVernaculars(key: number, fetcher: Fetcher = fetch): P
 
 export type WikiSummary = { extract: string; url: string };
 
-// Accepts only a standard article that is about the taxon: the scientific
-// name must appear as whole words in the extract (or be the title), and a
-// one-word name (genus or higher) must also be the article title. So a
-// genus name that resolves to a brand or place, or a name that only occurs
-// inside a longer word, is not stored as the taxon description.
+// Accepts only a standard article that is about the taxon:
+// - a one-word name (genus or higher) must be the article title and appear
+//   as a whole word in the extract;
+// - a longer name must be the title, or appear as whole words in the first
+//   sentence of an article not titled with its genus (a species that
+//   redirects to its genus page lists itself in the genus summary).
+// So a brand or place, a partial-word hit or the parent genus article is
+// not stored as the taxon description.
 function mentionsWholeName(text: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
   return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
@@ -139,11 +155,15 @@ export function parseWikiSummary(json: unknown, scientificName: string): WikiSum
   const title = typeof j.title === 'string' ? j.title.trim() : '';
   const name = scientificName.trim().replace(/\s+/g, ' ');
   if (!name) return null;
-  const titleIsName = title.toLocaleLowerCase() === name.toLocaleLowerCase();
-  const singleWord = !name.includes(' ');
-  if (singleWord ? !(titleIsName && mentionsWholeName(extract, name))
-                 : !(titleIsName || mentionsWholeName(extract, name))) {
-    return null;
+  const lc = (v: string) => v.toLocaleLowerCase();
+  const titleIsName = lc(title) === lc(name);
+  const words = name.split(' ');
+  if (words.length === 1) {
+    if (!(titleIsName && mentionsWholeName(extract, name))) return null;
+  } else if (!titleIsName) {
+    if (lc(title) === lc(words[0])) return null;
+    const firstSentence = extract.split(/(?<=[.!?])\s/)[0] ?? extract;
+    if (!mentionsWholeName(firstSentence, name)) return null;
   }
   const urls = j.content_urls as { desktop?: { page?: unknown } } | undefined;
   const url = typeof urls?.desktop?.page === 'string' ? urls.desktop.page : '';
@@ -191,10 +211,15 @@ export async function planEnrichment(row: TaxonRow, opts: PlanOpts = {}): Promis
   const pause = opts.pause ?? (() => Promise.resolve());
   const notes: string[] = [];
 
-  const match = await lookupGbifMatch(row.scientific_name, { fetcher });
-  if (!match) notes.push('gbif match failed');
+  // Nothing left for /species/match to fill: skip the request.
+  const needMatch = row.gbif_taxon_key == null || LINEAGE_COLUMNS.some((c) => empty(row[c]));
+  const match = needMatch ? await lookupGbifMatch(row.scientific_name, { fetcher }) : null;
+  const gbifAnswered = !needMatch || match !== null;
+  if (!gbifAnswered) notes.push('gbif match failed');
   const update: TaxonUpdate = lineageUpdate(row, match?.lineage ?? null);
-  const gbifKey = row.gbif_taxon_key == null ? (match?.acceptedKey ?? null) : null;
+  // A synonym's accepted key belongs to the accepted name's row (the column
+  // is UNIQUE); it is used to look up names but not stored here.
+  const gbifKey = row.gbif_taxon_key == null && match && !match.isSynonym ? match.acceptedKey : null;
 
   const key = row.gbif_taxon_key ?? match?.acceptedKey ?? null;
   if (key != null && (empty(row.common_name_es) || empty(row.common_name_en))) {
@@ -219,5 +244,5 @@ export async function planEnrichment(row: TaxonRow, opts: PlanOpts = {}): Promis
     update[`description_${lang}_license`] = WIKIPEDIA_LICENSE;
   }
 
-  return { update, gbifKey, notes };
+  return { update, gbifKey, gbifAnswered, notes };
 }

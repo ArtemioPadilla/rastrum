@@ -73,11 +73,34 @@ Deno.test('taxon enrichment: fuzzy match below 90 leaves the key NULL and skips 
   assertEquals(plan.update.kingdom, 'Animalia');
 });
 
-Deno.test('taxon enrichment: a synonym stores the accepted key', async () => {
+Deno.test('taxon enrichment: a synonym looks names up by the accepted key but does not store it', async () => {
+  const calls: string[] = [];
   const plan = await planEnrichment(EMPTY_ROW, {
-    fetcher: fakeFetch({ match: { ...MATCH_EXACT, status: 'SYNONYM', usageKey: 1, acceptedUsageKey: 2435099 } }),
+    fetcher: fakeFetch({ match: { ...MATCH_EXACT, status: 'SYNONYM', usageKey: 1, acceptedUsageKey: 2435099 }, vern: VERNACULARS }, calls),
   });
-  assertEquals(plan.gbifKey, 2435099);
+  assertEquals(plan.gbifKey, null);
+  assertEquals(calls.some((u) => u.includes('/species/2435099/vernacularNames')), true);
+  assertEquals(plan.update.common_name_en, 'Cougar');
+});
+
+Deno.test('taxon enrichment: GBIF unreachable is reported so the attempt is not recorded', async () => {
+  const failing = ((input: string | URL | Request) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes('/v1/species/match')) return Promise.reject(new Error('timeout'));
+    return Promise.resolve(new Response('{}', { status: 404 }));
+  }) as typeof fetch;
+  const plan = await planEnrichment(EMPTY_ROW, { fetcher: failing });
+  assertEquals(plan.gbifAnswered, false);
+});
+
+Deno.test('taxon enrichment: complete lineage and key skip the GBIF match request', async () => {
+  const calls: string[] = [];
+  const row: TaxonRow = { ...EMPTY_ROW, kingdom: 'Animalia', phylum: 'Chordata', class: 'Mammalia',
+    order: 'Carnivora', family: 'Felidae', genus: 'Puma', gbif_taxon_key: 2435099 };
+  const plan = await planEnrichment(row, { fetcher: fakeFetch({ vern: VERNACULARS }, calls) });
+  assertEquals(calls.some((u) => u.includes('/species/match')), false);
+  assertEquals(plan.gbifAnswered, true);
+  assertEquals(plan.update.common_name_es, 'Puma');
 });
 
 Deno.test('taxon enrichment: no vernacular names leaves common names NULL', async () => {
@@ -141,4 +164,16 @@ Deno.test('taxon enrichment: relevance is whole-word, and one-word names need th
     'https://en.wikipedia.org/wiki/Cougar');
   // The binomial only as a prefix of another word is not a mention.
   assertEquals(parseWikiSummary(page('Something', 'Puma concolorata is not a real name, but this sentence is long enough.'), 'Puma concolor'), null);
+});
+
+Deno.test('taxon enrichment: a species redirected to its genus article is rejected', () => {
+  const genusPage = {
+    type: 'standard', title: 'Xus',
+    extract: 'Xus es un género de plantas. Incluye las especies Xus major y Xus minor, entre otras.',
+    content_urls: { desktop: { page: 'https://es.wikipedia.org/wiki/Xus' } },
+  };
+  assertEquals(parseWikiSummary(genusPage, 'Xus minor'), null);
+  const familyPage = { ...genusPage, title: 'Xaceae',
+    extract: 'Xaceae es una familia de plantas. Uno de sus miembros es Xus minor, de México.' };
+  assertEquals(parseWikiSummary(familyPage, 'Xus minor'), null);
 });

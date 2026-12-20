@@ -33,7 +33,7 @@
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { planEnrichment, type TaxonRow } from '../_shared/taxon-enrichment.ts';
+import { needsEnrichment, planEnrichment, type TaxonRow } from '../_shared/taxon-enrichment.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const GBIF_RATE_DELAY_MS = 220; // ~4.5 req/s — under GBIF's polite ceiling
@@ -48,7 +48,7 @@ const BATCH_TIME_BUDGET_MS = 100_000;
 const RETRY_AFTER_DAYS = 30;
 const TAXON_COLUMNS =
   'id, scientific_name, kingdom, phylum, class, "order", family, genus, gbif_taxon_key, '
-  + 'common_name_es, common_name_en, description_es, description_en';
+  + 'common_name_es, common_name_en, description_es, description_en, enrich_attempted_at';
 const MISSING_ANY =
   'kingdom.is.null,genus.is.null,gbif_taxon_key.is.null,common_name_es.is.null,'
   + 'common_name_en.is.null,description_es.is.null,description_en.is.null';
@@ -112,13 +112,22 @@ async function selectBatch(db: SupabaseClient, limit: number): Promise<TaxonRow[
   return ((data as unknown as TaxonRow[]) ?? []);
 }
 
-// Fills only empty columns (see planEnrichment); records the attempt either
-// way. gbif_taxon_key is UNIQUE: when another taxon already holds the key
-// (synonyms resolve to one accepted key) it is left NULL, not fatal.
+function attemptedRecently(row: TaxonRow): boolean {
+  if (!row.enrich_attempted_at) return false;
+  return Date.now() - Date.parse(row.enrich_attempted_at) < RETRY_AFTER_DAYS * 86_400_000;
+}
+
+// Fills only empty columns (see planEnrichment). The attempt is recorded only
+// when GBIF answered, so a timeout or 5xx is retried on the next run instead
+// of waiting RETRY_AFTER_DAYS. gbif_taxon_key is UNIQUE: when another taxon
+// already holds the key it is left NULL, not fatal.
 async function enrichOne(db: SupabaseClient, row: TaxonRow): Promise<{ ok: boolean; reason?: string }> {
   const plan = await planEnrichment(row, { pause: () => sleep(GBIF_RATE_DELAY_MS) });
+  const patch: Record<string, unknown> = { ...plan.update };
+  if (plan.gbifAnswered) patch.enrich_attempted_at = new Date().toISOString();
+  if (Object.keys(patch).length === 0) return { ok: false, reason: `GBIF unavailable for "${row.scientific_name}"` };
   const { error } = await db.from('taxa')
-    .update({ ...plan.update, enrich_attempted_at: new Date().toISOString() })
+    .update(patch)
     .eq('id', row.id);
   if (error) return { ok: false, reason: error.message };
   if (plan.gbifKey != null) {
@@ -174,6 +183,13 @@ export async function handler(req: Request): Promise<Response> {
       return new Response(JSON.stringify({ ok: false, error: 'taxon not found' }), {
         status: 404, headers: { 'content-type': 'application/json' },
       });
+    }
+    // identify calls this on every identification: do nothing for a taxon
+    // that is complete or was tried within RETRY_AFTER_DAYS.
+    if (!needsEnrichment(row) || attemptedRecently(row)) {
+      return new Response(JSON.stringify({
+        ok: true, elapsed_ms: Date.now() - started, attempted: 0, enriched: 0, skipped: true,
+      }), { headers: { 'content-type': 'application/json' } });
     }
     attempted = 1;
     const r = await enrichOne(db, row);
