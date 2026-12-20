@@ -6,7 +6,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  countDistinctCountries, EMPTY_METRICS, formatCount, formatPercent, MIN_PUBLISH_N, publishableAccuracy, researchGradeShare,
+  cleanCount, cleanIsoDate, cleanRate, countDistinctCountries, EMPTY_METRICS, fetchPublicMetrics, formatCount, formatPercent,
+  knownSource, MIN_PUBLISH_N, publishableAccuracy, researchGradeShare,
 } from '../../scripts/lib/public-metrics';
 import { MIN_N_THRESHOLD } from '../../src/lib/peer-norms';
 
@@ -55,14 +56,66 @@ describe('formatting never turns missing data into 0', () => {
   });
 });
 
-describe('committed placeholder and SQL threshold', () => {
-  it('public/data/public-metrics.json placeholder has no numbers', () => {
-    const json = JSON.parse(readFileSync(resolve(__dirname, '../../public/data/public-metrics.json'), 'utf8'));
-    expect(Object.keys(json).sort()).toEqual(Object.keys(EMPTY_METRICS).sort());
-  });
+describe('SQL threshold', () => {
   it('the SQL snapshot publishes with the same threshold as MIN_N_THRESHOLD', () => {
     const sql = readFileSync(resolve(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
     expect(sql).toContain(`HAVING sum(w.n) >= ${MIN_N_THRESHOLD};`);
     expect(sql).toContain(`n           integer     NOT NULL CHECK (n >= ${MIN_N_THRESHOLD}),`);
+  });
+});
+
+describe('sanitizers', () => {
+  it('knownSource returns the allowlisted constant or null', () => {
+    expect(knownSource('plantnet')).toBe('plantnet');
+    expect(knownSource('human')).toBeNull();
+    expect(knownSource('<script>')).toBeNull();
+    expect(knownSource(42)).toBeNull();
+  });
+  it('cleanCount / cleanRate / cleanIsoDate reject anything off-shape', () => {
+    expect(cleanCount(12)).toBe(12);
+    expect(cleanCount('34')).toBe(34);
+    expect(cleanCount(-1)).toBeNull();
+    expect(cleanCount(1.5)).toBeNull();
+    expect(cleanCount('1e9')).toBeNull();
+    expect(cleanRate('0.75')).toBe(0.75);
+    expect(cleanRate(1.2)).toBeNull();
+    expect(cleanIsoDate('2026-12-14')).toBe('2026-12-14');
+    expect(cleanIsoDate('2026-02-30')).toBeNull();
+    expect(cleanIsoDate('2026-12-14T00:00:00Z')).toBeNull();
+  });
+});
+
+describe('fetchPublicMetrics', () => {
+  type Route = { status?: number; body?: unknown; range?: string };
+  function fakeFetch(routes: Array<[RegExp, Route]>): typeof fetch {
+    return (async (input: RequestInfo | URL) => {
+      const u = String(input);
+      const hit = routes.find(([re]) => re.test(u))?.[1];
+      if (!hit) return new Response('{}', { status: 500 });
+      const headers = new Headers(hit.range ? { 'content-range': hit.range } : {});
+      return new Response(hit.body === undefined ? null : JSON.stringify(hit.body), { status: hit.status ?? 200, headers });
+    }) as typeof fetch;
+  }
+
+  it('reads counts, allowlists sources and keeps the latest week only', async () => {
+    const m = await fetchPublicMetrics('https://x.supabase.co/', 'k', fakeFetch([
+      [/mv_platform_stats/, { body: [{ total_species: 34, total_observers: 5 }] }],
+      [/rest\/v1\/observations\?/, { status: 206, range: '0-0/62' }],
+      [/rest\/v1\/identifications\?/, { status: 206, range: '*/0' }],
+      [/places\?/, { body: [{ country_code: 'MX' }, { country_code: 'MX' }] }],
+      [/ai_accuracy_public/, { body: [
+        { iso_week: '2026-12-14', source: 'plantnet', n: 60, n_exact: 45, exact_rate: '0.7500' },
+        { iso_week: '2026-12-14', source: 'evil<b>', n: 90, n_exact: 90, exact_rate: 1 },
+        { iso_week: '2026-12-07', source: 'gemini', n: 70, n_exact: 70, exact_rate: 1 },
+      ] }],
+    ]));
+    expect(m).toMatchObject({ observations: 62, species: 34, observers: 5, research_grade: 0, countries: 1, ai_accuracy_week: '2026-12-14' });
+    expect(m.ai_accuracy).toEqual([{ source: 'plantnet', n: 60, n_exact: 45, exact_rate: 0.75 }]);
+    expect(m.generated_at).not.toBeNull();
+  });
+
+  it('turns every failure into null ("no data"), never 0, and writes no date', async () => {
+    const m = await fetchPublicMetrics('https://x.supabase.co', 'k', fakeFetch([]));
+    expect(m).toEqual({ ...EMPTY_METRICS, generated_at: null });
   });
 });

@@ -1,15 +1,12 @@
 ---
 /**
- * Public /metrics/ (autonomy plan 2.8, W5). Reads the build-time snapshot in
- * public/data/public-metrics.json. Aggregates only; missing values render
+ * Public /metrics/ (autonomy plan 2.8, W5). Numbers are fetched at build time
+ * (scripts/lib/public-metrics.ts). Aggregates only; missing values render
  * "no data", never 0; AI accuracy only for n >= MIN_N_THRESHOLD.
  */
-import { readFileSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { t, getDocPath } from '../i18n/utils';
 import {
-  EMPTY_METRICS, formatCount, formatPercent, publishableAccuracy, researchGradeShare, type PublicMetrics,
+  formatCount, formatPercent, getPublicMetrics, publishableAccuracy, researchGradeShare,
 } from '../../scripts/lib/public-metrics';
 import { MIN_N_THRESHOLD } from '../lib/peer-norms';
 
@@ -18,11 +15,11 @@ const { lang } = Astro.props;
 const mp = (t(lang) as unknown as { metrics_page: Record<string, string> }).metrics_page;
 const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
 
-const DATA = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'public', 'data', 'public-metrics.json');
-let m: PublicMetrics = EMPTY_METRICS;
-if (existsSync(DATA)) {
-  try { m = { ...EMPTY_METRICS, ...(JSON.parse(readFileSync(DATA, 'utf8')) as Partial<PublicMetrics>) }; } catch { /* keep "no data" */ }
-}
+// Fetched at build time with the anon key, once for both locales.
+const m = await getPublicMetrics(
+  import.meta.env.PUBLIC_SUPABASE_URL as string | undefined,
+  import.meta.env.PUBLIC_SUPABASE_ANON_KEY as string | undefined,
+);
 
 const dateFmt = (iso: string) => new Intl.DateTimeFormat(lang === 'es' ? 'es-MX' : 'en-US', {
   year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC',
