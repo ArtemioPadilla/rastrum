@@ -28,6 +28,16 @@ workers_dev = true
 # (Workers & Pages -> rastrum-og-card -> Settings -> Domains & Routes).
 # Kept out of this file so a deploy never creates or changes DNS.
 
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Clock state: one small JSON record per workflow, written only after a
+# dispatch (at most ~9 writes a day, far below the free plan's 1,000).
+# No id on purpose: wrangler >= 4.45 provisions the namespace on the first
+# deploy and keeps it linked on later deploys.
+[[kv_namespaces]]
+binding = "CLOCK"
+
 [vars]
 SITE_URL = "https://rastrum.org"
 

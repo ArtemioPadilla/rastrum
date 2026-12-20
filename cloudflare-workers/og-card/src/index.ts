@@ -1,3 +1,4 @@
+import { clockHealth, dispatchDue, type KVLike } from './clock';
 import { handleShare, matchShareRoute } from './share';
 
 export interface Env {
@@ -5,6 +6,16 @@ export interface Env {
   SUPABASE_PUBLISHABLE_KEY?: string;
   SITE_URL?: string;
   BUILD_SHA?: string;
+  GITHUB_DISPATCH_TOKEN?: string;
+  CLOCK?: KVLike;
+}
+
+interface ExecutionContextLike {
+  waitUntil(p: Promise<unknown>): void;
+}
+
+interface ScheduledControllerLike {
+  scheduledTime: number;
 }
 
 const SERVICE = 'rastrum-og-card';
@@ -20,8 +31,10 @@ export async function handleFetch(
   const url = new URL(request.url);
 
   if (url.pathname === '/health') {
-    const body = { service: SERVICE, build_sha: env.BUILD_SHA ?? null };
+    const clock = await clockHealth(env, Date.now());
+    const body = { service: SERVICE, build_sha: env.BUILD_SHA ?? null, ok: clock.ok, clock };
     return new Response(JSON.stringify(body, null, 2), {
+      status: clock.ok ? 200 : 503,
       headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
     });
   }
@@ -38,5 +51,8 @@ export async function handleFetch(
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
     return handleFetch(request, env);
+  },
+  scheduled(controller: ScheduledControllerLike, env: Env, ctx: ExecutionContextLike): void {
+    ctx.waitUntil(dispatchDue(env, controller.scheduledTime));
   },
 };
