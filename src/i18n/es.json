@@ -4136,5 +4136,17 @@
     "page_title": "Mis listas — Rastrum",
     "meta_description": "Tus listas curadas de especies en Rastrum.",
     "back_to_profile": "← Perfil"
+  },
+  "feeds": {
+    "observations_title": "Rastrum — observaciones recientes",
+    "observations_subtitle": "Las 50 observaciones públicas más recientes en Rastrum. Nunca incluye coordenadas.",
+    "species_title": "Rastrum — especies registradas en México",
+    "species_subtitle": "Páginas de las especies con más registros de ocurrencia en GBIF para México.",
+    "unidentified": "Observación sin identificar",
+    "observed_on": "{name}, observada el {date}.",
+    "observed_on_in": "{name}, observada el {date} en {region}.",
+    "species_summary": "{name}{classification}. {n} registros de ocurrencia en GBIF para México.",
+    "observations_link_title": "Rastrum: observaciones recientes (Atom)",
+    "species_link_title": "Rastrum: páginas de especies (Atom)"
   }
 }
