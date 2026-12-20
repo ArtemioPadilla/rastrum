@@ -43,7 +43,7 @@ jobs:
       - name: Run GitHub Models classifier
         id: classify
         continue-on-error: true
-        uses: actions/ai-inference@v2.1.1
+        uses: actions/ai-inference@a7805884c80886efc241e94a5351df715968a0ad # v2.1.1
         with:
           model: openai/gpt-4o-mini
           max-tokens: 400
@@ -67,7 +67,7 @@ jobs:
             ${{ github.event.issue.body }}
 
       - name: Apply labels and comment
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           MODEL_OUTCOME: ${{ steps.classify.outcome }}
           MODEL_RAW: ${{ steps.classify.outputs.response }}

@@ -65,7 +65,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       PROJECT_REF: reppvlqejgoqvitturxp
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # Need at least 2 commits so we can diff against the parent on push.
           fetch-depth: 2
@@ -76,7 +76,7 @@ jobs:
       # after checking the release notes. Guarded by
       # tests/unit/supabase-cli-pinned.test.ts.
       - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
         with:
           version: 2.122.1
 
