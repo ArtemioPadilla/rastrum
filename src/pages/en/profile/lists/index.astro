@@ -2,24 +2,25 @@
 /**
  * My Lists page — EN variant.
  * Route: /en/profile/lists/
- * Issue #875.
+ * Issue #875. Body lives in SpeciesListsView; EN and ES differ only in `lang`.
  */
 import BaseLayout from '../../../../layouts/BaseLayout.astro';
 import SpeciesListsView from '../../../../components/SpeciesListsView.astro';
-import { t } from '../../../../i18n/utils';
+import { t, getLocalizedPath, routes } from '../../../../i18n/utils';
 
 const lang = 'en' as const;
 const tr = t(lang);
+const profileHref = getLocalizedPath(lang, routes.profile[lang] + '/');
 ---
 
 <BaseLayout
-  title={`My lists — Rastrum`}
-  description="Your curated species lists on Rastrum."
-  lang={lang}
+  title={tr.my_lists.page_title}
+  description={tr.my_lists.meta_description}
+  lang=en
   robots="noindex,nofollow"
 >
   <div class="max-w-3xl mx-auto px-4 py-6">
-    <a href="/en/profile/" class="text-xs text-zinc-600 dark:text-zinc-300 hover:underline">← Profile</a>
-    <SpeciesListsView lang={lang} />
+    <a href={profileHref} class="text-xs text-zinc-600 dark:text-zinc-300 hover:underline">{tr.my_lists.back_to_profile}</a>
+    <SpeciesListsView lang=en />
   </div>
 </BaseLayout>

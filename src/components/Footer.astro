@@ -15,9 +15,10 @@ const appVersion = import.meta.env.PUBLIC_VERSION ?? 'dev';
 
 const tr = t(lang);
 const locale = (lang === 'es' ? 'es' : 'en') as Locale;
-const alt: Locale = locale === 'es' ? 'en' : 'es';
-const altHref = currentPath ? getAlternateUrl(currentPath, alt) : getLocalizedPath(alt, '/');
+// Each segment of the EN/ES switch links to *that* language's URL of the
+// current page (on an ES page the ES button is the page itself).
 const enHref  = currentPath ? getAlternateUrl(currentPath, 'en') : getLocalizedPath('en', '/');
+const esHref  = currentPath ? getAlternateUrl(currentPath, 'es') : getLocalizedPath('es', '/');
 
 const year = new Date().getFullYear();
 
@@ -205,7 +206,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
           >EN</a>
           <span class="border-l border-zinc-300 dark:border-zinc-700 self-stretch" aria-hidden="true"></span>
           <a
-            href={altHref}
+            href={esHref}
             data-lang-switch="es"
             class={`px-2 py-1 transition-colors ${locale === 'es' ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'}`}
           >ES</a>

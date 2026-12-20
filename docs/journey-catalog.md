@@ -105,6 +105,7 @@
 | `profileImpact` | /en/profile/impact | /es/perfil/impacto | authed | R | — | 2026-05-17 |  |
 | `profileImport` | /en/profile/import | /es/perfil/importar | authed | R+W | — | 2026-05-17 |  |
 | `profileImportCameraTrap` | /en/profile/import/camera-trap | /es/perfil/importar/camara-trampa | authed | R+W | — | 2026-05-17 |  |
+| `profileLists` | /en/profile/lists | /es/perfil/listas | authed | R+W | — | never |  |
 | `profileNotifications` | /en/profile/notifications | /es/perfil/notificaciones | authed | R | — | 2026-05-17 |  |
 | `profileObservations` | /en/profile/observations | /es/perfil/observaciones | authed | R | — | 2026-05-17 |  |
 | `profileObservationsLocal` | /en/profile/observations/local | /es/perfil/observaciones/local | anon | R | — | never |  |
