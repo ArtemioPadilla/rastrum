@@ -409,17 +409,16 @@ SELECT cron.schedule('vertex_token_expiry_monitor', '*/10 * * * *',
 -- ─────────────────────────────────────────────────────────────────
 SELECT cron.unschedule('gc_orphan_media')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'gc_orphan_media');
+-- 2026-12-20: the EF checks X-Cron-Secret, but this job sent a Bearer
+--   token, so every run got 403 since v9 and deleted photos stayed public
+--   on R2 (audit 1.6 / S4). Same header as the other jobs. The empty body
+--   keeps the EF in DRY RUN: it only reports counts. Deleting needs
+--   body {"mode":"delete"}, which is a separate, reviewed change.
 SELECT cron.schedule('gc_orphan_media', '30 4 * * 0',
   $$SELECT net.http_post(
-    url := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/gc-orphan-media',
-    headers := jsonb_build_object(
-      'Authorization', 'Bearer ' || (
-        SELECT decrypted_secret
-          FROM vault.decrypted_secrets
-         WHERE name = 'gc_orphan_media_cron_token'
-         LIMIT 1
-      )
-    ),
+    url     := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/gc-orphan-media',
+    headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+    body    := '{}'::jsonb,
     timeout_milliseconds := 120000
   )$$);
 
