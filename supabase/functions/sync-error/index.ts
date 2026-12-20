@@ -23,8 +23,13 @@
  *     the IP itself, and the existing 6-hourly cron deletes rows older
  *     than 2 hours. The user-agent is not read or stored.
  *   - answers CORS only for rastrum.org and the local dev/preview ports.
- * user_id cannot be verified without a JWT: it is a hint for grouping, and
- * an id that is not a real user is stored as NULL (FK) instead of failing.
+ * Attribution: a row is stored under a user only when the request carries
+ * a valid user JWT (the fetch fallback can; sendBeacon cannot). The body's
+ * user_id is accepted for compatibility but never trusted, so an anonymous
+ * caller cannot file failures in someone else's name.
+ * Anonymous rows: the table's UNIQUE (user_id, error_hash, failure_day)
+ * treats NULLs as distinct, so an upsert never matches them. They are
+ * deduplicated here (look up, then update to bump hit_count, else insert).
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
@@ -49,7 +54,7 @@ function corsHeaders(req: Request): Record<string, string> {
     // needs this. No cookie is read here.
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'content-type, x-client-info, x-rastrum-build',
+    'Access-Control-Allow-Headers': 'authorization, content-type, x-client-info, x-rastrum-build',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin',
   };
@@ -111,6 +116,45 @@ export async function callerKey(ip: string, secret: string): Promise<string> {
   return 'h:' + Array.from(new Uint8Array(sig)).slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The body, or null as soon as it passes `cap` bytes (rest not read). */
+async function readCapped(req: Request, cap: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array();
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > cap) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
+}
+
+/** User id from a valid user JWT, else null. Never from the body. */
+async function verifiedUserId(
+  req: Request,
+  supa: { auth: { getUser(jwt: string): Promise<{ data: { user: { id: string } | null }; error: unknown }> } },
+): Promise<string | null> {
+  const auth = req.headers.get('authorization') ?? '';
+  if (!/^bearer\s+/i.test(auth)) return null;
+  const jwt = auth.replace(/^bearer\s+/i, '').trim();
+  if (!jwt) return null;
+  try {
+    const { data, error } = await supa.auth.getUser(jwt);
+    return !error && data.user ? data.user.id : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function handler(req: Request): Promise<Response> {
   const cors = corsHeaders(req);
   const reply = (body: Record<string, unknown>, status: number) =>
@@ -121,9 +165,9 @@ export async function handler(req: Request): Promise<Response> {
 
   const declared = Number(req.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return reply({ error: 'payload_too_large' }, 413);
-  // content-length can be absent or wrong (chunked): count the bytes read.
-  const bytes = new Uint8Array(await req.arrayBuffer());
-  if (bytes.byteLength > MAX_BODY_BYTES) return reply({ error: 'payload_too_large' }, 413);
+  // content-length can be absent or wrong (chunked): stop reading at the cap.
+  const bytes = await readCapped(req, MAX_BODY_BYTES);
+  if (bytes === null) return reply({ error: 'payload_too_large' }, 413);
 
   let raw: unknown;
   try {
@@ -147,7 +191,7 @@ export async function handler(req: Request): Promise<Response> {
   if (!allowed) return reply({ error: 'rate_limited', retry_after_seconds: RATE_WINDOW_SEC }, 429);
 
   const row = {
-    user_id: body.user_id,
+    user_id: await verifiedUserId(req, supa),
     error_hash: await sha256(body.error_message),
     error_message: body.error_message,
     blob_count: body.blob_count,
@@ -155,16 +199,44 @@ export async function handler(req: Request): Promise<Response> {
     app_version: body.app_version,
     failure_day: new Date().toISOString().slice(0, 10),
   };
-  let { error } = await supa.from('sync_failures').upsert(row, { onConflict: 'user_id,error_hash,failure_day' });
-  if (error && (error as { code?: string }).code === '23503' && row.user_id !== null) {
-    // Not a real user (sendBeacon can't prove who it is): keep the report.
-    ({ error } = await supa.from('sync_failures').upsert({ ...row, user_id: null }, { onConflict: 'user_id,error_hash,failure_day' }));
+  let error: unknown = null;
+  if (row.user_id !== null) {
+    ({ error } = await supa.from('sync_failures').upsert(row, { onConflict: 'user_id,error_hash,failure_day' }));
+    // A verified auth user with no public.users row yet (FK): keep the report.
+    if (error && (error as { code?: string }).code === '23503') {
+      error = await storeAnonymous(supa, { ...row, user_id: null });
+    }
+  } else {
+    error = await storeAnonymous(supa, row);
   }
   if (error) {
     console.error('[sync-error] insert failed', (error as { code?: string }).code ?? 'unknown');
     return reply({ error: 'insert_failed' }, 500);
   }
   return reply({ ok: true }, 200);
+}
+
+/** Insert, or bump hit_count (BEFORE UPDATE trigger) of today's NULL-user
+ *  row for the same message. A race can still insert a duplicate; it only
+ *  splits a count. */
+// deno-lint-ignore no-explicit-any
+async function storeAnonymous(supa: any, row: Record<string, unknown>): Promise<unknown> {
+  const { data, error: readErr } = await supa.from('sync_failures')
+    .select('id')
+    .is('user_id', null)
+    .eq('error_hash', row.error_hash)
+    .eq('failure_day', row.failure_day)
+    .limit(1)
+    .maybeSingle();
+  if (readErr) return readErr;
+  if (data?.id) {
+    const { error } = await supa.from('sync_failures')
+      .update({ blob_count: row.blob_count, sync_attempts: row.sync_attempts, app_version: row.app_version })
+      .eq('id', data.id);
+    return error;
+  }
+  const { error } = await supa.from('sync_failures').insert(row);
+  return error;
 }
 
 serve(withErrorReporting('sync-error', handler));
