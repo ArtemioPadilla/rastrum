@@ -278,6 +278,9 @@ const labels = {
       .select('id, media_files(url, thumbnail_url, is_primary)')
       .eq('primary_taxon_id', taxonId)
       .eq('sync_status', 'synced')
+      // #1221: reference photos are examples; never graphic / dead-organism ones.
+      .eq('content_sensitive', false)
+      .or('vital_status.is.null,vital_status.neq.dead')
       .not('media_files', 'is', null)
       .order('quality_grade', { ascending: false })
       .limit(3);

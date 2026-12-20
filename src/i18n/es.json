@@ -4139,6 +4139,23 @@
     "meta_description": "Tus listas curadas de especies en Rastrum.",
     "back_to_profile": "← Perfil"
   },
+  "sensitive_media": {
+    "title": "Contenido sensible",
+    "show": "Mostrar imagen",
+    "info": "¿Por qué está oculta esta imagen?",
+    "reason_graphic": "El observador la marcó como contenido gráfico",
+    "reason_dead": "Muestra un organismo muerto",
+    "reason_unknown": "No se pudo comprobar si esta foto es sensible",
+    "reveal_first": "Primero presiona «Mostrar imagen»",
+    "dialog_title": "¿Por qué está oculta esta imagen?",
+    "dialog_body": "Algunas observaciones muestran animales muertos, depredación, heridas u otro contenido que puede resultar perturbador. Rastrum oculta esas fotos hasta que eliges verlas: la imagen ni siquiera se descarga hasta que presionas «Mostrar imagen». Quien hizo la observación siempre ve sus propias fotos.",
+    "dialog_reason_label": "Motivo:",
+    "dialog_settings": "Puedes elegir mostrar siempre el contenido sensible en Ajustes → Preferencias.",
+    "close": "Cerrar",
+    "pref_title": "Contenido sensible",
+    "pref_hint": "Las fotos de organismos muertos o marcadas como gráficas se ocultan por defecto tras un botón «Mostrar imagen». Este ajuste se guarda en este dispositivo.",
+    "pref_toggle": "Mostrar siempre el contenido sensible"
+  },
   "feeds": {
     "observations_title": "Rastrum — observaciones recientes",
     "observations_subtitle": "Las 50 observaciones públicas más recientes en Rastrum. Nunca incluye coordenadas.",

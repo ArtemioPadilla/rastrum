@@ -142,3 +142,9 @@ verify_jwt = false
 [functions.mcp]
 enabled = true
 verify_jwt = false
+
+# weekly-expert-lottery is cron-only (CRON_ONLY): pg_cron calls it with
+# X-Cron-Secret and no JWT; it self-gates with requireCronSecret.
+[functions.weekly-expert-lottery]
+enabled = true
+verify_jwt = false

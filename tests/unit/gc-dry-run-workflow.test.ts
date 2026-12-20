@@ -1,0 +1,39 @@
+/**
+ * The manual "gc-orphan-media dry run" workflow must never be able to ask
+ * the function to delete. gc-orphan-media deletes only for the body
+ * {"mode":"delete"}, so the workflow takes no inputs, always sends '{}',
+ * and never mentions a mode.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const yml = readFileSync(join(__dirname, '../../.github/workflows/gc-orphan-media-dry-run.yml'), 'utf8');
+const body = yml.replace(/^\s*#.*$/gm, '');
+
+describe('gc-orphan-media dry run workflow', () => {
+  it('is manual only and takes no inputs', () => {
+    expect(body).toMatch(/workflow_dispatch:\s*\{\}/);
+    expect(body).not.toMatch(/\binputs\b/);
+    expect(body).not.toMatch(/\bschedule:/);
+  });
+
+  it("always sends the body '{}' and nothing that could select delete", () => {
+    expect(body).toContain("-d '{}'");
+    expect(body.match(/-d\s/g)).toHaveLength(1);
+    expect(body).not.toMatch(/"mode"\s*:/);
+    expect(body).not.toMatch(/\bdelete\b/i);
+  });
+
+  it('never prints the raw response', () => {
+    expect(body).toMatch(/-o "\$report"/);
+    expect(body).not.toMatch(/cat\s+"?\$report/);
+    expect(body).not.toMatch(/echo\s+"?\$\(cat/);
+  });
+
+  it('passes the secret through env, not inline in the script', () => {
+    expect(body).toMatch(/CRON_SECRET:\s*\$\{\{\s*secrets\.CRON_SECRET\s*\}\}/);
+    const run = body.slice(body.indexOf('run: |'));
+    expect(run).not.toMatch(/\$\{\{\s*secrets\./);
+  });
+});

@@ -246,6 +246,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   import { parseChips, parseSort, buildSpeciesUrl, type ChipsState, type SortMode } from '../lib/species-filters';
   import { deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, type TaxonNode } from '../lib/species-display';
   import { pickCardImageUrl } from '../lib/media-url';
+  import { blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
 
   type Lang = 'en' | 'es';
 
@@ -276,6 +277,9 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     id: string;
     location_public: GeoJSON.Point | null;
     observed_at: string;
+    observer_id?: string | null;
+    content_sensitive?: boolean | null;
+    vital_status?: string | null;
     media_files: { url: string | null; thumbnail_url?: string | null; is_primary: boolean | null; media_type?: string | null; deleted_at?: string | null }[];
   };
 
@@ -1480,7 +1484,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     try {
       const { data, error } = await supabase
         .from('observations')
-        .select('id, location_public, observed_at, media_files(url, thumbnail_url, is_primary, media_type, deleted_at)')
+        .select('id, location_public, observed_at, observer_id, content_sensitive, vital_status, media_files(url, thumbnail_url, is_primary, media_type, deleted_at)')
         .eq('sync_status', 'synced')
         .eq('primary_taxon_id', taxon.id)
         .order('observed_at', { ascending: false })
@@ -1492,6 +1496,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     }
 
     if (photosEl) {
+      const viewer = await getSensitiveViewer();
       const top = obsRows
         .filter(o => (o.media_files ?? []).some(m => m?.deleted_at == null && pickCardImageUrl(m) && (!m.media_type || m.media_type === 'photo')))
         .slice(0, 6)
@@ -1499,7 +1504,13 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
           const media = (o.media_files ?? []).filter(m => m?.deleted_at == null && (!m?.media_type || m.media_type === 'photo'));
           const pick = media.find(m => m?.is_primary && pickCardImageUrl(m)) ?? media.find(m => pickCardImageUrl(m));
           const url = pickCardImageUrl(pick) ?? '';
-          return `<li><a href="${shareBase}?id=${encodeURIComponent(o.id)}" class="block aspect-square overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800"><img src="${escapeText(url)}" alt="${escapeText(taxon!.scientific_name)}" loading="lazy" class="w-full h-full object-cover" /></a></li>`;
+          // #1221: sensitive photos get a placeholder over the link until revealed.
+          const blur = blurredOverlayHtml(o, viewer, {
+            src: url, alt: taxon!.scientific_name, imgClass: 'w-full h-full object-cover', key: o.id,
+            overlayClass: 'absolute inset-0 rounded-lg overflow-hidden',
+          });
+          const inner = blur ? blur.slot : `<img src="${escapeText(url)}" alt="${escapeText(taxon!.scientific_name)}" loading="lazy" class="w-full h-full object-cover" />`;
+          return `<li class="relative"><a href="${shareBase}?id=${encodeURIComponent(o.id)}" class="block aspect-square overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800">${inner}</a>${blur ? blur.overlay : ''}</li>`;
         });
       photosEl.innerHTML = top.join('');
     }

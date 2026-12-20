@@ -1,37 +1,57 @@
 /**
- * gc-orphan-media — nightly cron Edge Function
+ * gc-orphan-media — weekly cron Edge Function (audit 1.6 / S4: deleted
+ * photos stayed public on R2).
  *
- * Two-phase GC:
- *   Phase 1 — Soft-deleted media: queries media_files rows where
- *     deleted_at IS NOT NULL, deletes the corresponding R2 objects,
- *     then hard-deletes the DB rows (only when R2 delete succeeds).
- *   Phase 2 — Orphan blobs: lists R2 objects under known prefixes,
- *     cross-checks against DB references, and deletes orphan blobs
- *     older than MIN_AGE_DAYS (default 30).
+ * DRY RUN BY DEFAULT. It deletes only when the request body is
+ * {"mode":"delete"}; GC_DRY_RUN=true and GC_ORPHAN_MEDIA_DISABLED=true both
+ * override that. A dry run computes exactly what a real run would do
+ * (including the re-checks) and reports counts.
  *
- * Deployed --no-verify-jwt (cron-only, no user-facing route).
+ * Phase 1 — soft-deleted media: media_files rows with deleted_at at least
+ *   SOFT_DELETE_MIN_DAYS (7) ago. A url / thumbnail_url object is deleted
+ *   only if it is on the R2 public host (or a bare key) and its key is
+ *   under that row's own observation or observer
+ *   (observations/<observation_id|observer_id>/…); photo URLs can be set by
+ *   users, so anything else ("foreign") is never touched in R2. Observation
+ *   ids are chosen by clients, so an observation folder whose id is another
+ *   user's id is foreign too. Right before deleting, the row must still be
+ *   soft-deleted past the cutoff (a restore wins), and a key any other row
+ *   references, in any state, is kept: it belongs to that row. The
+ *   soft-deleted row is then hard-deleted (still filtered on deleted_at).
+ * Phase 2 — orphan blobs: R2 objects under observations/ and avatars/ that
+ *   no row references at all (media_files url / thumbnail_url in any state,
+ *   users.avatar_url, featured_observers.custom_photo_url,
+ *   institutions.logo_url, badges.art_url) and are at least
+ *   ORPHAN_MIN_DAYS (30; GC_ORPHAN_MIN_AGE_DAYS, never below 7) old: the
+ *   PWA uploads blobs before it writes their rows, so a device offline for
+ *   days must not lose its photos. The reference set is read page by page;
+ *   any read error aborts the phase (fail closed). Each candidate is
+ *   re-checked right before deletion.
+ * At most MAX_DELETES (500) objects are deleted per run, phase 1 first.
  *
- * Env vars required:
- *   R2_ACCOUNT_ID        — Cloudflare account ID
- *   R2_ACCESS_KEY_ID     — R2 S3-compatible access key
- *   R2_SECRET_ACCESS_KEY — R2 S3-compatible secret key
- *   R2_BUCKET_NAME       — R2 bucket name
- *   SUPABASE_URL         — injected by Supabase
- *   SUPABASE_SERVICE_ROLE_KEY — injected by Supabase
+ * Output is counts and byte totals only (response, gc_orphan_media_log,
+ * function_errors): never object keys or URLs.
  *
- * Optional kill-switch:
- *   GC_ORPHAN_MEDIA_DISABLED=true — skip all deletes (set in EF secrets)
- *   GC_DRY_RUN=true               — log but don't delete
- *   GC_MIN_AGE_DAYS               — override default 30-day safety window
+ * Deployed --no-verify-jwt (cron-only); gated by X-Cron-Secret.
+ * Env: R2_ACCOUNT_ID (or CF_ACCOUNT_ID), R2_ACCESS_KEY_ID,
+ * R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME, SUPABASE_URL,
+ * SUPABASE_SERVICE_ROLE_KEY. Optional: GC_ORPHAN_MEDIA_DISABLED,
+ * GC_DRY_RUN, GC_MAX_DELETES (1..500), GC_ORPHAN_MIN_AGE_DAYS (>= 7).
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-const BATCH_SIZE = 50;
+export const SOFT_DELETE_MIN_DAYS = 7;
+export const ORPHAN_MIN_DAYS = 30;
+/** Hosts whose URL paths are keys in our bucket. */
+export const R2_PUBLIC_HOSTS = new Set(['media.rastrum.org']);
+export const MAX_DELETES = 500;
+export const PREFIXES = ['observations/', 'avatars/'] as const;
+const PAGE = 1000;
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 500;
 
@@ -100,7 +120,7 @@ async function r2SignedHeaders(
   };
 }
 
-interface R2Object {
+export interface R2Object {
   key: string;
   lastModified: Date;
   size: number;
@@ -180,7 +200,7 @@ async function deleteR2ObjectWithRetry(cfg: R2Config, key: string): Promise<void
  * URLs look like: https://media.rastrum.org/observations/<obs-id>/<blob-id>.jpg
  * The key is the path after the host: observations/<obs-id>/<blob-id>.jpg
  */
-function r2KeyFromUrl(url: string): string | null {
+export function r2KeyFromUrl(url: string): string | null {
   try {
     const parsed = new URL(url);
     // Strip leading slash from pathname
@@ -193,35 +213,384 @@ function r2KeyFromUrl(url: string): string | null {
   }
 }
 
-/** Process an array in chunks of `size`. */
-function chunk<T>(arr: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < arr.length; i += size) {
-    chunks.push(arr.slice(i, i + size));
+// ── Pure planning ─────────────────────────────────────────────────────────────
+
+export type GcMode = 'disabled' | 'dry_run' | 'delete';
+
+/** Deletes only on an explicit {"mode":"delete"}; env switches win. */
+export function resolveMode(env: { disabled?: string; dryRun?: string }, body: unknown): GcMode {
+  if (env.disabled === 'true') return 'disabled';
+  if (env.dryRun === 'true') return 'dry_run';
+  const wants = typeof body === 'object' && body !== null && (body as { mode?: unknown }).mode === 'delete';
+  return wants ? 'delete' : 'dry_run';
+}
+
+export function resolveOrphanMinDays(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= SOFT_DELETE_MIN_DAYS ? n : ORPHAN_MIN_DAYS;
+}
+
+export function resolveMaxDeletes(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_DELETES ? n : MAX_DELETES;
+}
+
+export interface SoftDeletedRow {
+  id: string;
+  url: string | null;
+  thumbnail_url: string | null;
+  file_size_bytes: number | null;
+  deleted_at: string;
+  observation_id: string | null;
+  observer_id: string | null;
+}
+
+export function cutoffFor(now: Date, days: number): Date {
+  return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+}
+
+export interface OwnedKey {
+  key: string;
+  /** Which id the folder matched; 'observation' folders need a users check. */
+  via: 'observer' | 'observation';
+  folderId: string;
+}
+
+/** The bucket key this row owns behind `url`, or null when the URL is on
+ *  another host or outside the row's own observations/<obs|observer>/ path. */
+export function ownedKey(url: string, row: Pick<SoftDeletedRow, 'observation_id' | 'observer_id'>): OwnedKey | null {
+  let key: string | null;
+  if (/^https?:\/\//i.test(url)) {
+    let host: string;
+    try { host = new URL(url).host.toLowerCase(); } catch { return null; }
+    if (!R2_PUBLIC_HOSTS.has(host)) return null;
+    key = r2KeyFromUrl(url);
+  } else {
+    key = url.replace(/^\/+/, '');
   }
-  return chunks;
+  if (!key || key.includes('..')) return null;
+  if (row.observer_id && key.startsWith(`observations/${row.observer_id}/`)) {
+    return { key, via: 'observer', folderId: row.observer_id };
+  }
+  if (row.observation_id && key.startsWith(`observations/${row.observation_id}/`)) {
+    return { key, via: 'observation', folderId: row.observation_id };
+  }
+  return null;
+}
+
+/** Rows soft-deleted at least SOFT_DELETE_MIN_DAYS ago, with the keys they
+ *  own (deletable) and how many of their URLs were foreign (never touched). */
+export function eligibleSoftDeleted(rows: SoftDeletedRow[], now: Date): Array<{ row: SoftDeletedRow; keys: OwnedKey[]; foreign: number }> {
+  const cutoff = cutoffFor(now, SOFT_DELETE_MIN_DAYS).getTime();
+  const out: Array<{ row: SoftDeletedRow; keys: OwnedKey[]; foreign: number }> = [];
+  for (const row of rows) {
+    const at = Date.parse(row.deleted_at);
+    if (!Number.isFinite(at) || at > cutoff) continue;
+    const keys = new Map<string, OwnedKey>();
+    let foreign = 0;
+    for (const u of [row.url, row.thumbnail_url]) {
+      if (!u) continue;
+      const k = ownedKey(u, row);
+      if (k) keys.set(k.key, k); else foreign++;
+    }
+    out.push({ row, keys: [...keys.values()], foreign });
+  }
+  return out;
+}
+
+/** Objects no row references and old enough to delete. */
+export function orphanCandidates(objects: R2Object[], referenced: Set<string>, now: Date, minDays = ORPHAN_MIN_DAYS): {
+  candidates: R2Object[]; tooNew: number; referenced: number;
+} {
+  const cutoff = cutoffFor(now, minDays).getTime();
+  let tooNew = 0;
+  let ref = 0;
+  const candidates: R2Object[] = [];
+  for (const o of objects) {
+    if (referenced.has(o.key)) { ref++; continue; }
+    if (!(o.lastModified.getTime() <= cutoff)) { tooNew++; continue; }
+    candidates.push(o);
+  }
+  return { candidates, tooNew, referenced: ref };
+}
+
+/** Read every page; throws on the first error (callers fail closed). */
+export async function fetchAllPages<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  size = PAGE,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += size) {
+    const { data, error } = await page(from, from + size - 1);
+    if (error) throw new Error('reference read failed');
+    const rows = data ?? [];
+    out.push(...rows);
+    if (rows.length < size) return out;
+  }
+}
+
+// ── Runner (I/O injected) ─────────────────────────────────────────────────────
+
+export interface GcStore {
+  /** Soft-deleted rows older than the cutoff, oldest first, at most `limit`. */
+  softDeletedRows(cutoff: Date, limit: number): Promise<SoftDeletedRow[]>;
+  /** Every key any row references (media in any state, avatars, other tables). Throws on error. */
+  allReferencedKeys(): Promise<Set<string>>;
+  /** Re-check one key against every row in any state (optionally ignoring
+   *  one media_files row). Throws on error. */
+  isReferenced(key: string, opts: { excludeMediaId?: string }): Promise<boolean>;
+  /** Is the row still soft-deleted at or before the cutoff? Throws on error. */
+  stillSoftDeleted(mediaId: string, cutoff: Date): Promise<boolean>;
+  /** Is this id a users.id? Throws on error. */
+  isUserId(id: string): Promise<boolean>;
+  /** Hard-deletes only rows still soft-deleted at or before the cutoff. */
+  hardDeleteRows(ids: string[], cutoff: Date): Promise<number>;
+}
+
+export interface GcStorage {
+  list(prefix: string): Promise<R2Object[]>;
+  remove(key: string): Promise<void>;
+}
+
+export interface GcReport {
+  mode: 'dry_run' | 'delete';
+  max_deletes: number;
+  capped: boolean;
+  soft_deleted: {
+    eligible_rows: number; objects: number; bytes: number; foreign_url: number; restored: number;
+    deleted: number; kept_other_reference: number; rows_hard_deleted: number; errors: number;
+  };
+  orphans: Record<string, {
+    scanned: number; too_new: number; referenced: number; candidates: number; bytes: number;
+    deleted: number; kept_on_recheck: number; errors: number;
+  }>;
+  aborted: string[];
+}
+
+export async function runGc(
+  opts: { mode: 'dry_run' | 'delete'; now: Date; maxDeletes: number; orphanMinDays?: number },
+  store: GcStore,
+  storage: GcStorage,
+): Promise<GcReport> {
+  const dry = opts.mode === 'dry_run';
+  let budget = opts.maxDeletes;
+  const report: GcReport = {
+    mode: opts.mode,
+    max_deletes: opts.maxDeletes,
+    capped: false,
+    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, restored: 0, deleted: 0, kept_other_reference: 0, rows_hard_deleted: 0, errors: 0 },
+    orphans: {},
+    aborted: [],
+  };
+
+  /** "Delete" one object: in a dry run, count it as deleted without touching R2. */
+  const removeOne = async (key: string): Promise<'deleted' | 'error'> => {
+    if (dry) return 'deleted';
+    try { await storage.remove(key); return 'deleted'; } catch { return 'error'; }
+  };
+
+  // Phase 1 — soft-deleted rows.
+  try {
+    const softCutoff = cutoffFor(opts.now, SOFT_DELETE_MIN_DAYS);
+    const rows = eligibleSoftDeleted(await store.softDeletedRows(softCutoff, opts.maxDeletes), opts.now);
+    const sd = report.soft_deleted;
+    sd.eligible_rows = rows.length;
+    const hardDelete: string[] = [];
+    for (const { row, keys, foreign } of rows) {
+      if (budget < keys.length) { report.capped = true; break; }
+      // A restore since the read wins: leave the row and its objects alone.
+      if (!(await store.stillSoftDeleted(row.id, softCutoff))) { sd.restored++; continue; }
+      sd.foreign_url += foreign;
+      sd.bytes += row.file_size_bytes ?? 0;
+      // Only an R2 failure keeps the row for the next run. A key another row
+      // uses belongs to that row: the object stays, this row still goes.
+      let failed = false;
+      let restoredMidRow = false;
+      for (const k of keys) {
+        if (k.via === 'observation' && k.folderId !== row.observer_id && await store.isUserId(k.folderId)) {
+          sd.foreign_url++;
+          continue;
+        }
+        sd.objects++;
+        if (await store.isReferenced(k.key, { excludeMediaId: row.id })) {
+          sd.kept_other_reference++;
+          continue;
+        }
+        // The re-check above ignores this row; make sure it was not restored
+        // in the meantime, as close to the delete as possible.
+        if (!(await store.stillSoftDeleted(row.id, softCutoff))) { restoredMidRow = true; break; }
+        budget--;
+        if ((await removeOne(k.key)) === 'deleted') sd.deleted++;
+        else { sd.errors++; failed = true; }
+      }
+      if (restoredMidRow) { sd.restored++; continue; }
+      if (!failed) hardDelete.push(row.id);
+    }
+    if (hardDelete.length > 0) {
+      sd.rows_hard_deleted = dry ? hardDelete.length : await store.hardDeleteRows(hardDelete, softCutoff);
+    }
+  } catch {
+    report.aborted.push('soft_deleted');
+  }
+
+  // Phase 2 — orphans. No reference set, no phase.
+  let referenced: Set<string> | null = null;
+  try {
+    referenced = await store.allReferencedKeys();
+  } catch {
+    report.aborted.push('orphans');
+  }
+  if (referenced) {
+    for (const prefix of PREFIXES) {
+      const r = { scanned: 0, too_new: 0, referenced: 0, candidates: 0, bytes: 0, deleted: 0, kept_on_recheck: 0, errors: 0 };
+      report.orphans[prefix] = r;
+      let objects: R2Object[];
+      try { objects = await storage.list(prefix); } catch { report.aborted.push(`list:${prefix}`); continue; }
+      const plan = orphanCandidates(objects, referenced, opts.now, opts.orphanMinDays ?? ORPHAN_MIN_DAYS);
+      r.scanned = objects.length;
+      r.too_new = plan.tooNew;
+      r.referenced = plan.referenced;
+      r.candidates = plan.candidates.length;
+      r.bytes = plan.candidates.reduce((s, o) => s + o.size, 0);
+      for (const obj of plan.candidates) {
+        if (budget <= 0) { report.capped = true; break; }
+        try {
+          if (await store.isReferenced(obj.key, {})) { r.kept_on_recheck++; continue; }
+        } catch {
+          r.errors++;
+          continue;
+        }
+        budget--;
+        if ((await removeOne(obj.key)) === 'deleted') r.deleted++;
+        else r.errors++;
+      }
+    }
+  }
+  return report;
+}
+
+// ── Supabase-backed store ─────────────────────────────────────────────────────
+
+// deno-lint-ignore no-explicit-any
+type Db = any;
+
+/** LIKE pattern matching the key anywhere in the column (query strings,
+ *  other hosts): a false match only keeps an object, never deletes one. */
+function likeContains(key: string): string {
+  return '%' + key.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+}
+
+/** Every R2 key a stored URL may point at: its path, plus any
+ *  observations/… or avatars/… segment inside a longer path. */
+export function keysFromUrl(u: string): string[] {
+  const out = new Set<string>();
+  const k = r2KeyFromUrl(u);
+  if (k) out.add(k);
+  for (const m of u.matchAll(/(?:observations|avatars)\/[^?#\s"]+/g)) out.add(m[0]);
+  return [...out];
+}
+
+const OTHER_REFERENCES: Array<{ table: string; column: string }> = [
+  { table: 'users', column: 'avatar_url' },
+  { table: 'featured_observers', column: 'custom_photo_url' },
+  { table: 'institutions', column: 'logo_url' },
+  { table: 'badges', column: 'art_url' },
+];
+
+export function supabaseStore(db: Db): GcStore {
+  const countMatches = async (table: string, column: string, key: string, excludeMediaId?: string): Promise<number> => {
+    let q = db.from(table).select(column, { count: 'exact', head: true }).like(column, likeContains(key));
+    if (excludeMediaId && table === 'media_files') q = q.neq('id', excludeMediaId);
+    const { count, error } = await q;
+    if (error || typeof count !== 'number') throw new Error('re-check failed');
+    return count;
+  };
+  return {
+    async softDeletedRows(cutoff, limit) {
+      const { data, error } = await db.from('media_files')
+        .select('id, url, thumbnail_url, file_size_bytes, deleted_at, observation_id, observations(observer_id)')
+        .not('deleted_at', 'is', null)
+        .lte('deleted_at', cutoff.toISOString())
+        .order('deleted_at', { ascending: true })
+        .limit(limit);
+      if (error) throw new Error('soft-deleted read failed');
+      // deno-lint-ignore no-explicit-any
+      return (data ?? []).map((r: any) => ({
+        id: r.id,
+        url: r.url,
+        thumbnail_url: r.thumbnail_url,
+        file_size_bytes: r.file_size_bytes,
+        deleted_at: r.deleted_at,
+        observation_id: r.observation_id ?? null,
+        observer_id: r.observations?.observer_id ?? null,
+      }));
+    },
+    async allReferencedKeys() {
+      const keys = new Set<string>();
+      const add = (u: unknown) => {
+        if (typeof u !== 'string' || !u) return;
+        for (const k of keysFromUrl(u)) keys.add(k);
+      };
+      const media = await fetchAllPages<{ url: string | null; thumbnail_url: string | null }>((from, to) =>
+        db.from('media_files').select('url, thumbnail_url').order('id').range(from, to));
+      for (const m of media) { add(m.url); add(m.thumbnail_url); }
+      for (const { table, column } of OTHER_REFERENCES) {
+        const rows = await fetchAllPages<Record<string, unknown>>((from, to) =>
+          db.from(table).select(column).not(column, 'is', null).order(column).range(from, to));
+        for (const r of rows) add(r[column]);
+      }
+      return keys;
+    },
+    async isReferenced(key, { excludeMediaId }) {
+      const checks = [
+        countMatches('media_files', 'url', key, excludeMediaId),
+        countMatches('media_files', 'thumbnail_url', key, excludeMediaId),
+        ...OTHER_REFERENCES.map(({ table, column }) => countMatches(table, column, key)),
+      ];
+      const counts = await Promise.all(checks);
+      return counts.some((c) => c > 0);
+    },
+    async stillSoftDeleted(mediaId, cutoff) {
+      const { count, error } = await db.from('media_files')
+        .select('id', { count: 'exact', head: true })
+        .eq('id', mediaId)
+        .not('deleted_at', 'is', null)
+        .lte('deleted_at', cutoff.toISOString());
+      if (error || typeof count !== 'number') throw new Error('row re-check failed');
+      return count > 0;
+    },
+    async isUserId(id) {
+      const { count, error } = await db.from('users').select('id', { count: 'exact', head: true }).eq('id', id);
+      if (error || typeof count !== 'number') throw new Error('user check failed');
+      return count > 0;
+    },
+    async hardDeleteRows(ids, cutoff) {
+      const { error, count } = await db.from('media_files').delete({ count: 'exact' })
+        .in('id', ids)
+        .not('deleted_at', 'is', null)
+        .lte('deleted_at', cutoff.toISOString());
+      if (error) throw new Error('hard-delete failed');
+      return count ?? ids.length;
+    },
+  };
 }
 
 // ── Edge Function handler ─────────────────────────────────────────────────────
 
-Deno.serve(withErrorReporting('gc-orphan-media', async (req) => {
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
-  const startTime = Date.now();
-
-  // Kill-switch
-  if (Deno.env.get('GC_ORPHAN_MEDIA_DISABLED') === 'true') {
-    console.log('gc-orphan-media: kill switch active, skipping');
-    return new Response(JSON.stringify({ skipped: true, reason: 'kill_switch' }), {
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
-
-  const dryRun = Deno.env.get('GC_DRY_RUN') === 'true';
-  const minAgeDays = parseInt(Deno.env.get('GC_MIN_AGE_DAYS') ?? '30', 10);
-  const minAgeMs = minAgeDays * 24 * 60 * 60 * 1000;
-  const cutoff = new Date(Date.now() - minAgeMs);
+  let body: unknown = null;
+  try { body = await req.json(); } catch { body = null; }
+  const mode = resolveMode(
+    { disabled: Deno.env.get('GC_ORPHAN_MEDIA_DISABLED'), dryRun: Deno.env.get('GC_DRY_RUN') },
+    body,
+  );
+  if (mode === 'disabled') return json({ skipped: true, reason: 'kill_switch' });
 
   const cfg: R2Config = {
     accountId:       Deno.env.get('R2_ACCOUNT_ID') ?? Deno.env.get('CF_ACCOUNT_ID') ?? '',
@@ -229,268 +598,45 @@ Deno.serve(withErrorReporting('gc-orphan-media', async (req) => {
     secretAccessKey: Deno.env.get('R2_SECRET_ACCESS_KEY') ?? '',
     bucketName:      Deno.env.get('R2_BUCKET_NAME') ?? '',
   };
+  const url = Deno.env.get('SUPABASE_URL');
+  const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!cfg.accountId || !cfg.accessKeyId || !cfg.secretAccessKey || !cfg.bucketName || !url || !role) {
+    return json({ error: 'not_configured' }, 500);
+  }
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
 
-  if (!cfg.accountId || !cfg.accessKeyId || !cfg.secretAccessKey || !cfg.bucketName) {
-    return new Response(JSON.stringify({ error: 'Missing R2 env vars' }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
+  const started = Date.now();
+  const report = await runGc(
+    {
+      mode,
+      now: new Date(),
+      maxDeletes: resolveMaxDeletes(Deno.env.get('GC_MAX_DELETES')),
+      orphanMinDays: resolveOrphanMinDays(Deno.env.get('GC_ORPHAN_MIN_AGE_DAYS')),
+    },
+    supabaseStore(db),
+    { list: (prefix) => listR2Objects(cfg, prefix), remove: (key) => deleteR2ObjectWithRetry(cfg, key) },
+  );
+  const durationMs = Date.now() - started;
+
+  const orphanDeleted = Object.values(report.orphans).reduce((s, r) => s + r.deleted, 0);
+  const errors = report.soft_deleted.errors + Object.values(report.orphans).reduce((s, r) => s + r.errors, 0);
+  const { error: logErr } = await db.from('gc_orphan_media_log').insert({
+    prefix: 'all',
+    scanned: Object.values(report.orphans).reduce((s, r) => s + r.scanned, 0) + report.soft_deleted.eligible_rows,
+    deleted: report.soft_deleted.deleted + orphanDeleted,
+    bytes_freed: report.soft_deleted.bytes + Object.values(report.orphans).reduce((s, r) => s + r.bytes, 0),
+    errors,
+    duration_ms: durationMs,
+    notes: JSON.stringify(report),
+  });
+  if (logErr) console.warn('gc-orphan-media: gc_orphan_media_log insert failed');
+  if (errors > 0 || report.aborted.length > 0) {
+    await recordFunctionError('gc-orphan-media', 'gc_incomplete', {
+      severity: 'error',
+      context: { mode: report.mode, errors, aborted: report.aborted },
     });
   }
+  return json({ ...report, duration_ms: durationMs });
+}
 
-  const admin = createClient(
-    Deno.env.get('SUPABASE_URL') ?? '',
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
-  );
-
-  // ── Phase 1: Soft-deleted media_files ─────────────────────────────────────
-  // Query rows where deleted_at IS NOT NULL, delete R2 objects, then
-  // hard-delete the DB rows. Only hard-delete when R2 succeeds — if R2
-  // fails, the row stays so the next run retries.
-
-  const softDeleteResult = {
-    found: 0,
-    r2Deleted: 0,
-    rowsHardDeleted: 0,
-    bytesFreed: 0,
-    errors: [] as string[],
-    durationMs: 0,
-  };
-
-  const phase1Start = Date.now();
-  try {
-    const { data: softDeleted, error: queryErr } = await admin
-      .from('media_files')
-      .select('id, url, file_size_bytes, deleted_at')
-      .not('deleted_at', 'is', null)
-      .order('deleted_at', { ascending: true })
-      .limit(500);
-
-    if (queryErr) throw new Error(`soft-delete query failed: ${queryErr.message}`);
-
-    const rows = softDeleted ?? [];
-    softDeleteResult.found = rows.length;
-    console.log(`gc-orphan-media: [phase1] found ${rows.length} soft-deleted media_files`);
-
-    const batches = chunk(rows, BATCH_SIZE);
-    for (const batch of batches) {
-      const hardDeleteIds: string[] = [];
-
-      for (const row of batch) {
-        const key = r2KeyFromUrl(row.url);
-        if (!key) {
-          console.warn(`gc-orphan-media: [phase1] cannot extract R2 key from url: ${row.url}`);
-          softDeleteResult.errors.push(`bad_url:${row.id}`);
-          continue;
-        }
-
-        if (dryRun) {
-          console.log(`gc-orphan-media: [phase1][DRY RUN] would delete R2 key=${key} media_id=${row.id}`);
-          softDeleteResult.r2Deleted++;
-          softDeleteResult.bytesFreed += row.file_size_bytes ?? 0;
-          hardDeleteIds.push(row.id);
-          continue;
-        }
-
-        try {
-          await deleteR2ObjectWithRetry(cfg, key);
-          console.log(`gc-orphan-media: [phase1] deleted R2 key=${key} media_id=${row.id} (${row.file_size_bytes ?? 0} bytes)`);
-          softDeleteResult.r2Deleted++;
-          softDeleteResult.bytesFreed += row.file_size_bytes ?? 0;
-          hardDeleteIds.push(row.id);
-        } catch (err) {
-          const msg = (err as Error).message;
-          console.error(`gc-orphan-media: [phase1] R2 delete failed for ${key} (media_id=${row.id}), skipping hard-delete: ${msg}`);
-          softDeleteResult.errors.push(`${row.id}:${msg}`);
-          // Do NOT hard-delete — next run will retry
-        }
-      }
-
-      // Hard-delete only the rows whose R2 objects were successfully removed
-      if (hardDeleteIds.length > 0 && !dryRun) {
-        const { error: delErr, count } = await admin
-          .from('media_files')
-          .delete({ count: 'exact' })
-          .in('id', hardDeleteIds);
-        if (delErr) {
-          console.error(`gc-orphan-media: [phase1] hard-delete failed: ${delErr.message}`);
-          softDeleteResult.errors.push(`hard_delete:${delErr.message}`);
-        } else {
-          softDeleteResult.rowsHardDeleted += count ?? hardDeleteIds.length;
-        }
-      } else if (dryRun && hardDeleteIds.length > 0) {
-        console.log(`gc-orphan-media: [phase1][DRY RUN] would hard-delete ${hardDeleteIds.length} media_files rows`);
-        softDeleteResult.rowsHardDeleted += hardDeleteIds.length;
-      }
-    }
-  } catch (err) {
-    const msg = (err as Error).message;
-    console.error(`gc-orphan-media: [phase1] failed: ${msg}`);
-    softDeleteResult.errors.push(msg);
-  }
-  softDeleteResult.durationMs = Date.now() - phase1Start;
-
-  // Write phase 1 audit log
-  await admin.from('gc_orphan_media_log').insert({
-    prefix: 'soft-deleted',
-    scanned: softDeleteResult.found,
-    deleted: softDeleteResult.rowsHardDeleted,
-    bytes_freed: softDeleteResult.bytesFreed,
-    errors: softDeleteResult.errors.length,
-    duration_ms: softDeleteResult.durationMs,
-    notes: dryRun ? 'dry_run=true' : null,
-  }).then(({ error }) => {
-    if (error) console.warn(`gc-orphan-media: audit log insert failed: ${error.message}`);
-  });
-
-  // ── Phase 2: Orphan R2 blobs ──────────────────────────────────────────────
-  // Prefixes to scan (og/ is whitelisted — cheap to regen, skip GC)
-  const PREFIXES = ['observations/', 'avatars/'];
-
-  const orphanResults: Array<{
-    prefix: string;
-    scanned: number;
-    deleted: number;
-    skipped: number;
-    bytesFreed: number;
-    errors: string[];
-    durationMs: number;
-  }> = [];
-
-  for (const prefix of PREFIXES) {
-    const prefixStart = Date.now();
-    let deleted = 0;
-    let skipped = 0;
-    let bytesFreed = 0;
-    const errors: string[] = [];
-
-    try {
-      const objects = await listR2Objects(cfg, prefix);
-      console.log(`gc-orphan-media: [phase2][${prefix}] found ${objects.length} objects`);
-
-      // Build referenced keys set from DB — only include non-deleted rows
-      const referencedKeys = new Set<string>();
-
-      if (prefix === 'observations/') {
-        const { data: mediaRows } = await admin
-          .from('media_files')
-          .select('url')
-          .is('deleted_at', null)
-          .not('url', 'is', null);
-        for (const row of mediaRows ?? []) {
-          if (row.url) {
-            const key = r2KeyFromUrl(row.url);
-            if (key) referencedKeys.add(key);
-          }
-        }
-      } else if (prefix === 'avatars/') {
-        const { data: userRows } = await admin
-          .from('users')
-          .select('avatar_url')
-          .not('avatar_url', 'is', null);
-        for (const row of userRows ?? []) {
-          if (row.avatar_url) {
-            const match = row.avatar_url.match(/avatars\/[^?#]+/);
-            if (match) referencedKeys.add(match[0]);
-          }
-        }
-      }
-
-      // Process in batches
-      const objectBatches = chunk(objects, BATCH_SIZE);
-      for (const batch of objectBatches) {
-        for (const obj of batch) {
-          const isReferenced = referencedKeys.has(obj.key);
-          const isTooNew = obj.lastModified > cutoff;
-
-          if (isReferenced || isTooNew) {
-            skipped++;
-            continue;
-          }
-
-          if (dryRun) {
-            console.log(`gc-orphan-media: [phase2][DRY RUN] would delete ${obj.key} (${obj.size} bytes, modified ${obj.lastModified.toISOString()})`);
-            deleted++;
-            bytesFreed += obj.size;
-          } else {
-            try {
-              await deleteR2ObjectWithRetry(cfg, obj.key);
-              console.log(`gc-orphan-media: [phase2] deleted ${obj.key} (${obj.size} bytes)`);
-              deleted++;
-              bytesFreed += obj.size;
-            } catch (err) {
-              const msg = (err as Error).message;
-              console.error(`gc-orphan-media: [phase2] failed to delete ${obj.key}: ${msg}`);
-              errors.push(`${obj.key}: ${msg}`);
-            }
-          }
-        }
-      }
-
-      const prefixResult = {
-        prefix,
-        scanned: objects.length,
-        deleted,
-        skipped,
-        bytesFreed,
-        errors,
-        durationMs: Date.now() - prefixStart,
-      };
-      orphanResults.push(prefixResult);
-
-      await admin.from('gc_orphan_media_log').insert({
-        prefix,
-        scanned: objects.length,
-        deleted,
-        bytes_freed: bytesFreed,
-        errors: errors.length,
-        duration_ms: prefixResult.durationMs,
-        notes: dryRun ? 'dry_run=true' : null,
-      });
-
-    } catch (err) {
-      const msg = (err as Error).message;
-      console.error(`gc-orphan-media: [phase2] prefix ${prefix} failed: ${msg}`);
-      orphanResults.push({
-        prefix,
-        scanned: 0,
-        deleted: 0,
-        skipped: 0,
-        bytesFreed: 0,
-        errors: [msg],
-        durationMs: Date.now() - prefixStart,
-      });
-    }
-  }
-
-  // ── Summary ───────────────────────────────────────────────────────────────
-
-  const totalDeleted = softDeleteResult.rowsHardDeleted + orphanResults.reduce((s, r) => s + r.deleted, 0);
-  const totalBytesFreed = softDeleteResult.bytesFreed + orphanResults.reduce((s, r) => s + r.bytesFreed, 0);
-  const totalErrors = softDeleteResult.errors.length + orphanResults.reduce((s, r) => s + r.errors.length, 0);
-
-  console.log(
-    `gc-orphan-media: done — phase1_deleted=${softDeleteResult.rowsHardDeleted} phase2_deleted=${orphanResults.reduce((s, r) => s + r.deleted, 0)} bytes_freed=${totalBytesFreed} errors=${totalErrors} duration=${Date.now() - startTime}ms`,
-  );
-
-  return new Response(
-    JSON.stringify({
-      deleted: totalDeleted,
-      bytesFreed: totalBytesFreed,
-      errors: [
-        ...softDeleteResult.errors,
-        ...orphanResults.flatMap(r => r.errors),
-      ],
-      dryRun,
-      softDeleted: {
-        found: softDeleteResult.found,
-        r2Deleted: softDeleteResult.r2Deleted,
-        rowsHardDeleted: softDeleteResult.rowsHardDeleted,
-        bytesFreed: softDeleteResult.bytesFreed,
-        errors: softDeleteResult.errors,
-        durationMs: softDeleteResult.durationMs,
-      },
-      orphans: orphanResults,
-    }),
-    { headers: { 'Content-Type': 'application/json' } },
-  );
-}));
+Deno.serve(withErrorReporting('gc-orphan-media', handler));

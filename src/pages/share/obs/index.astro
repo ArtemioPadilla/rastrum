@@ -33,6 +33,8 @@ const lang: 'en' | 'es' = 'en';
     import { wireManagePanelDetails, wireManagePanelLocation, wireManagePanelPhotos } from '../../../lib/manage-panel';
     import { t } from '../../../i18n/utils';
     import { parseLocationToGeoJSON } from '../../../lib/geo';
+    import { getSensitiveViewer } from '../../../lib/sensitive-media-client';
+    import { shouldBlur } from '../../../lib/sensitive-media';
 
     const id = new URLSearchParams(window.location.search).get('id');
     if (!id) {
@@ -110,7 +112,7 @@ const lang: 'en' | 'es' = 'en';
         .from('observations')
         .select(`
           id, observed_at, obscure_level, state_province, habitat, weather, establishment_means, observer_id, notes,
-          last_material_edit_at, is_range_extension, location_public, evidence_type,
+          last_material_edit_at, is_range_extension, location_public, evidence_type, content_sensitive, vital_status,
           places:place_id(id, slug, name, place_type),
           identifications(scientific_name, is_primary, is_research_grade),
           users:observer_id(display_name, username, profile_public)
@@ -245,8 +247,14 @@ const lang: 'en' | 'es' = 'en';
 
       type MediaRow = { id: string; url: string; thumbnail_url: string | null; media_type?: string; mime_type?: string | null };
 
+      // #1221: photos of graphic / dead-organism observations stay hidden
+      // (not even downloaded) for everyone but the observer until revealed.
+      const sensitiveFlags = obs as { content_sensitive?: boolean | null; vital_status?: string | null; observer_id?: string | null };
+      const blur = shouldBlur(sensitiveFlags, await getSensitiveViewer());
+      const reason = sensitiveFlags.content_sensitive ? 'graphic' : 'dead';
       const photos = (media ?? []).filter((m: MediaRow) => !m.media_type || m.media_type === 'photo').map((m: MediaRow) => ({
         id: m.id, url: m.url, thumbnail_url: m.thumbnail_url, caption: null,
+        ...(blur ? { sensitive: reason } : {}),
       }));
       window.dispatchEvent(new CustomEvent('rastrum:photos-ready', {
         detail: { photos, galleryId: 'obs-detail' },
@@ -636,6 +644,16 @@ const lang: 'en' | 'es' = 'en';
           const runningLabel = askAiBtn.dataset.labelRunning ?? 'Identifying…';
           const noPhotoLabel = askAiBtn.dataset.labelNoPhoto ?? 'No photo available.';
           const noResultLabel = askAiBtn.dataset.labelNoResult ?? 'AI could not identify.';
+
+          // #1221: a hidden sensitive photo is not loaded; ask the viewer to
+          // reveal it rather than reporting that there is no photo.
+          const revealBtn = document.querySelector<HTMLButtonElement>('[data-photo-hero-blur]:not(.hidden) [data-sensitive-reveal]');
+          if (revealBtn) {
+            askAiBtn.textContent = document.getElementById('rastrum-sensitive-dialog')?.dataset.labelRevealFirst ?? 'Press “Show image” first';
+            revealBtn.focus();
+            setTimeout(() => { askAiBtn.textContent = idleLabel; }, 3000);
+            return;
+          }
 
           const heroImg = document.querySelector<HTMLImageElement>('[data-photo-hero] img');
           // Guard: no src, or image definitively failed to load.
