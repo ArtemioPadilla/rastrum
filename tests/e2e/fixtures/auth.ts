@@ -22,15 +22,17 @@ interface MockProfile {
   is_moderator?: boolean;
 }
 
+const MOCK_ACCESS_TOKEN = 'mock-jwt-for-e2e-testing';
+
 async function injectMockSession(page: Page, profile: MockProfile): Promise<void> {
   // The key comes from the app (one source): a fixture writing a key the
   // client never reads leaves every "signed-in" test signed out.
-  await page.addInitScript(({ p, storageKey }: { p: MockProfile; storageKey: string }) => {
+  await page.addInitScript(({ p, storageKey, mockToken }: { p: MockProfile; storageKey: string; mockToken: string }) => {
     const session = {
       // These are NOT real secrets — they are mock values for E2E testing
       // against the static preview server. The Supabase project ref
       // (reppvlqejgoqvitturxp) is public and appears throughout the codebase.
-      access_token: 'mock-jwt-for-e2e-testing',
+      access_token: mockToken,
       refresh_token: 'mock-refresh-for-e2e-testing',
       expires_in: 3600,
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -51,7 +53,20 @@ async function injectMockSession(page: Page, profile: MockProfile): Promise<void
       },
     };
     localStorage.setItem(storageKey, JSON.stringify(session));
-  }, { p: profile, storageKey: SUPABASE_AUTH_STORAGE_KEY });
+  }, { p: profile, storageKey: SUPABASE_AUTH_STORAGE_KEY, mockToken: MOCK_ACCESS_TOKEN });
+
+  // Requests carrying the mock token never reach the real project: answer
+  // them here the way Supabase answers an invalid JWT. Other traffic is
+  // untouched, and a spec's own page.route() still takes precedence.
+  await page.route('**/*.supabase.co/**', (route) => {
+    const auth = route.request().headers()['authorization'] ?? '';
+    if (!auth.includes(MOCK_ACCESS_TOKEN)) return route.fallback();
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'PGRST301', message: 'JWT invalid (e2e mock session)' }),
+    });
+  });
 }
 
 type AuthFixtures = {
