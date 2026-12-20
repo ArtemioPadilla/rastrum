@@ -11509,10 +11509,14 @@ BEGIN
     AND (
       v_country_code IS NULL
       OR EXISTS (
+        -- observations have no country column: the country comes from the
+        -- observation's place. An observation without a place (or a place
+        -- without a country) still counts, as before.
         SELECT 1 FROM public.observations o
         JOIN public.identifications i ON i.observation_id = o.id AND i.taxon_id = t.id AND i.is_primary
+        LEFT JOIN public.places pl ON pl.id = o.place_id
         WHERE o.sync_status = 'synced'
-          AND (o.country_code = v_country_code OR o.country_code IS NULL)
+          AND (pl.country_code = v_country_code OR pl.country_code IS NULL)
       )
     )
     AND t.id NOT IN (

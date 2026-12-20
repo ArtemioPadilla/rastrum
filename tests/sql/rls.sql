@@ -2071,3 +2071,80 @@ END $$;
 RESET ROLE;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- daily_challenge_for_user(): the region filter read observations.country_code,
+-- a column observations does not have, so the RPC errored for every user
+-- (PL/pgSQL resolves the whole RETURN QUERY at plan time). The country now
+-- comes from the observation's place.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  u_none CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000a1';
+  u_mx   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000a2';
+  u_obs  CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000a3';
+  p_mx   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000c1';
+  p_co   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000c2';
+  t_mx   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000b1';
+  t_co   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000b2';
+  t_own  CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000b3';
+  o_mx   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000d1';
+  o_co   CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000d2';
+  o_own  CONSTANT uuid := 'dc000000-0000-0000-0000-0000000000d3';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (u_none, 'dc-none@test.rastrum'), (u_mx, 'dc-mx@test.rastrum'), (u_obs, 'dc-obs@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (u_none, 'rls_dc_none', 'DC none'), (u_mx, 'rls_dc_mx', 'DC mx'), (u_obs, 'rls_dc_obs', 'DC obs')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET country_code = NULL WHERE id = u_none;
+  UPDATE public.users SET country_code = 'MX' WHERE id = u_mx;
+  INSERT INTO public.places (id, slug, name, place_type, geometry, source, country_code) VALUES
+    (p_mx, 'rls-dc-mx', 'DC MX', 'custom', ST_GeogFromText('POINT(-99.1 19.4)'), 'user', 'MX'),
+    (p_co, 'rls-dc-co', 'DC CO', 'custom', ST_GeogFromText('POINT(-74.1 4.7)'),  'user', 'CO');
+  INSERT INTO public.taxa (id, scientific_name, kingdom, rarity_tier) VALUES
+    (t_mx, 'Dailychallenge mexicanus', 'Animalia', 1),
+    (t_co, 'Dailychallenge colombianus', 'Animalia', 1),
+    (t_own, 'Dailychallenge observatus', 'Animalia', 1);
+  INSERT INTO public.observations (id, observer_id, sync_status, place_id) VALUES
+    (o_mx, u_obs, 'synced', p_mx),
+    (o_co, u_obs, 'synced', p_co),
+    (o_own, u_mx, 'synced', p_mx);
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary) VALUES
+    (o_mx, t_mx, 'Dailychallenge mexicanus', 0.9, 'plantnet', true),
+    (o_co, t_co, 'Dailychallenge colombianus', 0.9, 'plantnet', true),
+    (o_own, t_own, 'Dailychallenge observatus', 0.9, 'plantnet', true);
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'dc000000-0000-0000-0000-0000000000a2';
+
+-- Test daily-challenge-1: no error for a user without a country, and for
+-- one with a country; the country user never gets a taxon seen only in
+-- another country, nor one they already observed.
+DO $$
+DECLARE
+  r record;
+  n integer;
+BEGIN
+  SELECT count(*) INTO n FROM public.daily_challenge_for_user('dc000000-0000-0000-0000-0000000000a1');
+  IF n > 1 THEN RAISE EXCEPTION 'FAIL [daily-challenge-1]: more than one challenge (%)', n; END IF;
+
+  SELECT * INTO r FROM public.daily_challenge_for_user('dc000000-0000-0000-0000-0000000000a2');
+  IF r.taxon_id IS NULL THEN
+    RAISE EXCEPTION 'FAIL [daily-challenge-1]: no challenge for an MX user although an MX taxon qualifies';
+  END IF;
+  IF r.taxon_id = 'dc000000-0000-0000-0000-0000000000b2' THEN
+    RAISE EXCEPTION 'FAIL [daily-challenge-1]: MX user got a taxon observed only in CO';
+  END IF;
+  IF r.taxon_id = 'dc000000-0000-0000-0000-0000000000b3' THEN
+    RAISE EXCEPTION 'FAIL [daily-challenge-1]: user got a taxon they already observed';
+  END IF;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
