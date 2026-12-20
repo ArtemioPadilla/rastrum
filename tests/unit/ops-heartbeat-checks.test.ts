@@ -41,11 +41,11 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(fake, { recursive: true, force: true }));
 
-function runEf(codes: Record<string, string>, names: string[] = []) {
+function runEf(codes: Record<string, string>, names: string[] = [], extraEnv: Record<string, string> = {}) {
   writeFileSync(join(fake, 'codes.json'), JSON.stringify(codes));
   const res = spawnSync('bash', [EF, 'https://example.test/functions/v1', ...names], {
     encoding: 'utf8',
-    env: { PATH: `${fake}:${process.env.PATH}`, FAKE: fake, GITHUB_STEP_SUMMARY: '/dev/null' },
+    env: { PATH: `${fake}:${process.env.PATH}`, FAKE: fake, GITHUB_STEP_SUMMARY: '/dev/null', ...extraEnv },
   });
   let calls: string[] = [];
   try {
@@ -79,6 +79,13 @@ describe.skipIf(!hasJq)('check-ef-serving.sh', () => {
     expect(r.status).toBe(1);
     expect(r.out).toContain('bogus-fn 404');
     expect(r.out).toMatch(/1 of 2 Edge Functions not served/);
+  });
+
+  it('fails (not times out) once the overall deadline passes', () => {
+    const r = runEf({}, ['a', 'b'], { DEADLINE_S: '0' });
+    expect(r.status).toBe(1);
+    expect(r.calls).toEqual([]);
+    expect(r.out).toMatch(/2 of 2 Edge Functions not served: a deadline b deadline/);
   });
 
   it('fails on a 5xx and on no answer at all', () => {

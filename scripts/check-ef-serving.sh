@@ -11,7 +11,12 @@
 #   With no names, every directory under supabase/functions/ not starting
 #   with "_" is checked, so the list cannot drift from disk.
 # Prints names and status codes only (Actions logs are public).
+#
+# DEADLINE_S (default 240) bounds the whole run: names not probed by then
+# count as failures, so a hung gateway fails this check instead of hitting
+# the job timeout (a cancelled run opens no ops-alert issue).
 set -euo pipefail
+deadline_s="${DEADLINE_S:-240}"
 
 base="${1:?usage: check-ef-serving.sh <functions base URL> [function ...]}"
 shift
@@ -34,9 +39,14 @@ fi
 
 failed=()
 for n in "${names[@]}"; do
+  if [ "$SECONDS" -ge "$deadline_s" ]; then
+    failed+=("$n deadline")
+    echo "$n deadline"
+    continue
+  fi
   code=$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS \
     -H 'Origin: https://rastrum.org' -H 'Access-Control-Request-Method: POST' \
-    --retry 2 --retry-all-errors --max-time 20 "${base%/}/$n" || true)
+    --retry 1 --retry-all-errors --max-time 10 "${base%/}/$n" || true)
   code="${code:-000}"
   if [ "$code" = 404 ] || [ "$code" = 000 ] || [ "$code" -ge 500 ]; then
     failed+=("$n $code")
