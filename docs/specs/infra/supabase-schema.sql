@@ -13641,6 +13641,29 @@ ALTER TABLE public.ai_accuracy_weekly ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ai_accuracy_weekly FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_accuracy_weekly TO service_role;
 
+-- Public per-source totals for /metrics/ (autonomy plan 2.8). Only sources
+-- with n >= 50 (MIN_N_THRESHOLD in src/lib/peer-norms.ts) are ever written,
+-- so small samples stay in the service_role-only table above. Aggregates
+-- only: no observation, user or location data. Written by
+-- snapshot_ai_accuracy(); readable by anyone.
+CREATE TABLE IF NOT EXISTS public.ai_accuracy_public (
+  iso_week    date        NOT NULL CHECK (extract(isodow FROM iso_week) = 1),
+  source      text        NOT NULL,
+  n           integer     NOT NULL CHECK (n >= 50),
+  n_exact     integer     NOT NULL,
+  exact_rate  numeric(5,4),
+  computed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (iso_week, source)
+);
+
+ALTER TABLE public.ai_accuracy_public ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ai_accuracy_public FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.ai_accuracy_public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_accuracy_public TO service_role;
+DROP POLICY IF EXISTS ai_accuracy_public_read ON public.ai_accuracy_public;
+CREATE POLICY ai_accuracy_public_read ON public.ai_accuracy_public
+  FOR SELECT TO anon, authenticated USING (true);
+
 -- Replaces the given week's rows with the current view, so a re-run in the
 -- same week (manual or a retried cron) converges on one row set. Returns
 -- the number of rows written.
@@ -13662,6 +13685,17 @@ BEGIN
   SELECT v_week, a.source, a.kingdom, a.n, a.n_exact, a.n_ancestor, a.exact_rate
     FROM public.ai_accuracy a;
   GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+  -- Public per-source totals, n >= 50 only (see ai_accuracy_public).
+  DELETE FROM public.ai_accuracy_public WHERE iso_week = v_week;
+  INSERT INTO public.ai_accuracy_public (iso_week, source, n, n_exact, exact_rate)
+  SELECT v_week, w.source, sum(w.n)::integer, sum(w.n_exact)::integer,
+         round(sum(w.n_exact)::numeric / sum(w.n), 4)
+    FROM public.ai_accuracy_weekly w
+   WHERE w.iso_week = v_week
+   GROUP BY w.source
+  HAVING sum(w.n) >= 50;
+
   RETURN v_rows;
 END;
 $$;

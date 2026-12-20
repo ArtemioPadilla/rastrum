@@ -1561,6 +1561,73 @@ EXCEPTION WHEN insufficient_privilege THEN
 END $$;
 RESET ROLE;
 
+-- ai_accuracy_public: public per-source totals for /metrics/, n >= 50 only.
+-- policy:public.ai_accuracy_public.ai_accuracy_public_read
+
+-- Test ai_accuracy_public-1: the snapshot publishes a source with 50 scored
+-- calls and withholds sources below the threshold (plantnet has n = 1 here).
+DO $$
+DECLARE
+  s    CONSTANT uuid := 'acc00000-0000-0000-0000-000000000002';
+  obs  CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f1';
+  v1   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f2';
+  v2   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f3';
+  t_ai   CONSTANT timestamptz := now() - interval '2 days';
+  t_vote CONSTANT timestamptz := now() - interval '1 day';
+  o uuid;
+  r record;
+BEGIN
+  FOR k IN 1..50 LOOP
+    o := gen_random_uuid();
+    INSERT INTO public.observations (id, observer_id, sync_status) VALUES (o, obs, 'synced');
+    INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, created_at)
+      VALUES (o, s, 0.9, 'acc_public_src', true, t_ai);
+    INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by, created_at) VALUES
+      (o, s, 0.9, 'human', false, v1, t_vote), (o, s, 0.9, 'human', false, v2, t_vote);
+  END LOOP;
+  PERFORM public.snapshot_ai_accuracy('2026-12-07');
+  SELECT * INTO r FROM public.ai_accuracy_public WHERE iso_week = '2026-12-07' AND source = 'acc_public_src';
+  IF r.n IS DISTINCT FROM 50 OR r.n_exact <> 50 OR r.exact_rate <> 1 THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy_public-1]: got n=% exact=% rate=% (want 50/50/1)', r.n, r.n_exact, r.exact_rate;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE iso_week = '2026-12-07' AND source = 'plantnet') THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy_public-1]: a source with n < 50 was published';
+  END IF;
+END $$;
+
+-- Test ai_accuracy_public-2: anon can read the public totals but not write.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE source = 'acc_public_src') THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy_public-2]: anon cannot read public.ai_accuracy_public';
+  END IF;
+  BEGIN
+    INSERT INTO public.ai_accuracy_public (iso_week, source, n, n_exact) VALUES ('2026-11-30', 'forged', 99, 99);
+    RAISE EXCEPTION 'FAIL [ai_accuracy_public-2]: anon wrote public.ai_accuracy_public';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Test ai_accuracy_public-3: authenticated can read but not write either.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE source = 'acc_public_src') THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy_public-3]: authenticated cannot read public.ai_accuracy_public';
+  END IF;
+  BEGIN
+    UPDATE public.ai_accuracy_public SET n = 1000 WHERE source = 'acc_public_src';
+    IF FOUND THEN RAISE EXCEPTION 'FAIL [ai_accuracy_public-3]: authenticated updated public.ai_accuracy_public'; END IF;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
