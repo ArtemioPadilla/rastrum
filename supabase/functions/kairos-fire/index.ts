@@ -27,6 +27,7 @@ import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '.
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { getRecentRainfallMm } from '../_shared/weather.ts';
 import { captureServerEvent } from '../_shared/analytics.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // Ngeohash-compatible 5-char encode (pure, no deps).
 function encodeGeohash5(lat: number, lng: number): string {
@@ -156,6 +157,26 @@ function pickLunarEvent(params: {
   return isLunarEventToday(now, tz);
 }
 
+
+/**
+ * Granular push preference (#870). notification_prefs_get returns true by
+ * default (opt-out), so this is false only when the user disabled it.
+ *
+ * Used to read `sub.user_id` with no `sub` in scope: a ReferenceError the
+ * first time any user qualified for a kairos push, which failed the whole
+ * cron run before a single push went out.
+ */
+export async function kairosPushAllowed(
+  db: { rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown }> },
+  userId: string,
+): Promise<boolean> {
+  const { data } = await db.rpc('notification_prefs_get', {
+    p_uid: userId,
+    p_channel: 'push',
+    p_trigger: 'kairos_golden_hour',
+  });
+  return data !== false;
+}
 
 export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
@@ -378,12 +399,7 @@ if (anyOk) {
     // Check granular notification preference (#870).
     // notification_prefs_get returns true by default (opt-out model),
     // so this only skips when the user explicitly disabled it.
-    const { data: prefAllowed } = await db.rpc('notification_prefs_get', {
-      p_uid: sub.user_id,
-      p_channel: 'push',
-      p_trigger: 'kairos_golden_hour',
-    });
-    if (prefAllowed === false) continue;
+    if (!(await kairosPushAllowed(db, userId))) continue;
 
     // Determine the push payload to send for this trigger.
     const kairosPayload = firedKind === 'golden_hour'
@@ -432,7 +448,7 @@ if (anyOk) {
   });
 }
 
-serve(handler);
+serve(withErrorReporting('kairos-fire', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

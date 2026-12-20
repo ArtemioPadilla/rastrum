@@ -19,10 +19,35 @@
  *
  * Optional:
  *   PLANTNET_QUOTA_WEBHOOK_URL    Slack/Discord webhook for >80% alerts
+ *   PLANTNET_QUOTA_WARN_PERCENT   Used-% at which a warn row is written
+ *                                 (default 80)
+ *
+ * Alerts no longer depend on the optional webhook (S11): crossing the
+ * threshold writes a function_errors row (code=plantnet_quota_low,
+ * severity=warn), and a failed usage probe or api_usage write is an
+ * error row, so the monitor can't go blind without anyone seeing it.
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+
+const FN = 'plantnet-monitor';
+const DEFAULT_WARN_PERCENT = 80;
+
+/** Used-% threshold from env; falls back to 80 on unset or nonsense. */
+export function warnPercent(): number {
+  const raw = Number(Deno.env.get('PLANTNET_QUOTA_WARN_PERCENT'));
+  return Number.isFinite(raw) && raw > 0 && raw <= 100 ? raw : DEFAULT_WARN_PERCENT;
+}
+
+/** Pure: should today's usage raise a warning? Only meaningful with a
+ *  positive quota; a missing one is reported separately as unparsed. */
+export function isQuotaLow(quota: number, remaining: number, thresholdPercent: number): boolean {
+  if (!(quota > 0) || !Number.isFinite(remaining)) return false;
+  const usedPct = ((quota - remaining) / quota) * 100;
+  return usedPct >= thresholdPercent;
+}
 
 interface PlantNetUsage {
   remaining: number;
@@ -50,7 +75,7 @@ async function postWebhook(url: string, message: string): Promise<void> {
   });
 }
 
-serve(async (req) => {
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -67,6 +92,7 @@ serve(async (req) => {
 
   const usage = await fetchPlantNetUsage(apiKey);
   if (!usage) {
+    await recordFunctionError(FN, 'plantnet_usage_failed', { severity: 'error' });
     return new Response(JSON.stringify({ error: 'plantnet_usage_failed' }), {
       status: 200,
       headers: { 'content-type': 'application/json' },
@@ -79,7 +105,7 @@ serve(async (req) => {
   const percent = quota > 0 ? used / quota : 0;
 
   const today = new Date().toISOString().slice(0, 10);
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error } = await db.from('api_usage').upsert(
     {
       date: today,
@@ -91,6 +117,25 @@ serve(async (req) => {
     },
     { onConflict: 'date,provider' },
   );
+  if (error) {
+    await recordFunctionError(FN, 'api_usage_upsert_failed', {
+      severity: 'error',
+      context: { provider: 'plantnet' },
+      err: error.message,
+    });
+  }
+
+  const threshold = warnPercent();
+  if (!(quota > 0) || !Number.isFinite(remaining)) {
+    // /v2/usage isn't formally documented: if its shape drifts the monitor
+    // would read 0/0 forever and never warn. Say so instead.
+    await recordFunctionError(FN, 'plantnet_usage_unparsed', { severity: 'warn' });
+  } else if (isQuotaLow(quota, remaining, threshold)) {
+    await recordFunctionError(FN, 'plantnet_quota_low', {
+      severity: 'warn',
+      context: { used, quota, remaining, threshold_percent: threshold },
+    });
+  }
 
   // Optional alert path — only fires when the operator opted in by setting
   // the webhook secret. > 80% of quota used == "tell me" threshold.
@@ -107,7 +152,9 @@ serve(async (req) => {
     JSON.stringify({ provider: 'plantnet', used, quota, remaining, percent, db_error: error?.message ?? null }),
     { headers: { 'content-type': 'application/json' } },
   );
-});
+}
+
+serve(withErrorReporting('plantnet-monitor', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

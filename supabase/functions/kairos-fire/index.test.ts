@@ -48,3 +48,32 @@ Deno.test('kairos-fire: correct secret + missing SUPABASE_URL → 500', async ()
 // Happy-path push fan-out requires real Supabase rows + VAPID keys + real
 // push endpoints. TODO: integration test.
 Deno.test.ignore('kairos-fire: happy path sends kairos pushes', () => {});
+
+import { kairosPushAllowed } from './index.ts';
+
+function prefsDb(answer: unknown) {
+  const calls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+  return {
+    calls,
+    db: {
+      rpc(fn: string, args: Record<string, unknown>) {
+        calls.push({ fn, args });
+        return Promise.resolve({ data: answer });
+      },
+    },
+  };
+}
+
+Deno.test('kairos-fire: preference check uses the candidate user id (was an undefined `sub`)', async () => {
+  const { db, calls } = prefsDb(true);
+  assertEquals(await kairosPushAllowed(db, 'user-123'), true);
+  assertEquals(calls, [{
+    fn: 'notification_prefs_get',
+    args: { p_uid: 'user-123', p_channel: 'push', p_trigger: 'kairos_golden_hour' },
+  }]);
+});
+
+Deno.test('kairos-fire: only an explicit false opts the user out', async () => {
+  assertEquals(await kairosPushAllowed(prefsDb(false).db, 'u'), false);
+  assertEquals(await kairosPushAllowed(prefsDb(null).db, 'u'), true);
+});
