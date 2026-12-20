@@ -22,12 +22,12 @@
 interface RateLimitQuery {
   eq(col: string, val: string): RateLimitQuery;
   gte(col: string, val: string): RateLimitQuery;
-  then<T>(cb: (v: { count?: number | null; error: { message: string } | null }) => T): Promise<T>;
+  then<T>(cb: (v: { count?: number | null; error: { message: string } | null }) => T): PromiseLike<T>;
 }
 interface MinimalSupabaseClient {
   from(table: string): {
     select(cols: string, opts?: { count?: string; head?: boolean }): RateLimitQuery;
-    insert(row: { ip: string; endpoint: string }): Promise<{ error: { message: string } | null }>;
+    insert(row: { ip: string; endpoint: string }): PromiseLike<{ error: { message: string } | null }>;
   };
 }
 export type SupabaseClient = MinimalSupabaseClient;
