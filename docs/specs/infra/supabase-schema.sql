@@ -12434,10 +12434,11 @@ BEGIN
     IF v_expertise_mult IS NULL THEN v_expertise_mult := 1.0; END IF;
   END IF;
 
-  -- Streak multiplier (reads existing user_streaks).
+  -- Streak multiplier (reads existing user_streaks; the column is
+  -- current_days, `current_streak` never existed and failed every call).
   SELECT CASE
-           WHEN current_streak >= 30 THEN 1.5
-           WHEN current_streak >=  7 THEN 1.2
+           WHEN current_days >= 30 THEN 1.5
+           WHEN current_days >=  7 THEN 1.2
            ELSE                            1.0
          END
     INTO v_streak_mult
