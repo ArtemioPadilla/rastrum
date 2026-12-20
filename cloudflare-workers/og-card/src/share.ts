@@ -1,6 +1,7 @@
 import { renderCard } from './card';
 import { COPY, formatDate, pickLang, type Lang } from './copy';
 import { lookupObservation, UUID_RE, type CardData, type LookupResult } from './observation';
+import { stripTrailingSlashes } from './url';
 
 export interface ShareEnv {
   SUPABASE_URL?: string;
@@ -24,7 +25,7 @@ export function escapeHtml(s: string): string {
 }
 
 function siteUrl(env: ShareEnv): string {
-  return (env.SITE_URL || 'https://rastrum.org').replace(/\/+$/, '');
+  return stripTrailingSlashes(env.SITE_URL || 'https://rastrum.org');
 }
 
 export function sharePageUrl(env: ShareEnv, id: string): string {

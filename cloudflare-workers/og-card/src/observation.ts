@@ -1,3 +1,5 @@
+import { stripTrailingSlashes } from './url';
+
 // Reads one observation through the public PostgREST surface with the
 // publishable key, so RLS (obs_public_read) decides what is visible, exactly
 // as for an anonymous visitor of /share/obs/. No coordinate column is ever
@@ -40,7 +42,7 @@ interface Row {
 }
 
 export function observationUrl(supabaseUrl: string, id: string): string {
-  const base = supabaseUrl.replace(/\/+$/, '');
+  const base = stripTrailingSlashes(supabaseUrl);
   const qs = new URLSearchParams({ id: `eq.${id}`, select: OBSERVATION_SELECT });
   return `${base}/rest/v1/observations?${qs.toString()}`;
 }

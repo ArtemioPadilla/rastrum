@@ -115,7 +115,7 @@ describe('no HTTP route can dispatch', () => {
       }
     }
     const calls = [...f.mock.calls, ...globalFetch.mock.calls].map((c) => String(c[0] instanceof Request ? c[0].url : c[0]));
-    expect(calls.filter((u) => u.includes('api.github.com'))).toEqual([]);
+    expect(calls.filter((u) => new URL(u).hostname === 'api.github.com')).toEqual([]);
     expect(kv.puts).toEqual([]);
   });
 

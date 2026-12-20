@@ -1,5 +1,6 @@
 import { clockHealth, dispatchDue, type KVLike } from './clock';
 import { handleShare, matchShareRoute } from './share';
+import { stripTrailingSlashes } from './url';
 
 export interface Env {
   SUPABASE_URL?: string;
@@ -43,7 +44,7 @@ export async function handleFetch(
   if (route) return handleShare(request, env, route, fetchImpl);
 
   if (url.pathname === '/' || url.pathname === '') {
-    return Response.redirect(`${(env.SITE_URL || 'https://rastrum.org').replace(/\/+$/, '')}/`, 302);
+    return Response.redirect(`${stripTrailingSlashes(env.SITE_URL || 'https://rastrum.org')}/`, 302);
   }
   return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 }
