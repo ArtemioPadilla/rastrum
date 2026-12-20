@@ -8,6 +8,9 @@
  * See docs/specs/modules/04-auth.md for the auth flow.
  */
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SUPABASE_AUTH_STORAGE_KEY } from './auth-storage-key';
+
+export { SUPABASE_AUTH_STORAGE_KEY };
 
 const url = import.meta.env.PUBLIC_SUPABASE_URL;
 const anonKey = import.meta.env.PUBLIC_SUPABASE_ANON_KEY;
@@ -191,7 +194,7 @@ export function getSupabase(): SupabaseClient {
       autoRefreshToken: true,
       detectSessionInUrl: true,
       flowType: 'pkce',
-      storageKey: 'rastrum-auth-v1',
+      storageKey: SUPABASE_AUTH_STORAGE_KEY,
     },
   });
   return client;

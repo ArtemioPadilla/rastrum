@@ -10,6 +10,7 @@
  */
 import { getDB, requestPersistentStorage } from './db';
 import { getSupabase } from './supabase';
+import { SUPABASE_AUTH_STORAGE_KEY } from './auth-storage-key';
 import { announcePendingCount } from './sync-events';
 import type {
   EvidenceType, HabitatType, MediaFile, Observation, ObserverRef, WeatherTag,
@@ -173,8 +174,8 @@ export async function saveObservationToOutbox(draft: ObservationDraft): Promise<
  * Resolution order (each step is local-only, no network):
  *   1. `auth.getSession()` — supabase-js reads its persisted session from
  *      localStorage. No network round-trip in the cached path.
- *   2. Direct localStorage read of `sb-<project-ref>-auth-token` as a
- *      defensive fallback (in case getSession() throws synchronously).
+ *   2. Direct localStorage read of the client's own storage key
+ *      (SUPABASE_AUTH_STORAGE_KEY) as a defensive fallback.
  *   3. Only if BOTH return nothing do we treat the user as a guest.
  *
  * The optional timeout exists purely to bound step 1 in pathological cases;
@@ -209,26 +210,30 @@ export async function resolveObserverRef(timeoutMs: number = 8_000): Promise<Obs
 }
 
 /**
- * Last-ditch synchronous fallback: read the supabase-js persisted session
- * straight out of localStorage. supabase-js stores it under
- * `sb-<project-ref>-auth-token` as JSON `{ access_token, refresh_token, user, ... }`.
- * Used only if `auth.getSession()` itself rejects, e.g. during a partial
- * mutex wedge or a corrupted in-memory state.
+ * Synchronous fast path: read the session supabase-js persisted under its
+ * storage key (SUPABASE_AUTH_STORAGE_KEY), JSON `{ access_token, user, ... }`.
+ *
+ * Only that key. This used to scan `sb-*-auth-token`, the supabase-js
+ * default, which this client (storageKey 'rastrum-auth-v1') never writes, so
+ * the fast path never found a real session. A legacy `sb-*` entry is a
+ * session the client cannot use: treating its owner as signed in would save
+ * observations under an account whose sync cannot authenticate.
  */
 function readCachedUserIdFromLocalStorage(): string | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k || !k.startsWith('sb-') || !k.endsWith('-auth-token')) continue;
-      const raw = localStorage.getItem(k);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as { user?: { id?: string } } | null;
-      const uid = parsed?.user?.id;
-      if (typeof uid === 'string' && uid.length > 0) return uid;
-    }
+    const raw = localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { user?: { id?: string }; refresh_token?: string } | null;
+    // No refresh token: the session can never be renewed, so sync could not
+    // authenticate; let getSession() decide. An expired access token is fine
+    // (offline field use: supabase-js refreshes it once back online). A
+    // refresh token revoked server-side cannot be detected offline at all.
+    if (typeof parsed?.refresh_token !== 'string' || parsed.refresh_token.length === 0) return null;
+    const uid = parsed?.user?.id;
+    return typeof uid === 'string' && uid.length > 0 ? uid : null;
   } catch {
     // localStorage disabled or JSON malformed — fall through
+    return null;
   }
-  return null;
 }
