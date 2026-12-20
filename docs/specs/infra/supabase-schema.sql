@@ -7199,7 +7199,7 @@ CREATE OR REPLACE FUNCTION public.merge_user_accounts(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth
+SET search_path = public, auth, pg_temp
 AS $$
 DECLARE
   v_summary jsonb := '{}'::jsonb;
@@ -11035,6 +11035,13 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
 -- Per-function grants on them would be defensive noise.
 REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM authenticated;
 GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
+
+-- merge_user_accounts() rewrites any two users' data and trusts its p_actor
+-- argument, so only the admin dispatcher (service_role) may call it. It must
+-- be revoked HERE, after the blanket re-grant above: a REVOKE next to its
+-- definition would be undone by that grant on every apply.
+REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- 6. PostGIS spatial_ref_sys — enable RLS with a permissive read policy
