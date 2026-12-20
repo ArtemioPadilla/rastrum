@@ -1731,7 +1731,23 @@ BEGIN
     RAISE EXCEPTION 'FAIL [pools-4]: pool repointed at another user''s credential';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+
+  -- Test pools-5: delete and re-create for the same credential pays no more karma.
+  DELETE FROM public.sponsor_pools WHERE id = pool_id;
+  INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+    VALUES (donor, 'cb000000-0000-0000-0000-0000000000c1', 100);
 END $$;
 RESET ROLE;
+
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.karma_events
+   WHERE user_id = 'cb000000-0000-0000-0000-000000000001' AND reason = 'pool_donation';
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [pools-5]: % pool_donation awards for one (sponsor, credential), expected 1', n;
+  END IF;
+END $$;
 
 ROLLBACK;

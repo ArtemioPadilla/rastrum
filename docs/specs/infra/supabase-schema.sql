@@ -6879,10 +6879,38 @@ GRANT EXECUTE ON FUNCTION public.consume_pool_slot(uuid) TO service_role;
 
 -- ── Pool donation karma — +20 on INSERT to sponsor_pools ────────────
 -- Awards pool_donation karma to the sponsor when they create a new pool.
+-- pool_donation karma is paid once per (sponsor, credential), however many
+-- pools are created or deleted for it. The ledger survives pool deletion.
+CREATE TABLE IF NOT EXISTS public.pool_donation_awards (
+  sponsor_id    uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  credential_id uuid NOT NULL,
+  awarded_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (sponsor_id, credential_id)
+);
+ALTER TABLE public.pool_donation_awards ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.pool_donation_awards FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_donation_awards TO service_role;
+
+-- Pools that already exist were already paid: record them so re-creating a
+-- pool for the same credential does not pay again. Insert-only, idempotent.
+INSERT INTO public.pool_donation_awards (sponsor_id, credential_id, awarded_at)
+SELECT sponsor_id, credential_id, min(created_at)
+  FROM public.sponsor_pools
+ GROUP BY sponsor_id, credential_id
+ON CONFLICT (sponsor_id, credential_id) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION public.award_pool_donation_karma() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
+DECLARE
+  v_new integer;
 BEGIN
-  PERFORM public.add_karma_simple(NEW.sponsor_id, 20, 'pool_donation');
+  INSERT INTO public.pool_donation_awards (sponsor_id, credential_id)
+  VALUES (NEW.sponsor_id, NEW.credential_id)
+  ON CONFLICT (sponsor_id, credential_id) DO NOTHING;
+  GET DIAGNOSTICS v_new = ROW_COUNT;
+  IF v_new > 0 THEN
+    PERFORM public.add_karma_simple(NEW.sponsor_id, 20, 'pool_donation');
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS sponsor_pools_award_donation_karma ON public.sponsor_pools;
