@@ -47,7 +47,8 @@ export function findViolations(path: string, src: string): string[] {
     const at = `${path}:${i + 1}`;
     if (DEFAULT_IMPORT.test(line)) out.push(`${at} default import`);
     if (DOT_DEFAULT.test(line) || NAMESPACE_DEFAULT.test(line)) out.push(`${at} .default`);
-    if (/unpkg\.com\/maplibre-gl|cdn\.jsdelivr\.net\/npm\/maplibre-gl/.test(line)) out.push(`${at} CDN stylesheet`);
+    // CDN copies are version-pinned (`maplibre-gl@4.7.1/…`); the package itself never is.
+    if (/maplibre-gl@\d/.test(line)) out.push(`${at} CDN stylesheet`);
     if (path !== relative(process.cwd(), LOADER) && RUNTIME_DIRECT.some((re) => re.test(line))) {
       out.push(`${at} runtime import bypasses src/lib/maplibre.ts`);
     }
@@ -80,6 +81,7 @@ describe('maplibre-gl 6 imports', () => {
     ["const m = await import('maplibre-gl');", 'bypasses'],
     ["import * as maplibregl from 'maplibre-gl';", 'bypasses'],
     ['<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />', 'CDN'],
+    ['<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@6/dist/maplibre-gl.css" />', 'CDN'],
   ])('flags %s', (line, kind) => {
     const v = findViolations('src/x.astro', line);
     expect(v.join('\n')).toContain(kind);

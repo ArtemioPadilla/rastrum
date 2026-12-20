@@ -91,7 +91,7 @@ describe('PBI 5.4 — render-blocking resources budget', () => {
         // 1. The stylesheet ships self-hosted from the installed package, so
         //    it can never drift from the JS version (unpkg @4 did, under @5).
         expect(src).toMatch(/import\s+maplibreCssUrl\s+from\s+'maplibre-gl\/dist\/maplibre-gl\.css\?url';/);
-        expect(src).not.toMatch(/unpkg\.com\/maplibre-gl/);
+        expect(src).not.toMatch(/maplibre-gl@\d/); // version-pinned CDN URL
 
         // 2. At least one occurrence uses the deferred pattern.
         const deferredPattern =
