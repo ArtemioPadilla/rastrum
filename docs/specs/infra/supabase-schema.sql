@@ -3184,14 +3184,22 @@ SELECT
   b.slug,
   b.endemic_mx,
   b.nom059_status,
+  -- #1221: the dex is public (/u/dex/), so the thumbnail is the earliest
+  -- non-sensitive photo of this taxon by this observer (not just the
+  -- sample observation, which may be graphic or a dead organism).
   (SELECT mf.url
      FROM public.media_files mf
      JOIN public.observations so ON so.id = mf.observation_id
-    WHERE mf.observation_id = b.sample_obs_id
-      -- #1221: the dex is public (/u/dex/); no graphic / dead-organism thumbnail.
+     JOIN public.identifications si
+       ON si.observation_id = so.id AND si.is_primary = true
+    WHERE so.observer_id = b.user_id
+      AND (si.taxon_id = b.taxon_id
+           OR (b.taxon_id IS NULL AND si.taxon_id IS NULL AND si.scientific_name = b.scientific_name))
+      AND so.sync_status = 'synced'
+      AND so.obscure_level <> 'full'
       AND so.content_sensitive = false
       AND so.vital_status IS DISTINCT FROM 'dead'
-    ORDER BY mf.is_primary DESC NULLS LAST, mf.created_at ASC
+    ORDER BY so.observed_at ASC, mf.is_primary DESC NULLS LAST, mf.created_at ASC
     LIMIT 1) AS thumbnail_url
 FROM base b;
 
