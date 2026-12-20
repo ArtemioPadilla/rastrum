@@ -1,0 +1,33 @@
+---
+/**
+ * "Always show sensitive content" (#1221). Device-local preference stored in
+ * the onboarding-state document (no new rastrum.* key); default off.
+ */
+import { t } from '../i18n/utils';
+
+interface Props { lang: 'en' | 'es' }
+const { lang } = Astro.props;
+const sm = (t(lang) as unknown as { sensitive_media: Record<string, string> }).sensitive_media;
+---
+
+<section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8" data-sensitive-prefs>
+  <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-2">{sm.pref_title}</h2>
+  <p class="text-xs text-zinc-600 dark:text-zinc-300 mb-3">{sm.pref_hint}</p>
+  <label class="flex items-start gap-3 cursor-pointer rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
+    <input
+      id="sensitive-media-always-show"
+      type="checkbox"
+      class="mt-0.5 h-4 w-4 rounded border-zinc-300 dark:border-zinc-600 text-emerald-600 focus:ring-emerald-500"
+    />
+    <span class="text-sm text-zinc-800 dark:text-zinc-200">{sm.pref_toggle}</span>
+  </label>
+</section>
+
+<script>
+  import { getOnboardingState, setShowSensitiveMedia } from '../lib/onboarding-state';
+  const box = document.getElementById('sensitive-media-always-show') as HTMLInputElement | null;
+  if (box) {
+    box.checked = getOnboardingState().showSensitiveMedia === true;
+    box.addEventListener('change', () => { setShowSensitiveMedia(box.checked); });
+  }
+</script>
