@@ -98,7 +98,7 @@
       },
       {
         "title": "Contribuye",
-        "description": "Las observaciones validadas se suman a un dataset abierto exportado a GBIF y CONABIO para conservación real."
+        "description": "Las observaciones validadas se suman a un dataset abierto que puedes exportar en Darwin Core para GBIF y SNIB-CONABIO."
       }
     ],
     "why_title": "¿Por Qué Rastrum?",
@@ -125,7 +125,7 @@
       },
       {
         "title": "Pipeline de Conservación",
-        "description": "Exportaciones directas a GBIF, CONABIO, CONANP y herbarios regionales en América Latina."
+        "description": "Exportaciones Darwin Core con presets para GBIF, SNIB-CONABIO y CONANP."
       }
     ],
     "docs_cta": "Leer la Documentación",

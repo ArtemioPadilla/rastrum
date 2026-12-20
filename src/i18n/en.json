@@ -98,7 +98,7 @@
       },
       {
         "title": "Contribute",
-        "description": "Validated observations join a growing open dataset exported to GBIF and CONABIO for real conservation."
+        "description": "Validated observations join a growing open dataset you can export as Darwin Core for GBIF and SNIB-CONABIO."
       }
     ],
     "why_title": "Why Rastrum",
@@ -125,7 +125,7 @@
       },
       {
         "title": "Conservation Pipeline",
-        "description": "Direct exports to GBIF, CONABIO, CONANP, and regional herbaria across Latin America."
+        "description": "Darwin Core exports with presets for GBIF, SNIB-CONABIO and CONANP."
       }
     ],
     "docs_cta": "Read the Docs",
