@@ -87,3 +87,13 @@ verify_jwt = false
 [functions.sponsorships]
 enabled = true
 verify_jwt = false
+
+# sync-error receives sync-failure beacons from navigator.sendBeacon, which
+# cannot send an Authorization header, so edge-layer verify_jwt would 401
+# every report. The function self-gates anonymous traffic (8 KB cap, strict
+# schema, per-caller rate limit, CORS allowlist). Must also be in
+# OTHER_NO_JWT in .github/workflows/deploy-functions.yml (deploy flag wins
+# in prod; both sites kept in sync). Ref #1258.
+[functions.sync-error]
+enabled = true
+verify_jwt = false
