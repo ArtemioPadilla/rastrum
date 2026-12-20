@@ -6837,15 +6837,20 @@ CREATE POLICY sponsor_pools_owner_read ON public.sponsor_pools
   FOR SELECT TO authenticated
   USING (sponsor_id = auth.uid());
 
--- A pool may only reference the sponsor's own credential (on insert and on
--- any update, so it cannot be repointed), and a new pool needs an active,
--- unrevoked one. The revoked check is a separate RESTRICTIVE INSERT policy
--- so a pool whose credential was revoked later can still be paused or
--- soft-deleted.
+-- Clients only create pools and pause/resume them (src/lib/sponsorships.ts);
+-- edits, soft-deletes and usage go through the sponsorships Edge Function
+-- as service_role. So: an INSERT policy (own credential; the RESTRICTIVE
+-- policy below adds "unrevoked"), an UPDATE policy on live pools only, no
+-- client DELETE, and SELECT only through sponsor_pools_owner_read. The old
+-- FOR ALL policy also acted as a SELECT policy that showed soft-deleted
+-- pools and allowed client DELETE. Column-level UPDATE (status) and the
+-- status-transition trigger are below; the grants are at the end of the
+-- file, after the blanket table grant.
 DROP POLICY IF EXISTS sponsor_pools_owner_write ON public.sponsor_pools;
-CREATE POLICY sponsor_pools_owner_write ON public.sponsor_pools
-  FOR ALL TO authenticated
-  USING (sponsor_id = auth.uid())
+
+DROP POLICY IF EXISTS sponsor_pools_owner_insert ON public.sponsor_pools;
+CREATE POLICY sponsor_pools_owner_insert ON public.sponsor_pools
+  FOR INSERT TO authenticated
   WITH CHECK (
     sponsor_id = auth.uid()
     AND EXISTS (
@@ -6853,6 +6858,8 @@ CREATE POLICY sponsor_pools_owner_write ON public.sponsor_pools
        WHERE c.id = credential_id AND c.user_id = auth.uid()
     )
   );
+
+-- sponsor_pools_owner_update is created further down, once deleted_at exists.
 
 DROP POLICY IF EXISTS sponsor_pools_insert_active_credential ON public.sponsor_pools;
 CREATE POLICY sponsor_pools_insert_active_credential ON public.sponsor_pools
@@ -6883,6 +6890,25 @@ DROP TRIGGER IF EXISTS sponsor_pools_block_revoked_credential ON public.sponsor_
 CREATE TRIGGER sponsor_pools_block_revoked_credential
   BEFORE UPDATE OF credential_id ON public.sponsor_pools
   FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_block_revoked_credential();
+
+-- A client may only pause or resume: active <-> paused. 'exhausted' is set by
+-- consume_pool_slot() and cleared by the monthly reset; both run as the
+-- owner or service_role, which this trigger lets through.
+CREATE OR REPLACE FUNCTION public.sponsor_pools_client_status_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon')
+     AND NEW.status IS DISTINCT FROM OLD.status
+     AND NOT (OLD.status IN ('active', 'paused') AND NEW.status IN ('active', 'paused')) THEN
+    RAISE EXCEPTION 'sponsor_pools: a client may only switch a pool between active and paused'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_pools_client_status_guard ON public.sponsor_pools;
+CREATE TRIGGER sponsor_pools_client_status_guard
+  BEFORE UPDATE OF status ON public.sponsor_pools
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_client_status_guard();
 
 -- pool_consumption is read-only for the user themselves; service role
 -- (the identify EF) does the increments via RPC.
@@ -6956,25 +6982,45 @@ GRANT EXECUTE ON FUNCTION public.consume_pool_slot(uuid) TO service_role;
 
 -- ── Pool donation karma — +20 on INSERT to sponsor_pools ────────────
 -- Awards pool_donation karma to the sponsor when they create a new pool.
--- pool_donation karma is paid once per (sponsor, credential), however many
--- pools are created or deleted for it. The ledger survives pool deletion.
+-- pool_donation karma is paid once per sponsor (lifetime), however many
+-- pools or credentials they create. The ledger survives pool deletion;
+-- credential_id records the pool that earned it.
 CREATE TABLE IF NOT EXISTS public.pool_donation_awards (
   sponsor_id    uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   credential_id uuid NOT NULL,
   awarded_at    timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (sponsor_id, credential_id)
+  PRIMARY KEY (sponsor_id)
 );
+
+-- Databases created while the key was (sponsor_id, credential_id): keep each
+-- sponsor's earliest row and re-key on sponsor_id. No-op once applied.
+DO $pool_awards_per_sponsor$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_index i
+     WHERE i.indrelid = 'public.pool_donation_awards'::regclass
+       AND i.indisprimary AND i.indnatts > 1
+  ) THEN
+    DELETE FROM public.pool_donation_awards a
+     USING public.pool_donation_awards b
+     WHERE a.sponsor_id = b.sponsor_id
+       AND (a.awarded_at, a.credential_id) > (b.awarded_at, b.credential_id);
+    ALTER TABLE public.pool_donation_awards DROP CONSTRAINT pool_donation_awards_pkey;
+    ALTER TABLE public.pool_donation_awards ADD PRIMARY KEY (sponsor_id);
+  END IF;
+END
+$pool_awards_per_sponsor$;
 ALTER TABLE public.pool_donation_awards ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.pool_donation_awards FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_donation_awards TO service_role;
 
--- Pools that already exist were already paid: record them so re-creating a
--- pool for the same credential does not pay again. Insert-only, idempotent.
+-- Sponsors who already have a pool were already paid: record them so a new
+-- pool does not pay again. Insert-only, idempotent.
 INSERT INTO public.pool_donation_awards (sponsor_id, credential_id, awarded_at)
-SELECT sponsor_id, credential_id, min(created_at)
+SELECT DISTINCT ON (sponsor_id) sponsor_id, credential_id, created_at
   FROM public.sponsor_pools
- GROUP BY sponsor_id, credential_id
-ON CONFLICT (sponsor_id, credential_id) DO NOTHING;
+ ORDER BY sponsor_id, created_at, credential_id
+ON CONFLICT (sponsor_id) DO NOTHING;
 
 CREATE OR REPLACE FUNCTION public.award_pool_donation_karma() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
@@ -6983,7 +7029,7 @@ DECLARE
 BEGIN
   INSERT INTO public.pool_donation_awards (sponsor_id, credential_id)
   VALUES (NEW.sponsor_id, NEW.credential_id)
-  ON CONFLICT (sponsor_id, credential_id) DO NOTHING;
+  ON CONFLICT (sponsor_id) DO NOTHING;
   GET DIAGNOSTICS v_new = ROW_COUNT;
   IF v_new > 0 THEN
     PERFORM public.add_karma_simple(NEW.sponsor_id, 20, 'pool_donation');
@@ -8776,6 +8822,14 @@ CREATE POLICY sponsor_pools_owner_read ON public.sponsor_pools
   FOR SELECT TO authenticated
   USING (sponsor_id = auth.uid() AND deleted_at IS NULL);
 
+-- Client UPDATE (status only; see the column grant at the end of the file)
+-- on the sponsor's own live pools. A soft-deleted pool cannot be touched.
+DROP POLICY IF EXISTS sponsor_pools_owner_update ON public.sponsor_pools;
+CREATE POLICY sponsor_pools_owner_update ON public.sponsor_pools
+  FOR UPDATE TO authenticated
+  USING (sponsor_id = auth.uid() AND deleted_at IS NULL)
+  WITH CHECK (sponsor_id = auth.uid() AND deleted_at IS NULL);
+
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
 -- keyed by (pool_id, day) and has no user_id (privacy-aggregate). Neither
@@ -8817,6 +8871,11 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+-- The RETURNS TABLE column pool_id clashes with pool_usage_daily.pool_id /
+-- pool_user_usage.pool_id in the ON CONFLICT targets below; without this,
+-- every call that found a live pool failed with "column reference pool_id
+-- is ambiguous", so no platform-pool slot was ever handed out.
+#variable_conflict use_column
 DECLARE
   v_today    date := current_date;
   v_used_today integer;
@@ -8831,6 +8890,11 @@ BEGIN
    WHERE sp.status = 'active'
      AND sp.used < sp.total_cap
      AND sp.deleted_at IS NULL
+     -- Never hand out a pool whose credential has been revoked.
+     AND NOT EXISTS (
+       SELECT 1 FROM public.sponsor_credentials c
+        WHERE c.id = sp.credential_id AND c.revoked_at IS NOT NULL
+     )
    ORDER BY sp.created_at ASC
    FOR UPDATE SKIP LOCKED
    LIMIT 1;
@@ -13726,6 +13790,12 @@ GRANT SELECT (
   status, paused_reason, paused_at, beneficiary_public, sponsor_public,
   created_at, updated_at
 ) ON public.sponsorships TO anon, authenticated;
+
+-- sponsor_pools: clients may only change status (pause/resume); every
+-- other write goes through the sponsorships Edge Function as service_role.
+-- After the blanket table grant near the top, which re-grants on each apply.
+REVOKE UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;
+GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)

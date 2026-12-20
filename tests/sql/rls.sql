@@ -1774,7 +1774,8 @@ ROLLBACK;
 -- new pool needs an unrevoked one, and pool_donation karma is paid once per
 -- (sponsor, credential). sponsorships.credential_id is not readable by
 -- anon/authenticated (column grant).
--- policy:public.sponsor_pools.sponsor_pools_owner_write
+-- policy:public.sponsor_pools.sponsor_pools_owner_insert
+-- policy:public.sponsor_pools.sponsor_pools_owner_update
 -- policy:public.sponsor_pools.sponsor_pools_insert_active_credential
 -- ────────────────────────────────────────────────────────────────────────────
 BEGIN;
@@ -1840,8 +1841,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 
-  -- Test pools-5: delete and re-create for the same credential pays no more karma.
-  DELETE FROM public.sponsor_pools WHERE id = pool_id;
+  -- Test pools-5: a second pool from the same sponsor pays no more karma.
   INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
     VALUES (donor, 'cb000000-0000-0000-0000-0000000000c1', 100);
 END $$;
@@ -1854,7 +1854,7 @@ BEGIN
   SELECT count(*) INTO n FROM public.karma_events
    WHERE user_id = 'cb000000-0000-0000-0000-000000000001' AND reason = 'pool_donation';
   IF n <> 1 THEN
-    RAISE EXCEPTION 'FAIL [pools-5]: % pool_donation awards for one (sponsor, credential), expected 1', n;
+    RAISE EXCEPTION 'FAIL [pools-5]: % pool_donation awards for one sponsor, expected 1', n;
   END IF;
 END $$;
 
@@ -1911,6 +1911,128 @@ BEGIN
    WHERE user_id IS NULL AND error_hash = 'rls-anon-hash' AND failure_day = '2026-12-20';
   IF hits <> 2 THEN
     RAISE EXCEPTION 'FAIL [sync_failures]: anonymous upsert left hit_count = %, expected 2', hits;
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- sponsor_pools client writes: status only (pause/resume active <-> paused),
+-- no client DELETE, no reactivating a soft-deleted pool, karma once per
+-- sponsor, and consume_pool_slot() never hands out a revoked credential.
+-- policy:public.sponsor_pools.sponsor_pools_owner_update
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'cd000000-0000-0000-0000-000000000001';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (donor, 'pool2-donor@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (donor, 'rls_pool2_donor', 'Donor')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    ('cd000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'first',  gen_random_uuid()),
+    ('cd000000-0000-0000-0000-0000000000c2', donor, 'anthropic', 'api_key', 'second', gen_random_uuid());
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap) VALUES
+    ('cd000000-0000-0000-0000-0000000000a1', donor, 'cd000000-0000-0000-0000-0000000000c1', 100);
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cd000000-0000-0000-0000-000000000001';
+
+DO $$
+DECLARE
+  pool CONSTANT uuid := 'cd000000-0000-0000-0000-0000000000a1';
+  st   text;
+BEGIN
+  -- Test pools2-1: pause and resume work (what SponsoringView does).
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = pool;
+  UPDATE public.sponsor_pools SET status = 'active' WHERE id = pool;
+  SELECT status INTO st FROM public.sponsor_pools WHERE id = pool;
+  IF st <> 'active' THEN
+    RAISE EXCEPTION 'FAIL [pools2-1]: pause/resume left status %', st;
+  END IF;
+
+  -- Test pools2-2: no other column, no 'exhausted', no DELETE.
+  BEGIN
+    UPDATE public.sponsor_pools SET used = 0 WHERE id = pool;
+    RAISE EXCEPTION 'FAIL [pools2-2]: client updated used';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.sponsor_pools SET total_cap = 1000000 WHERE id = pool;
+    RAISE EXCEPTION 'FAIL [pools2-2]: client updated total_cap';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.sponsor_pools SET deleted_at = now() WHERE id = pool;
+    RAISE EXCEPTION 'FAIL [pools2-2]: client updated deleted_at';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.sponsor_pools SET status = 'exhausted' WHERE id = pool;
+    RAISE EXCEPTION 'FAIL [pools2-2]: client set status exhausted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.sponsor_pools WHERE id = pool;
+    RAISE EXCEPTION 'FAIL [pools2-2]: client deleted a pool';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools2-3: a second pool on a different credential pays no karma.
+  INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+    VALUES ('cd000000-0000-0000-0000-000000000001', 'cd000000-0000-0000-0000-0000000000c2', 100);
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.karma_events
+   WHERE user_id = 'cd000000-0000-0000-0000-000000000001' AND reason = 'pool_donation';
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [pools2-3]: % pool_donation awards for one sponsor, expected 1', n;
+  END IF;
+  -- Soft-delete as the Edge Function would, for the next test.
+  UPDATE public.sponsor_pools SET deleted_at = now(), status = 'paused'
+   WHERE id = 'cd000000-0000-0000-0000-0000000000a1';
+END $$;
+
+-- Test pools2-4: a soft-deleted pool cannot be reactivated by the client.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cd000000-0000-0000-0000-000000000001';
+UPDATE public.sponsor_pools SET status = 'active' WHERE id = 'cd000000-0000-0000-0000-0000000000a1';
+RESET ROLE;
+
+DO $$
+DECLARE
+  st text;
+  got uuid;
+BEGIN
+  SELECT status INTO st FROM public.sponsor_pools WHERE id = 'cd000000-0000-0000-0000-0000000000a1';
+  IF st <> 'paused' THEN
+    RAISE EXCEPTION 'FAIL [pools2-4]: a soft-deleted pool was reactivated (status %)', st;
+  END IF;
+
+  -- Test pools2-5: consume_pool_slot hands out the live pool while its
+  -- credential is active, and nothing once that credential is revoked.
+  UPDATE public.sponsor_pools SET status = 'paused'
+   WHERE sponsor_id <> 'cd000000-0000-0000-0000-000000000001' AND status = 'active';
+  SELECT pool_id INTO got FROM public.consume_pool_slot('cd000000-0000-0000-0000-000000000001');
+  IF got IS NULL THEN
+    RAISE EXCEPTION 'FAIL [pools2-5]: no slot from a live pool with an active credential';
+  END IF;
+  UPDATE public.sponsor_credentials SET revoked_at = now()
+   WHERE id = 'cd000000-0000-0000-0000-0000000000c2';
+  got := NULL;
+  SELECT pool_id INTO got FROM public.consume_pool_slot('cd000000-0000-0000-0000-000000000001');
+  IF got IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [pools2-5]: consume_pool_slot handed out a pool whose credential is revoked';
   END IF;
 END $$;
 
