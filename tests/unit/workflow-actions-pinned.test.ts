@@ -14,10 +14,6 @@ import { join } from 'node:path';
 const ROOT = join(__dirname, '../..');
 const WORKFLOWS = join(ROOT, '.github/workflows');
 
-// smoke-nightly.yml: the owner closed the PR that removed it (#1215) without
-// saying why, so it is left untouched until they decide. Do not add others.
-const EXEMPT = new Set(['smoke-nightly.yml']);
-
 const USES = /^\s*(?:-\s*)?uses:\s*(\S+)(.*)$/;
 const PINNED = /^[^@\s]+@[0-9a-f]{40}$/;
 const TAG_COMMENT = /^\s+#\s*\S+/;
@@ -36,7 +32,7 @@ export function unpinnedUses(file: string, src: string): string[] {
 }
 
 describe('workflow actions are pinned to a commit SHA', () => {
-  const files = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f) && !EXEMPT.has(f));
+  const files = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f));
 
   it('scans the workflow directory', () => {
     expect(files.length).toBeGreaterThan(10);
