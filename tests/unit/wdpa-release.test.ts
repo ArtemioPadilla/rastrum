@@ -9,6 +9,7 @@ import {
 } from '../../scripts/lib/wdpa-release';
 
 const statuses = fixture as unknown as Record<string, number>;
+const noSleep = async () => {};
 
 function fixtureProbe(table: Record<string, number>, seen: string[] = []): StatusProbe {
   return async (url) => {
@@ -48,13 +49,33 @@ describe('resolveWdpaUrl', () => {
     expect(seen).toEqual(['WDPA_Jan2027_Public_shp.zip', 'WDPA_Dec2026_Public_shp.zip']);
   });
 
-  it('skips a network error on one candidate and keeps searching', async () => {
+  it('retries a transient network error on the newest name instead of falling through to 404s', async () => {
+    let failures = 1;
+    const probe: StatusProbe = async (url) => {
+      if (url.endsWith('WDPA_Dec2026_Public_shp.zip') && failures-- > 0) throw new Error('ECONNRESET');
+      return fixtureProbe(statuses)(url);
+    };
+    const url = await resolveWdpaUrl({ now: new Date('2026-12-20T00:00:00Z'), probe, sleep: noSleep });
+    expect(url).toBe(`${WDPA_BASE_URL}WDPA_Dec2026_Public_shp.zip`);
+  });
+
+  it('moves to the previous month when a name keeps failing, and reports the network error', async () => {
     const probe: StatusProbe = async (url) => {
       if (url.endsWith('WDPA_Jan2027_Public_shp.zip')) throw new Error('ECONNRESET');
       return fixtureProbe(statuses)(url);
     };
-    const url = await resolveWdpaUrl({ now: new Date('2027-01-01T06:00:00Z'), probe });
+    const url = await resolveWdpaUrl({ now: new Date('2027-01-01T06:00:00Z'), probe, sleep: noSleep });
     expect(url).toBe(`${WDPA_BASE_URL}WDPA_Dec2026_Public_shp.zip`);
+
+    const err = await resolveWdpaUrl({
+      now: new Date('2027-01-01T06:00:00Z'),
+      probe: async () => {
+        throw new Error('ETIMEDOUT');
+      },
+      monthsBack: 0,
+      sleep: noSleep,
+    }).catch((e: unknown) => e);
+    expect((err as Error).message).toContain('WDPA_Jan2027_Public_shp.zip (network error: ETIMEDOUT)');
   });
 
   it('throws a clear error naming every candidate when none exist', async () => {

@@ -46,6 +46,32 @@ export interface ResolveOptions {
   /** Explicit file name (e.g. from WDPA_RELEASE); skips the month search. */
   override?: string;
   monthsBack?: number;
+  /** Attempts per name when the probe throws (default 3). */
+  attempts?: number;
+  /** Pause between attempts; injectable so tests do not wait. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Only the latest release lives under /current/, so a network error on the
+ * newest name must not be read as "absent": every older name would 404 and
+ * the run would fail although the release is live. Retry before moving on.
+ */
+async function probeWithRetry(url: string, opts: ResolveOptions): Promise<number> {
+  const attempts = Math.max(1, opts.attempts ?? 3);
+  const sleep = opts.sleep ?? defaultSleep;
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await opts.probe(url);
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) await sleep(2_000 * (i + 1));
+    }
+  }
+  throw lastErr;
 }
 
 export class WdpaReleaseNotFoundError extends Error {}
@@ -59,7 +85,7 @@ export async function resolveWdpaUrl(opts: ResolveOptions): Promise<string> {
       );
     }
     const url = WDPA_BASE_URL + override;
-    const status = await opts.probe(url);
+    const status = await probeWithRetry(url, opts);
     if (status !== 200) {
       throw new WdpaReleaseNotFoundError(`WDPA_RELEASE=${override} returned HTTP ${status} from ${url}`);
     }
@@ -71,7 +97,7 @@ export async function resolveWdpaUrl(opts: ResolveOptions): Promise<string> {
     const url = WDPA_BASE_URL + name;
     let status: number;
     try {
-      status = await opts.probe(url);
+      status = await probeWithRetry(url, opts);
     } catch (err) {
       tried.push(`${name} (network error: ${err instanceof Error ? err.message : String(err)})`);
       continue;
