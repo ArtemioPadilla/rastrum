@@ -35,3 +35,13 @@ describe('forbiddenReason', () => {
     expect(forbiddenReason({ number: 4, state: 'closed', pull_request: {} })).toBeNull();
   });
 });
+
+describe('pr-references.yml wiring', () => {
+  it('re-runs when the title or body is edited (a squash merge uses the title)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const wf = readFileSync(join(__dirname, '../../.github/workflows/pr-references.yml'), 'utf8');
+    expect(wf).toMatch(/types:\s*\[[^\]]*\bedited\b[^\]]*\]/);
+    expect(wf).toMatch(/node scripts\/check-closing-keywords\.mjs/);
+  });
+});

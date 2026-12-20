@@ -251,33 +251,6 @@ jobs:
             exit 1
           fi
 
-  pr-references:
-    # Fails when the PR title, body or a commit message puts a closing keyword
-    # (fix/close/resolve, optional colon) before an open PR or an open
-    # ops-alert issue: GitHub would close it at merge. Plain issues pass.
-    # Logic + tests: scripts/check-closing-keywords.mjs. Not a required check.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          persist-credentials: false
-
-      - name: No closing keyword on an open PR or ops-alert issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: node scripts/check-closing-keywords.mjs
-
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:
   #   runs-on: ubuntu-latest

@@ -6,7 +6,8 @@
 // commit saying "smoke-nightly fix: #1215" closed PR #1215 on 2026-12-20.
 // Plain issues stay allowed, since closing them is the usual intent.
 //
-// CI usage (env): GH_TOKEN, REPO=owner/name, PR_NUMBER, PR_TITLE, PR_BODY.
+// Run by .github/workflows/pr-references.yml (env): GH_TOKEN, REPO=owner/name,
+// PR_NUMBER, PR_TITLE, PR_BODY.
 // Prints the matched references and why they fail, nothing else.
 
 const KEYWORD = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]*`;
