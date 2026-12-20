@@ -394,6 +394,7 @@
       "rss": "RSS",
       "contribute": "Contribuir",
       "funding": "Financiamiento",
+      "metrics": "Métricas públicas",
       "changelog": "Cambios"
     }
   },
@@ -4166,5 +4167,30 @@
     "species_summary": "{name}{classification}. {n} registros de ocurrencia en GBIF para México.",
     "observations_link_title": "Rastrum: observaciones recientes (Atom)",
     "species_link_title": "Rastrum: páginas de especies (Atom)"
+  },
+  "metrics_page": {
+    "title": "Rastrum en cifras",
+    "meta_description": "Cifras públicas y agregadas de Rastrum: observaciones, especies, observadores, proporción de grado de investigación, países y qué tan seguido cada identificador de IA coincide con la comunidad.",
+    "lede": "Solo cifras agregadas: nada sobre ninguna persona en particular y sin ubicaciones. Si falta un valor dice «sin datos» en vez de mostrar 0.",
+    "updated": "Actualizado el {date}",
+    "no_build_data": "Esta compilación no pudo leer las cifras, así que no se muestra ninguna.",
+    "no_data": "Sin datos",
+    "observations": "Observaciones públicas",
+    "species": "Especies observadas",
+    "observers": "Observadores",
+    "research_grade": "Proporción con grado de investigación",
+    "research_grade_hint": "Observaciones cuya identificación confirmó la comunidad.",
+    "countries": "Países con observaciones",
+    "ai_title": "Precisión de la identificación con IA",
+    "ai_lede": "Qué tan seguido la primera propuesta de cada identificador, hecha antes de cualquier voto humano, coincide con el taxón que la comunidad acordó después. Solo aparecen los identificadores evaluados en al menos {min} observaciones.",
+    "ai_week": "Corte de la semana que inicia el {date}.",
+    "ai_source": "Identificador",
+    "ai_rate": "Coincide con la comunidad",
+    "ai_n": "Observaciones evaluadas",
+    "ai_not_enough": "Aún no hay datos suficientes: ningún identificador ha sido evaluado en {min} o más observaciones.",
+    "method": "Cómo se calculan",
+    "method_body": "Los conteos salen de lo que puede leer un visitante anónimo, al momento de compilar esta página. La precisión de IA sale del corte semanal de la vista ai_accuracy; consulta la página de algoritmos.",
+    "algorithms_link": "Sobre los algoritmos de Rastrum",
+    "about_link": "Todas las métricas públicas"
   }
 }

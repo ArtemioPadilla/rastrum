@@ -394,6 +394,7 @@
       "rss": "RSS",
       "contribute": "Contribute",
       "funding": "Funding",
+      "metrics": "Public metrics",
       "changelog": "Changelog"
     }
   },
@@ -4166,5 +4167,30 @@
     "species_summary": "{name}{classification}. {n} GBIF occurrence records in Mexico.",
     "observations_link_title": "Rastrum: latest observations (Atom)",
     "species_link_title": "Rastrum: species pages (Atom)"
+  },
+  "metrics_page": {
+    "title": "Rastrum in numbers",
+    "meta_description": "Public, aggregate numbers about Rastrum: observations, species, observers, research-grade share, countries and how often each AI identifier agrees with the community.",
+    "lede": "Aggregate numbers only: nothing about any single person, and no locations. Missing values say “no data” rather than showing 0.",
+    "updated": "Updated {date}",
+    "no_build_data": "This build could not read the numbers, so none are shown.",
+    "no_data": "No data",
+    "observations": "Public observations",
+    "species": "Species observed",
+    "observers": "Observers",
+    "research_grade": "Research-grade share",
+    "research_grade_hint": "Observations whose identification the community confirmed.",
+    "countries": "Countries with observations",
+    "ai_title": "AI identification accuracy",
+    "ai_lede": "How often each identifier’s first guess, made before any human vote, matches the taxon the community later agreed on. Only identifiers scored on at least {min} observations are listed.",
+    "ai_week": "Snapshot of the week starting {date}.",
+    "ai_source": "Identifier",
+    "ai_rate": "Matches community",
+    "ai_n": "Observations scored",
+    "ai_not_enough": "Not enough data yet: no identifier has been scored on {min} or more observations.",
+    "method": "How these numbers are made",
+    "method_body": "Counts come from what an anonymous visitor can read, at the time this page was built. AI accuracy comes from the weekly snapshot of the ai_accuracy view; see the algorithms page.",
+    "algorithms_link": "About Rastrum’s algorithms",
+    "about_link": "All public metrics"
   }
 }

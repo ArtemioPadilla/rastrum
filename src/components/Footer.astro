@@ -35,6 +35,7 @@ const indigenousHref   = getDocPath(lang, 'indigenous');
 
 const contributeHref    = getDocPath(lang, 'contribute');
 const fundingHref       = getDocPath(lang, 'funding');
+const metricsHref       = getLocalizedPath(lang, routes.metrics[locale] + '/');
 const githubIssuesHref  = 'https://github.com/ArtemioPadilla/rastrum/issues';
 const githubDiscussHref = 'https://github.com/ArtemioPadilla/rastrum/discussions';
 
@@ -107,6 +108,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
         <ul class="space-y-2 text-sm">
           <li><a href={contributeHref}    class={linkClass}>{ftLinks.contribute}</a></li>
           <li><a href={fundingHref}       class={linkClass}>{ftLinks.funding}</a></li>
+          <li><a href={metricsHref}       class={linkClass}>{ftLinks.metrics}</a></li>
           <li><a href={githubIssuesHref}  target="_blank" rel="noopener" class={linkClass}>{ftLinks.github_issues}</a></li>
           <li><a href={githubDiscussHref} target="_blank" rel="noopener" class={linkClass}>{ftLinks.github_discussions}</a></li>
         </ul>
@@ -167,6 +169,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
         { label: ftCols.community, items: [
           { href: contributeHref,    label: ftLinks.contribute },
           { href: fundingHref,       label: ftLinks.funding },
+          { href: metricsHref,       label: ftLinks.metrics },
           { href: githubIssuesHref,  label: ftLinks.github_issues },
           { href: githubDiscussHref, label: ftLinks.github_discussions },
         ]},

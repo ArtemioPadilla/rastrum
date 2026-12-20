@@ -112,6 +112,7 @@ function ogSlugForPath(path: string): string {
   if (p.startsWith('/explore')  || p.startsWith('/explorar'))   return 'explore';
   if (p.startsWith('/chat'))                                    return 'chat';
   if (p.startsWith('/about')  || p.startsWith('/acerca'))       return 'about';
+  if (p.startsWith('/metrics') || p.startsWith('/metricas'))    return 'metrics';
   if (p.includes('/roadmap')  || p.includes('/hoja-de-ruta'))   return 'docs-roadmap';
   if (p.includes('/architecture') || p.includes('/arquitectura')) return 'docs-architecture';
   if (p.includes('/contribute')   || p.includes('/contribuir'))   return 'docs-contribute';
