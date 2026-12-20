@@ -11481,6 +11481,11 @@ BEGIN
        JOIN public.observations mo ON mo.id = mf.observation_id
        JOIN public.identifications mi ON mi.observation_id = mo.id AND mi.taxon_id = t.id AND mi.is_primary
        WHERE mf.is_primary AND mo.sync_status = 'synced'
+         -- #1221 + taxa_thumbnails parity: no fully obscured, graphic or
+         -- dead-organism photo as another user's challenge image.
+         AND mo.obscure_level <> 'full'
+         AND mo.content_sensitive = false
+         AND mo.vital_status IS DISTINCT FROM 'dead'
        LIMIT 1) AS thumbnail_url,
     CASE t.kingdom
       WHEN 'Animalia' THEN COALESCE(t.common_name_es, t.scientific_name) || ' — animal de la región'
