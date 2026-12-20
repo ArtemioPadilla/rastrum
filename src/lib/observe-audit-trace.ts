@@ -6,16 +6,12 @@
  * docs/superpowers/specs/2026-05-16-observe-ai-progressive-card-design.md.
  */
 
-// Sources whose registry confidence_ceiling is below the cascade
-// ACCEPT_THRESHOLD (0.7) — they can never be authoritative / research-grade.
-// EfficientNet 0.4, MegaDetector 0.4, Phi 0.35, Gemma 0.35. SpeciesNet
-// (0.85) and cloud sources are NOT capped.
-const CAPPED_SOURCES = new Set<string>([
-  'onnx_efficientnet_lite0',
-  'camera_trap_megadetector',
-  'phi_vision',
-  'onnx_gemma4_vision',
-]);
+import { isCappedSource } from './confidence-ceiling';
+
+// "Capped" comes from the single confidence-ceiling table: on-device sources
+// whose ceiling keeps them at or under the research-grade floor (EfficientNet,
+// MegaDetector, Phi in both its ids, Gemma, SpeciesNet). Cloud sources are
+// not capped.
 
 export interface IdAttempt {
   source: string;
@@ -48,7 +44,7 @@ export function buildAuditTrace(attempts: IdAttempt[]): TraceEntry[] {
       scientificName: a.scientificName,
       confidence: a.confidence,
       outcome: a.filteredLabel ? 'pre-filter' : a.isPrimary ? 'primary' : 'non-primary',
-      capped: CAPPED_SOURCES.has(a.source),
+      capped: isCappedSource(a.source),
       createdAt: a.createdAt,
     }));
 }

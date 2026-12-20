@@ -43,6 +43,21 @@ const available = !!bin && (!isRoot || asPostgres);
 let dir = '';
 const PORT = String(54000 + Math.floor(Math.random() * 900));
 
+// beforeAll starts a whole cluster. It takes ~0.6 s on an idle machine, but
+// it once ran past vitest's default 10 s hook timeout on a loaded CI runner
+// (the suite runs twice there, the second time under coverage). Phases are
+// timed to stderr so a slow run shows where the time went.
+const STARTUP_TIMEOUT_MS = 60_000;
+const timings: string[] = [];
+function timed<T>(label: string, fn: () => T): T {
+  const t0 = Date.now();
+  try {
+    return fn();
+  } finally {
+    timings.push(`${label} ${Date.now() - t0} ms`);
+  }
+}
+
 function server(cmd: string, args: string[]) {
   const full = join(bin!, cmd);
   const res = asPostgres
@@ -63,16 +78,34 @@ const lines = (out: string) => (out ? out.split('\n') : []);
 
 describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
   beforeAll(() => {
+    const t0 = Date.now();
     dir = mkdtempSync(join(tmpdir(), 'hb-pg-'));
     if (asPostgres) {
       const pw = execFileSync('id', ['-u', 'postgres'], { encoding: 'utf8' }).trim();
       const gid = execFileSync('id', ['-g', 'postgres'], { encoding: 'utf8' }).trim();
       chownSync(dir, Number(pw), Number(gid));
     }
-    server('initdb', ['-D', join(dir, 'data'), '-U', 'postgres', '-A', 'trust']);
+    // -N: skip fsync of the new cluster; it is thrown away after the test.
+    timed('initdb', () => server('initdb', ['-N', '--no-instructions', '-D', join(dir, 'data'), '-U', 'postgres', '-A', 'trust']));
     // -l: the server must not inherit our stdout, or spawnSync waits forever.
-    server('pg_ctl', ['-D', join(dir, 'data'), '-l', join(dir, 'server.log'), '-o', `-k ${dir} -p ${PORT} -c listen_addresses=''`, '-w', 'start']);
-    psql([
+    // -w polls until the server accepts connections; -t bounds that poll
+    // below the hook timeout so a stuck start fails with pg_ctl's message.
+    // Unix socket in a private dir only, so the port cannot collide.
+    timed('pg_ctl start', () =>
+      server('pg_ctl', [
+        '-D',
+        join(dir, 'data'),
+        '-l',
+        join(dir, 'server.log'),
+        '-o',
+        `-k ${dir} -p ${PORT} -c listen_addresses='' -c fsync=off -c synchronous_commit=off -c full_page_writes=off`,
+        '-w',
+        '-t',
+        '50',
+        'start',
+      ]),
+    );
+    timed('fixtures', () => psql([
       '-c',
       `CREATE TABLE public.function_errors (
          function_name text NOT NULL, code text NOT NULL,
@@ -91,8 +124,9 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
          ('react', 'rate_limited', '{"severity":"warn"}', 'x', now() - interval '1 hour', NULL),
          ('follow', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
          ('identify', 'unhandled_exception', '{"severity":"error"}', 'x', now() - interval '1 hour', NULL);`,
-    ]);
-  });
+    ]));
+    process.stderr.write(`[heartbeat-function-errors] startup ${Date.now() - t0} ms (${timings.join(', ')})\n`);
+  }, STARTUP_TIMEOUT_MS);
 
   afterAll(() => {
     if (dir) {
@@ -102,7 +136,7 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
         rmSync(dir, { recursive: true, force: true });
       }
     }
-  });
+  }, 30_000);
 
   it('single-row rule: one unacknowledged error or monitored code in 24 h is enough (late runs leave no gap)', () => {
     expect(lines(psql(['-f', SINGLE]))).toEqual([

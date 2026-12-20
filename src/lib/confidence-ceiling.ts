@@ -10,8 +10,19 @@ export const CONFIDENCE_CEILING: Readonly<Record<string, number>> = {
   webllm_phi35_vision: 0.35,
   phi_vision: 0.35,
   onnx_gemma4_vision: 0.35,
-  speciesnet: 0.85,
+  speciesnet_distilled: 0.35,
+  // Not a persisted source (the plugin writes speciesnet_distilled); kept
+  // for callers/fixtures that pass the short name.
+  speciesnet: 0.35,
 };
+
+/** A capped source's results can never pass the research-grade floor. */
+export const CAPPED_CEILING_MAX = 0.4;
+
+/** True for on-device sources whose ceiling keeps them at or under the floor. */
+export function isCappedSource(source: string | null | undefined): boolean {
+  return ceilingForSource(source) <= CAPPED_CEILING_MAX;
+}
 
 export function ceilingForSource(source: string | null | undefined): number {
   if (!source) return 1;
