@@ -552,6 +552,8 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   // Back-compat: a user who downloaded Gemma before this code shipped has
   // the cache populated but no engine key. Probe once and backfill.
   if (readChatEngine() === null) {
+    // #1203: a failed chunk fetch (flaky mobile network) must not surface
+    // as an unhandled rejection; the probe is purely opportunistic.
     void import('../lib/onnx-vision').then(async (lib) => {
       try {
         const status = await lib.getGemmaCacheStatus();
@@ -560,7 +562,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           paintModelBadge();
         }
       } catch { /* ignore */ }
-    });
+    }).catch(() => { /* chunk unavailable — skip the back-compat probe */ });
   }
 
   // ── File pickers ──
@@ -719,17 +721,32 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   }
   refreshState();
 
-  /** Load the Phi-vision engine silently when its weights are already cached. */
+  /**
+   * Load the Phi-vision engine silently when its weights are already cached.
+   * #1203: deferred to an idle moment (and only while online) so it does not
+   * join the burst of requests at page init; reading multi-GB cached weights
+   * on a busy mobile page start is a likely source of the concurrent
+   * "network error" rejections reported there. Errors stay silent.
+   */
   function autoloadVisionEngineIfCached(): void {
-    void (async () => {
-      try {
-        const lib = await import('../lib/local-ai');
-        if (!lib.localAISupported()) return;
-        const status = await lib.getModelCacheStatus(lib.VISION_MODEL_ID);
-        if (!status.cached) return;
-        await lib.loadVisionEngine(() => { /* silent — already cached */ });
-      } catch { /* best effort */ }
-    })();
+    const run = () => {
+      void (async () => {
+        try {
+          const lib = await import('../lib/local-ai');
+          if (!lib.localAISupported()) return;
+          const status = await lib.getModelCacheStatus(lib.VISION_MODEL_ID);
+          if (!status.cached) return;
+          await lib.loadVisionEngine(() => { /* silent — already cached */ });
+        } catch { /* best effort */ }
+      })().catch(() => { /* best effort */ });
+    };
+    const whenIdle = () => {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+      if (ric) ric(run, { timeout: 10_000 });
+      else setTimeout(run, 3_000);
+    };
+    if (navigator.onLine === false) window.addEventListener('online', whenIdle, { once: true });
+    else whenIdle();
   }
 
   async function restoreChatHistory(): Promise<void> {
@@ -1489,7 +1506,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     function renderEntityChipFor(card: EntityCardLite): void {
       const slot = document.getElementById('chat-entity-chip-slot');
       if (!slot) return;
-      import('../lib/chat-bubble-html').then(({ entityChipHtml }) => {
+      void import('../lib/chat-bubble-html').then(({ entityChipHtml }) => {
         slot.innerHTML = entityChipHtml({
           kind: card.kind,
           id: card.id,
@@ -1501,7 +1518,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           ev.preventDefault();
           document.dispatchEvent(new CustomEvent('rastrum:chat-detach-entity'));
         });
-      });
+      }).catch(() => { /* chip renderer unavailable offline */ });
     }
 
     function seedSuggestion(card: EntityCardLite): void {
