@@ -4466,8 +4466,13 @@ GRANT EXECUTE ON FUNCTION public.add_karma_simple(uuid, numeric, text) TO servic
 
 -- 12. award_sponsor_karma — +1 per call mientras under cap; sin karma para
 --     self-sponsoring; sin karma si beneficiary <10 karma propio.
+-- The three karma triggers on sponsorship tables (this one,
+-- award_sponsorship_base_karma, award_pool_donation_karma) run SECURITY
+-- DEFINER so that add_karma_simple() can stay service_role-only. Each
+-- credits only NEW.sponsor_id: sponsorships and ai_usage have no client
+-- write policy, and sponsor_pools' RLS pins sponsor_id = auth.uid().
 CREATE OR REPLACE FUNCTION public.award_sponsor_karma() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE cap int; used int; beneficiary_karma numeric;
 BEGIN
   IF NEW.sponsor_id = NEW.beneficiary_id THEN RETURN NEW; END IF;
@@ -4488,7 +4493,7 @@ CREATE TRIGGER ai_usage_award_karma AFTER INSERT ON public.ai_usage
 
 -- 13. award_sponsorship_base_karma — +20 al activar, -20 al revocar/pausar.
 CREATE OR REPLACE FUNCTION public.award_sponsorship_base_karma() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 BEGIN
   IF NEW.sponsor_id = NEW.beneficiary_id THEN RETURN NEW; END IF;
   IF (TG_OP = 'INSERT' AND NEW.status = 'active') OR
@@ -6858,7 +6863,7 @@ GRANT EXECUTE ON FUNCTION public.consume_pool_slot(uuid) TO service_role;
 -- ── Pool donation karma — +20 on INSERT to sponsor_pools ────────────
 -- Awards pool_donation karma to the sponsor when they create a new pool.
 CREATE OR REPLACE FUNCTION public.award_pool_donation_karma() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 BEGIN
   PERFORM public.add_karma_simple(NEW.sponsor_id, 20, 'pool_donation');
   RETURN NEW;
@@ -13477,12 +13482,18 @@ GRANT EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) TO service_role;
 -- created further down the file than the blanket grant). Verified per function: every Edge Function caller
 -- uses a service-role client; no SECURITY INVOKER function, view, policy or
 -- trigger running as anon/authenticated calls it; src/ has no .rpc() to it.
+-- The three sponsorship karma trigger functions are listed too: they are
+-- SECURITY DEFINER and fire as triggers, never through rpc().
 -- Enforced by check 4 in infra/lint-schema-security.sql.
 DO $restore_service_role_only$
 DECLARE
   v_fn text;
 BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
+    'public.add_karma_simple(uuid,numeric,text)',
+    'public.award_pool_donation_karma()',
+    'public.award_sponsor_karma()',
+    'public.award_sponsorship_base_karma()',
     'public.admin_platform_metrics()',
     'public.auto_revoke_expired_roles()',
     'public.award_karma(uuid,uuid,uuid,text,numeric)',

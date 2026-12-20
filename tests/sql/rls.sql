@@ -1719,3 +1719,52 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Sponsorship karma triggers are SECURITY DEFINER, so add_karma_simple() can
+-- be service_role-only while a pool donation inserted by a signed-in sponsor
+-- (src/lib/sponsorships.ts) still awards its karma.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ca000000-0000-0000-0000-000000000001';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (donor, 'karma-donor@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (donor, 'rls_karma_donor', 'Donor')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id)
+    VALUES ('ca000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'test', gen_random_uuid());
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'ca000000-0000-0000-0000-000000000001';
+
+-- Test karma-1: authenticated cannot call add_karma_simple() directly.
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.add_karma_simple('ca000000-0000-0000-0000-000000000001', 1000, 'manual_adjust');
+    RAISE EXCEPTION 'FAIL [karma-1]: authenticated executed add_karma_simple()';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test karma-2: the donation itself, as the sponsor inserts it.
+INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+  VALUES ('ca000000-0000-0000-0000-000000000001', 'ca000000-0000-0000-0000-0000000000c1', 100);
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.karma_events
+     WHERE user_id = 'ca000000-0000-0000-0000-000000000001' AND reason = 'pool_donation' AND delta = 20
+  ) THEN
+    RAISE EXCEPTION 'FAIL [karma-2]: a pool donation inserted as authenticated awarded no karma';
+  END IF;
+END $$;
+
+ROLLBACK;
