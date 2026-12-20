@@ -268,7 +268,6 @@ registrar la primera observación.
 | `docs/runbooks/ops-alerts.md` | Runbook y pasos únicos de configuración |
 | `scripts/ops-alert.sh` + `tests/unit/ops-alert-script.test.ts` | La lógica de ops-alert sale a un script probado contra un `gh` falso. Agrega (de Watchboard, §8) un reintento único para workflows de solo lectura y una reconciliación cada 6 h. El test también falla si un nombre vigilado ya no existe |
 | `.github/workflows/ops-heartbeat.yml` (job `deployed-site`) | Verifica el resultado y no el estado del job: rastrum.org debe servir `main`, o como mucho 8 días atrás. Probado en vivo en los tres caminos |
-| `playwright.smoke.config.ts` + `smoke-nightly.yml` | El smoke nocturno contra producción encontraba 0 tests (`testDir` equivocado) y fallaba cada noche. Con su propio config, los 3 tests pasan contra rastrum.org |
 | `docs/silent-failure-patterns.md` | Catálogo de 13 fallas silenciosas verificadas, más 2 por confirmar, con su guarda o "ninguna todavía" |
 
 Typecheck limpio; todos los tests unitarios en verde; `actionlint` limpio en

@@ -20,7 +20,6 @@ on:
   workflow_run:
     workflows:
       - Nightly Smoke Test
-      - Smoke Test – Nightly
       - CodeQL
       - Scheduled scans
       - db-advisor-smoke

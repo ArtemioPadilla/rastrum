@@ -24,7 +24,6 @@ WORKFLOW_FILE=${WORKFLOW_FILE:-.github/workflows/ops-alert.yml}
 # db-apply, anything that writes data or sends mail, or anything that
 # bills a provider (vision-providers-smoke).
 RERUN_SAFE='Nightly Smoke Test
-Smoke Test – Nightly
 CodeQL
 Scheduled scans
 db-advisor-smoke

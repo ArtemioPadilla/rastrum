@@ -36,9 +36,7 @@ jobs:
         env:
           BASE_URL: https://rastrum.org
           PLAYWRIGHT_BASE_URL: https://rastrum.org
-        # Own config: tests/smoke/ is outside the main testDir (tests/e2e),
-        # which made this job find 0 tests and fail every night.
-        run: npx playwright test --config=playwright.smoke.config.ts --project=chromium
+        run: npx playwright test --project=chromium tests/smoke/
 
       - name: Upload test results on failure
         if: failure()
