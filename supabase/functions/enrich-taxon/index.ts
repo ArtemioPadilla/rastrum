@@ -1,23 +1,29 @@
 /**
- * /functions/v1/enrich-taxon — fill kingdom→genus lineage from GBIF.
+ * /functions/v1/enrich-taxon — fill taxon fields the identify cascade can't.
+ *
+ * Fills only EMPTY columns of a taxa row (never overwrites a value):
+ *   - lineage kingdom→genus, from GBIF /species/match;
+ *   - gbif_taxon_key: the accepted usage key, only for an EXACT/FUZZY match
+ *     with confidence >= 90 (else left NULL);
+ *   - common_name_es / common_name_en, from GBIF vernacular names;
+ *   - description_es / description_en, from the Wikipedia REST summary, with
+ *     description_<lang>_source_url and description_<lang>_license
+ *     ('CC BY-SA 4.0') for attribution.
+ * Logic lives in _shared/taxon-enrichment.ts. Every attempt stamps
+ * taxa.enrich_attempted_at; the batch skips rows attempted in the last 30 days.
  *
  * Two modes (selected by request body):
  *
  * 1. **Single**:  { taxon_id?: uuid, scientific_name?: string }
- *    Looks up one taxon, hits GBIF, UPDATEs the taxa row. Used as a
- *    fire-and-forget call from the `identify` EF after a new taxon row
- *    is upserted, so newly-encountered species enter with full lineage.
+ *    Enriches one taxon. Used as a fire-and-forget call from the `identify`
+ *    EF after a new taxon row is upserted.
  *    Authentication: X-Cron-Secret OR a same-project service-role JWT.
  *
  * 2. **Batch**:   { batch: true, limit?: number }
- *    Sweeps up to `limit` (default 100, capped at 500) taxa rows where
- *    `kingdom IS NULL`, calls GBIF for each, and UPDATEs in series with a
- *    small inter-call delay to stay polite (GBIF asks ≤ 5 req/s).
+ *    Sweeps up to `limit` (default 100, capped at 500) taxa rows missing any
+ *    of those fields, in series with a 220 ms pause between outbound requests
+ *    (GBIF asks <= 5 req/s), and stops starting new rows after ~100 s.
  *    Authentication: X-Cron-Secret only.
- *
- * The identify EF only writes kingdom + family at insert (Claude returns
- * just those; PlantNet returns family). Phylum/class/order/genus stay NULL
- * unless this EF fills them.
  *
  * Cron-only contract: deployed --no-verify-jwt; access gated by the
  * X-Cron-Secret header (or a service-role bearer for the single-mode
@@ -27,12 +33,25 @@
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { lookupGbif, type Lineage } from '../_shared/gbif.ts';
+import { planEnrichment, type TaxonRow } from '../_shared/taxon-enrichment.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const GBIF_RATE_DELAY_MS = 220; // ~4.5 req/s — under GBIF's polite ceiling
 const BATCH_LIMIT_DEFAULT = 100;
 const BATCH_LIMIT_MAX     = 500;
+// Up to four outbound requests per taxon now (GBIF match, GBIF vernacular
+// names, Wikipedia es + en); stop starting new taxa past this budget so a
+// batch returns well inside the Edge Function wall-clock limit. The rest
+// are picked up by the next run.
+const BATCH_TIME_BUDGET_MS = 100_000;
+// A taxon whose lookups found nothing is retried at most this often.
+const RETRY_AFTER_DAYS = 30;
+const TAXON_COLUMNS =
+  'id, scientific_name, kingdom, phylum, class, "order", family, genus, gbif_taxon_key, '
+  + 'common_name_es, common_name_en, description_es, description_en';
+const MISSING_ANY =
+  'kingdom.is.null,genus.is.null,gbif_taxon_key.is.null,common_name_es.is.null,'
+  + 'common_name_en.is.null,description_es.is.null,description_en.is.null';
 
 type SinglePayload = { taxon_id?: string; scientific_name?: string };
 type BatchPayload  = { batch: true; limit?: number };
@@ -54,78 +73,68 @@ function authOk(req: Request): boolean {
   return false;
 }
 
-type TaxaRow = {
-  id: string;
-  scientific_name: string;
-  kingdom: string | null;
-  phylum: string | null;
-  class: string | null;
-  order: string | null;
-  family: string | null;
-  genus: string | null;
-};
 
-async function selectOne(db: SupabaseClient, payload: SinglePayload): Promise<TaxaRow | null> {
+async function selectOne(db: SupabaseClient, payload: SinglePayload): Promise<TaxonRow | null> {
   if (payload.taxon_id) {
     const { data } = await db.from('taxa')
-      .select('id, scientific_name, kingdom, phylum, class, "order", family, genus')
+      .select(TAXON_COLUMNS)
       .eq('id', payload.taxon_id)
       .maybeSingle();
-    return (data as unknown as TaxaRow) ?? null;
+    return (data as unknown as TaxonRow) ?? null;
   }
   if (payload.scientific_name) {
     const { data } = await db.from('taxa')
-      .select('id, scientific_name, kingdom, phylum, class, "order", family, genus')
+      .select(TAXON_COLUMNS)
       .eq('scientific_name', payload.scientific_name)
       .maybeSingle();
-    return (data as unknown as TaxaRow) ?? null;
+    return (data as unknown as TaxonRow) ?? null;
   }
   return null;
 }
 
-async function selectBatch(db: SupabaseClient, limit: number): Promise<TaxaRow[]> {
+async function selectBatch(db: SupabaseClient, limit: number): Promise<TaxonRow[]> {
   const capped = Math.max(1, Math.min(BATCH_LIMIT_MAX, limit | 0));
-  // Pick the rows missing the most lineage first — kingdom IS NULL is the
-  // strongest signal of an un-enriched row, but we also re-visit rows that
-  // got kingdom but no genus.
+  // Rows missing any enrichable field, never attempted or last attempted
+  // more than RETRY_AFTER_DAYS ago, so a name GBIF / Wikipedia cannot
+  // resolve is not retried on every run. Never-attempted rows first.
   //
-  // Empty-string `scientific_name` rows would just waste a GBIF lookup
-  // (lookupGbif returns null silently); skip them so the run's
-  // attempted/enriched counters stay meaningful.
+  // Empty-string `scientific_name` rows would just waste lookups; skip them
+  // so the run's attempted/enriched counters stay meaningful.
+  const retryBefore = new Date(Date.now() - RETRY_AFTER_DAYS * 86_400_000).toISOString();
   const { data } = await db.from('taxa')
-    .select('id, scientific_name, kingdom, phylum, class, "order", family, genus')
-    .or('kingdom.is.null,genus.is.null')
+    .select(TAXON_COLUMNS)
+    .or(`and(enrich_attempted_at.is.null,or(${MISSING_ANY})),`
+      + `and(enrich_attempted_at.lt.${retryBefore},or(${MISSING_ANY}))`)
     .not('scientific_name', 'is', null)
     .neq('scientific_name', '')
-    .order('kingdom', { ascending: true, nullsFirst: true })
+    .order('enrich_attempted_at', { ascending: true, nullsFirst: true })
     .limit(capped);
-  return ((data as unknown as TaxaRow[]) ?? []);
+  return ((data as unknown as TaxonRow[]) ?? []);
 }
 
-// Merge GBIF lineage onto a taxa row. Only fills NULL columns; never
-// overwrites a value the caller already curated.
-function mergeUpdate(row: TaxaRow, lineage: Lineage): Partial<TaxaRow> {
-  const upd: Partial<TaxaRow> = {};
-  if (!row.kingdom && lineage.kingdom) upd.kingdom = lineage.kingdom;
-  if (!row.phylum  && lineage.phylum)  upd.phylum  = lineage.phylum;
-  if (!row.class   && lineage.class)   upd.class   = lineage.class;
-  if (!row.order   && lineage.order)   upd.order   = lineage.order;
-  if (!row.family  && lineage.family)  upd.family  = lineage.family;
-  if (!row.genus   && lineage.genus)   upd.genus   = lineage.genus;
-  return upd;
-}
-
-async function enrichOne(db: SupabaseClient, row: TaxaRow): Promise<{ ok: boolean; reason?: string }> {
-  const lineage = await lookupGbif(row.scientific_name);
-  if (!lineage) return { ok: false, reason: `no GBIF match for "${row.scientific_name}"` };
-  const upd = mergeUpdate(row, lineage);
-  if (Object.keys(upd).length === 0) return { ok: true };
-  const { error } = await db.from('taxa').update(upd).eq('id', row.id);
+// Fills only empty columns (see planEnrichment); records the attempt either
+// way. gbif_taxon_key is UNIQUE: when another taxon already holds the key
+// (synonyms resolve to one accepted key) it is left NULL, not fatal.
+async function enrichOne(db: SupabaseClient, row: TaxonRow): Promise<{ ok: boolean; reason?: string }> {
+  const plan = await planEnrichment(row, { pause: () => sleep(GBIF_RATE_DELAY_MS) });
+  const { error } = await db.from('taxa')
+    .update({ ...plan.update, enrich_attempted_at: new Date().toISOString() })
+    .eq('id', row.id);
   if (error) return { ok: false, reason: error.message };
-  return { ok: true };
+  if (plan.gbifKey != null) {
+    const { error: keyErr } = await db.from('taxa')
+      .update({ gbif_taxon_key: plan.gbifKey })
+      .eq('id', row.id)
+      .is('gbif_taxon_key', null);
+    if (keyErr && (keyErr as { code?: string }).code !== '23505') {
+      return { ok: false, reason: keyErr.message };
+    }
+  }
+  const filled = Object.keys(plan.update).length + (plan.gbifKey != null ? 1 : 0);
+  return filled > 0 ? { ok: true } : { ok: false, reason: `nothing found for "${row.scientific_name}"` };
 }
 
-async function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
+async function sleep(ms: number): Promise<void> { return new Promise<void>(r => setTimeout(r, ms)); }
 
 export async function handler(req: Request): Promise<Response> {
   if (!authOk(req)) return new Response('forbidden', { status: 403 });
@@ -152,6 +161,7 @@ export async function handler(req: Request): Promise<Response> {
   if (isBatch(payload)) {
     const rows = await selectBatch(db, payload.limit ?? BATCH_LIMIT_DEFAULT);
     for (const row of rows) {
+      if (Date.now() - started > BATCH_TIME_BUDGET_MS) break;
       attempted++;
       const r = await enrichOne(db, row);
       if (r.ok) enriched++;
