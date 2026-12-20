@@ -129,6 +129,10 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { pickCardImageUrl } from '../lib/media-url';
+  import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import type { SensitiveViewer } from '../lib/sensitive-media';
+
+  let sensitiveViewer: SensitiveViewer = { id: null, alwaysShow: false };
 
   // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -138,6 +142,8 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     scientific_name: string | null;
     common_name: string | null;
     photo_url: string | null;
+    content_sensitive?: boolean | null;
+    vital_status?: string | null;
     observed_at: string;
     observer_username: string | null;
     observer_avatar_url: string | null;
@@ -175,7 +181,13 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
 
     const thumb = document.createElement('div');
     thumb.className = 'w-14 h-14 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex-shrink-0 overflow-hidden';
-    if (obs.photo_url) {
+    // #1221: the card is a link, so sensitive photos get the compact placeholder.
+    const blurred = obs.photo_url
+      ? blurredImageHtml(obs, sensitiveViewer, { src: obs.photo_url, alt: obs.scientific_name ?? '', imgClass: 'w-full h-full', variant: 'compact' })
+      : null;
+    if (blurred) {
+      thumb.innerHTML = blurred;
+    } else if (obs.photo_url) {
       const img = document.createElement('img');
       img.src = obs.photo_url;
       img.alt = obs.scientific_name ?? '';
@@ -232,7 +244,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     // Fetch observations + join identifications (scientific_name) and media_files (photo_url)
     const { data: obsRows } = await sb
       .from('observations')
-      .select('id, observer_id, observed_at, users:observer_id ( username, avatar_url )')
+      .select('id, observer_id, observed_at, content_sensitive, vital_status, users:observer_id ( username, avatar_url )')
       .in('observer_id', followedIds)
       .gte('observed_at', since24h)
       .eq('sync_status', 'synced')
@@ -240,6 +252,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
       .limit(12);
 
     if (!obsRows?.length) return [];
+    sensitiveViewer = await getSensitiveViewer();
     const obsIds = (obsRows as Array<{ id: string }>).map(o => o.id);
 
     const [{ data: idRows }, { data: mediaRows }] = await Promise.all([
@@ -274,6 +287,8 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         scientific_name: sciByObs.get(id)?.sci ?? null,
         common_name: sciByObs.get(id)?.common ?? null,
         photo_url: photoByObs.get(id) ?? null,
+        content_sensitive: r.content_sensitive as boolean | null,
+        vital_status: r.vital_status as string | null,
         observed_at: r.observed_at as string,
         observer_username: u.username ?? null,
         observer_avatar_url: u.avatar_url ?? null,

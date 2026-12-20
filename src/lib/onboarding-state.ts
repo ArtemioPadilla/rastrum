@@ -71,6 +71,11 @@ export interface UserOnboardingState {
   guidesSeen: Record<string, string>;
   /** Whether the identify-mode migration notice has been shown. */
   identifyModeNoticeShown: boolean;
+  /**
+   * Viewer opted to see sensitive observation photos (graphic content or
+   * dead organisms) without the blur placeholder (#1221). Default false.
+   */
+  showSensitiveMedia: boolean;
 }
 
 function defaultState(): UserOnboardingState {
@@ -87,6 +92,7 @@ function defaultState(): UserOnboardingState {
     pwaInstalled: false,
     guidesSeen: {},
     identifyModeNoticeShown: false,
+    showSensitiveMedia: false,
   };
 }
 
@@ -279,6 +285,10 @@ export function hasSeenGuide(guideId: string): boolean {
     ? guideId.slice(LEGACY_KEYS.guidePrefix.length)
     : guideId;
   return Boolean(getOnboardingState().guidesSeen[id]);
+}
+
+export function setShowSensitiveMedia(value: boolean): UserOnboardingState {
+  return setOnboardingState({ showSensitiveMedia: value });
 }
 
 export function markIdentifyModeNoticeShown(): UserOnboardingState {

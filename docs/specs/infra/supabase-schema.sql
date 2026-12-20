@@ -3133,6 +3133,13 @@ GRANT SELECT ON public.profile_karma TO anon, authenticated;
 -- db-validate's top-to-bottom replay needs the column to exist here.
 ALTER TABLE public.taxa ADD COLUMN IF NOT EXISTS slug text;
 
+-- #1221 dependency — forward-declare observations.vital_status (canonical
+-- ALTER with the same CHECK lives in the #941 block below) so the views
+-- here can skip dead-organism photos on a fresh top-to-bottom apply.
+ALTER TABLE public.observations
+  ADD COLUMN IF NOT EXISTS vital_status text
+    CHECK (vital_status IN ('alive','dead','injured','unknown'));
+
 -- Pokédex — every taxon the user has observed, joined to taxon_rarity.
 -- M34 (2026-05-06): added common_name_*, slug, endemic_mx, nom059_status,
 -- thumbnail_url for the visual redesign. Existing column order preserved.
@@ -3189,10 +3196,22 @@ SELECT
   b.slug,
   b.endemic_mx,
   b.nom059_status,
+  -- #1221: the dex is public (/u/dex/), so the thumbnail is the earliest
+  -- non-sensitive photo of this taxon by this observer (not just the
+  -- sample observation, which may be graphic or a dead organism).
   (SELECT mf.url
      FROM public.media_files mf
-    WHERE mf.observation_id = b.sample_obs_id
-    ORDER BY mf.is_primary DESC NULLS LAST, mf.created_at ASC
+     JOIN public.observations so ON so.id = mf.observation_id
+     JOIN public.identifications si
+       ON si.observation_id = so.id AND si.is_primary = true
+    WHERE so.observer_id = b.user_id
+      AND (si.taxon_id = b.taxon_id
+           OR (b.taxon_id IS NULL AND si.taxon_id IS NULL AND si.scientific_name = b.scientific_name))
+      AND so.sync_status = 'synced'
+      AND so.obscure_level <> 'full'
+      AND so.content_sensitive = false
+      AND so.vital_status IS DISTINCT FROM 'dead'
+    ORDER BY so.observed_at ASC, mf.is_primary DESC NULLS LAST, mf.created_at ASC
     LIMIT 1) AS thumbnail_url
 FROM base b;
 
@@ -3220,6 +3239,9 @@ SELECT
       AND i.taxon_id = t.id
       AND o.sync_status = 'synced'
       AND o.obscure_level <> 'full'
+      -- #1221: never pick a graphic / dead-organism photo as the species image.
+      AND o.content_sensitive = false
+      AND o.vital_status IS DISTINCT FROM 'dead'
     ORDER BY mf.is_primary DESC NULLS LAST, mf.created_at DESC
     LIMIT 1) AS thumbnail_url
 FROM public.taxa t;
@@ -3253,6 +3275,8 @@ WITH eligible AS (
        AND i.taxon_id = t.id
        AND o.sync_status = 'synced'
        AND o.obscure_level <> 'full'
+       AND o.content_sensitive = false
+       AND o.vital_status IS DISTINCT FROM 'dead'
        AND o.observed_at > now() - interval '90 days'
   )
   AND (
@@ -3271,6 +3295,8 @@ SELECT
       AND i.taxon_id = e.taxon_id
       AND o.sync_status = 'synced'
       AND o.obscure_level <> 'full'
+      AND o.content_sensitive = false
+      AND o.vital_status IS DISTINCT FROM 'dead'
     ORDER BY mf.is_primary DESC NULLS LAST, mf.created_at DESC
     LIMIT 1) AS thumbnail_url
 FROM eligible e
@@ -11467,6 +11493,11 @@ BEGIN
        JOIN public.observations mo ON mo.id = mf.observation_id
        JOIN public.identifications mi ON mi.observation_id = mo.id AND mi.taxon_id = t.id AND mi.is_primary
        WHERE mf.is_primary AND mo.sync_status = 'synced'
+         -- #1221 + taxa_thumbnails parity: no fully obscured, graphic or
+         -- dead-organism photo as another user's challenge image.
+         AND mo.obscure_level <> 'full'
+         AND mo.content_sensitive = false
+         AND mo.vital_status IS DISTINCT FROM 'dead'
        LIMIT 1) AS thumbnail_url,
     CASE t.kingdom
       WHEN 'Animalia' THEN COALESCE(t.common_name_es, t.scientific_name) || ' — animal de la región'

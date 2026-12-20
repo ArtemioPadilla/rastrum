@@ -4,6 +4,7 @@ import SettingsShell from '../../../../components/SettingsShell.astro';
 import ProfileEditForm from '../../../../components/ProfileEditForm.astro';
 import StreakRemindersSection from '../../../../components/StreakRemindersSection.astro';
 import SurprisesPrefsSection from '../../../../components/SurprisesPrefsSection.astro';
+import SensitiveMediaPrefsSection from '../../../../components/SensitiveMediaPrefsSection.astro';
 import PrivacyMatrix from '../../../../components/PrivacyMatrix.astro';
 import BlockedUsersList from '../../../../components/BlockedUsersList.astro';
 import SeasonalThemePicker from '../../../../components/SeasonalThemePicker.astro';
@@ -152,6 +153,7 @@ const mcpUrl = 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/mcp';
 
         <!-- Sorpresas de campo (recompensas variables, opt-in, tope 1/día) -->
         <SurprisesPrefsSection lang={lang} />
+        <SensitiveMediaPrefsSection lang={lang} />
       </div>
     )}
 
