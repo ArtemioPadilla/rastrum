@@ -294,7 +294,7 @@ Deno.test('the report holds counts only, never an object key', async () => {
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
   const text = JSON.stringify(report);
   for (const k of keys) assert(!text.includes(k), `report leaks ${k}`);
-  assert(!/https?:\/\//.test(text), 'report contains a URL');
+  assert(!/rastrum|https?:\/\//i.test(text), 'report contains a URL or a domain');
 });
 
 // ── handler gate ────────────────────────────────────────────────────
