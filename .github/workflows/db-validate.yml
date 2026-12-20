@@ -109,7 +109,9 @@ jobs:
           -- Supabase projects ship this default privilege, so every function
           -- the schema creates gets an explicit EXECUTE grant for anon and
           -- authenticated that `REVOKE ... FROM PUBLIC` does not remove.
-          -- Mirrored here so lint check 4 sees anon the way production does.
+          -- Mirrored here (functions only) so lint check 4 sees function
+          -- EXECUTE for anon as production does. Supabase's defaults also
+          -- cover tables and sequences; those are not mirrored yet.
           ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
 
