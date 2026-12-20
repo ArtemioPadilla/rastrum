@@ -23,6 +23,10 @@ on:
         type: boolean
         required: false
         default: false
+      release:
+        description: 'Release file override, e.g. WDPA_Dec2026_Public_shp.zip (default: newest found)'
+        required: false
+        default: ''
   schedule:
     - cron: '0 6 1 1 *'   # Jan 1st 06:00 UTC
 
@@ -52,9 +56,12 @@ jobs:
       - name: Run WDPA import
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          WDPA_RELEASE: ${{ inputs.release }}
+          COUNTRY: ${{ inputs.country || 'MEX' }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS="--country ${{ inputs.country || 'MEX' }}"
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry-run"
+          ARGS=(--country "$COUNTRY")
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
           fi
-          npx tsx scripts/import-wdpa.ts $ARGS
+          npx tsx scripts/import-wdpa.ts "${ARGS[@]}"
