@@ -7880,13 +7880,15 @@ BEGIN
     SELECT i.taxon_id,
            SUM(
              CASE
-               -- Expertise anywhere in the taxon's lineage (self || ancestors).
-               -- Joined rather than `= ANY (SELECT array…)`, which compares
-               -- uuid with uuid[] and failed every call.
+               -- Verified expertise anywhere in the taxon's lineage (self ||
+               -- ancestors). Auto-accrued (unverified) scores still accumulate
+               -- in user_expertise but do not weigh 3x. Joined rather than
+               -- `= ANY (SELECT array…)`, which compares uuid with uuid[].
                WHEN EXISTS (
                  SELECT 1 FROM public.user_expertise ue
                  JOIN public.taxa t ON t.id = i.taxon_id
                  WHERE ue.user_id = i.validated_by
+                   AND ue.verified_at IS NOT NULL
                    AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                )
                THEN 3.0
@@ -7916,6 +7918,7 @@ BEGIN
                      SELECT 1 FROM public.user_expertise ue
                      JOIN public.taxa t ON t.id = i.taxon_id
                      WHERE ue.user_id = i.validated_by
+                       AND ue.verified_at IS NOT NULL
                        AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                    )
                    THEN 3.0
