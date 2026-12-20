@@ -1,0 +1,19 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import SpeciesIndexView from '../../../components/SpeciesIndexView.astro';
+import { t } from '../../../i18n/utils';
+import { countryName, fill, snapshot } from '../../../data/species';
+
+const lang = 'es';
+const sp = t(lang).species_page as Record<string, string>;
+const country = countryName(lang);
+---
+
+<BaseLayout
+  title={`${fill(sp.index_title, { country })} — Rastrum`}
+  description={fill(sp.index_meta_description, { n: snapshot.species.length, country })}
+  lang={lang}
+  alternates={{ en: '/en/species/', es: '/es/especies/' }}
+>
+  <SpeciesIndexView lang={lang} />
+</BaseLayout>

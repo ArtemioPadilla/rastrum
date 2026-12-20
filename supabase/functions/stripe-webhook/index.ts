@@ -15,6 +15,7 @@
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 async function verifySignature(payload: string, header: string, secret: string): Promise<boolean> {
   // Header format: t=<ts>,v1=<sig>[,v0=<sig>]
@@ -93,7 +94,7 @@ export async function handler(req: Request): Promise<Response> {
   return new Response('ignored', { status: 200 });
 }
 
-serve(handler);
+serve(withErrorReporting('stripe-webhook', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

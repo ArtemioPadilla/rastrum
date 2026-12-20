@@ -1,3 +1,5 @@
+import { defaultClaudeModel } from './model-config.ts';
+
 export interface ValidationResult {
   valid: boolean;
   kind?: 'api_key' | 'oauth_token';
@@ -68,7 +70,7 @@ export async function validateAnthropicCredential(
         // Un-dated alias — Anthropic resolves to the latest patch of
         // Haiku 4.5. Avoids false 403s when a hard-coded `-YYYYMMDD`
         // version drops out of the operator's tier.
-        model: 'claude-haiku-4-5',
+        model: defaultClaudeModel(),
         max_tokens: 1,
         messages: [{ role: 'user', content: 'hi' }],
       }),

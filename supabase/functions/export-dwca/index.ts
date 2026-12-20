@@ -27,6 +27,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import JSZip from 'https://esm.sh/jszip@3.10.1';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // Inline the pure builders. Edge Functions can't import from `src/lib/*`
 // directly (the Deno runtime has its own module resolution and the project
@@ -516,7 +517,7 @@ export async function handler(req: Request): Promise<Response> {
   });
 }
 
-serve(handler);
+serve(withErrorReporting('export-dwca', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

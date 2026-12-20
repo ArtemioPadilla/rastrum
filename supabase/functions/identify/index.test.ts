@@ -36,3 +36,53 @@ Deno.test('identify: POST missing observation_id/image → 400', async () => {
 // stub — out of scope for Tier 1a smoke. Covered by vision-providers-smoke
 // nightly probe + the existing _shared/vision-provider.test.ts unit tests.
 Deno.test.ignore('identify: happy path → 200 with cascade_attempts', () => {});
+
+// S10: a retired model id must reach function_errors, not just degrade to
+// "no result". BYO key + force_provider keeps the run free of DB env.
+import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
+
+Deno.test('identify: retired Claude model → vision_model_unavailable row, same fallback response', async () => {
+  const rows: Array<Record<string, unknown>> = [];
+  const sink: ErrorSinkClient = {
+    from: () => ({ insert: (row) => { rows.push(row); return Promise.resolve({ error: null }); } }),
+  };
+  setErrorSinkClientForTests(sink);
+  // Other test files leave these set; without them identify makes no DB
+  // client (no anon rate-limit round trip, no auth refresh timer).
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response(
+    '{"type":"error","error":{"type":"not_found_error","message":"model: claude-haiku-4-5"}}',
+    { status: 404 },
+  ));
+  try {
+    const res = await handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        observation_id: 'cascade-only',
+        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        force_provider: 'claude_haiku',
+        client_keys: { anthropic: 'sk-ant-api03-test-key' },
+      }),
+    }));
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).error, 'identification_failed');
+  } finally {
+    globalThis.fetch = originalFetch;
+    setErrorSinkClientForTests(undefined);
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+  }
+  assertEquals(rows.length, 1);
+  assertEquals(rows[0].function_name, 'identify');
+  assertEquals(rows[0].code, 'vision_model_unavailable');
+  assertEquals(rows[0].context, {
+    provider_kind: 'api_key',
+    model: 'claude-haiku-4-5',
+    http_status: 404,
+    reason: 'model_not_found',
+    severity: 'error',
+  });
+  assert(!JSON.stringify(rows[0]).includes('sk-ant-api03-test-key'), 'key must never be recorded');
+});

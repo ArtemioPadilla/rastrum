@@ -1,5 +1,6 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { sendEmail } from './email.ts';
+import { sendCountedEmail } from './email-budget.ts';
+import { defaultClaudeModel } from './model-config.ts';
 
 // Provider variants from M27.1 (#116/#118). Direct-Anthropic remains
 // the default; the rest are gated by the credential row's `provider`
@@ -28,7 +29,7 @@ export interface ResolvedSponsorship {
   kind:          CredentialKind;
   usedThisMonth: number;
   monthlyCap:    number;
-  /** Per-credential model override (M27.1, #116). Default 'claude-haiku-4-5'. */
+  /** Per-credential model override (M27.1, #116). Default defaultClaudeModel(). */
   preferredModel: string;
   /** Azure OpenAI deployment URL or Vertex AI region; NULL for direct providers. */
   endpoint:       string | null;
@@ -65,7 +66,7 @@ export async function resolveSponsorship(
     kind:          row.kind,
     usedThisMonth: row.used_this_month,
     monthlyCap:    row.monthly_call_cap,
-    preferredModel: row.preferred_model ?? 'claude-haiku-4-5',
+    preferredModel: row.preferred_model ?? defaultClaudeModel(),
     endpoint:       row.endpoint ?? null,
   };
 }
@@ -181,7 +182,8 @@ export async function maybeNotifyThreshold(
 
   const text = `${sponsorDisplay},\n\n@${beneficiaryHandle} has used ${threshold}% of the ${sCtx.monthly_call_cap} AI calls you sponsored this month.\n\nManage at https://rastrum.org/en/profile/sponsoring/`;
 
-  await sendEmail({ to: sponsorEmail, subject, html, text });
+  // Called from identify; counted against the Resend daily budget (S11).
+  await sendCountedEmail(supabase, 'identify', { to: sponsorEmail, subject, html, text });
 }
 
 export async function checkAndBumpRateLimit(
@@ -254,6 +256,6 @@ export async function autoPauseSponsorship(
   <p style="color:#71717a;font-size:12px;margin-top:24px">You can also revoke the sponsorship from that page.</p>
 </body></html>`;
     const text = `${sponsorDisplay},\n\nWe auto-paused your sponsorship of @${beneficiaryHandle} because of: ${reason}\n\nReactivate or revoke at https://rastrum.org/en/profile/sponsoring/`;
-    await sendEmail({ to: sponsorEmail, subject, html, text });
+    await sendCountedEmail(supabase, 'identify', { to: sponsorEmail, subject, html, text });
   } catch { /* best-effort */ }
 }

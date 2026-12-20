@@ -27,6 +27,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -193,4 +194,4 @@ export async function handler(req: Request): Promise<Response> {
   });
 }
 
-serve(handler);
+serve(withErrorReporting('delete-observation', handler));

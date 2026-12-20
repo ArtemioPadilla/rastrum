@@ -13,6 +13,7 @@ import {
   type CredentialKind,
   type ResolvedCredential,
 } from './vision-provider.ts';
+import { MODEL_ENV, perKindModelEnv, readEnv } from './model-config.ts';
 
 export interface ValidationResult {
   valid: boolean;
@@ -93,8 +94,23 @@ export async function validateCredential(
   }
 }
 
-/** Sensible default models so callers don't need to hard-code per kind. */
+/** Sensible default models so callers don't need to hard-code per kind.
+ *  Precedence: `VISION_DEFAULT_MODEL_<KIND>`, then the shared knob for that
+ *  family (`VISION_DEFAULT_CLAUDE_MODEL` for api_key/oauth_token,
+ *  `VISION_DEFAULT_BEDROCK_MODEL` for bedrock), then the built-in id. So
+ *  swapping a retired Claude model in one place moves the credential probe
+ *  along with identify. */
 export function defaultModelFor(kind: CredentialKind): string | null {
+  return readEnv(perKindModelEnv(kind)) ?? familyModelOverride(kind) ?? builtinDefaultModelFor(kind);
+}
+
+function familyModelOverride(kind: CredentialKind): string | undefined {
+  if (kind === 'api_key' || kind === 'oauth_token') return readEnv(MODEL_ENV.claude);
+  if (kind === 'bedrock') return readEnv(MODEL_ENV.bedrock);
+  return undefined;
+}
+
+function builtinDefaultModelFor(kind: CredentialKind): string | null {
   switch (kind) {
     case 'api_key':
     case 'oauth_token':     return 'claude-haiku-4-5-20251001';

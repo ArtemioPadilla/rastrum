@@ -20,6 +20,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { deriveHint } from './_helpers.ts';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const BATCH_SIZE = 20;
 const MIN_AGE_MINUTES = 10;
@@ -132,4 +133,4 @@ export async function handler(req: Request): Promise<Response> {
   });
 }
 
-serve(handler);
+serve(withErrorReporting('retry-unidentified', handler));
