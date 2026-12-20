@@ -13570,6 +13570,23 @@ REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
 
 -- ════════════════════════════════════════════════════════════════════════
+-- SPONSORSHIPS COLUMN-LEVEL SELECT
+-- ════════════════════════════════════════════════════════════════════════
+-- sponsorships_public_read shows active public sponsorships to anon and
+-- authenticated; the row's credential_id (a sponsor_credentials id) is not
+-- for them. Clients only read id / sponsor_id here; the sponsorships Edge
+-- Function reads full rows with service_role, which keeps its table grant.
+-- Like the observations block below, this must come after the blanket
+-- `GRANT SELECT ON ALL TABLES` near the top, which re-grants on every apply.
+-- MAINTENANCE: a new sponsorships column must be added to this list.
+REVOKE SELECT ON public.sponsorships FROM anon, authenticated;
+GRANT SELECT (
+  id, sponsor_id, beneficiary_id, provider, monthly_call_cap, priority,
+  status, paused_reason, paused_at, beneficiary_public, sponsor_public,
+  created_at, updated_at
+) ON public.sponsorships TO anon, authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)
 -- ════════════════════════════════════════════════════════════════════════
 -- RLS gates rows, not columns. obs_public_read admits sensitive rows (the

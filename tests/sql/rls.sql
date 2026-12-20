@@ -1750,4 +1750,28 @@ BEGIN
   END IF;
 END $$;
 
+-- Test pools-6: sponsorships.credential_id is not readable by anon or authenticated.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  PERFORM id, sponsor_id FROM public.sponsorships LIMIT 1;   -- still readable
+  BEGIN
+    PERFORM credential_id FROM public.sponsorships LIMIT 1;
+    RAISE EXCEPTION 'FAIL [pools-6]: anon can select sponsorships.credential_id';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF has_column_privilege('authenticated', 'public.sponsorships', 'credential_id', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [pools-6]: authenticated can select sponsorships.credential_id';
+  END IF;
+  IF NOT has_column_privilege('service_role', 'public.sponsorships', 'credential_id', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [pools-6]: service_role lost sponsorships.credential_id';
+  END IF;
+END $$;
+
 ROLLBACK;
