@@ -297,6 +297,12 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/chat.sql
 
+      - name: Run consensus regression suite
+        # Runs recompute_consensus() on fixtures (two validators, tie, expert
+        # weight on an ancestor, research-grade floor). Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/consensus.sql
+
       - name: Schema security invariants
         # Three load-bearing rules enforced post-apply:
         #   1. Every public-schema view is security_invoker (no SECURITY

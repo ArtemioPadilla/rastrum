@@ -7865,18 +7865,20 @@ DECLARE
   v_observer_id  uuid;
   v_other_rg_exists boolean;
   v_already_awarded boolean;
+  v_promoted_rows   integer := 0;
 BEGIN
   WITH weighted AS (
     SELECT i.taxon_id,
            SUM(
              CASE
+               -- Expertise anywhere in the taxon's lineage (self || ancestors).
+               -- Joined rather than `= ANY (SELECT array…)`, which compares
+               -- uuid with uuid[] and failed every call.
                WHEN EXISTS (
                  SELECT 1 FROM public.user_expertise ue
+                 JOIN public.taxa t ON t.id = i.taxon_id
                  WHERE ue.user_id = i.validated_by
-                   AND ue.taxon_id = ANY(
-                     SELECT array_prepend(t.id, t.ancestor_path)
-                     FROM public.taxa t WHERE t.id = i.taxon_id
-                   )
+                   AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                )
                THEN 3.0
                ELSE 1.0
@@ -7903,11 +7905,9 @@ BEGIN
              SUM(CASE
                    WHEN EXISTS (
                      SELECT 1 FROM public.user_expertise ue
+                     JOIN public.taxa t ON t.id = i.taxon_id
                      WHERE ue.user_id = i.validated_by
-                       AND ue.taxon_id = ANY(
-                         SELECT array_prepend(t.id, t.ancestor_path)
-                         FROM public.taxa t WHERE t.id = i.taxon_id
-                       )
+                       AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                    )
                    THEN 3.0
                    ELSE 1.0
@@ -7923,6 +7923,12 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Serialize concurrent recomputes of one observation, so two calls cannot
+  -- both read "not yet research grade" and both pay the voters.
+  PERFORM 1 FROM public.identifications
+   WHERE observation_id = p_observation_id AND is_primary
+     FOR UPDATE;
+
   SELECT COALESCE(bool_or(is_research_grade), false)
     INTO prev_research_grade
     FROM public.identifications
@@ -7934,7 +7940,11 @@ BEGIN
      WHERE observation_id = p_observation_id
        AND taxon_id = winning_taxon
        AND is_primary;
-    was_promoted := NOT prev_research_grade;
+    -- Promoted only if a primary row actually took the flag: when the
+    -- community winner differs from the primary taxon nothing changes, and
+    -- karma must not be paid again on every call.
+    GET DIAGNOSTICS v_promoted_rows = ROW_COUNT;
+    was_promoted := v_promoted_rows > 0 AND NOT prev_research_grade;
   END IF;
 
   IF NOT was_promoted THEN RETURN; END IF;
@@ -12435,10 +12445,11 @@ BEGIN
     IF v_expertise_mult IS NULL THEN v_expertise_mult := 1.0; END IF;
   END IF;
 
-  -- Streak multiplier (reads existing user_streaks).
+  -- Streak multiplier (reads existing user_streaks; the column is
+  -- current_days, `current_streak` never existed and failed every call).
   SELECT CASE
-           WHEN current_streak >= 30 THEN 1.5
-           WHEN current_streak >=  7 THEN 1.2
+           WHEN current_days >= 30 THEN 1.5
+           WHEN current_days >=  7 THEN 1.2
            ELSE                            1.0
          END
     INTO v_streak_mult
