@@ -107,6 +107,15 @@ Deno.test('recordResendSends accumulates into api_usage(provider=resend)', async
   assertEquals((usage.get('2026-12-20|resend') as { used: number }).used, 47);
 });
 
+Deno.test('recordResendSends: an unreadable counter is never overwritten with a smaller total', async () => {
+  const { client, usage } = fakeUsageDb({ used: 85, readError: true });
+  const { sink, rows } = fakeSink();
+  assertEquals(await recordResendSends(client, 'weekly-digest', 3, { now: NOW, sink }), false);
+  assertEquals(usage.get('2026-12-20|resend'), { used: 85 });
+  assertEquals(rows[0].code, 'resend_usage_read_failed');
+  assertEquals(rows[0].context, { unrecorded_sends: 3, severity: 'error' });
+});
+
 Deno.test('recordResendSends: a failed write is reported', async () => {
   const { client } = fakeUsageDb({ writeError: true });
   const { sink, rows } = fakeSink();

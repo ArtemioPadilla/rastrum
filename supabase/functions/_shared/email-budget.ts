@@ -113,7 +113,17 @@ export async function recordResendSends(
   if (!(count > 0)) return true;
   const limit = resendDailyLimit();
   const current = await readResendSentToday(db, opts.now);
-  const used = (current ?? 0) + count;
+  if (current === null) {
+    // Writing `count` alone would overwrite the day's real total with a
+    // smaller number and hide the budget; skip the write and say so.
+    await recordFunctionError(functionName, 'resend_usage_read_failed', {
+      severity: 'error',
+      context: { unrecorded_sends: count },
+      client: opts.sink,
+    });
+    return false;
+  }
+  const used = current + count;
   try {
     const { error } = await db.from('api_usage').upsert(
       {
