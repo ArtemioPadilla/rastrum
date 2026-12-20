@@ -236,7 +236,7 @@ const initialLng  = initialCoords?.lng ?? '';
 
     if (!state.map) {
       try {
-        const maplibre = (await import('maplibre-gl')).default;
+        const maplibre = (await import('../lib/maplibre'));
         state.map = new maplibre.Map({
           container: state.container,
           style: MAP_STYLE_STREET,
@@ -402,7 +402,7 @@ const initialLng  = initialCoords?.lng ?? '';
     const lng = parseFloat(el.dataset.mappickerInitialLng ?? '');
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     try {
-      const maplibre = (await import('maplibre-gl')).default;
+      const maplibre = (await import('../lib/maplibre'));
       const map = new maplibre.Map({
         container: el,
         style: MAP_STYLE_STREET,

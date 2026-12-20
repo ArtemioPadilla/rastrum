@@ -1532,7 +1532,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
           noCoordsEl.classList.add('rounded-lg', 'border', 'border-zinc-200', 'dark:border-zinc-800', 'p-8');
         }
       } else {
-        const maplibregl = (await import('maplibre-gl')).default;
+        const maplibregl = (await import('../lib/maplibre'));
         const REMOTE_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
         const map = new maplibregl.Map({
           container: mapEl,

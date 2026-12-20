@@ -355,7 +355,7 @@ const stringsJson = JSON.stringify({
       const hasCentroids = filtered.some(r => r.centroid_lat != null && r.centroid_lng != null);
 
       if (!map) {
-        const maplibre = (await import('maplibre-gl')).default;
+        const maplibre = (await import('../lib/maplibre'));
         map = new maplibre.Map({
           container: mapContainer,
           style: basemapStyleUrl(),

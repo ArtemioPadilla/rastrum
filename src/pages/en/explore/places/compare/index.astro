@@ -204,7 +204,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
     results.classList.remove('hidden');
 
     // Map with both polygons
-    const maplibregl = await import('maplibre-gl');
+    const maplibregl = await import('../../../../../lib/maplibre');
     const mapEl = document.getElementById('compare-map')!;
     mapEl.innerHTML = ''; // reset if re-comparing
     const map = new maplibregl.Map({

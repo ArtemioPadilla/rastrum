@@ -48,7 +48,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 <noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" /></noscript>
 
 <script>
-  import maplibregl from 'maplibre-gl';
+  import * as maplibregl from '../lib/maplibre';
   import { Protocol } from 'pmtiles';
   import { getSupabase } from '../lib/supabase';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
