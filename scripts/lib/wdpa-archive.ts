@@ -49,32 +49,59 @@ export function polygonMembers(partEntries: string[]): string[] {
   return members;
 }
 
-/** OGR SQL filter on the country code; codes are validated, not escaped. */
+/**
+ * OGR SQL prefilter on the country code. ISO3 holds a ';'-separated list for
+ * transboundary sites ("MEX;GTM"), so this is a broad substring match; the
+ * exact per-code check happens in classifySite. Codes are validated, not
+ * escaped.
+ */
 export function countryWhere(countries: string[]): string {
   if (countries.length === 0) throw new Error('No countries to import');
   for (const c of countries) {
     if (!/^[A-Z]{3}$/.test(c)) throw new Error(`Not an ISO3 code: ${c}`);
   }
-  return countries.map((c) => `ISO3='${c}'`).join(' OR ');
+  return countries.map((c) => `ISO3 LIKE '%${c}%'`).join(' OR ');
+}
+
+/** The ISO3 codes of a site: "MEX; GTM" -> ["MEX", "GTM"]. */
+export function iso3Codes(value: unknown): string[] {
+  return String(value ?? '')
+    .split(';')
+    .map((c) => c.trim().toUpperCase())
+    .filter(Boolean);
 }
 
 export interface SiteFields {
   id: string;
   name: string;
+  /** The requested country the site belongs to (one of its ISO3 codes). */
   iso3: string;
+  transboundary: boolean;
 }
 
+export type SkipReason = 'oecm' | 'other_country' | 'missing_fields';
+
 /**
- * Reads a feature's identity across schema versions (SITE_ID since Dec2026,
- * WDPAID before). Returns null for anything that is not a protected area
- * (an OECM) or lacks an id or name.
+ * Decides whether a feature is imported for the requested countries.
+ *
+ * Only protected areas: an OECM (SITE_TYPE 'OECM', in the release since
+ * Dec2026) is not a legally designated protected area, and places stores
+ * these rows as protected_area ("inside an ANP" must be accurate).
+ * A transboundary site is imported when any of its ISO3 codes is
+ * requested; it is attributed to the first requested country it lists.
+ * Reads SITE_ID (Dec2026 schema) or WDPAID (older releases).
  */
-export function siteFields(props: Record<string, unknown>): SiteFields | null {
+export function classifySite(
+  props: Record<string, unknown>,
+  countries: string[],
+): { site: SiteFields } | { skip: SkipReason } {
   const siteType = String(props.SITE_TYPE ?? '').trim();
-  if (siteType && siteType !== 'PA') return null;
+  if (siteType && siteType !== 'PA') return { skip: 'oecm' };
+  const codes = iso3Codes(props.ISO3 ?? props.iso3);
+  const iso3 = countries.find((c) => codes.includes(c));
+  if (!iso3) return { skip: 'other_country' };
   const id = String(props.SITE_ID ?? props.WDPAID ?? props.wdpaid ?? '').trim();
   const name = String(props.NAME ?? props.name ?? '').trim();
-  const iso3 = String(props.ISO3 ?? props.iso3 ?? '').trim();
-  if (!id || !name) return null;
-  return { id, name, iso3 };
+  if (!id || !name) return { skip: 'missing_fields' };
+  return { site: { id, name, iso3, transboundary: codes.length > 1 } };
 }

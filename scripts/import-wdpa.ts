@@ -36,7 +36,7 @@ import * as readline from "node:readline";
 import * as https from "node:https";
 import * as http from "node:http";
 import { headStatusProbe, resolveWdpaUrl } from "./lib/wdpa-release";
-import { countryWhere, partArchives, polygonMembers, siteFields } from "./lib/wdpa-archive";
+import { classifySite, countryWhere, partArchives, polygonMembers, type SkipReason } from "./lib/wdpa-archive";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
@@ -259,16 +259,31 @@ async function main() {
     const seenSlugs = new Set<string>();
     let total = 0,
       importable = 0,
+      transboundary = 0,
       inserted = 0,
       updated = 0,
       failed = 0;
+    const skipped: Record<SkipReason | "no_geometry", number> = {
+      oecm: 0,
+      other_country: 0,
+      missing_fields: 0,
+      no_geometry: 0,
+    };
 
     for await (const feature of features) {
       total++;
-      const fields = siteFields(feature.properties ?? {});
-      if (!fields || !feature.geometry) continue;
+      const verdict = classifySite(feature.properties ?? {}, COUNTRIES);
+      if ("skip" in verdict) {
+        skipped[verdict.skip]++;
+        continue;
+      }
+      if (!feature.geometry) {
+        skipped.no_geometry++;
+        continue;
+      }
       importable++;
-      const { id: wdpaId, name, iso3 } = fields;
+      if (verdict.site.transboundary) transboundary++;
+      const { id: wdpaId, name, iso3 } = verdict.site;
       const geometry = feature.geometry;
 
       // Build slug (dedup with numeric suffix)
@@ -333,7 +348,8 @@ async function main() {
     }
 
     console.log(
-      `[wdpa-import] ${total} features for ${COUNTRIES.join(",")}: ${importable} protected areas, ${total - importable} skipped (OECM, or no id/name/geometry)`
+      `[wdpa-import] ${total} features matched the ${COUNTRIES.join(",")} prefilter: ${importable} protected areas to import (${transboundary} transboundary); skipped ${total - importable}: ` +
+        Object.entries(skipped).map(([k, v]) => `${k}=${v}`).join(" ")
     );
     console.log(
       `\n[wdpa-import] Done. Inserted: ${inserted}  Updated: ${updated}  Failed: ${failed}`
