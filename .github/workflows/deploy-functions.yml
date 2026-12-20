@@ -91,8 +91,7 @@ jobs:
           # Filter out directories starting with `_` (e.g. `_shared` — shared
           # libs, not deployable functions). Supabase rejects function names
           # that don't match ^[A-Za-z][A-Za-z0-9_-]*$.
-          ALL_FNS=$(ls -d supabase/functions/*/ 2>/dev/null \
-            | xargs -n1 basename \
+          ALL_FNS=$(find supabase/functions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
             | grep -v '^_' \
             | sort -u \
             | tr '\n' ' ')
