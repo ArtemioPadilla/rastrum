@@ -35,12 +35,18 @@
  *   days must not lose its photos. The reference set is read page by page;
  *   any read error aborts the phase (fail closed). Each candidate is
  *   re-checked right before deletion.
+ *   An orphan under observations/<folder>/ whose folder is not an
+ *   observation id is kept until PENDING_SYNC_MIN_DAYS (180): its
+ *   observation may still be waiting in a device's outbox.
+ *   A copy whose source is already missing (404 NoSuchKey) counts as
+ *   already_gone, so its row can still be hard-deleted.
  * Phase 3 — trash/ objects at least TRASH_RETENTION_DAYS (30) old are
- *   deleted for good.
+ *   deleted for good, with their own budget of the same size.
  * Objects with no LastModified or Size from R2 are kept (unknown_age /
  *   unknown_size), never treated as 1970.
- * At most MAX_DELETES objects are moved or purged per run, in phase order:
- *   50 by default in delete mode, 500 in a dry run, GC_MAX_DELETES 1..500.
+ * At most MAX_DELETES objects are moved per run (phases 1 and 2) and as
+ *   many purged (phase 3): 50 by default in delete mode, 500 in a dry run,
+ *   GC_MAX_DELETES 1..500.
  *
  * Output is counts and byte totals only (response, gc_orphan_media_log,
  * function_errors): never object keys or URLs.
@@ -67,6 +73,11 @@ export const MAX_DELETES = 500;
 export const DELETE_MODE_DEFAULT_MAX = 50;
 /** Quarantined objects are purged for good after this many days in trash/. */
 export const TRASH_RETENTION_DAYS = 30;
+/** An orphan under observations/<folder>/ whose folder is not (yet) an
+ *  observation may belong to an upload whose observation has not synced:
+ *  the PWA uploads blobs before it inserts the rows. Keep those this long. */
+export const PENDING_SYNC_MIN_DAYS = 180;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
 const PAGE = 1000;
 const MAX_RETRIES = 2;
@@ -301,6 +312,7 @@ async function withRetry(fn: () => Promise<void>): Promise<void> {
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try { await fn(); return; } catch (err) {
       lastErr = err;
+      if (err instanceof R2Error && err.status === 404) break;
       if (attempt < MAX_RETRIES) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)));
     }
   }
@@ -309,11 +321,19 @@ async function withRetry(fn: () => Promise<void>): Promise<void> {
 
 /** Move an object to trash/: copy first, delete the original only after a
  *  confirmed copy. Only observations/ and avatars/ can be quarantined. */
-export async function quarantineR2Object(cfg: R2Config, key: string, now: Date, doFetch: typeof fetch = fetch, rand?: () => string): Promise<void> {
+export async function quarantineR2Object(cfg: R2Config, key: string, now: Date, doFetch: typeof fetch = fetch, rand?: () => string): Promise<'moved' | 'gone'> {
   assertPrefix(key, QUARANTINE_FROM);
   const dest = trashKeyFor(key, now, rand);
-  await withRetry(() => copyR2Object(cfg, key, dest, doFetch));
+  try {
+    await withRetry(() => copyR2Object(cfg, key, dest, doFetch));
+  } catch (err) {
+    // The source no longer exists (an earlier partial run, an upload that
+    // never landed): nothing to move or delete.
+    if (err instanceof R2Error && err.status === 404 && err.code === 'NoSuchKey') return 'gone';
+    throw err;
+  }
   await withRetry(() => deleteR2Object(cfg, key, doFetch));
+  return 'moved';
 }
 
 /** Permanently delete an expired trash/ object. Nothing else can be purged. */
@@ -495,12 +515,15 @@ export interface GcStore {
   isUserId(id: string): Promise<boolean>;
   /** Hard-deletes only rows still soft-deleted at or before the cutoff. */
   hardDeleteRows(ids: string[], cutoff: Date): Promise<number>;
+  /** Is this id an observations.id? Throws on error. */
+  isObservationId(id: string): Promise<boolean>;
 }
 
 export interface GcStorage {
   list(prefix: string): Promise<R2Object[]>;
-  /** Move to trash/ (copy, then delete the original). */
-  quarantine(key: string): Promise<void>;
+  /** Move to trash/ (copy, then delete the original); 'gone' if the
+   *  object no longer exists. */
+  quarantine(key: string): Promise<'moved' | 'gone'>;
   /** Permanently delete an expired trash/ object. */
   purge(key: string): Promise<void>;
 }
@@ -511,14 +534,15 @@ export interface GcReport {
   capped: boolean;
   soft_deleted: {
     eligible_rows: number; objects: number; bytes: number; foreign_url: number; restored: number;
-    deleted: number; kept_other_reference: number; rows_hard_deleted: number; errors: number;
+    deleted: number; already_gone: number; kept_other_reference: number; rows_hard_deleted: number; errors: number;
   };
   orphans: Record<string, {
     scanned: number; too_new: number; referenced: number; unknown_age: number; unknown_size: number;
-    candidates: number; bytes: number; deleted: number; kept_on_recheck: number; errors: number;
+    candidates: number; bytes: number; pending_sync: number; deleted: number; already_gone: number;
+    kept_on_recheck: number; errors: number;
   }>;
   /** trash/ retention: quarantined objects purged after TRASH_RETENTION_DAYS. */
-  trash: { scanned: number; unknown_age: number; expired: number; bytes: number; purged: number; errors: number };
+  trash: { scanned: number; unknown_age: number; expired: number; bytes: number; purged: number; errors: number; capped: boolean };
   aborted: string[];
   /** Why each phase aborted: fixed label, HTTP status (0 = network / none)
    *  and a code (S3 error code, or db_read / unknown). No keys, no URLs. */
@@ -543,9 +567,9 @@ export async function runGc(
     mode: opts.mode,
     max_deletes: opts.maxDeletes,
     capped: false,
-    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, restored: 0, deleted: 0, kept_other_reference: 0, rows_hard_deleted: 0, errors: 0 },
+    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, restored: 0, deleted: 0, already_gone: 0, kept_other_reference: 0, rows_hard_deleted: 0, errors: 0 },
     orphans: {},
-    trash: { scanned: 0, unknown_age: 0, expired: 0, bytes: 0, purged: 0, errors: 0 },
+    trash: { scanned: 0, unknown_age: 0, expired: 0, bytes: 0, purged: 0, errors: 0, capped: false },
     aborted: [],
     abort_details: [],
   };
@@ -555,9 +579,9 @@ export async function runGc(
   };
 
   /** "Delete" = move to trash/. A dry run counts it without touching R2. */
-  const removeOne = async (key: string): Promise<'deleted' | 'error'> => {
+  const removeOne = async (key: string): Promise<'deleted' | 'gone' | 'error'> => {
     if (dry) return 'deleted';
-    try { await storage.quarantine(key); return 'deleted'; } catch { return 'error'; }
+    try { return (await storage.quarantine(key)) === 'moved' ? 'deleted' : 'gone'; } catch { return 'error'; }
   };
 
   // Phase 1 — soft-deleted rows.
@@ -591,7 +615,9 @@ export async function runGc(
         // in the meantime, as close to the delete as possible.
         if (!(await store.stillSoftDeleted(row.id, softCutoff))) { restoredMidRow = true; break; }
         budget--;
-        if ((await removeOne(k.key)) === 'deleted') sd.deleted++;
+        const res = await removeOne(k.key);
+        if (res === 'deleted') sd.deleted++;
+        else if (res === 'gone') sd.already_gone++;
         else { sd.errors++; failed = true; }
       }
       if (restoredMidRow) { sd.restored++; continue; }
@@ -604,6 +630,16 @@ export async function runGc(
     abort('soft_deleted', err);
   }
 
+  /** Under observations/<folder>/, younger than PENDING_SYNC_MIN_DAYS and
+   *  the folder is not an observation (yet): may still be waiting to sync. */
+  const maybePendingSync = async (obj: R2Object): Promise<boolean> => {
+    const ageCutoff = cutoffFor(opts.now, PENDING_SYNC_MIN_DAYS).getTime();
+    if (obj.lastModified && obj.lastModified.getTime() <= ageCutoff) return false;
+    const folder = obj.key.split('/')[1] ?? '';
+    if (!UUID_RE.test(folder)) return true;
+    return !(await store.isObservationId(folder));
+  };
+
   // Phase 2 — orphans. No reference set, no phase.
   let referenced: Set<string> | null = null;
   try {
@@ -613,7 +649,7 @@ export async function runGc(
   }
   if (referenced) {
     for (const prefix of PREFIXES) {
-      const r = { scanned: 0, too_new: 0, referenced: 0, unknown_age: 0, unknown_size: 0, candidates: 0, bytes: 0, deleted: 0, kept_on_recheck: 0, errors: 0 };
+      const r = { scanned: 0, too_new: 0, referenced: 0, unknown_age: 0, unknown_size: 0, candidates: 0, bytes: 0, pending_sync: 0, deleted: 0, already_gone: 0, kept_on_recheck: 0, errors: 0 };
       report.orphans[prefix] = r;
       let objects: R2Object[];
       try { objects = await storage.list(prefix); } catch (err) { abort(`list:${prefix}`, err); continue; }
@@ -629,19 +665,24 @@ export async function runGc(
         if (budget <= 0) { report.capped = true; break; }
         try {
           if (await store.isReferenced(obj.key, {})) { r.kept_on_recheck++; continue; }
+          if (prefix === 'observations/' && await maybePendingSync(obj)) { r.pending_sync++; continue; }
         } catch {
           r.errors++;
           continue;
         }
         budget--;
-        if ((await removeOne(obj.key)) === 'deleted') r.deleted++;
+        const res = await removeOne(obj.key);
+        if (res === 'deleted') r.deleted++;
+        else if (res === 'gone') r.already_gone++;
         else r.errors++;
       }
     }
   }
 
-  // Phase 3 — purge trash/ objects older than TRASH_RETENTION_DAYS.
+  // Phase 3 — purge trash/ objects older than TRASH_RETENTION_DAYS, with
+  // its own budget so a backlog of moves cannot starve the retention.
   {
+    let purgeBudget = opts.maxDeletes;
     const t = report.trash;
     let objects: R2Object[] | null = null;
     try { objects = await storage.list(TRASH_PREFIX); } catch (err) { abort(`list:${TRASH_PREFIX}`, err); }
@@ -652,8 +693,8 @@ export async function runGc(
       t.expired = plan.expired.length;
       t.bytes = plan.expired.reduce((s, o) => s + (o.size ?? 0), 0);
       for (const obj of plan.expired) {
-        if (budget <= 0) { report.capped = true; break; }
-        budget--;
+        if (purgeBudget <= 0) { t.capped = true; report.capped = true; break; }
+        purgeBudget--;
         if (dry) { t.purged++; continue; }
         try { await storage.purge(obj.key); t.purged++; } catch { t.errors++; }
       }
@@ -755,6 +796,11 @@ export function supabaseStore(db: Db): GcStore {
     async isUserId(id) {
       const { count, error } = await db.from('users').select('id', { count: 'exact', head: true }).eq('id', id);
       if (error || typeof count !== 'number') throw new Error('user check failed');
+      return count > 0;
+    },
+    async isObservationId(id) {
+      const { count, error } = await db.from('observations').select('id', { count: 'exact', head: true }).eq('id', id);
+      if (error || typeof count !== 'number') throw new Error('observation check failed');
       return count > 0;
     },
     async hardDeleteRows(ids, cutoff) {

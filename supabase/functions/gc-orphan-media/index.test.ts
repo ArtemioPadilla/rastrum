@@ -18,6 +18,8 @@ import {
 
 const NOW = new Date('2026-12-20T12:00:00Z');
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
+/** A folder that is an observation id (the fake store says every uuid is). */
+const OF = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const URL_OF = (key: string) => `https://media.rastrum.org/${key}`;
 
 /** A soft-deleted row whose observation_id is the key's own folder. */
@@ -50,6 +52,10 @@ interface World {
   objects?: Record<string, R2Object[]>;
   failRefs?: boolean;
   failRemove?: string[];
+  /** keys whose R2 object is already gone (quarantine answers 'gone'). */
+  gone?: string[];
+  /** ids that are observations.id values; undefined = every uuid folder is. */
+  observationIds?: string[];
 }
 
 function setup(w: World) {
@@ -67,13 +73,15 @@ function setup(w: World) {
     stillSoftDeleted: (id) => Promise.resolve(!(w.restored ?? []).includes(id)),
     isUserId: (id) => Promise.resolve((w.userIds ?? []).includes(id)),
     hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
+    isObservationId: (id) => Promise.resolve(w.observationIds ? w.observationIds.includes(id) : true),
   };
   const storage: GcStorage = {
     list: (prefix) => Promise.resolve(w.objects?.[prefix] ?? []),
     quarantine: (key) => {
       if ((w.failRemove ?? []).includes(key)) return Promise.reject(new Error(`R2 delete failed for ${key}`));
+      if ((w.gone ?? []).includes(key)) return Promise.resolve('gone' as const);
       removed.push(key);
-      return Promise.resolve();
+      return Promise.resolve('moved' as const);
     },
     purge: (key) => {
       if ((w.failRemove ?? []).includes(key)) return Promise.reject(new Error(`R2 purge failed for ${key}`));
@@ -245,12 +253,12 @@ Deno.test('phase 2 deletes old unreferenced objects and keeps one a re-check fin
     referenced: ['avatars/u1/me.jpg'],
     other: ['observations/o2/raced.jpg'],
     objects: {
-      'observations/': [obj('observations/o1/orphan.jpg', 30), obj('observations/o2/raced.jpg', 30), obj('observations/o3/fresh.jpg', 1)],
+      'observations/': [obj(`observations/${OF}/orphan.jpg`, 30), obj('observations/o2/raced.jpg', 30), obj('observations/o3/fresh.jpg', 1)],
       'avatars/': [obj('avatars/u1/me.jpg', 300), obj('avatars/u2/old.jpg', 300)],
     },
   });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
-  assertEquals(w.removed.sort(), ['avatars/u2/old.jpg', 'observations/o1/orphan.jpg']);
+  assertEquals(w.removed.sort(), ['avatars/u2/old.jpg', `observations/${OF}/orphan.jpg`]);
   assertEquals(report.orphans['observations/'].kept_on_recheck, 1);
   assertEquals(report.orphans['observations/'].too_new, 1);
   assertEquals(report.orphans['avatars/'].referenced, 1);
@@ -268,7 +276,7 @@ Deno.test('phase 2 fails closed: no reference set, nothing in phase 2 is deleted
 Deno.test('at most maxDeletes objects per run, phase 1 first, capped is reported', async () => {
   const w = setup({
     soft: [row('r1', 'observations/s/1.jpg', 9), row('r2', 'observations/s/2.jpg', 9)],
-    objects: { 'observations/': ['a', 'b', 'c', 'd'].map((k) => obj(`observations/o/${k}.jpg`, 30)) },
+    objects: { 'observations/': ['a', 'b', 'c', 'd'].map((k) => obj(`observations/${OF}/${k}.jpg`, 30)) },
   });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 3 }, w.store, w.storage);
   assertEquals(w.removed.length, 3);
@@ -579,25 +587,63 @@ Deno.test('trash/ objects are purged at 30 days or more, only under trash/', () 
   assertEquals(expiredTrash(objects, NOW).expired.map((o) => o.key), ['trash/2026-11-01/aa/observations/o/old.jpg']);
 });
 
-Deno.test('runGc purges expired trash in delete mode, shares the cap, counts only in a dry run', async () => {
+Deno.test('runGc purges expired trash in delete mode under its own cap, counts only in a dry run', async () => {
   const objects = {
-    'observations/': [obj('observations/o1/orphan.jpg', 40, 5)],
+    'observations/': [obj(`observations/${OF}/orphan.jpg`, 40, 5)],
     'trash/': [obj('trash/2026-10-01/aa/observations/o/x.jpg', 60, 3), obj('trash/2026-12-19/bb/observations/o/y.jpg', 1, 3)],
   };
   const live = setup({ objects });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, live.store, live.storage);
-  assertEquals(live.removed, ['observations/o1/orphan.jpg']);
+  assertEquals(live.removed, [`observations/${OF}/orphan.jpg`]);
   assertEquals(live.purged, ['trash/2026-10-01/aa/observations/o/x.jpg']);
-  assertEquals(report.trash, { scanned: 2, unknown_age: 0, expired: 1, bytes: 3, purged: 1, errors: 0 });
+  assertEquals(report.trash, { scanned: 2, unknown_age: 0, expired: 1, bytes: 3, purged: 1, errors: 0, capped: false });
 
   const dry = setup({ objects });
   const dr = await runGc({ mode: 'dry_run', now: NOW, maxDeletes: 500 }, dry.store, dry.storage);
   assertEquals([dry.removed, dry.purged], [[], []]);
   assertEquals(dr.trash.purged, 1);
 
-  const capped = setup({ objects });
-  const cr = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, capped.store, capped.storage);
-  assertEquals([capped.removed.length, capped.purged.length, cr.capped], [1, 0, true]);
+  // The purge has its own budget: a full run of moves does not starve it.
+  const busy = setup({ objects: { ...objects, 'observations/': [obj(`observations/${OF}/a.jpg`, 40), obj(`observations/${OF}/b.jpg`, 40)] } });
+  const br = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, busy.store, busy.storage);
+  assertEquals([busy.removed.length, busy.purged.length, br.capped, br.trash.capped], [1, 1, true, false]);
+
+  const many = setup({ objects: { 'trash/': [obj('trash/d/a/observations/x/1.jpg', 40), obj('trash/d/b/observations/x/2.jpg', 40)] } });
+  const mr = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, many.store, many.storage);
+  assertEquals([many.purged.length, mr.trash.capped, mr.capped], [1, true, true]);
+});
+
+const OBS = '11111111-2222-4333-8444-555555555555';
+const OTHER = '99999999-2222-4333-8444-555555555555';
+
+Deno.test('an orphan whose folder is not an observation (yet) is kept for 180 days: it may be waiting to sync', async () => {
+  const w = setup({
+    observationIds: [OBS],
+    objects: {
+      'observations/': [
+        obj(`observations/${OBS}/synced.jpg`, 40),
+        obj(`observations/${OTHER}/pending.jpg`, 40),
+        obj('observations/not-a-uuid/pending.jpg', 40),
+        obj(`observations/${OTHER}/abandoned.jpg`, 180),
+      ],
+    },
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed.sort(), [`observations/${OBS}/synced.jpg`, `observations/${OTHER}/abandoned.jpg`]);
+  assertEquals(report.orphans['observations/'].pending_sync, 2);
+});
+
+Deno.test('avatars/ orphans do not wait for a sync', async () => {
+  const w = setup({ observationIds: [], objects: { 'avatars/': [obj('avatars/u1/old.png', 40)] } });
+  await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, ['avatars/u1/old.png']);
+});
+
+Deno.test('a soft-deleted row whose object is already gone is still hard-deleted', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 10)], gone: ['observations/o1/a.jpg'] });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.hardDeleted, [['r1']]);
+  assertEquals([report.soft_deleted.already_gone, report.soft_deleted.deleted, report.soft_deleted.errors], [1, 0, 0]);
 });
 
 Deno.test('trashKeyFor: trash/<date>/<random>/<original key>; the random part is 16 hex', () => {
@@ -633,7 +679,7 @@ function r2Fake(copyReply: () => Response) {
 
 Deno.test('quarantine copies to trash first, then deletes the original', async () => {
   const f = r2Fake(() => new Response('<CopyObjectResult></CopyObjectResult>'));
-  await quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r');
+  assertEquals(await quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r'), 'moved');
   assertEquals(f.calls, ['PUT /rastrum-media/trash/2026-12-20/r/observations/o1/a.jpg', 'DELETE /rastrum-media/observations/o1/a.jpg']);
 });
 
@@ -647,6 +693,14 @@ Deno.test('quarantine never deletes the original when the copy fails, even a 200
     await assertRejects(() => quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r'), R2Error);
     assert(f.calls.length > 0 && f.calls.every((c) => c.startsWith('PUT ')), f.calls.join(','));
   }
+});
+
+Deno.test('quarantine: a copy whose source is missing (404 NoSuchKey) is "gone", without retries or a delete', async () => {
+  const f = r2Fake(() => new Response('<Error><Code>NoSuchKey</Code></Error>', { status: 404 }));
+  assertEquals(await quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, f.fake, () => 'r'), 'gone');
+  assertEquals(f.calls, ['PUT /rastrum-media/trash/2026-12-20/r/observations/o1/a.jpg']);
+  const b = r2Fake(() => new Response('<Error><Code>NoSuchBucket</Code></Error>', { status: 404 }));
+  await assertRejects(() => quarantineR2Object(CFG, 'observations/o1/a.jpg', NOW, b.fake, () => 'r'), R2Error, 'NoSuchBucket');
 });
 
 Deno.test('quarantine and purge refuse keys outside their prefixes, without any request', async () => {

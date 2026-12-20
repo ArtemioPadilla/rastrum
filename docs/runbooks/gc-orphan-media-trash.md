@@ -19,10 +19,17 @@ deleted for good.
   `badges.art_url`). `tests/unit/gc-media-reference-columns.test.ts`
   fails if a new URL column shows up in the schema without being
   classified.
+- An orphan under `observations/<folder>/` whose folder is not an
+  observation id is kept until it is 180 days old (`pending_sync`): the
+  PWA uploads photos before it inserts the observation, so a device whose
+  sync keeps failing may still claim it.
 - Objects whose LastModified or Size R2 does not report are kept
   (`unknown_age` / `unknown_size` in the report).
-- At most 50 objects per run (moves and purges together). The function
-  secret `GC_MAX_DELETES` (1 to 500) changes that.
+- An object that is already missing when the move starts is counted as
+  `already_gone`; its soft-deleted row is still hard-deleted.
+- At most 50 objects are moved per run, and up to 50 more purged from
+  `trash/` (separate budget). The function secret `GC_MAX_DELETES`
+  (1 to 500) changes both.
 
 Nothing outside `observations/`, `avatars/` and `trash/` is ever listed,
 copied or deleted.
