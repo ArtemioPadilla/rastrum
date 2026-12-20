@@ -8,16 +8,23 @@
  * (including the re-checks) and reports counts.
  *
  * Phase 1 — soft-deleted media: media_files rows with deleted_at at least
- *   MIN_AGE_DAYS (7) ago. Their url / thumbnail_url objects are deleted
- *   unless a live row or avatar still references the same key (re-checked
- *   right before each delete); the row is hard-deleted only after every one
- *   of its objects is gone.
+ *   SOFT_DELETE_MIN_DAYS (7) ago. A url / thumbnail_url object is deleted
+ *   only if it is on the R2 public host (or a bare key) and its key is
+ *   under that row's own observation or observer
+ *   (observations/<observation_id|observer_id>/…); photo URLs can be set by
+ *   users, so anything else ("foreign") is never touched in R2. A key that
+ *   a live row or avatar still references is kept (re-checked right before
+ *   each delete): it belongs to that other row. The soft-deleted row is
+ *   hard-deleted once none of its own objects is left to delete.
  * Phase 2 — orphan blobs: R2 objects under observations/ and avatars/ that
  *   no row references at all (media_files url / thumbnail_url in any state,
  *   users.avatar_url, featured_observers.custom_photo_url,
- *   institutions.logo_url, badges.art_url) and are at least MIN_AGE_DAYS
- *   old. The reference set is read page by page; any read error aborts the
- *   phase (fail closed). Each candidate is re-checked right before deletion.
+ *   institutions.logo_url, badges.art_url) and are at least
+ *   ORPHAN_MIN_DAYS (30; GC_ORPHAN_MIN_AGE_DAYS, never below 7) old: the
+ *   PWA uploads blobs before it writes their rows, so a device offline for
+ *   days must not lose its photos. The reference set is read page by page;
+ *   any read error aborts the phase (fail closed). Each candidate is
+ *   re-checked right before deletion.
  * At most MAX_DELETES (500) objects are deleted per run, phase 1 first.
  *
  * Output is counts and byte totals only (response, gc_orphan_media_log,
@@ -27,7 +34,7 @@
  * Env: R2_ACCOUNT_ID (or CF_ACCOUNT_ID), R2_ACCESS_KEY_ID,
  * R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME, SUPABASE_URL,
  * SUPABASE_SERVICE_ROLE_KEY. Optional: GC_ORPHAN_MEDIA_DISABLED,
- * GC_DRY_RUN, GC_MAX_DELETES (1..500).
+ * GC_DRY_RUN, GC_MAX_DELETES (1..500), GC_ORPHAN_MIN_AGE_DAYS (>= 7).
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
@@ -36,7 +43,10 @@ import { recordFunctionError, withErrorReporting } from '../_shared/error-report
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-export const MIN_AGE_DAYS = 7;
+export const SOFT_DELETE_MIN_DAYS = 7;
+export const ORPHAN_MIN_DAYS = 30;
+/** Hosts whose URL paths are keys in our bucket. */
+export const R2_PUBLIC_HOSTS = new Set(['media.rastrum.org']);
 export const MAX_DELETES = 500;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
 const PAGE = 1000;
@@ -213,6 +223,11 @@ export function resolveMode(env: { disabled?: string; dryRun?: string }, body: u
   return wants ? 'delete' : 'dry_run';
 }
 
+export function resolveOrphanMinDays(raw: string | undefined): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= SOFT_DELETE_MIN_DAYS ? n : ORPHAN_MIN_DAYS;
+}
+
 export function resolveMaxDeletes(raw: string | undefined): number {
   const n = Number(raw);
   return Number.isInteger(n) && n >= 1 && n <= MAX_DELETES ? n : MAX_DELETES;
@@ -224,32 +239,56 @@ export interface SoftDeletedRow {
   thumbnail_url: string | null;
   file_size_bytes: number | null;
   deleted_at: string;
+  observation_id: string | null;
+  observer_id: string | null;
 }
 
-export function cutoffFor(now: Date, days = MIN_AGE_DAYS): Date {
+export function cutoffFor(now: Date, days: number): Date {
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 }
 
-/** Rows soft-deleted at least MIN_AGE_DAYS ago, with their R2 keys. */
-export function eligibleSoftDeleted(rows: SoftDeletedRow[], now: Date): Array<{ row: SoftDeletedRow; keys: string[] }> {
-  const cutoff = cutoffFor(now).getTime();
-  const out: Array<{ row: SoftDeletedRow; keys: string[] }> = [];
+/** The bucket key this row owns behind `url`, or null when the URL is on
+ *  another host or outside the row's own observations/<obs|observer>/ path. */
+export function ownedKey(url: string, row: Pick<SoftDeletedRow, 'observation_id' | 'observer_id'>): string | null {
+  let key: string | null;
+  if (/^https?:\/\//i.test(url)) {
+    let host: string;
+    try { host = new URL(url).host.toLowerCase(); } catch { return null; }
+    if (!R2_PUBLIC_HOSTS.has(host)) return null;
+    key = r2KeyFromUrl(url);
+  } else {
+    key = url.replace(/^\/+/, '');
+  }
+  if (!key || key.includes('..')) return null;
+  const owners = [row.observation_id, row.observer_id].filter((x): x is string => !!x);
+  return owners.some((id) => key!.startsWith(`observations/${id}/`)) ? key : null;
+}
+
+/** Rows soft-deleted at least SOFT_DELETE_MIN_DAYS ago, with the keys they
+ *  own (deletable) and how many of their URLs were foreign (never touched). */
+export function eligibleSoftDeleted(rows: SoftDeletedRow[], now: Date): Array<{ row: SoftDeletedRow; keys: string[]; foreign: number }> {
+  const cutoff = cutoffFor(now, SOFT_DELETE_MIN_DAYS).getTime();
+  const out: Array<{ row: SoftDeletedRow; keys: string[]; foreign: number }> = [];
   for (const row of rows) {
     const at = Date.parse(row.deleted_at);
     if (!Number.isFinite(at) || at > cutoff) continue;
-    const keys = [row.url, row.thumbnail_url]
-      .map((u) => (u ? r2KeyFromUrl(u) : null))
-      .filter((k): k is string => !!k);
-    out.push({ row, keys: [...new Set(keys)] });
+    const keys = new Set<string>();
+    let foreign = 0;
+    for (const u of [row.url, row.thumbnail_url]) {
+      if (!u) continue;
+      const k = ownedKey(u, row);
+      if (k) keys.add(k); else foreign++;
+    }
+    out.push({ row, keys: [...keys], foreign });
   }
   return out;
 }
 
 /** Objects no row references and old enough to delete. */
-export function orphanCandidates(objects: R2Object[], referenced: Set<string>, now: Date): {
+export function orphanCandidates(objects: R2Object[], referenced: Set<string>, now: Date, minDays = ORPHAN_MIN_DAYS): {
   candidates: R2Object[]; tooNew: number; referenced: number;
 } {
-  const cutoff = cutoffFor(now).getTime();
+  const cutoff = cutoffFor(now, minDays).getTime();
   let tooNew = 0;
   let ref = 0;
   const candidates: R2Object[] = [];
@@ -298,7 +337,7 @@ export interface GcReport {
   max_deletes: number;
   capped: boolean;
   soft_deleted: {
-    eligible_rows: number; objects: number; bytes: number;
+    eligible_rows: number; objects: number; bytes: number; foreign_url: number;
     deleted: number; kept_live_reference: number; rows_hard_deleted: number; errors: number;
   };
   orphans: Record<string, {
@@ -309,7 +348,7 @@ export interface GcReport {
 }
 
 export async function runGc(
-  opts: { mode: 'dry_run' | 'delete'; now: Date; maxDeletes: number },
+  opts: { mode: 'dry_run' | 'delete'; now: Date; maxDeletes: number; orphanMinDays?: number },
   store: GcStore,
   storage: GcStorage,
 ): Promise<GcReport> {
@@ -319,7 +358,7 @@ export async function runGc(
     mode: opts.mode,
     max_deletes: opts.maxDeletes,
     capped: false,
-    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, deleted: 0, kept_live_reference: 0, rows_hard_deleted: 0, errors: 0 },
+    soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, deleted: 0, kept_live_reference: 0, rows_hard_deleted: 0, errors: 0 },
     orphans: {},
     aborted: [],
   };
@@ -332,26 +371,31 @@ export async function runGc(
 
   // Phase 1 — soft-deleted rows.
   try {
-    const rows = eligibleSoftDeleted(await store.softDeletedRows(cutoffFor(opts.now), opts.maxDeletes), opts.now);
+    const rows = eligibleSoftDeleted(
+      await store.softDeletedRows(cutoffFor(opts.now, SOFT_DELETE_MIN_DAYS), opts.maxDeletes),
+      opts.now,
+    );
     const sd = report.soft_deleted;
     sd.eligible_rows = rows.length;
     const hardDelete: string[] = [];
-    for (const { row, keys } of rows) {
+    for (const { row, keys, foreign } of rows) {
       if (budget < keys.length) { report.capped = true; break; }
       sd.objects += keys.length;
+      sd.foreign_url += foreign;
       sd.bytes += row.file_size_bytes ?? 0;
-      let allGone = true;
+      // A key a live row uses belongs to that row: keep the object, but this
+      // row has nothing left to delete. Only an R2 failure keeps the row.
+      let failed = false;
       for (const key of keys) {
         if (await store.isReferenced(key, { liveOnly: true })) {
           sd.kept_live_reference++;
-          allGone = false;
           continue;
         }
         budget--;
         if ((await removeOne(key)) === 'deleted') sd.deleted++;
-        else { sd.errors++; allGone = false; }
+        else { sd.errors++; failed = true; }
       }
-      if (allGone) hardDelete.push(row.id);
+      if (!failed) hardDelete.push(row.id);
     }
     if (hardDelete.length > 0) {
       sd.rows_hard_deleted = dry ? hardDelete.length : await store.hardDeleteRows(hardDelete);
@@ -373,7 +417,7 @@ export async function runGc(
       report.orphans[prefix] = r;
       let objects: R2Object[];
       try { objects = await storage.list(prefix); } catch { report.aborted.push(`list:${prefix}`); continue; }
-      const plan = orphanCandidates(objects, referenced, opts.now);
+      const plan = orphanCandidates(objects, referenced, opts.now, opts.orphanMinDays ?? ORPHAN_MIN_DAYS);
       r.scanned = objects.length;
       r.too_new = plan.tooNew;
       r.referenced = plan.referenced;
@@ -435,13 +479,22 @@ export function supabaseStore(db: Db): GcStore {
   return {
     async softDeletedRows(cutoff, limit) {
       const { data, error } = await db.from('media_files')
-        .select('id, url, thumbnail_url, file_size_bytes, deleted_at')
+        .select('id, url, thumbnail_url, file_size_bytes, deleted_at, observation_id, observations(observer_id)')
         .not('deleted_at', 'is', null)
         .lte('deleted_at', cutoff.toISOString())
         .order('deleted_at', { ascending: true })
         .limit(limit);
       if (error) throw new Error('soft-deleted read failed');
-      return (data ?? []) as SoftDeletedRow[];
+      // deno-lint-ignore no-explicit-any
+      return (data ?? []).map((r: any) => ({
+        id: r.id,
+        url: r.url,
+        thumbnail_url: r.thumbnail_url,
+        file_size_bytes: r.file_size_bytes,
+        deleted_at: r.deleted_at,
+        observation_id: r.observation_id ?? null,
+        observer_id: r.observations?.observer_id ?? null,
+      }));
     },
     async allReferencedKeys() {
       const keys = new Set<string>();
@@ -508,7 +561,12 @@ export async function handler(req: Request): Promise<Response> {
 
   const started = Date.now();
   const report = await runGc(
-    { mode, now: new Date(), maxDeletes: resolveMaxDeletes(Deno.env.get('GC_MAX_DELETES')) },
+    {
+      mode,
+      now: new Date(),
+      maxDeletes: resolveMaxDeletes(Deno.env.get('GC_MAX_DELETES')),
+      orphanMinDays: resolveOrphanMinDays(Deno.env.get('GC_ORPHAN_MIN_AGE_DAYS')),
+    },
     supabaseStore(db),
     { list: (prefix) => listR2Objects(cfg, prefix), remove: (key) => deleteR2ObjectWithRetry(cfg, key) },
   );

@@ -5,7 +5,9 @@ import {
   handler,
   keysFromUrl,
   orphanCandidates,
+  ownedKey,
   resolveMaxDeletes,
+  resolveOrphanMinDays,
   resolveMode,
   runGc,
   type GcStorage,
@@ -18,13 +20,17 @@ const NOW = new Date('2026-12-20T12:00:00Z');
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
 const URL_OF = (key: string) => `https://media.rastrum.org/${key}`;
 
-function row(id: string, key: string, deletedDaysAgo: number, thumbKey?: string): SoftDeletedRow {
+/** A soft-deleted row whose observation_id is the key's own folder. */
+function row(id: string, key: string, deletedDaysAgo: number, thumbKey?: string, over: Partial<SoftDeletedRow> = {}): SoftDeletedRow {
   return {
     id,
     url: URL_OF(key),
     thumbnail_url: thumbKey ? URL_OF(thumbKey) : null,
     file_size_bytes: 1000,
     deleted_at: daysAgo(deletedDaysAgo).toISOString(),
+    observation_id: key.split('/')[1] ?? null,
+    observer_id: 'user-1',
+    ...over,
   };
 }
 
@@ -112,12 +118,39 @@ Deno.test('phase 1 deletes url + thumbnail, then hard-deletes the row', async ()
   assertEquals(report.soft_deleted.rows_hard_deleted, 1);
 });
 
-Deno.test('phase 1 keeps an object a live row still references (re-check) and keeps the row', async () => {
+Deno.test('phase 1 keeps an object a live row still references (re-check); the soft-deleted row goes', async () => {
   const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], live: ['observations/o1/a.jpg'] });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
   assertEquals(w.removed, []);
-  assertEquals(w.hardDeleted, []);
+  assertEquals(w.hardDeleted, [['r1']]);
   assertEquals(report.soft_deleted.kept_live_reference, 1);
+});
+
+Deno.test('phase 1 never touches a URL the row does not own (other host, other folder)', async () => {
+  const w = setup({
+    soft: [
+      row('host', 'observations/o1/a.jpg', 9, undefined, { url: 'https://evil.example/observations/o1/a.jpg' }),
+      row('map', 'observations/o2/b.jpg', 9, undefined, { url: URL_OF('maps/mx.pmtiles') }),
+      row('other', 'observations/o3/c.jpg', 9, undefined, { url: URL_OF('observations/someone-else/c.jpg') }),
+    ],
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(report.soft_deleted.foreign_url, 3);
+  assertEquals(w.hardDeleted, [['host', 'map', 'other']]);
+});
+
+Deno.test('ownedKey: own observation or observer folder on the R2 host, nothing else', () => {
+  const owner = { observation_id: 'obs-1', observer_id: 'user-1' };
+  assertEquals(ownedKey(URL_OF('observations/obs-1/a.jpg'), owner), 'observations/obs-1/a.jpg');
+  assertEquals(ownedKey(URL_OF('observations/user-1/a.jpg'), owner), 'observations/user-1/a.jpg');
+  assertEquals(ownedKey('observations/obs-1/a.jpg', owner), 'observations/obs-1/a.jpg');
+  assertEquals(ownedKey(URL_OF('observations/obs-2/a.jpg'), owner), null);
+  assertEquals(ownedKey(URL_OF('avatars/user-1/me.png'), owner), null);
+  assertEquals(ownedKey(URL_OF('observations/obs-1/../obs-2/a.jpg'), owner), null);
+  assertEquals(ownedKey('observations/obs-1/../obs-2/a.jpg', owner), null);
+  assertEquals(ownedKey('https://media.rastrum.org.evil.example/observations/obs-1/a.jpg', owner), null);
+  assertEquals(ownedKey(URL_OF('observations/obs-1/a.jpg'), { observation_id: null, observer_id: null }), null);
 });
 
 Deno.test('phase 1: an R2 failure keeps the row for the next run', async () => {
@@ -129,15 +162,22 @@ Deno.test('phase 1: an R2 failure keeps the row for the next run', async () => {
 
 // ── phase 2: no row at all and ≥ 7 days old ─────────────────────────
 
-Deno.test('orphanCandidates: referenced and too-new objects are never candidates', () => {
+Deno.test('orphanCandidates: referenced and too-new (< 30 days) objects are never candidates', () => {
   const plan = orphanCandidates(
-    [obj('observations/a/ref.jpg', 90), obj('observations/a/new.jpg', 6), obj('observations/a/old.jpg', 7)],
+    [obj('observations/a/ref.jpg', 90), obj('observations/a/new.jpg', 29), obj('observations/a/old.jpg', 30)],
     new Set(['observations/a/ref.jpg']),
     NOW,
   );
   assertEquals(plan.candidates.map((o) => o.key), ['observations/a/old.jpg']);
   assertEquals(plan.referenced, 1);
   assertEquals(plan.tooNew, 1);
+});
+
+Deno.test('resolveOrphanMinDays: default 30, never below 7', () => {
+  assertEquals(resolveOrphanMinDays(undefined), 30);
+  assertEquals(resolveOrphanMinDays('14'), 14);
+  assertEquals(resolveOrphanMinDays('3'), 30);
+  assertEquals(resolveOrphanMinDays('x'), 30);
 });
 
 Deno.test('phase 2 deletes old unreferenced objects and keeps one a re-check finds', async () => {
