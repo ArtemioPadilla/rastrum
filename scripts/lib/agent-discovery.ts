@@ -308,6 +308,11 @@ ${toolLines.join('\n')}
 
 - [Species recorded in Mexico](${SITE}/en/species/): static pages for the ${speciesCount} species with the most GBIF occurrence records in Mexico (Spanish at ${SITE}/es/especies/), built from a dated GBIF snapshot (CC BY 4.0), with classification, GBIF occurrence counts and Taxon JSON-LD.
 
+## Feeds
+
+- [Latest observations (Atom)](${SITE}/en/feed/observations.xml): the 50 most recent public observations, rebuilt with the site; never includes coordinates (Spanish at ${SITE}/es/feed/observaciones.xml).
+- [Species pages (Atom)](${SITE}/en/feed/species.xml): species pages from the GBIF snapshot (Spanish at ${SITE}/es/feed/especies.xml).
+
 ## Docs
 
 - [Documentation](${SITE}/en/docs/): user and developer docs (Spanish at ${SITE}/es/docs/).
