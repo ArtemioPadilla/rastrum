@@ -1650,7 +1650,12 @@ BEGIN
     'public.touch_user_activity()',
     'public.update_observation_location(uuid,double precision,double precision)',
     'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
-    'public.upsert_project(text,text,text,text,text,text,jsonb)'
+    'public.upsert_project(text,text,text,text,text,text,jsonb)',
+    'public.recompute_streak(uuid)',
+    'public.recompute_consensus(uuid)',
+    'public.compute_moderator_trust_score(uuid)',
+    'public.pool_top_taxa(uuid)',
+    'public.daily_challenge_for_user(uuid)'
   ] LOOP
     IF has_function_privilege('anon', v_fn::regprocedure, 'EXECUTE') THEN
       leaked := leaked || v_fn;
