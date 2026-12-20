@@ -68,8 +68,10 @@ async function main(): Promise<void> {
     const rows: Array<{ country_code: string | null }> = [];
     for (let page = 0; page < COUNTRY_MAX_PAGES; page++) {
       const from = page * COUNTRY_PAGE;
+      // observations has no country column; places do, with a denormalized
+      // obs_count, and they are publicly readable.
       const batch = await json<Array<{ country_code: string | null }>>(
-        'observations?select=country_code&sync_status=eq.synced&country_code=not.is.null&order=id',
+        'places?select=country_code&obs_count=gt.0&country_code=not.is.null&order=id',
         { Range: `${from}-${from + COUNTRY_PAGE - 1}` },
       );
       if (batch === null) return null;
