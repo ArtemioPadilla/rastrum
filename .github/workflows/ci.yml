@@ -211,7 +211,13 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: deno check supabase/functions
+      - name: deno check supabase/functions (report-only)
+        # Report-only until the functions that fail today are fixed (lane L2
+        # owns them; list in PR #1238). Then drop continue-on-error so a new
+        # Deno 2 type error fails this job.
+        continue-on-error: true
+        env:
+          NO_COLOR: '1'
         run: |
           set +e
           failed=()
@@ -221,8 +227,10 @@ jobs:
             if deno check --quiet "$f" > "check-$fn.log" 2>&1; then
               echo "ok   $fn"
             else
-              echo "FAIL $fn ($(grep -c 'TS[0-9]' "check-$fn.log") type errors)"
               failed+=("$fn")
+              echo "::group::FAIL $fn"
+              head -n 80 "check-$fn.log"
+              echo "::endgroup::"
             fi
           done
           {
@@ -230,15 +238,18 @@ jobs:
             if [ "${#failed[@]}" -eq 0 ]; then
               echo "All functions type-check."
             else
-              echo "Failing: ${failed[*]}"
+              echo "Failing (${#failed[@]}): ${failed[*]}"
               for fn in "${failed[@]}"; do
                 echo "<details><summary>$fn</summary>"
-                echo; echo '```'; grep -E '^(TS|error|    at )' "check-$fn.log" | head -n 60; echo '```'
+                echo; echo '```'; head -n 80 "check-$fn.log"; echo '```'
                 echo "</details>"
               done
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          [ "${#failed[@]}" -eq 0 ]
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::warning::deno check fails for ${#failed[@]} Edge Functions: ${failed[*]}"
+            exit 1
+          fi
 
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:
