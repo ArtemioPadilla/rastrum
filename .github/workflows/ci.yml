@@ -149,6 +149,46 @@ jobs:
           echo "_See [\`.size-limit.md\`](../blob/main/.size-limit.md) for per-route rationale and override convention._" >> $GITHUB_STEP_SUMMARY
           exit "$gate_status"
 
+  workflow-lint:
+    # actionlint blocks (a broken workflow is a silent failure waiting to
+    # happen: a typo'd expression or `needs:` only fails when the job runs).
+    # Not a required check by name; branch protection is the owner's call.
+    # zizmor (security audit) is report-only until its findings are triaged.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        # go install verifies the module against sum.golang.org, so the
+        # version pin is also an integrity pin. shellcheck ships on the image.
+        env:
+          ACTIONLINT_VERSION: v1.7.12
+        run: |
+          go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
+          "$(go env GOPATH)/bin/actionlint" -color
+
+      - name: zizmor (report-only)
+        continue-on-error: true
+        env:
+          ZIZMOR_VERSION: 1.33.1
+        run: |
+          set +e
+          pipx run "zizmor==${ZIZMOR_VERSION}" --format=plain .github/workflows > zizmor.txt 2>&1
+          status=$?
+          cat zizmor.txt
+          {
+            echo "## zizmor (report-only, exit ${status})"
+            echo '```'
+            tail -n 200 zizmor.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:
   #   runs-on: ubuntu-latest
