@@ -3,7 +3,9 @@ import { defineConfig } from 'astro/config';
 import tailwind from '@astrojs/tailwind';
 import sitemap from '@astrojs/sitemap';
 import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { includeInSitemap } from './scripts/lib/sitemap-filter.mjs';
+import { noindexSpeciesPaths, speciesPairs } from './scripts/lib/species-snapshot.ts';
 
 // lastmod for static pages = date of the commit being built. Static pages
 // only change when a commit lands, so a weekly rebuild without commits keeps
@@ -20,6 +22,15 @@ function headCommitDate() {
 }
 const SITE_LASTMOD = headCommitDate();
 
+// Species pages (/en/species/<slug>/ ↔ /es/especies/<slug>/) come from the
+// committed GBIF snapshot: thin pages (no common name in that locale) stay
+// out of the sitemap, the rest carry the snapshot date as lastmod and an
+// explicit hreflang pair (the i18n option only pairs identical paths).
+const SPECIES = JSON.parse(readFileSync(new URL('./src/data/species-mx.json', import.meta.url), 'utf8'));
+const SPECIES_NOINDEX = noindexSpeciesPaths(SPECIES);
+const SPECIES_PAIRS = speciesPairs(SPECIES);
+const SITE_ORIGIN = 'https://rastrum.org';
+
 // https://astro.build/config
 export default defineConfig({
   site: 'https://rastrum.org',
@@ -32,9 +43,15 @@ export default defineConfig({
         defaultLocale: 'en',
         locales: { en: 'en-US', es: 'es-MX' },
       },
-      filter: (page) => includeInSitemap(page),
+      filter: (page) => includeInSitemap(page, SPECIES_NOINDEX),
       serialize(item) {
-        if (SITE_LASTMOD) item.lastmod = SITE_LASTMOD;
+        const pair = SPECIES_PAIRS.get(item.url.replace(SITE_ORIGIN, ''));
+        if (pair) {
+          item.lastmod = new Date(SPECIES.generatedAt).toISOString();
+          item.links = pair.map(({ lang, path }) => ({ lang, url: `${SITE_ORIGIN}${path}` }));
+        } else if (SITE_LASTMOD) {
+          item.lastmod = SITE_LASTMOD;
+        }
         return item;
       },
     }),

@@ -1,0 +1,103 @@
+---
+import StructuredData from './StructuredData.astro';
+import { t } from '../i18n/utils';
+import {
+  countryName, fill, formatCount, retrievedDate, speciesPath, snapshot,
+  type Lang, type SpeciesEntry,
+} from '../data/species';
+
+interface Props { lang: Lang; species: SpeciesEntry }
+const { lang, species } = Astro.props;
+const tr = t(lang);
+const sp = tr.species_page as Record<string, string>;
+const country = countryName(lang);
+const common = species.vernacular[lang];
+const SITE = 'https://rastrum.org';
+const pageUrl = `${SITE}${speciesPath(lang, species.slug)}`;
+const gbifUrl = `https://www.gbif.org/species/${species.key}`;
+const exploreBase = lang === 'es' ? '/es/explorar/especies/' : '/en/explore/species/';
+const exploreUrl = `${exploreBase}?slug=${encodeURIComponent(species.scientificName)}`;
+const observeUrl = lang === 'es' ? '/es/observar/' : '/en/observe/';
+const indexUrl = lang === 'es' ? '/es/especies/' : '/en/species/';
+const ranks = [
+  ['rank_kingdom', species.kingdom],
+  ['rank_phylum', species.phylum],
+  ['rank_class', species.class],
+  ['rank_order', species.order],
+  ['rank_family', species.family],
+  ['rank_genus', species.genus],
+].filter((r): r is [string, string] => Boolean(r[1]));
+---
+
+<StructuredData
+  type="taxon"
+  url={pageUrl}
+  lang={lang}
+  scientificName={species.scientificName}
+  commonName={common?.name ?? null}
+  rank={species.rank}
+  parent={species.genus ? { name: species.genus, rank: 'genus' } : null}
+  gbifKey={species.key}
+/>
+<StructuredData
+  type="breadcrumb"
+  items={[
+    { name: 'Rastrum', url: `${SITE}/${lang}/` },
+    { name: sp.breadcrumb_species, url: `${SITE}${indexUrl}` },
+    { name: species.scientificName },
+  ]}
+/>
+
+<article class="max-w-3xl mx-auto" data-species-key={species.key}>
+  <nav aria-label="Breadcrumb" class="text-sm text-zinc-600 dark:text-zinc-300 mb-4">
+    <a href={indexUrl} class="underline hover:text-emerald-700 dark:hover:text-emerald-400">{fill(sp.all_species, { country })}</a>
+  </nav>
+
+  <header class="mb-6">
+    {common ? (
+      <>
+        <h1 class="text-3xl font-bold text-zinc-900 dark:text-zinc-100">{common.name}</h1>
+        <p class="mt-1 text-lg text-zinc-700 dark:text-zinc-300"><i>{species.scientificName}</i> {species.authorship}</p>
+      </>
+    ) : (
+      <>
+        <h1 class="text-3xl font-bold text-zinc-900 dark:text-zinc-100"><i>{species.scientificName}</i></h1>
+        <p class="mt-1 text-zinc-700 dark:text-zinc-300">{species.authorship} · {sp.no_common_name}</p>
+      </>
+    )}
+  </header>
+
+  <section class="mb-6 rounded-lg border border-zinc-200 dark:border-zinc-700 p-4">
+    <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{sp.classification}</h2>
+    <dl class="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-sm">
+      {ranks.map(([key, value]) => (
+        <div>
+          <dt class="text-zinc-600 dark:text-zinc-300">{sp[key]}</dt>
+          <dd class="font-medium text-zinc-900 dark:text-zinc-100">{key === 'rank_genus' ? <i>{value}</i> : value}</dd>
+        </div>
+      ))}
+    </dl>
+    <p class="mt-4 text-sm text-zinc-700 dark:text-zinc-300">
+      {fill(sp.occurrences_label, { country })}: <strong>{formatCount(lang, species.occurrences)}</strong>
+    </p>
+  </section>
+
+  <section class="mb-6">
+    <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{sp.cta_heading}</h2>
+    <div class="flex flex-wrap gap-3">
+      <a href={observeUrl} class="inline-flex items-center rounded-md bg-emerald-700 px-4 py-2 text-white font-medium hover:bg-emerald-800">{sp.cta_observe}</a>
+      <a href={exploreUrl} class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_explore}</a>
+      <a href={gbifUrl} rel="noopener" class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_gbif}</a>
+    </div>
+  </section>
+
+  <footer class="text-xs text-zinc-600 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-700 pt-4">
+    <h2 class="font-semibold mb-1">{sp.source_heading}</h2>
+    <p>
+      {fill(sp.source_text, { licence: snapshot.source.licence, date: retrievedDate(lang) })}
+      {' '}<a href={snapshot.source.licenceUrl} rel="license noopener" class="underline">{snapshot.source.licence}</a>
+      {' · '}<a href={gbifUrl} rel="noopener" class="underline">GBIF taxonKey {species.key}</a>
+    </p>
+    {common && common.sources.length > 0 && <p class="mt-1">{fill(sp.name_source, { sources: common.sources.join(', ') })}</p>}
+  </footer>
+</article>
