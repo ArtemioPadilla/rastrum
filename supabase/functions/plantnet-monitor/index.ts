@@ -105,7 +105,7 @@ export async function handler(req: Request): Promise<Response> {
   const percent = quota > 0 ? used / quota : 0;
 
   const today = new Date().toISOString().slice(0, 10);
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error } = await db.from('api_usage').upsert(
     {
       date: today,

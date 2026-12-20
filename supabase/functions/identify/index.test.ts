@@ -47,6 +47,10 @@ Deno.test('identify: retired Claude model → vision_model_unavailable row, same
     from: () => ({ insert: (row) => { rows.push(row); return Promise.resolve({ error: null }); } }),
   };
   setErrorSinkClientForTests(sink);
+  // Other test files leave these set; without them identify makes no DB
+  // client (no anon rate-limit round trip, no auth refresh timer).
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = () => Promise.resolve(new Response(
     '{"type":"error","error":{"type":"not_found_error","message":"model: claude-haiku-4-5"}}',
@@ -68,6 +72,7 @@ Deno.test('identify: retired Claude model → vision_model_unavailable row, same
   } finally {
     globalThis.fetch = originalFetch;
     setErrorSinkClientForTests(undefined);
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
   }
   assertEquals(rows.length, 1);
   assertEquals(rows[0].function_name, 'identify');

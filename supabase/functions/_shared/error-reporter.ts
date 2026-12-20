@@ -90,7 +90,7 @@ function sinkFromEnv(): ErrorSinkClient | null {
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !role) return null;
-  envClient = createClient(url, role, { auth: { persistSession: false } }) as unknown as ErrorSinkClient;
+  envClient = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } }) as unknown as ErrorSinkClient;
   return envClient;
 }
 
