@@ -4,7 +4,7 @@
 // Excluded: privileged or personal app surfaces (console, profile, inbox),
 // auth flows, the share-target handler, `?id=`/`?slug=`/`?username=` shells
 // that are empty without a query string, and pages that render
-// `<meta name="robots" content="noindex…">`. The unit test
+// `<meta name="robots" content="noindex…">` or are `Astro.redirect` stubs. The unit test
 // tests/unit/sitemap-filter.test.ts cross-checks the last group against
 // the page sources, so a new noindex page that is not listed here fails CI.
 
@@ -24,10 +24,12 @@ export const EXCLUDED_PREFIXES = [
   '/projects/new/', '/proyectos/nuevo/',
 ];
 
-/** Exact paths (with locale) that render noindex. */
+/** Exact paths (with locale) that render noindex or are redirect stubs. */
 export const NOINDEX_PATHS = [
   '/',                    // locale picker (noindex,follow)
   '/es/docs/surprises/',  // legacy ES slug kept alive for links; canonical is /es/docs/sorpresas/
+  '/en/identify/',        // Astro.redirect → /en/observe/?mode=identify
+  '/es/identificar/',     // Astro.redirect → /es/observar/?mode=identify
 ];
 
 function pathOf(page) {

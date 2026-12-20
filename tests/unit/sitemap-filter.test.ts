@@ -44,6 +44,7 @@ describe('includeInSitemap', () => {
     '/en/inbox/', '/es/bandeja/', '/en/sign-in/', '/es/ingresar/',
     '/en/u/', '/es/u/dex/', '/auth/callback/', '/share-target/', '/share/obs/',
     '/en/projects/detail/', '/es/proyectos/nuevo/', '/es/docs/surprises/',
+    '/en/identify/', '/es/identificar/',
   ])('drops %s', (p) => {
     expect(inc(p)).toBe(false);
   });
@@ -59,12 +60,12 @@ describe('includeInSitemap', () => {
     expect(inc('/en/species/foo-baz/', extra)).toBe(true);
   });
 
-  it('excludes every static page that renders noindex or the console chrome', () => {
+  it('excludes every static page that renders noindex, the console chrome or a redirect', () => {
     const leaks = walk(PAGES)
       .filter((f) => !f.includes('['))
       .filter((f) => {
         const src = readFileSync(f, 'utf8');
-        return /robots="noindex|content="noindex|<ConsoleLayout\b/.test(src);
+        return /robots="noindex|content="noindex|<ConsoleLayout\b|Astro\.redirect\(/.test(src);
       })
       .map(routeOf)
       .filter((route) => inc(route));
