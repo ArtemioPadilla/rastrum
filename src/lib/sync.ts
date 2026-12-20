@@ -17,7 +17,7 @@ import {
   type SyncDoneDetail, type SyncProgressDetail, type SyncRowDetail,
 } from './sync-events';
 import { resolveIdentificationSource } from './identification-source';
-import { capConfidence } from './confidence-ceiling';
+import { capConfidence, isCappedSource } from './confidence-ceiling';
 
 export interface SyncResult {
   synced: number;
@@ -271,8 +271,9 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     // syncOne() hangs, which means the form's 15-second outer race can never
     // fire — the observation button stays "Guardando…" forever.
     let clientIdErr: unknown = null;
+    let resolvedSource: string | null = null;
     try {
-      const resolvedSource = resolveIdentificationSource({ machineSource: clientId.source, hasMachineResult: !!clientId.source && clientId.source !== 'human' });
+      resolvedSource = resolveIdentificationSource({ machineSource: clientId.source, hasMachineResult: !!clientId.source && clientId.source !== 'human' });
       const rpcPromise = supabase.rpc('upsert_primary_identification', {
         p_observation_id: record.id,
         p_scientific_name: clientId.scientificName,
@@ -296,6 +297,10 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     if (clientIdErr) {
       console.warn('[rastrum] client identification persist failed', clientIdErr);
       // Fall through to server cascade as a backstop.
+    } else if (isCappedSource(resolvedSource)) {
+      // A capped on-device guess is persisted as the provisional primary, but
+      // it can never pass the research-grade floor, so the server cascade
+      // still runs and a cloud result replaces it when more confident.
     } else {
       // Identification persisted; skip the server cascade for this observation.
       // Emit photo-praise-refresh only for accepted IDs (not needs_review).
@@ -309,7 +314,7 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     }
   }
 
-  // 5. No client identification (or persistence failed) — queue the server cascade.
+  // 5. No client identification, a capped one, or persistence failed — queue the server cascade.
   const existingQueue = await db.idQueue.get(record.id);
   if (!existingQueue) {
     await db.idQueue.put({

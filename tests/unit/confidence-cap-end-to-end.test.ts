@@ -13,7 +13,7 @@ const sync = readFileSync(resolve(here, '../../src/lib/sync.ts'), 'utf8');
 
 describe('#1128 R2 confidence cap is wired end-to-end', () => {
   it('imports capConfidence from ./confidence-ceiling', () => {
-    expect(sync).toContain("import { capConfidence } from './confidence-ceiling';");
+    expect(sync).toMatch(/import \{[^}]*\bcapConfidence\b[^}]*\} from '\.\/confidence-ceiling';/);
   });
 
   it('caps the client-id path with the resolved source', () => {
@@ -26,5 +26,9 @@ describe('#1128 R2 confidence cap is wired end-to-end', () => {
 
   it('no longer clamps the client-id confidence to [0,1] unconditionally', () => {
     expect(sync).not.toContain('Math.max(0, Math.min(1, clientId.confidence ?? 0))');
+  });
+
+  it('does not skip the server cascade after persisting a capped on-device ID', () => {
+    expect(sync).toContain('} else if (isCappedSource(resolvedSource)) {');
   });
 });
