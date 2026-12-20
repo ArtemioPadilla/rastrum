@@ -88,6 +88,8 @@ const sharePathBase = '/share/obs/';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { sourceTrustRank } from '../lib/source-trust';
   import type { ValidationQueueRow } from '../lib/types';
+  import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import type { SensitiveFlags, SensitiveViewer } from '../lib/sensitive-media';
 
   const root = document.querySelector<HTMLElement>('.rastrum-validation-queue');
   if (root) {
@@ -125,7 +127,10 @@ const sharePathBase = '/share/obs/';
     }
 
     /** Render the 80×80 media thumbnail based on media type. */
-    function mediaThumbnail(url: string | null, type: string | null): string {
+    let sensitiveByObs: Record<string, SensitiveFlags> = {};
+    let sensitiveViewer: SensitiveViewer = { id: null, alwaysShow: false };
+
+    function mediaThumbnail(url: string | null, type: string | null, obsId: string): string {
       if (!url) return '';
       const isAudio = type === 'audio' || /\.(mp3|ogg|wav|m4a|webm)$/i.test(url);
       const isVideo = type === 'video';
@@ -135,7 +140,11 @@ const sharePathBase = '/share/obs/';
       if (isVideo) {
         return `<div class="w-full h-full media-player-mount" data-media-url="${escapeText(url)}" data-media-kind="video" onclick="event.stopPropagation()" ontouchstart="event.stopPropagation()"></div>`;
       }
-      // Default: photo
+      // Default: photo. Sensitive ones (#1221) stay hidden here; the link opens the full reveal control.
+      const blurred = blurredImageHtml(sensitiveByObs[obsId] ?? {}, sensitiveViewer, {
+        src: url, imgClass: 'w-full h-full object-cover', variant: 'compact',
+      });
+      if (blurred) return blurred;
       return `<img src="${escapeText(url)}" alt="" class="w-full h-full object-cover" loading="lazy" />`;
     }
 
@@ -180,7 +189,7 @@ const sharePathBase = '/share/obs/';
       return `<li class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 overflow-hidden">
         <div class="flex gap-3 p-3">
           <a href="${sharePath}" class="block w-20 h-20 shrink-0 rounded-lg overflow-hidden bg-zinc-100 dark:bg-zinc-800">
-            ${mediaThumbnail(mediaUrl, mediaType)}
+            ${mediaThumbnail(mediaUrl, mediaType, r.observation_id)}
           </a>
           <div class="min-w-0 flex-1">
             <p class="text-sm italic font-semibold ${hasId ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-600 dark:text-zinc-300'}">
@@ -339,10 +348,15 @@ const sharePathBase = '/share/obs/';
         // Side-fetch primary media (url + media_type) + observer username for each row.
         const obsIds = rows.map(r => r.observation_id);
         const observerIds = Array.from(new Set(rows.map(r => r.observer_id)));
-        const [{ data: media }, { data: users }] = await Promise.all([
+        const [{ data: media }, { data: users }, { data: flags }, viewer] = await Promise.all([
           supabase.from('media_files').select('observation_id, url, is_primary, media_type').in('observation_id', obsIds),
           supabase.from('users').select('id, username, display_name').in('id', observerIds),
+          supabase.from('observations').select('id, observer_id, content_sensitive, vital_status').in('id', obsIds),
+          getSensitiveViewer(),
         ]);
+        sensitiveViewer = viewer;
+        sensitiveByObs = {};
+        for (const f of (flags ?? []) as Array<SensitiveFlags & { id: string }>) sensitiveByObs[f.id] = f;
         mediaByObs = {};
         for (const m of (media ?? [])) {
           const k = (m as { observation_id: string }).observation_id;

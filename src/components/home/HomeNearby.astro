@@ -81,6 +81,12 @@ const shareBase = '/share/obs/';
 
 <script>
   import { getSupabase } from '../../lib/supabase';
+  import { blurredOverlayHtml, fetchSensitiveFlags, getSensitiveViewer } from '../../lib/sensitive-media-client';
+  import type { SensitiveFlags, SensitiveViewer } from '../../lib/sensitive-media';
+
+  // #1221: filled per load; renderCard reads them synchronously.
+  let sensitiveFlags = new Map<string, SensitiveFlags>();
+  let sensitiveViewer: SensitiveViewer = { id: null, alwaysShow: false };
 
   type Lang = 'en' | 'es';
 
@@ -170,11 +176,19 @@ const shareBase = '/share/obs/';
     const distLabel = distKm
       ? labelKmAway.replace('{{dist}}', distKm)
       : '';
-    const imgHtml = row.photo_url
+    const blur = row.photo_url
+      ? blurredOverlayHtml(sensitiveFlags.get(row.id) ?? {}, sensitiveViewer, {
+          src: row.photo_url, alt: displayName, imgClass: 'w-full h-full object-cover', key: row.id,
+          overlayClass: 'absolute inset-x-px top-px aspect-square rounded-t-xl overflow-hidden',
+        })
+      : null;
+    const imgHtml = blur
+      ? blur.slot
+      : row.photo_url
       ? `<img src="${escape(row.photo_url)}" alt="${escape(displayName)}" loading="lazy" class="w-full h-full object-cover" />`
       : '';
     const href = `${shareBase}?id=${escape(row.id)}`;
-    return `<li>
+    return `<li class="relative">
       <a href="${href}" class="block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-emerald-400 dark:hover:border-emerald-600 transition-colors">
         <div class="aspect-square w-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
           ${imgHtml}
@@ -184,6 +198,7 @@ const shareBase = '/share/obs/';
           ${distLabel ? `<p class="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">${escape(distLabel)}</p>` : ''}
         </div>
       </a>
+      ${blur ? blur.overlay : ''}
     </li>`;
   }
 
@@ -268,6 +283,10 @@ const shareBase = '/share/obs/';
           : 0),
     }));
 
+    [sensitiveFlags, sensitiveViewer] = await Promise.all([
+      fetchSensitiveFlags(rows.filter(r => r.photo_url).map(r => r.id)),
+      getSensitiveViewer(),
+    ]);
     listEl.innerHTML = rows
       .map(r => renderCard(r, lang, shareBase, labelKmAway))
       .join('');

@@ -115,6 +115,12 @@ const subtitleCopy = lang === 'es'
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import type { SensitiveFlags, SensitiveViewer } from '../lib/sensitive-media';
+
+  // #1221: thumbnail URL → flags of the observation it belongs to.
+  const sensitiveByThumb = new Map<string, SensitiveFlags>();
+  let sensitiveViewer: SensitiveViewer = { id: null, alwaysShow: false };
 
   type Lang = 'en' | 'es';
 
@@ -224,6 +230,10 @@ const subtitleCopy = lang === 'es'
 
   function targetThumb(thumbUrl: string | null): string {
     if (!thumbUrl) return '';
+    const blurred = blurredImageHtml(sensitiveByThumb.get(thumbUrl) ?? {}, sensitiveViewer, {
+      src: thumbUrl, imgClass: 'ml-3 h-12 w-12 shrink-0 rounded-lg ring-1 ring-zinc-200 dark:ring-zinc-800', variant: 'compact',
+    });
+    if (blurred) return blurred;
     return `<img src="${escapeText(thumbUrl)}" alt="" loading="lazy" class="ml-3 h-12 w-12 shrink-0 rounded-lg object-cover ring-1 ring-zinc-200 dark:ring-zinc-800" />`;
   }
 
@@ -398,6 +408,15 @@ const subtitleCopy = lang === 'es'
         if (!thumbByObsId.has(m.observation_id) && m.url) {
           thumbByObsId.set(m.observation_id, m.url);
         }
+      }
+      const [flags, viewer] = await Promise.all([
+        fetchSensitiveFlags(Array.from(thumbByObsId.keys())),
+        getSensitiveViewer(),
+      ]);
+      sensitiveViewer = viewer;
+      for (const [obsId, url] of thumbByObsId) {
+        const f = flags.get(obsId);
+        if (f) sensitiveByThumb.set(url, f);
       }
     }
 

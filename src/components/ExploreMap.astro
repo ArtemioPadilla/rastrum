@@ -51,6 +51,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import maplibregl from 'maplibre-gl';
   import { Protocol } from 'pmtiles';
   import { getSupabase } from '../lib/supabase';
+  import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
   import {
     decideTileSource,
@@ -228,9 +230,10 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     // RLS still gates the rows.
     const { data, error } = await supabase
       .from('observations')
-      .select('id, location_public, obscure_level, observed_at, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
+      .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
       .eq('sync_status', 'synced')
       .limit(500);
+    const sensitiveViewer = await getSensitiveViewer();
 
     if (error) {
       if (status) { status.textContent = error.message; status.classList.remove('hidden'); }
@@ -271,6 +274,10 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           kingdom,
           species,
           thumb,
+          // #1221: '' or the reason this viewer must not see the photo yet.
+          sensitive: shouldBlur(row as { observer_id?: string; content_sensitive?: boolean; vital_status?: string }, sensitiveViewer)
+            ? (sensitiveReason(row as { content_sensitive?: boolean; vital_status?: string }) ?? 'graphic')
+            : '',
           audioUrl,
           videoUrl,
           date: dateStr,
@@ -463,7 +470,17 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
       const hasPhoto = !!thumbUrl;
       const hasVideo = !hasPhoto && !!obsVideoUrl;
       const hasAudio = !hasPhoto && !hasVideo && !!obsAudioUrl;
-      const mediaHtml = hasPhoto
+      const sensitive = typeof props.sensitive === 'string' ? props.sensitive : '';
+      const blurred = hasPhoto && sensitive
+        ? blurredImageHtml(
+            { content_sensitive: sensitive === 'graphic', vital_status: sensitive === 'dead' ? 'dead' : null },
+            { id: null, alwaysShow: false },
+            { src: String(thumbUrl), imgClass: 'w-full h-[120px] object-cover rounded-t-md block' },
+          )
+        : null;
+      const mediaHtml = blurred
+        ? blurred
+        : hasPhoto
         ? `<img src="${thumbUrl}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:6px 6px 0 0;display:block" loading="lazy"/>`
         : hasVideo
           ? `<div id="map-media-thumb-${obsId}" data-media-kind="video" style="width:100%;height:140px;border-radius:6px 6px 0 0;overflow:hidden"></div>`
