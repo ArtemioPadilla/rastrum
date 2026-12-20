@@ -14,6 +14,7 @@ describe('#1128 R3 — source trust rank', () => {
   it('ranks capped on-device sources third', () => {
     expect(sourceTrustRank('onnx_efficientnet_lite0')).toBe(2);
     expect(sourceTrustRank('phi_vision')).toBe(2);
+    expect(sourceTrustRank('speciesnet_distilled')).toBe(2);
   });
 
   it('ranks null / unknown last', () => {

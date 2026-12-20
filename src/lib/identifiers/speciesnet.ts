@@ -180,7 +180,7 @@ export const speciesnetIdentifier: Identifier = {
     taxa: ['Animalia'],
     runtime: 'client',
     license: 'free',
-    confidence_ceiling: 0.85,
+    confidence_ceiling: 0.35,
     cost_per_id_usd: 0,
     approxDownloadBytes: 104_857_600,
   },
