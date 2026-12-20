@@ -46,10 +46,12 @@ import {
   buildProvider,
   DEFAULT_SYSTEM_PROMPT,
   CredentialUnauthorizedError,
+  type ModelUnavailableInfo,
   type ResolvedCredential,
   type VisionResult,
 } from '../_shared/vision-provider.ts';
-import { reportFunctionError } from '../_shared/error-reporter.ts';
+import { recordFunctionError, reportFunctionError } from '../_shared/error-reporter.ts';
+import { defaultClaudeModel } from '../_shared/model-config.ts';
 import { checkAnonRateLimit } from '../_shared/anon-rate-limit.ts';
 
 type IdentifyRequest = {
@@ -173,7 +175,7 @@ async function resolvePersonalCredential(
   return {
     secret,
     kind: row.kind,
-    model: row.preferred_model ?? 'claude-haiku-4-5',
+    model: row.preferred_model ?? defaultClaudeModel(),
     endpoint: row.endpoint,
   };
 }
@@ -296,10 +298,29 @@ async function callClaudeHaiku(
   const legacyCred: ResolvedCredential = {
     kind: context.credential.kind,
     secret: context.credential.secret,
-    model: 'claude-haiku-4-5',
+    model: defaultClaudeModel(),
     endpoint: null,
   };
   return await callViaProvider(imageBytes, mimeType, context, legacyCred);
+}
+
+/**
+ * A retired or unknown model id used to degrade cloud ID to PlantNet-only
+ * with nothing but a null result (S10). The cascade still falls back the
+ * same way; this makes it an `error` row the ops heartbeat counts.
+ * Model ids are not secret; no key or body is recorded.
+ */
+async function reportModelUnavailable(info: ModelUnavailableInfo): Promise<void> {
+  console.warn(`[identify] vision model unavailable kind=${info.kind} model=${info.model} status=${info.status} reason=${info.reason}`);
+  await recordFunctionError('identify', 'vision_model_unavailable', {
+    severity: 'error',
+    context: {
+      provider_kind: info.kind,
+      model: info.model,
+      http_status: info.status,
+      reason: info.reason,
+    },
+  });
 }
 
 async function callViaProvider(
@@ -332,6 +353,7 @@ async function callViaProvider(
       userText,
       signal: context.signal,
       crop_bbox: context.crop_bbox,
+      onModelUnavailable: reportModelUnavailable,
     });
   } catch (err) {
     // Re-throw 401s so the cascade can fall through to the next credential.
@@ -621,7 +643,7 @@ export async function handler(req: Request): Promise<Response> {
   const byoSupplier = (): CredentialWithMeta | null => {
     if (!byoAnthropic) return null;
     return {
-      cred: { kind: 'api_key', secret: byoAnthropic, model: 'claude-haiku-4-5', endpoint: null },
+      cred: { kind: 'api_key', secret: byoAnthropic, model: defaultClaudeModel(), endpoint: null },
       sponsorCtx: null,
       poolInfo: null,
       label: 'byo',

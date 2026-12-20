@@ -4,6 +4,7 @@ import { detectKind, detectAnyKind, validateAnthropicCredential } from '../_shar
 import { decryptCredential } from '../_shared/sponsorship.ts';
 import { assertValidModel, type CredentialKind } from '../_shared/vision-provider.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { defaultClaudeModel } from '../_shared/model-config.ts';
 
 const SUPABASE_URL            = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE   = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -254,7 +255,7 @@ export async function handler(req: Request): Promise<Response> {
     if (!secret) return jsonResponse(400, { error: 'secret_required' });
     const kind = (kindHint && kindHint in KIND_TO_PROVIDER) ? kindHint : detectAnyKind(secret);
     if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
-    const model = (preferredModel && preferredModel.length > 0) ? preferredModel : 'claude-haiku-4-5';
+    const model = (preferredModel && preferredModel.length > 0) ? preferredModel : defaultClaudeModel();
     const result = await probeCredential(kind, secret, model);
     return jsonResponse(200, result);
   }
@@ -290,7 +291,7 @@ export async function handler(req: Request): Promise<Response> {
         const secret = await decryptCredential(supabase, (cred as { vault_secret_id: string }).vault_secret_id);
         const kind = (cred as { kind: string }).kind as import('../_shared/anthropic-validate.ts').AnyCredentialKind;
         const provider = (cred as { provider: string }).provider;
-        const model = (cred as { preferred_model: string }).preferred_model ?? 'claude-haiku-4-5';
+        const model = (cred as { preferred_model: string }).preferred_model ?? defaultClaudeModel();
 
         // Provider-specific minimal ping
         let testOk = false;

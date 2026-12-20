@@ -13,6 +13,7 @@ import {
   type CredentialKind,
   type ResolvedCredential,
 } from './vision-provider.ts';
+import { perKindModelEnv, readEnv } from './model-config.ts';
 
 export interface ValidationResult {
   valid: boolean;
@@ -93,8 +94,14 @@ export async function validateCredential(
   }
 }
 
-/** Sensible default models so callers don't need to hard-code per kind. */
+/** Sensible default models so callers don't need to hard-code per kind.
+ *  `VISION_DEFAULT_MODEL_<KIND>` (e.g. `VISION_DEFAULT_MODEL_GEMINI_API_KEY`)
+ *  overrides the built-in value when a provider retires it. */
 export function defaultModelFor(kind: CredentialKind): string | null {
+  return readEnv(perKindModelEnv(kind)) ?? builtinDefaultModelFor(kind);
+}
+
+function builtinDefaultModelFor(kind: CredentialKind): string | null {
   switch (kind) {
     case 'api_key':
     case 'oauth_token':     return 'claude-haiku-4-5-20251001';
