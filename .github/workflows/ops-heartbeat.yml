@@ -10,7 +10,9 @@ name: Ops heartbeat
 # 6 hours and fails (→ ops-alert issue) when it finds:
 #   1. pg_cron runs with status 'failed'
 #   2. non-2xx / timed-out / errored pg_net responses
-#   3. bursts of function_errors (≥ 5 of one function+code)
+#   3. function_errors: any unacknowledged row with context.severity 'error'
+#      or a monitored code (daily monitors write one row), else bursts of
+#      ≥ 5 of one function+code (queries in scripts/sql/heartbeat-fn-errors-*)
 #   4. daily-or-faster cron jobs that have not run in 26 hours
 # and, in a second job that needs no secret, when rastrum.org has not served
 # a commit of main for more than 8 days (deploys green but shipping nothing),
@@ -38,6 +40,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
       - name: Check cron, pg_net and function_errors
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -69,13 +75,9 @@ jobs:
               GROUP BY 1) s
             ORDER BY n DESC")
 
-          fn_errors=$(q "
-            SELECT function_name || '/' || code || ' ×' || n FROM (
-              SELECT function_name, code, count(*) AS n
-              FROM public.function_errors
-              WHERE created_at > now() - interval '6 hours'
-              GROUP BY 1, 2) s
-            WHERE n >= 5 ORDER BY n DESC")
+          qf() { psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At -f "$1"; }
+          fn_single=$(qf scripts/sql/heartbeat-fn-errors-single.sql)
+          fn_errors=$(qf scripts/sql/heartbeat-fn-errors-burst.sql)
 
           # Runs match by jobid OR by command: cron-schedules.sql unschedules
           # and reschedules every job, which gives it a new jobid, and its
@@ -112,7 +114,8 @@ jobs:
           }
           report "pg_cron runs failed (6h)" "$cron_failed"
           report "pg_net non-2xx responses (6h) — cron → Edge Function calls" "$http_failed"
-          report "function_errors bursts (6h, ≥5 per function/code)" "$fn_errors"
+          report "function_errors that alert on one row (6h: severity error or a monitored code, unacknowledged)" "$fn_single"
+          report "function_errors bursts (6h, ≥5 per function/code, other rows)" "$fn_errors"
           report "Daily cron jobs with no run in 26h" "$stalled"
           exit "$status"
 
