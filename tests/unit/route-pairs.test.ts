@@ -16,7 +16,6 @@ const SAMPLE_SLUG = (raw as { species: { slug: string }[] }).species[0].slug;
 
 /** Pages whose switcher target is intentionally not a 1:1 page, with the reason. */
 const ALLOWLIST: Record<string, string> = {
-  '/en/profile/lists/': 'EN-only page: no /es/perfil/listas/ exists yet (the switcher lands on a 404 until it does).',
   '/es/docs/surprises/': 'Legacy noindex ES alias of /es/docs/sorpresas/ (#813); maps to /en/docs/surprises/, whose pair is /es/docs/sorpresas/.',
 };
 

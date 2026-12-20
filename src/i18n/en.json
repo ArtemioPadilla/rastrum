@@ -4131,5 +4131,10 @@
     "source_text": "Classification and occurrence count from the GBIF Backbone Taxonomy and GBIF.org occurrence search ({licence}), retrieved {date}. Not updated live.",
     "name_source": "Common name as listed by: {sources}.",
     "all_species": "All species in {country}"
+  },
+  "my_lists": {
+    "page_title": "My lists — Rastrum",
+    "meta_description": "Your curated species lists on Rastrum.",
+    "back_to_profile": "← Profile"
   }
 }
