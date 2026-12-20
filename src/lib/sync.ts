@@ -409,11 +409,19 @@ async function triggerIdentify(observationId: string): Promise<void> {
   const evidenceType = obsRecord?.data.evidenceType;
 
   const { bootstrapIdentifiers, runCascade } = await import('./identifiers');
-  bootstrapIdentifiers();
+  const registry = bootstrapIdentifiers();
 
   // Single source of truth for cascade options — see src/lib/identify-options.ts.
   const { buildCascadeOptions } = await import('./identify-options');
   const opts = await buildCascadeOptions({ mediaKind, evidenceType });
+
+  // The observation already carries a capped on-device ID (persisted as the
+  // provisional primary): this run is for a better ID, so don't re-run the
+  // capped on-device models, which would only add a duplicate capped guess.
+  if (isCappedSource(obsRecord?.data.identification?.source)) {
+    const capped = registry.list().map(p => p.id).filter(id => isCappedSource(id));
+    opts.excluded = [...(opts.excluded ?? []), ...capped];
+  }
 
   // Plugins read their own keys from byo-keys.ts at identify-time, so we
   // don't pre-collect them here. Pass an empty byo_keys object as a default.

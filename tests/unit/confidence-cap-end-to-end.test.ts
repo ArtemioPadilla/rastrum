@@ -31,4 +31,9 @@ describe('#1128 R2 confidence cap is wired end-to-end', () => {
   it('does not skip the server cascade after persisting a capped on-device ID', () => {
     expect(sync).toContain('} else if (isCappedSource(resolvedSource)) {');
   });
+
+  it('excludes the capped on-device plugins from that follow-up cascade', () => {
+    expect(sync).toContain('if (isCappedSource(obsRecord?.data.identification?.source)) {');
+    expect(sync).toMatch(/opts\.excluded = \[\.\.\.\(opts\.excluded \?\? \[\]\), \.\.\.capped\]/);
+  });
 });
