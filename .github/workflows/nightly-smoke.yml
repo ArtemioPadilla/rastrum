@@ -6,6 +6,9 @@ on:
     - cron: '0 6 * * *'
   workflow_dispatch: {}
 
+permissions:
+  contents: read
+
 jobs:
   smoke:
     # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.59 cannot
