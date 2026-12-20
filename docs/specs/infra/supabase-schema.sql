@@ -381,6 +381,7 @@ CREATE TABLE IF NOT EXISTS public.identifications (
                     'plantnet','claude_haiku','claude_sonnet','onnx_offline','human',
                     -- Client-side identifiers
                     'birdnet_lite','onnx_efficientnet_lite0','camera_trap_megadetector','phi_vision',
+                    'webllm_phi35_vision','onnx_gemma4_vision','speciesnet_distilled',
                     -- M32 multi-provider vision (each provider tags its result with its kind)
                     'bedrock','openai','azure_openai','gemini','vertex_ai'
                   )),
@@ -7281,6 +7282,13 @@ GRANT EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO 
 -- camera-trap, Phi-3.5-vision). Without this, the sync layer's direct
 -- insert of a client identification (added 2026-05-01 to fix audio
 -- observations landing as "Unknown species") fails the CHECK constraint.
+--
+-- 2026-12-20: + webllm_phi35_vision, onnx_gemma4_vision, speciesnet_distilled,
+-- the ids those plugins actually write (src/lib/identifiers/*). Their inserts
+-- failed this CHECK and sync.ts only logged a warning. Widened HERE, in
+-- place: a narrower re-ADD earlier in a replay would fail once such rows
+-- exist. Keep in step with the upsert_primary_identification() mirror list
+-- and src/lib/confidence-ceiling.ts (identification-source-parity.test.ts).
 -- ═══════════════════════════════════════════════════════════════════════════
 ALTER TABLE public.identifications
   DROP CONSTRAINT IF EXISTS identifications_source_check;
@@ -7291,6 +7299,7 @@ ALTER TABLE public.identifications
     'plantnet','claude_haiku','claude_sonnet','onnx_offline','human',
     -- Client-side identifiers (M03 + M31)
     'birdnet_lite','onnx_efficientnet_lite0','camera_trap_megadetector','phi_vision',
+    'webllm_phi35_vision','onnx_gemma4_vision','speciesnet_distilled',
     -- M32 multi-provider vision (each provider tags its result with its kind)
     'bedrock','openai','azure_openai','gemini','vertex_ai'
   ));
@@ -8199,6 +8208,7 @@ BEGIN
   IF p_source IS NULL OR p_source NOT IN (
     'plantnet','claude_haiku','claude_sonnet','onnx_offline','human',
     'birdnet_lite','onnx_efficientnet_lite0','camera_trap_megadetector','phi_vision',
+    'webllm_phi35_vision','onnx_gemma4_vision','speciesnet_distilled',
     'bedrock','openai','azure_openai','gemini','vertex_ai'
   ) THEN
     RAISE EXCEPTION 'invalid_identification_source: %', coalesce(p_source, 'NULL')
