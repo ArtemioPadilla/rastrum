@@ -381,6 +381,7 @@ CREATE TABLE IF NOT EXISTS public.identifications (
                     'plantnet','claude_haiku','claude_sonnet','onnx_offline','human',
                     -- Client-side identifiers
                     'birdnet_lite','onnx_efficientnet_lite0','camera_trap_megadetector','phi_vision',
+                    'webllm_phi35_vision','onnx_gemma4_vision','speciesnet_distilled',
                     -- M32 multi-provider vision (each provider tags its result with its kind)
                     'bedrock','openai','azure_openai','gemini','vertex_ai'
                   )),
@@ -7286,6 +7287,13 @@ GRANT EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO 
 -- camera-trap, Phi-3.5-vision). Without this, the sync layer's direct
 -- insert of a client identification (added 2026-05-01 to fix audio
 -- observations landing as "Unknown species") fails the CHECK constraint.
+--
+-- 2026-12-20: + webllm_phi35_vision, onnx_gemma4_vision, speciesnet_distilled,
+-- the ids those plugins actually write (src/lib/identifiers/*). Their inserts
+-- failed this CHECK and sync.ts only logged a warning. Widened HERE, in
+-- place: a narrower re-ADD earlier in a replay would fail once such rows
+-- exist. Keep in step with the upsert_primary_identification() mirror list
+-- and src/lib/confidence-ceiling.ts (identification-source-parity.test.ts).
 -- ═══════════════════════════════════════════════════════════════════════════
 ALTER TABLE public.identifications
   DROP CONSTRAINT IF EXISTS identifications_source_check;
@@ -7296,6 +7304,7 @@ ALTER TABLE public.identifications
     'plantnet','claude_haiku','claude_sonnet','onnx_offline','human',
     -- Client-side identifiers (M03 + M31)
     'birdnet_lite','onnx_efficientnet_lite0','camera_trap_megadetector','phi_vision',
+    'webllm_phi35_vision','onnx_gemma4_vision','speciesnet_distilled',
     -- M32 multi-provider vision (each provider tags its result with its kind)
     'bedrock','openai','azure_openai','gemini','vertex_ai'
   ));
@@ -7870,18 +7879,22 @@ DECLARE
   v_observer_id  uuid;
   v_other_rg_exists boolean;
   v_already_awarded boolean;
+  v_promoted_rows   integer := 0;
 BEGIN
   WITH weighted AS (
     SELECT i.taxon_id,
            SUM(
              CASE
+               -- Verified expertise anywhere in the taxon's lineage (self ||
+               -- ancestors). Auto-accrued (unverified) scores still accumulate
+               -- in user_expertise but do not weigh 3x. Joined rather than
+               -- `= ANY (SELECT array…)`, which compares uuid with uuid[].
                WHEN EXISTS (
                  SELECT 1 FROM public.user_expertise ue
+                 JOIN public.taxa t ON t.id = i.taxon_id
                  WHERE ue.user_id = i.validated_by
-                   AND ue.taxon_id = ANY(
-                     SELECT array_prepend(t.id, t.ancestor_path)
-                     FROM public.taxa t WHERE t.id = i.taxon_id
-                   )
+                   AND ue.verified_at IS NOT NULL
+                   AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                )
                THEN 3.0
                ELSE 1.0
@@ -7908,11 +7921,10 @@ BEGIN
              SUM(CASE
                    WHEN EXISTS (
                      SELECT 1 FROM public.user_expertise ue
+                     JOIN public.taxa t ON t.id = i.taxon_id
                      WHERE ue.user_id = i.validated_by
-                       AND ue.taxon_id = ANY(
-                         SELECT array_prepend(t.id, t.ancestor_path)
-                         FROM public.taxa t WHERE t.id = i.taxon_id
-                       )
+                       AND ue.verified_at IS NOT NULL
+                       AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                    )
                    THEN 3.0
                    ELSE 1.0
@@ -7928,6 +7940,12 @@ BEGIN
     RETURN;
   END IF;
 
+  -- Serialize concurrent recomputes of one observation, so two calls cannot
+  -- both read "not yet research grade" and both pay the voters.
+  PERFORM 1 FROM public.identifications
+   WHERE observation_id = p_observation_id AND is_primary
+     FOR UPDATE;
+
   SELECT COALESCE(bool_or(is_research_grade), false)
     INTO prev_research_grade
     FROM public.identifications
@@ -7939,7 +7957,11 @@ BEGIN
      WHERE observation_id = p_observation_id
        AND taxon_id = winning_taxon
        AND is_primary;
-    was_promoted := NOT prev_research_grade;
+    -- Promoted only if a primary row actually took the flag: when the
+    -- community winner differs from the primary taxon nothing changes, and
+    -- karma must not be paid again on every call.
+    GET DIAGNOSTICS v_promoted_rows = ROW_COUNT;
+    was_promoted := v_promoted_rows > 0 AND NOT prev_research_grade;
   END IF;
 
   IF NOT was_promoted THEN RETURN; END IF;
@@ -8194,6 +8216,7 @@ BEGIN
   IF p_source IS NULL OR p_source NOT IN (
     'plantnet','claude_haiku','claude_sonnet','onnx_offline','human',
     'birdnet_lite','onnx_efficientnet_lite0','camera_trap_megadetector','phi_vision',
+    'webllm_phi35_vision','onnx_gemma4_vision','speciesnet_distilled',
     'bedrock','openai','azure_openai','gemini','vertex_ai'
   ) THEN
     RAISE EXCEPTION 'invalid_identification_source: %', coalesce(p_source, 'NULL')
@@ -12440,10 +12463,11 @@ BEGIN
     IF v_expertise_mult IS NULL THEN v_expertise_mult := 1.0; END IF;
   END IF;
 
-  -- Streak multiplier (reads existing user_streaks).
+  -- Streak multiplier (reads existing user_streaks; the column is
+  -- current_days, `current_streak` never existed and failed every call).
   SELECT CASE
-           WHEN current_streak >= 30 THEN 1.5
-           WHEN current_streak >=  7 THEN 1.2
+           WHEN current_days >= 30 THEN 1.5
+           WHEN current_days >=  7 THEN 1.2
            ELSE                            1.0
          END
     INTO v_streak_mult
@@ -13518,6 +13542,50 @@ REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
 -- asserted in tests/sql/rls.sql); its definition revokes only PUBLIC, which
 -- leaves anon's default-privilege grant in place.
 REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
+
+-- SECURITY DEFINER functions for signed-in users: each reads auth.uid() or is
+-- only called by signed-in pages, the console or service_role, and no
+-- signed-out page calls it. Supabase's default privileges give anon an
+-- explicit EXECUTE that the definitions' `REVOKE ... FROM PUBLIC` leaves in
+-- place, so anon is revoked here, after every definition. authenticated
+-- keeps its grant. profile_pokedex_with_missing() is deliberately absent:
+-- public pokedex pages (/u/dex) call it signed out, gated by can_see_facet().
+-- Also kept for anon on purpose: has_karma_privilege() (evaluated inside RLS
+-- policies on role public) and chat_find_location() (granted to anon by its
+-- definition). Asserted in tests/sql/rls.sql.
+DO $revoke_anon_signed_in_only$
+DECLARE
+  v_fn text;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.claude_eligibility()',
+    'public.compute_user_impact(uuid)',
+    'public.get_my_percentiles()',
+    'public.get_my_percentiles(text)',
+    'public.has_active_sponsorship(public.ai_provider)',
+    'public.list_admin_cron_runs_guarded(integer)',
+    'public.list_user_impact_obs(uuid,text,integer,integer)',
+    'public.pool_beneficiaries(uuid,date)',
+    'public.pool_daily_usage(uuid)',
+    'public.profile_karma_breakdown(uuid,interval)',
+    'public.record_surprise_event(uuid,text,jsonb)',
+    'public.set_credential_personal(uuid,boolean)',
+    'public.suggest_pokedex_target(uuid)',
+    'public.surprise_count_today()',
+    'public.touch_user_activity()',
+    'public.update_observation_location(uuid,double precision,double precision)',
+    'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
+    'public.upsert_project(text,text,text,text,text,text,jsonb)',
+    'public.recompute_streak(uuid)',
+    'public.recompute_consensus(uuid)',
+    'public.compute_moderator_trust_score(uuid)',
+    'public.pool_top_taxa(uuid)',
+    'public.daily_challenge_for_user(uuid)'
+  ] LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', v_fn);
+  END LOOP;
+END
+$revoke_anon_signed_in_only$;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)

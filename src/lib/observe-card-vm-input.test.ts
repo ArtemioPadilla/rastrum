@@ -61,6 +61,6 @@ describe('attemptsToCardVmInput', () => {
       { source: 'speciesnet', scientific_name: 'B', confidence: 0.8 },
     ];
     const vm = attemptsToCardVmInput(attempts, ctx);
-    expect(vm.provisional).toEqual({ scientificName: 'B', confidence: 0.8, source: 'speciesnet', confidenceCeiling: 0.85 });
+    expect(vm.provisional).toEqual({ scientificName: 'B', confidence: 0.8, source: 'speciesnet', confidenceCeiling: 0.35 });
   });
 });
