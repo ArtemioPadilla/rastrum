@@ -41,8 +41,9 @@ function fakeFetch(routes: Routes, calls: string[] = []): typeof fetch {
       Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }));
     if (url.includes('/v1/species/match')) return json(routes.match ?? { matchType: 'NONE' });
     if (url.includes('/vernacularNames')) return json(routes.vern ?? { results: [] });
-    if (url.includes('es.wikipedia.org')) return routes.wikiEs === 404 || routes.wikiEs === undefined ? json({}, 404) : json(routes.wikiEs);
-    if (url.includes('en.wikipedia.org')) return routes.wikiEn === 404 || routes.wikiEn === undefined ? json({}, 404) : json(routes.wikiEn);
+    const host = new URL(url).hostname;
+    if (host === 'es.wikipedia.org') return routes.wikiEs === 404 || routes.wikiEs === undefined ? json({}, 404) : json(routes.wikiEs);
+    if (host === 'en.wikipedia.org') return routes.wikiEn === 404 || routes.wikiEn === undefined ? json({}, 404) : json(routes.wikiEn);
     return json({}, 404);
   }) as typeof fetch;
 }
@@ -135,7 +136,7 @@ Deno.test('taxon enrichment: never overwrites a filled value and skips its looku
   assertEquals('kingdom' in plan.update, false);
   assertEquals('common_name_es' in plan.update, false);
   assertEquals('description_en' in plan.update, false);
-  assertEquals(calls.some((u) => u.includes('wikipedia.org') || u.includes('/vernacularNames')), false);
+  assertEquals(calls.some((u) => new URL(u).hostname.endsWith('.wikipedia.org') || u.includes('/vernacularNames')), false);
 });
 
 Deno.test('taxon enrichment: a Wikipedia page that does not name the taxon is rejected', () => {
