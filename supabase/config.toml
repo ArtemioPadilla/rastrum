@@ -97,3 +97,48 @@ verify_jwt = false
 [functions.sync-error]
 enabled = true
 verify_jwt = false
+
+# Parity with deploy-functions.yml (deploy flag wins in prod; both sites
+# kept in sync, enforced by tests/unit/edge-function-jwt-parity.test.ts).
+# Cron-only (CRON_ONLY): pg_cron calls them with X-Cron-Secret and no JWT;
+# each self-gates with requireCronSecret.
+[functions.enrich-taxon]
+enabled = true
+verify_jwt = false
+
+[functions.gc-orphan-media]
+enabled = true
+verify_jwt = false
+
+[functions.plantnet-monitor]
+enabled = true
+verify_jwt = false
+
+[functions.recompute-user-stats]
+enabled = true
+verify_jwt = false
+
+[functions.refresh-taxon-ranges]
+enabled = true
+verify_jwt = false
+
+[functions.retry-unidentified]
+enabled = true
+verify_jwt = false
+
+[functions.streak-push]
+enabled = true
+verify_jwt = false
+
+[functions.sync-gbif-regional-baseline]
+enabled = true
+verify_jwt = false
+
+# api / mcp (OTHER_NO_JWT) authenticate rst_* API tokens, which are not JWTs.
+[functions.api]
+enabled = true
+verify_jwt = false
+
+[functions.mcp]
+enabled = true
+verify_jwt = false
