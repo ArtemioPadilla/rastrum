@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = join(__dirname, '../..');
-const FILES = ['tests/sql/rls.sql', 'tests/sql/chat.sql'];
+const FILES = ['tests/sql/rls.sql', 'tests/sql/chat.sql', 'tests/sql/consensus.sql'];
 
 interface Finding { file: string; line: number; problem: string }
 
