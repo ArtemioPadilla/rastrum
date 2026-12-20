@@ -67,7 +67,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/rastrum_test
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Stub Supabase auth schema and helpers
         # The schema references auth.uid() and auth.users (Supabase managed).
