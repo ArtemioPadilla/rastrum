@@ -13097,10 +13097,26 @@ ALTER TABLE public.karma_events
     'expert_id_lottery_win'
   ));
 
--- pg_cron: run weekly-expert-lottery every Sunday at 18:00 UTC
--- SELECT cron.schedule('weekly-expert-lottery','0 18 * * 0',
---   $$SELECT net.http_post(url:=current_setting('app.supabase_functions_url') || '/weekly-expert-lottery',
---     headers:='{"x-cron-secret":"<secret>"}'::jsonb)$$);
+-- notifications.kind must accept what the lottery and the Vertex monitor
+-- write. The ban/appeal widening earlier in this file re-created the CHECK
+-- without 'vertex_token_expiring' (added by M32 #159), so the
+-- vertex_token_expiry_monitor cron's INSERT has been rejected since, and
+-- 'expert_id_lottery_win' was never added. Additive superset of every
+-- earlier list; existing rows already satisfy it. Kept last so it wins on
+-- every apply. Guarded by tests/unit/notification-kinds-check.test.ts.
+ALTER TABLE public.notifications
+  DROP CONSTRAINT IF EXISTS notifications_kind_check;
+ALTER TABLE public.notifications
+  ADD CONSTRAINT notifications_kind_check CHECK (kind IN (
+    'follow','follow_accepted','reaction','comment','mention',
+    'identification','badge','digest',
+    'vertex_token_expiring',
+    'ban_received','ban_lifted','appeal_rejected',
+    'expert_id_lottery_win'
+  ));
+
+-- pg_cron: weekly-expert-lottery is scheduled in cron-schedules.sql
+-- (Sunday 17:47 UTC, vault X-Cron-Secret).
 
 -- ============================================================
 -- #748: OBSERVADOR DEL MES (Principle of Recognition)
