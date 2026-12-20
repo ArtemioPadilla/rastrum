@@ -183,6 +183,9 @@ export async function handler(req: Request): Promise<Response> {
           observation_id: body.observation_id ?? 'cascade-only',
           location: body.lat != null ? { lat: body.lat, lng: body.lng } : undefined,
           user_hint: body.user_hint,
+          // identify writes onto observation_id only if this token's user
+          // owns it (identify/write-auth.ts).
+          actor_user_id: auth.user_id,
         }),
       }
     );

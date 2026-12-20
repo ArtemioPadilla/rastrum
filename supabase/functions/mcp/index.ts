@@ -75,7 +75,7 @@ interface ToolCtx {
   user_id: string;
 }
 
-const TOOLS: Tool[] = [
+export const TOOLS: Tool[] = [
   {
     name: 'identify_species',
     description:
@@ -101,6 +101,10 @@ const TOOLS: Tool[] = [
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
+            // identify requires an observation_id and answers 400 without
+            // one, so this tool always failed. It writes nothing:
+            // 'cascade-only' returns the result without touching any row.
+            observation_id: 'cascade-only',
             image_url: args.image_url,
             location: args.lat != null ? { lat: args.lat, lng: args.lng } : undefined,
             user_hint: args.user_hint,
