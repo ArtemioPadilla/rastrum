@@ -13,7 +13,6 @@
 #
 # This list only shrinks: check 4 also fails on an entry that no longer
 # exists or is no longer executable by anon/authenticated. Remove it then.
-public.add_karma_simple(uuid,numeric,text)  # grandfathered 2026-12-20, review
 public.chat_find_location(text,integer)  # grandfathered 2026-12-20, review
 public.claude_eligibility()  # grandfathered 2026-12-20, review
 public.compute_moderator_trust_score(uuid)  # grandfathered 2026-12-20, review
