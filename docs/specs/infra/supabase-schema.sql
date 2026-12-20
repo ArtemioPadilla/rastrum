@@ -6637,6 +6637,20 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'webhook_replay';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- Admin dispatcher ops that had no enum value, so their audit insert failed
+-- after the action itself had already run (expert_app.approve/reject) or the
+-- whole call failed (user.merge, also written by merge_user_accounts()).
+-- 'user.merge' keeps the dotted spelling both writers use. Guarded by
+-- tests/unit/admin-audit-op-enum.test.ts.
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_reject';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'user.merge';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- 2. function_errors — acknowledge audit fields.
 -- The Errors tab (/console/errors/) lets admins triage and acknowledge
