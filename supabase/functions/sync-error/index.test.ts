@@ -8,12 +8,13 @@ const GOOD = { user_id: USER, error_message: 'upload failed: 503', blob_count: 2
 
 interface Fake {
   rateCount: number;
+  /** Answer an upsert carrying a user_id with an FK violation (23503). */
   fkUnknownUser?: boolean;
-  /** id of today's NULL-user row for the message, if one exists. */
-  existingAnonId?: string;
+  /** Answer every upsert with this Postgres error code. */
+  failWith?: string;
   upserts: Array<Record<string, unknown>>;
-  inserts: Array<Record<string, unknown>>;
-  patches: string[];
+  /** on_conflict query value and Prefer header of each upsert, in order. */
+  upsertMeta: Array<{ onConflict: string | null; prefer: string }>;
   rateInserts: Array<Record<string, unknown>>;
 }
 
@@ -43,20 +44,14 @@ async function post(
         ? new Response(JSON.stringify({ id: USER, aud: 'authenticated' }), { status: 200, headers: { 'content-type': 'application/json' } })
         : new Response(JSON.stringify({ msg: 'invalid' }), { status: 401, headers: { 'content-type': 'application/json' } });
     }
-    if (u.pathname === '/rest/v1/sync_failures') {
-      if (req.method === 'GET') {
-        return new Response(JSON.stringify(fake.existingAnonId ? [{ id: fake.existingAnonId }] : []),
-          { status: 200, headers: { 'content-type': 'application/json' } });
-      }
-      if (req.method === 'PATCH') {
-        fake.patches.push(u.search);
-        return new Response(null, { status: 204 });
-      }
+    if (u.pathname === '/rest/v1/sync_failures' && req.method === 'POST') {
+      // Only upserts are expected: no look-up (GET) or update (PATCH) path.
       const row = await req.json() as Record<string, unknown>;
-      const isUpsert = (req.headers.get('prefer') ?? '').includes('resolution=');
-      (isUpsert ? fake.upserts : fake.inserts).push(row);
-      if (isUpsert && fake.fkUnknownUser) {
-        return new Response(JSON.stringify({ code: '23503', message: 'fk' }), { status: 409, headers: { 'content-type': 'application/json' } });
+      fake.upserts.push(row);
+      fake.upsertMeta.push({ onConflict: u.searchParams.get('on_conflict'), prefer: req.headers.get('prefer') ?? '' });
+      const code = fake.failWith ?? (fake.fkUnknownUser && row.user_id !== null ? '23503' : null);
+      if (code) {
+        return new Response(JSON.stringify({ code, message: 'db error' }), { status: 409, headers: { 'content-type': 'application/json' } });
       }
       return new Response(null, { status: 201 });
     }
@@ -76,16 +71,16 @@ async function post(
   }
 }
 
-const fresh = (over: Partial<Fake> = {}): Fake => ({ rateCount: 0, upserts: [], inserts: [], patches: [], rateInserts: [], ...over });
-const stored = (f: Fake) => [...f.upserts, ...f.inserts];
+const fresh = (over: Partial<Fake> = {}): Fake => ({ rateCount: 0, upserts: [], upsertMeta: [], rateInserts: [], ...over });
+const stored = (f: Fake) => f.upserts;
 
 Deno.test('sync-error: a valid anonymous beacon is stored, the reply echoes nothing', async () => {
   const f = fresh();
   const r = await post(f, JSON.stringify(GOOD));
   assertEquals(r.status, 200);
   assertEquals(r.json, { ok: true });
-  assertEquals(f.inserts.length, 1);
-  assertEquals(f.inserts[0].error_message, 'upload failed: 503');
+  assertEquals(f.upserts.length, 1);
+  assertEquals(f.upserts[0].error_message, 'upload failed: 503');
 });
 
 Deno.test('sync-error: without a JWT the body user_id is not trusted (stored as NULL)', async () => {
@@ -104,13 +99,24 @@ Deno.test('sync-error: a valid user JWT attributes the row to that user', async 
   assertEquals(stored(forged).map((x) => x.user_id), [null]);
 });
 
-Deno.test('sync-error: a repeat anonymous report bumps the existing row instead of inserting', async () => {
-  const f = fresh({ existingAnonId: 'row-1' });
+Deno.test('sync-error: an anonymous report is one upsert on the NULLS NOT DISTINCT key', async () => {
+  const f = fresh();
   const r = await post(f, JSON.stringify(GOOD));
   assertEquals(r.status, 200);
-  assertEquals(f.inserts.length, 0);
-  assertEquals(f.patches.length, 1);
-  assert(f.patches[0].includes('id=eq.row-1'));
+  assertEquals(f.upserts.map((x) => x.user_id), [null]);
+  assertEquals(f.upsertMeta.length, 1);
+  assertEquals(f.upsertMeta[0].onConflict, 'user_id,error_hash,failure_day');
+  assert(f.upsertMeta[0].prefer.includes('resolution=merge-duplicates'), f.upsertMeta[0].prefer);
+});
+
+Deno.test('sync-error: a database error on the upsert → 500 insert_failed', async () => {
+  for (const code of ['23505', '42501']) {
+    const f = fresh({ failWith: code });
+    const r = await post(f, JSON.stringify(GOOD));
+    assertEquals(r.status, 500);
+    assertEquals(r.json, { error: 'insert_failed' });
+    assertEquals(f.upserts.length, 1);
+  }
 });
 
 Deno.test('sync-error: the rate-limit row holds a keyed hash, never the IP', async () => {
@@ -181,8 +187,8 @@ Deno.test('sync-error: a verified user with no public.users row (FK) is stored a
   const f = fresh({ fkUnknownUser: true });
   const r = await post(f, JSON.stringify(GOOD), { authorization: `Bearer ${JWT}` });
   assertEquals(r.status, 200);
-  assertEquals(f.upserts.map((u) => u.user_id), [USER]);
-  assertEquals(f.inserts.map((u) => u.user_id), [null]);
+  assertEquals(f.upserts.map((u) => u.user_id), [USER, null]);
+  assertEquals(f.upsertMeta.map((m) => m.onConflict), ['user_id,error_hash,failure_day', 'user_id,error_hash,failure_day']);
 });
 
 Deno.test('sync-error: CORS answers rastrum.org and dev ports only', async () => {

@@ -27,9 +27,10 @@
  * a valid user JWT (the fetch fallback can; sendBeacon cannot). The body's
  * user_id is accepted for compatibility but never trusted, so an anonymous
  * caller cannot file failures in someone else's name.
- * Anonymous rows: the table's UNIQUE (user_id, error_hash, failure_day)
- * treats NULLs as distinct, so an upsert never matches them. They are
- * deduplicated here (look up, then update to bump hit_count, else insert).
+ * Dedupe: UNIQUE NULLS NOT DISTINCT (user_id, error_hash, failure_day)
+ * (#1269) makes anonymous rows conflict like any other, so every report is
+ * one upsert on that key; the BEFORE UPDATE trigger bumps hit_count. Two
+ * anonymous reports racing resolve in ON CONFLICT instead of a 23505.
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
@@ -199,44 +200,18 @@ export async function handler(req: Request): Promise<Response> {
     app_version: body.app_version,
     failure_day: new Date().toISOString().slice(0, 10),
   };
-  let error: unknown = null;
-  if (row.user_id !== null) {
-    ({ error } = await supa.from('sync_failures').upsert(row, { onConflict: 'user_id,error_hash,failure_day' }));
-    // A verified auth user with no public.users row yet (FK): keep the report.
-    if (error && (error as { code?: string }).code === '23503') {
-      error = await storeAnonymous(supa, { ...row, user_id: null });
-    }
-  } else {
-    error = await storeAnonymous(supa, row);
+  const upsert = (r: typeof row) =>
+    supa.from('sync_failures').upsert(r, { onConflict: 'user_id,error_hash,failure_day' });
+  let { error } = await upsert(row);
+  // A verified auth user with no public.users row yet (FK): keep the report.
+  if (error && (error as { code?: string }).code === '23503' && row.user_id !== null) {
+    ({ error } = await upsert({ ...row, user_id: null }));
   }
   if (error) {
     console.error('[sync-error] insert failed', (error as { code?: string }).code ?? 'unknown');
     return reply({ error: 'insert_failed' }, 500);
   }
   return reply({ ok: true }, 200);
-}
-
-/** Insert, or bump hit_count (BEFORE UPDATE trigger) of today's NULL-user
- *  row for the same message. A race can still insert a duplicate; it only
- *  splits a count. */
-// deno-lint-ignore no-explicit-any
-async function storeAnonymous(supa: any, row: Record<string, unknown>): Promise<unknown> {
-  const { data, error: readErr } = await supa.from('sync_failures')
-    .select('id')
-    .is('user_id', null)
-    .eq('error_hash', row.error_hash)
-    .eq('failure_day', row.failure_day)
-    .limit(1)
-    .maybeSingle();
-  if (readErr) return readErr;
-  if (data?.id) {
-    const { error } = await supa.from('sync_failures')
-      .update({ blob_count: row.blob_count, sync_attempts: row.sync_attempts, app_version: row.app_version })
-      .eq('id', data.id);
-    return error;
-  }
-  const { error } = await supa.from('sync_failures').insert(row);
-  return error;
 }
 
 serve(withErrorReporting('sync-error', handler));
