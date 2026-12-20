@@ -13109,10 +13109,41 @@ ALTER TABLE public.karma_events
     'expert_id_lottery_win'
   ));
 
--- pg_cron: run weekly-expert-lottery every Sunday at 18:00 UTC
--- SELECT cron.schedule('weekly-expert-lottery','0 18 * * 0',
---   $$SELECT net.http_post(url:=current_setting('app.supabase_functions_url') || '/weekly-expert-lottery',
---     headers:='{"x-cron-secret":"<secret>"}'::jsonb)$$);
+-- notifications.kind must accept what the lottery and the Vertex monitor
+-- write. The ban/appeal widening earlier in this file re-created the CHECK
+-- without 'vertex_token_expiring' (added by M32 #159), so the
+-- vertex_token_expiry_monitor cron's INSERT has been rejected since, and
+-- 'expert_id_lottery_win' was never added. Additive superset of every
+-- earlier list; existing rows already satisfy it. Kept last so it wins on
+-- every apply. Guarded by tests/unit/notification-kinds-check.test.ts.
+ALTER TABLE public.notifications
+  DROP CONSTRAINT IF EXISTS notifications_kind_check;
+ALTER TABLE public.notifications
+  ADD CONSTRAINT notifications_kind_check CHECK (kind IN (
+    'follow','follow_accepted','reaction','comment','mention',
+    'identification','badge','digest',
+    'vertex_token_expiring',
+    'ban_received','ban_lifted','appeal_rejected',
+    'expert_id_lottery_win'
+  ));
+
+-- One lottery winner per ISO week, enforced by the database: the EF's own
+-- check-then-insert cannot stop two overlapping runs (UNIQUE is
+-- (week_iso, user_id)). Created only when no week already has two rows, so
+-- an old duplicate can never make the schema apply fail; the EF falls back
+-- to a server-time tie-break without it.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.weekly_validator_rewards GROUP BY week_iso HAVING count(*) > 1
+  ) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS weekly_validator_rewards_one_per_week
+      ON public.weekly_validator_rewards (week_iso);
+  END IF;
+END $$;
+
+-- pg_cron: weekly-expert-lottery is not scheduled yet (it waits for the
+-- expert-ID claim flow and an inbox template); see cron-only-scheduled.test.ts.
 
 -- ============================================================
 -- #748: OBSERVADOR DEL MES (Principle of Recognition)
