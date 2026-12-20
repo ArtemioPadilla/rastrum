@@ -19,7 +19,36 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
-serve(withErrorReporting('recompute-user-stats', async (req) => {
+/**
+ * REFRESH each MV through the helper RPC. Errors are per-view and non-fatal
+ * (next run retries). This used to chain `.catch()` onto the PostgREST
+ * builder, which is only thenable, so every run threw a TypeError after the
+ * stats recompute had already succeeded and answered 500.
+ */
+export async function refreshMaterializedViews(
+  db: { rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ error: { message: string } | null }> },
+  views: readonly string[] = ['mv_user_observation_counts', 'mv_recent_species'],
+): Promise<Record<string, string>> {
+  const results: Record<string, string> = {};
+  for (const mv of views) {
+    let message: string | null = null;
+    try {
+      const { error } = await db.rpc('refresh_materialized_view_safely', { view_name: mv });
+      message = error?.message ?? null;
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+    }
+    if (message !== null) {
+      console.warn(`[recompute-user-stats] REFRESH MV ${mv} failed:`, message);
+      results[mv] = `error: ${message}`;
+    } else {
+      results[mv] = 'ok';
+    }
+  }
+  return results;
+}
+
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -27,7 +56,7 @@ serve(withErrorReporting('recompute-user-stats', async (req) => {
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !role) return new Response('Function not configured', { status: 500 });
 
-  const db = createClient(url, role, { auth: { persistSession: false } });
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
 
   const started = Date.now();
   const { data, error } = await db.rpc('recompute_user_stats');
@@ -43,19 +72,7 @@ serve(withErrorReporting('recompute-user-stats', async (req) => {
   // profile pages can query pre-computed aggregates instead of live COUNTs.
   // REFRESH MATERIALIZED VIEW CONCURRENTLY requires the unique indexes on
   // each MV (created in supabase-schema.sql under #713).
-  const mvResults: Record<string, string> = {};
-  for (const mv of ['mv_user_observation_counts', 'mv_recent_species'] as const) {
-    const { error: mvErr } = await db.rpc('refresh_materialized_view_safely', { view_name: mv })
-      // Fallback: execute raw SQL if the helper RPC isn't available yet
-      .catch(() => db.from('_dummy_nonexistent').select());
-    if (mvErr) {
-      // Non-fatal: log but continue. Next cron run will retry.
-      console.warn(`[recompute-user-stats] REFRESH MV ${mv} failed:`, mvErr.message);
-      mvResults[mv] = `error: ${mvErr.message}`;
-    } else {
-      mvResults[mv] = 'ok';
-    }
-  }
+  const mvResults = await refreshMaterializedViews(db);
 
   return new Response(JSON.stringify({
     ok: true,
@@ -65,7 +82,9 @@ serve(withErrorReporting('recompute-user-stats', async (req) => {
   }), {
     headers: { 'content-type': 'application/json' },
   });
-}));
+}
+
+serve(withErrorReporting('recompute-user-stats', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane
