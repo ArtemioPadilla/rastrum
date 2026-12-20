@@ -56,7 +56,15 @@ export function eligibleValidators(rows: Array<{ validated_by: string | null }>,
 }
 
 /** Pick a winner, skipping last week's winners unless nobody else is left. */
-export function chooseWinner(eligible: string[], lastWeek: string[], rand: () => number = Math.random): string | null {
+/** Uniform in [0, 1) from the platform CSPRNG: a draw with a prize should
+ *  not be predictable from Math.random's state. */
+export function secureRandom(): number {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] / 2 ** 32;
+}
+
+export function chooseWinner(eligible: string[], lastWeek: string[], rand: () => number = secureRandom): string | null {
   if (eligible.length === 0) return null;
   const fresh = eligible.filter((u) => !lastWeek.includes(u));
   const pool = fresh.length > 0 ? fresh : eligible;

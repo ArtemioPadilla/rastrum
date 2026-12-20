@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { chooseWinner, ctaFor, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek } from './index.ts';
+import { chooseWinner, ctaFor, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek, secureRandom } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 
 const NOW = new Date('2026-12-20T17:47:00Z'); // Sunday of 2026-W51
@@ -34,6 +34,13 @@ Deno.test("chooseWinner: last week's winner is skipped unless nobody else is eli
 });
 
 // ── pure helpers added for eligibility and the CTA ──────────────────
+
+Deno.test('secureRandom stays in [0, 1)', () => {
+  for (let i = 0; i < 1000; i++) {
+    const r = secureRandom();
+    assert(r >= 0 && r < 1, String(r));
+  }
+});
 
 Deno.test('isoWeekStart and ctaFor', () => {
   assertEquals(isoWeekStart(NOW).toISOString(), '2026-12-14T00:00:00.000Z');
