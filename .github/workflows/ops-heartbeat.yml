@@ -114,7 +114,7 @@ jobs:
           }
           report "pg_cron runs failed (6h)" "$cron_failed"
           report "pg_net non-2xx responses (6h) — cron → Edge Function calls" "$http_failed"
-          report "function_errors that alert on one row (6h: severity error or a monitored code, unacknowledged)" "$fn_single"
+          report "function_errors that alert on one row (24h: severity error or a monitored code, unacknowledged)" "$fn_single"
           report "function_errors bursts (6h, ≥5 per function/code, other rows)" "$fn_errors"
           report "Daily cron jobs with no run in 26h" "$stalled"
           exit "$status"

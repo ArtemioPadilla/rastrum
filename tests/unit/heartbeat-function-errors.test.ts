@@ -82,7 +82,8 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
          ('plantnet-monitor', 'plantnet_quota_low', '{"severity":"warn"}', 'secret-ish detail', now() - interval '1 hour', NULL),
          ('identify', 'unhandled_exception', '{"severity":"error"}', 'boom', now() - interval '2 hours', NULL),
          ('report', 'operator_email_failed', '{"severity":"error"}', 'resend 500', now() - interval '3 hours', now()),
-         ('weekly-digest', 'digest_send_failed', '{"severity":"error"}', 'x', now() - interval '7 hours', NULL),
+         ('weekly-digest', 'digest_send_failed', '{"severity":"error"}', 'x', now() - interval '25 hours', NULL),
+         ('plantnet-monitor', 'plantnet_usage_unparsed', '{"severity":"warn"}', 'x', now() - interval '10 hours', NULL),
          ('react', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
          ('react', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
          ('react', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
@@ -103,11 +104,15 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
     }
   });
 
-  it('single-row rule: one recent unacknowledged error or monitored code is enough', () => {
-    expect(lines(psql(['-f', SINGLE]))).toEqual(['identify/unhandled_exception x2', 'plantnet-monitor/plantnet_quota_low x1']);
+  it('single-row rule: one unacknowledged error or monitored code in 24 h is enough (late runs leave no gap)', () => {
+    expect(lines(psql(['-f', SINGLE]))).toEqual([
+      'identify/unhandled_exception x2',
+      'plantnet-monitor/plantnet_quota_low x1',
+      'plantnet-monitor/plantnet_usage_unparsed x1',
+    ]);
   });
 
-  it('ignores acknowledged rows and rows older than 6 h', () => {
+  it('ignores acknowledged rows and rows older than 24 h', () => {
     const out = psql(['-f', SINGLE]);
     expect(out).not.toContain('operator_email_failed');
     expect(out).not.toContain('digest_send_failed');
