@@ -1883,3 +1883,35 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- sync_failures dedupes anonymous reports too: UNIQUE NULLS NOT DISTINCT on
+-- (user_id, error_hash, failure_day), so a second anonymous insert for the
+-- same key fails and the sync-error upsert (ON CONFLICT) bumps hit_count.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  hits int;
+BEGIN
+  INSERT INTO public.sync_failures (user_id, error_hash, error_message, failure_day)
+    VALUES (NULL, 'rls-anon-hash', 'boom', '2026-12-20');
+  BEGIN
+    INSERT INTO public.sync_failures (user_id, error_hash, error_message, failure_day)
+      VALUES (NULL, 'rls-anon-hash', 'boom', '2026-12-20');
+    RAISE EXCEPTION 'FAIL [sync_failures]: a duplicate anonymous row was accepted';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+
+  INSERT INTO public.sync_failures (user_id, error_hash, error_message, failure_day)
+    VALUES (NULL, 'rls-anon-hash', 'boom', '2026-12-20')
+  ON CONFLICT (user_id, error_hash, failure_day) DO UPDATE SET error_message = EXCLUDED.error_message;
+  SELECT hit_count INTO hits FROM public.sync_failures
+   WHERE user_id IS NULL AND error_hash = 'rls-anon-hash' AND failure_day = '2026-12-20';
+  IF hits <> 2 THEN
+    RAISE EXCEPTION 'FAIL [sync_failures]: anonymous upsert left hit_count = %, expected 2', hits;
+  END IF;
+END $$;
+
+ROLLBACK;
