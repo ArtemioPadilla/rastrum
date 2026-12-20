@@ -106,6 +106,13 @@ jobs:
 
           GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 
+          -- Supabase projects ship this default privilege, so every function
+          -- the schema creates gets an explicit EXECUTE grant for anon and
+          -- authenticated that `REVOKE ... FROM PUBLIC` does not remove.
+          -- Mirrored here so lint check 4 sees anon the way production does.
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+
           -- Storage stubs (Supabase manages these on real projects).
           CREATE SCHEMA IF NOT EXISTS storage;
 
