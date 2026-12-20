@@ -13,6 +13,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -43,10 +44,8 @@ async function verifyToken(
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || !data.scopes.includes(requiredScope)) return null;
 
-  // Update last_used_at — fire and forget
-  supabase.from('user_api_tokens')
-    .update({ last_used_at: new Date().toISOString() })
-    .eq('id', data.id);
+  // Not awaited: the response does not wait on it (see _shared/token-usage.ts).
+  void touchTokenLastUsed(supabase, String(data.id), 'api');
 
   return { user_id: data.user_id, scopes: data.scopes };
 }

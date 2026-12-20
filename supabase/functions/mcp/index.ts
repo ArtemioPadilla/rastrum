@@ -43,6 +43,7 @@
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -342,10 +343,8 @@ async function verifyToken(
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || data.scopes.length === 0) return null;
 
-  // Fire-and-forget last_used_at update
-  supabase.from('user_api_tokens')
-    .update({ last_used_at: new Date().toISOString() })
-    .eq('id', data.id);
+  // Not awaited: the response does not wait on it (see _shared/token-usage.ts).
+  void touchTokenLastUsed(supabase, String(data.id), 'mcp');
 
   return { user_id: data.user_id, scopes: data.scopes };
 }
