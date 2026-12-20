@@ -4143,6 +4143,8 @@
     "info": "Why is this image hidden?",
     "reason_graphic": "Marked by the observer as graphic content",
     "reason_dead": "Shows a dead organism",
+    "reason_unknown": "Could not check whether this photo is sensitive",
+    "reveal_first": "Press “Show image” first",
     "dialog_title": "Why is this image hidden?",
     "dialog_body": "Some observations show dead animals, predation, wounds or other content that can be disturbing. Rastrum hides those photos until you choose to see them: the image is not even downloaded until you press “Show image”. The observer always sees their own photos.",
     "dialog_reason_label": "Reason:",

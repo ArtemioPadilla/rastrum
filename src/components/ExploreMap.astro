@@ -482,6 +482,12 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
         ? blurred
         : hasPhoto
         ? `<img src="${thumbUrl}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:6px 6px 0 0;display:block" loading="lazy"/>`
+        : hasVideo && sensitive
+          ? (blurredImageHtml(
+              { content_sensitive: sensitive === 'graphic', vital_status: sensitive === 'dead' ? 'dead' : null },
+              { id: null, alwaysShow: false },
+              { src: String(obsVideoUrl), imgClass: 'w-full h-[140px] rounded-t-md', variant: 'compact' },
+            ) ?? '')
         : hasVideo
           ? `<div id="map-media-thumb-${obsId}" data-media-kind="video" style="width:100%;height:140px;border-radius:6px 6px 0 0;overflow:hidden"></div>`
           : hasAudio

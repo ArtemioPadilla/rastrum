@@ -4,6 +4,7 @@ import { getCachedUser, getSupabase } from './supabase';
 import { getOnboardingState } from './onboarding-state';
 import {
   DEFAULT_SENSITIVE_LABELS,
+  reasonLabel,
   revealedImgHtml,
   sensitivePlaceholderHtml,
   sensitiveReason,
@@ -25,6 +26,7 @@ export function getSensitiveLabels(): SensitiveLabels {
     info: d.labelInfo ?? DEFAULT_SENSITIVE_LABELS.info,
     reasonGraphic: d.labelReasonGraphic ?? DEFAULT_SENSITIVE_LABELS.reasonGraphic,
     reasonDead: d.labelReasonDead ?? DEFAULT_SENSITIVE_LABELS.reasonDead,
+    reasonUnknown: d.labelReasonUnknown ?? DEFAULT_SENSITIVE_LABELS.reasonUnknown,
   };
 }
 
@@ -44,20 +46,21 @@ export function getSensitiveViewer(): Promise<SensitiveViewer> {
 
 /**
  * Sensitivity flags for observations a surface got without them (RPCs,
- * views). One request; an empty map on error, which leaves photos blurred
- * only where the caller already knew the flags.
+ * views), in one request. Fails closed: an id whose flags could not be read
+ * (error, offline, row not returned) is marked `unverified` and stays hidden.
  */
 export async function fetchSensitiveFlags(ids: string[]): Promise<Map<string, SensitiveFlags>> {
   const out = new Map<string, SensitiveFlags>();
   const unique = [...new Set(ids.filter(Boolean))];
   if (unique.length === 0) return out;
   try {
-    const { data } = await getSupabase()
+    const { data, error } = await getSupabase()
       .from('observations')
       .select('id, observer_id, content_sensitive, vital_status')
       .in('id', unique);
-    for (const r of (data ?? []) as Array<SensitiveFlags & { id: string }>) out.set(r.id, r);
-  } catch { /* offline: keep going without flags */ }
+    if (!error) for (const r of (data ?? []) as Array<SensitiveFlags & { id: string }>) out.set(r.id, r);
+  } catch { /* offline: everything below becomes unverified */ }
+  for (const id of unique) if (!out.has(id)) out.set(id, { unverified: true });
   return out;
 }
 
@@ -103,7 +106,7 @@ function openInfo(reason: string, trigger: HTMLElement): void {
   if (!dialog) return;
   const labels = getSensitiveLabels();
   const reasonEl = dialog.querySelector<HTMLElement>('[data-sensitive-dialog-reason]');
-  if (reasonEl) reasonEl.textContent = reason === 'dead' ? labels.reasonDead : labels.reasonGraphic;
+  if (reasonEl) reasonEl.textContent = reasonLabel(reason, labels);
   dialog.addEventListener('close', () => trigger.focus(), { once: true });
   if (typeof dialog.showModal === 'function') dialog.showModal();
   else dialog.setAttribute('open', '');

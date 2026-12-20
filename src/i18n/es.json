@@ -4143,6 +4143,8 @@
     "info": "¿Por qué está oculta esta imagen?",
     "reason_graphic": "El observador la marcó como contenido gráfico",
     "reason_dead": "Muestra un organismo muerto",
+    "reason_unknown": "No se pudo comprobar si esta foto es sensible",
+    "reveal_first": "Primero presiona «Mostrar imagen»",
     "dialog_title": "¿Por qué está oculta esta imagen?",
     "dialog_body": "Algunas observaciones muestran animales muertos, depredación, heridas u otro contenido que puede resultar perturbador. Rastrum oculta esas fotos hasta que eliges verlas: la imagen ni siquiera se descarga hasta que presionas «Mostrar imagen». Quien hizo la observación siempre ve sus propias fotos.",
     "dialog_reason_label": "Motivo:",

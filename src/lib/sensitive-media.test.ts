@@ -17,6 +17,14 @@ describe('sensitiveReason / isSensitive', () => {
   });
 });
 
+describe('unverified flags', () => {
+  it('hide the photo with the unknown reason, even for a signed-in viewer', () => {
+    expect(sensitiveReason({ unverified: true })).toBe('unknown');
+    expect(shouldBlur({ unverified: true }, { id: OWNER, alwaysShow: false })).toBe(true);
+    expect(shouldBlur({ unverified: true }, { id: null, alwaysShow: true })).toBe(false);
+  });
+});
+
 describe('shouldBlur', () => {
   const obs = { content_sensitive: true, observer_id: OWNER };
   it('blurs for anonymous and other viewers', () => {

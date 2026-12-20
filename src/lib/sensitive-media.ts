@@ -8,6 +8,8 @@ export interface SensitiveFlags {
   content_sensitive?: boolean | null;
   vital_status?: string | null;
   observer_id?: string | null;
+  /** Flags could not be fetched (offline, error, row not returned): hide to be safe. */
+  unverified?: boolean;
 }
 
 export interface SensitiveViewer {
@@ -17,11 +19,12 @@ export interface SensitiveViewer {
   alwaysShow: boolean;
 }
 
-export type SensitiveReason = 'graphic' | 'dead';
+export type SensitiveReason = 'graphic' | 'dead' | 'unknown';
 
 export function sensitiveReason(o: SensitiveFlags): SensitiveReason | null {
   if (o.content_sensitive === true) return 'graphic';
   if (o.vital_status === 'dead') return 'dead';
+  if (o.unverified === true) return 'unknown';
   return null;
 }
 
@@ -43,6 +46,7 @@ export interface SensitiveLabels {
   info: string;
   reasonGraphic: string;
   reasonDead: string;
+  reasonUnknown: string;
 }
 
 export const DEFAULT_SENSITIVE_LABELS: SensitiveLabels = {
@@ -51,6 +55,7 @@ export const DEFAULT_SENSITIVE_LABELS: SensitiveLabels = {
   info: 'Why is this image hidden?',
   reasonGraphic: 'Marked by the observer as graphic content',
   reasonDead: 'Shows a dead organism',
+  reasonUnknown: 'Could not check whether this photo is sensitive',
 };
 
 export interface PlaceholderOpts {
@@ -70,12 +75,18 @@ export interface PlaceholderOpts {
   photoId?: string;
 }
 
+export function reasonLabel(reason: string, l: SensitiveLabels): string {
+  if (reason === 'dead') return l.reasonDead;
+  if (reason === 'unknown') return l.reasonUnknown;
+  return l.reasonGraphic;
+}
+
 const EYE_OFF =
   '<svg aria-hidden="true" class="w-6 h-6 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.9 5.1A9.8 9.8 0 0112 5c5 0 9 4.5 10 7-.4 1-1.2 2.3-2.4 3.5M6.2 6.2C4.3 7.5 2.9 9.4 2 12c1 2.5 5 7 10 7 1.6 0 3.1-.4 4.4-1.1"/></svg>';
 
 export function sensitivePlaceholderHtml(opts: PlaceholderOpts): string {
   const l = opts.labels ?? DEFAULT_SENSITIVE_LABELS;
-  const reasonText = opts.reason === 'dead' ? l.reasonDead : l.reasonGraphic;
+  const reasonText = reasonLabel(opts.reason, l);
   const common =
     `data-sensitive-media data-src="${ESC(opts.src)}" data-alt="${ESC(opts.alt ?? '')}" ` +
     `data-img-class="${ESC(opts.imgClass)}" data-reason="${opts.reason}"` +
