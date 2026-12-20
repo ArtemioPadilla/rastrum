@@ -216,7 +216,7 @@ const { lang } = Astro.props;
   }
 
   async function initMap(place: { geometry_geojson: { coordinates: unknown }; centroid_geojson: { coordinates: [number, number] } | null }) {
-    const maplibregl = await import('maplibre-gl');
+    const maplibregl = await import('../lib/maplibre');
     const mapEl = document.getElementById('place-map')!;
     const centroid = place.centroid_geojson?.coordinates ?? [0, 0];
 

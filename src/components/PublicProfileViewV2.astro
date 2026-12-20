@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 /**
  * Module 25 v1.2.0 — public profile, gated by the privacy matrix.
  *
@@ -248,11 +250,11 @@ const sponsoringI18n = {
 <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script type="application/json" id="public-profile-i18n" set:html={JSON.stringify(sponsoringI18n)}></script>
 
@@ -672,7 +674,7 @@ const sponsoringI18n = {
           const isDark = document.documentElement.classList.contains('dark');
 
           const initProfileMap = async () => {
-            const maplibregl = (await import('maplibre-gl')).default;
+            const maplibregl = (await import('../lib/maplibre'));
 
             // Assign a unique id so MapLibre can find the container
             const containerId = `pp-map-${profileId.replace(/-/g, '')}`;

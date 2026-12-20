@@ -11,6 +11,9 @@ import { execSync } from 'node:child_process';
 // components. Every other consumer MUST use a dynamic
 // `await import('maplibre-gl')` so the chunk is only fetched when the
 // map is actually about to mount.
+//
+// Since maplibre-gl 6 the runtime import goes through src/lib/maplibre.ts
+// (it sets the worker URL), so "maplibre" below means either specifier.
 
 const REPO_ROOT = resolve(__dirname, '../..');
 
@@ -19,7 +22,12 @@ const REPO_ROOT = resolve(__dirname, '../..');
 // additions in code review.
 const STATIC_IMPORT_ALLOWLIST = new Set<string>([
   'src/components/ExploreMap.astro',
+  // The loader itself: it is only ever reached through a dynamic import
+  // (or ExploreMap's static one), so its static import costs nothing extra.
+  'src/lib/maplibre.ts',
 ]);
+
+const MAPLIBRE_SPECIFIER = String.raw`['"](?:maplibre-gl|(?:\.\.?\/)+lib\/maplibre)['"]`;
 
 function listSourceFiles(): string[] {
   const out = execSync(
@@ -38,7 +46,7 @@ describe('bundle-imports — MapLibre is dynamically imported off map routes', (
   });
 
   it('only allowlisted files static-import maplibre-gl', () => {
-    const staticImportRe = /^[\s]*import\s+[^;]*?from\s+['"]maplibre-gl['"]/m;
+    const staticImportRe = new RegExp(String.raw`^[\s]*import\s+(?!type\b)[^;]*?from\s+` + MAPLIBRE_SPECIFIER, 'm');
     const violators: string[] = [];
     for (const rel of files) {
       const abs = resolve(REPO_ROOT, rel);
@@ -50,8 +58,8 @@ describe('bundle-imports — MapLibre is dynamically imported off map routes', (
   });
 
   it('every non-allowlisted maplibre consumer uses dynamic import', () => {
-    const dynamicRe = /import\(\s*['"]maplibre-gl['"]/;
-    const consumerRe = /maplibre-gl/;
+    const dynamicRe = new RegExp(String.raw`import\(\s*` + MAPLIBRE_SPECIFIER);
+    const consumerRe = /maplibre-gl|lib\/maplibre/;
     const missingDynamic: string[] = [];
     for (const rel of files) {
       if (STATIC_IMPORT_ALLOWLIST.has(rel)) continue;

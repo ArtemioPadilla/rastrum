@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 interface Props {
   mode: 'view' | 'edit';
   initialCoords?: { lat: number; lng: number } | null;
@@ -158,11 +160,11 @@ const initialLng  = initialCoords?.lng ?? '';
      with JS disabled. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4.7.0/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.0/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
   import { MEXICO_DEFAULT_CENTER, isValidLatLng } from '../lib/media-helpers';
@@ -236,7 +238,7 @@ const initialLng  = initialCoords?.lng ?? '';
 
     if (!state.map) {
       try {
-        const maplibre = (await import('maplibre-gl')).default;
+        const maplibre = (await import('../lib/maplibre'));
         state.map = new maplibre.Map({
           container: state.container,
           style: MAP_STYLE_STREET,
@@ -402,7 +404,7 @@ const initialLng  = initialCoords?.lng ?? '';
     const lng = parseFloat(el.dataset.mappickerInitialLng ?? '');
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     try {
-      const maplibre = (await import('maplibre-gl')).default;
+      const maplibre = (await import('../lib/maplibre'));
       const map = new maplibre.Map({
         container: el,
         style: MAP_STYLE_STREET,

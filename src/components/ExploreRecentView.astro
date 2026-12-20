@@ -771,7 +771,7 @@ const distancePage = page as unknown as Record<string, string>;
 
     async function initMap(_rows: Row[]) {
       if (!mapBlockEl) return;
-      const { default: maplibregl } = await import('maplibre-gl' as string) as unknown as { default: {
+      const maplibregl = await import('../lib/maplibre') as unknown as {
         Map: new (o: Record<string, unknown>) => {
           on: (e: string, cb: () => void) => void;
           resize: () => void;
@@ -780,7 +780,7 @@ const distancePage = page as unknown as Record<string, string>;
         Marker: new (o?: Record<string, unknown>) => { setLngLat: (c: [number,number]) => { addTo: (m: unknown) => unknown } };
         NavigationControl: new () => unknown;
         Popup: new (o?: Record<string, unknown>) => { setHTML: (h: string) => { setLngLat: (c: [number,number]) => { addTo: (m: unknown) => unknown } } };
-      }};
+      };
 
       // Collect rows with coordinates (stored as lat/lng in state_province — fallback CDMX)
       // Note: observations don't have lat/lng directly exposed in the Row type here,
