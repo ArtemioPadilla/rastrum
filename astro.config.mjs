@@ -2,6 +2,23 @@
 import { defineConfig } from 'astro/config';
 import tailwind from '@astrojs/tailwind';
 import sitemap from '@astrojs/sitemap';
+import { execSync } from 'node:child_process';
+import { includeInSitemap } from './scripts/lib/sitemap-filter.mjs';
+
+// lastmod for static pages = date of the commit being built. Static pages
+// only change when a commit lands, so a weekly rebuild without commits keeps
+// the same lastmod instead of claiming fresh content. Omitted when git is
+// unavailable rather than faked with the build time.
+function headCommitDate() {
+  try {
+    const iso = execSync('git log -1 --format=%cI', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString().trim();
+    return iso ? new Date(iso).toISOString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const SITE_LASTMOD = headCommitDate();
 
 // https://astro.build/config
 export default defineConfig({
@@ -15,7 +32,11 @@ export default defineConfig({
         defaultLocale: 'en',
         locales: { en: 'en-US', es: 'es-MX' },
       },
-      filter: (page) => !page.includes('/auth/callback'),
+      filter: (page) => includeInSitemap(page),
+      serialize(item) {
+        if (SITE_LASTMOD) item.lastmod = SITE_LASTMOD;
+        return item;
+      },
     }),
   ],
   i18n: {
