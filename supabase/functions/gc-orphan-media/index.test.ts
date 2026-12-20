@@ -1,0 +1,318 @@
+import { assert, assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import {
+  eligibleSoftDeleted,
+  fetchAllPages,
+  handler,
+  keysFromUrl,
+  orphanCandidates,
+  resolveMaxDeletes,
+  resolveMode,
+  runGc,
+  type GcStorage,
+  type GcStore,
+  type R2Object,
+  type SoftDeletedRow,
+} from './index.ts';
+
+const NOW = new Date('2026-12-20T12:00:00Z');
+const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
+const URL_OF = (key: string) => `https://media.rastrum.org/${key}`;
+
+function row(id: string, key: string, deletedDaysAgo: number, thumbKey?: string): SoftDeletedRow {
+  return {
+    id,
+    url: URL_OF(key),
+    thumbnail_url: thumbKey ? URL_OF(thumbKey) : null,
+    file_size_bytes: 1000,
+    deleted_at: daysAgo(deletedDaysAgo).toISOString(),
+  };
+}
+
+function obj(key: string, ageDays: number, size = 10): R2Object {
+  return { key, lastModified: daysAgo(ageDays), size };
+}
+
+interface World {
+  soft?: SoftDeletedRow[];
+  referenced?: string[];
+  /** keys a re-check reports as referenced (live rows or any row). */
+  live?: string[];
+  any?: string[];
+  objects?: Record<string, R2Object[]>;
+  failRefs?: boolean;
+  failRemove?: string[];
+}
+
+function setup(w: World) {
+  const removed: string[] = [];
+  const hardDeleted: string[][] = [];
+  const store: GcStore = {
+    softDeletedRows: () => Promise.resolve(w.soft ?? []),
+    allReferencedKeys: () => w.failRefs ? Promise.reject(new Error('db')) : Promise.resolve(new Set(w.referenced ?? [])),
+    isReferenced: (key, { liveOnly }) =>
+      Promise.resolve((w.live ?? []).includes(key) || (!liveOnly && (w.any ?? []).includes(key))),
+    hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
+  };
+  const storage: GcStorage = {
+    list: (prefix) => Promise.resolve(w.objects?.[prefix] ?? []),
+    remove: (key) => {
+      if ((w.failRemove ?? []).includes(key)) return Promise.reject(new Error(`R2 delete failed for ${key}`));
+      removed.push(key);
+      return Promise.resolve();
+    },
+  };
+  return { store, storage, removed, hardDeleted };
+}
+
+// ── mode: dry run unless explicitly asked ───────────────────────────
+
+Deno.test('resolveMode: dry run unless the body says {"mode":"delete"}; env switches win', () => {
+  assertEquals(resolveMode({}, null), 'dry_run');
+  assertEquals(resolveMode({}, {}), 'dry_run');
+  assertEquals(resolveMode({}, { mode: 'DELETE' }), 'dry_run');
+  assertEquals(resolveMode({}, { mode: true }), 'dry_run');
+  assertEquals(resolveMode({}, { mode: 'delete' }), 'delete');
+  assertEquals(resolveMode({ dryRun: 'true' }, { mode: 'delete' }), 'dry_run');
+  assertEquals(resolveMode({ disabled: 'true' }, { mode: 'delete' }), 'disabled');
+});
+
+Deno.test('resolveMaxDeletes: default 500, never above 500', () => {
+  assertEquals(resolveMaxDeletes(undefined), 500);
+  assertEquals(resolveMaxDeletes('100'), 100);
+  assertEquals(resolveMaxDeletes('5000'), 500);
+  assertEquals(resolveMaxDeletes('0'), 500);
+});
+
+Deno.test('dry run: nothing is removed from R2 and no row is hard-deleted, counts are reported', async () => {
+  const w = setup({
+    soft: [row('r1', 'observations/o1/a.jpg', 10)],
+    objects: { 'observations/': [obj('observations/o9/z.jpg', 30, 500)] },
+  });
+  const report = await runGc({ mode: 'dry_run', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(w.hardDeleted, []);
+  assertEquals(report.soft_deleted.deleted, 1);
+  assertEquals(report.soft_deleted.rows_hard_deleted, 1);
+  assertEquals(report.orphans['observations/'].candidates, 1);
+  assertEquals(report.orphans['observations/'].bytes, 500);
+});
+
+// ── phase 1: soft-deleted ≥ 7 days ──────────────────────────────────
+
+Deno.test('soft-deleted rows are eligible only at 7 days or more', () => {
+  const rows = [row('new', 'observations/a/1.jpg', 6.9), row('edge', 'observations/a/2.jpg', 7), row('old', 'observations/a/3.jpg', 30)];
+  assertEquals(eligibleSoftDeleted(rows, NOW).map((e) => e.row.id), ['edge', 'old']);
+});
+
+Deno.test('phase 1 deletes url + thumbnail, then hard-deletes the row', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8, 'observations/o1/a-thumb.jpg')] });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed.sort(), ['observations/o1/a-thumb.jpg', 'observations/o1/a.jpg']);
+  assertEquals(w.hardDeleted, [['r1']]);
+  assertEquals(report.soft_deleted.rows_hard_deleted, 1);
+});
+
+Deno.test('phase 1 keeps an object a live row still references (re-check) and keeps the row', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], live: ['observations/o1/a.jpg'] });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(w.hardDeleted, []);
+  assertEquals(report.soft_deleted.kept_live_reference, 1);
+});
+
+Deno.test('phase 1: an R2 failure keeps the row for the next run', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], failRemove: ['observations/o1/a.jpg'] });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.hardDeleted, []);
+  assertEquals(report.soft_deleted.errors, 1);
+});
+
+// ── phase 2: no row at all and ≥ 7 days old ─────────────────────────
+
+Deno.test('orphanCandidates: referenced and too-new objects are never candidates', () => {
+  const plan = orphanCandidates(
+    [obj('observations/a/ref.jpg', 90), obj('observations/a/new.jpg', 6), obj('observations/a/old.jpg', 7)],
+    new Set(['observations/a/ref.jpg']),
+    NOW,
+  );
+  assertEquals(plan.candidates.map((o) => o.key), ['observations/a/old.jpg']);
+  assertEquals(plan.referenced, 1);
+  assertEquals(plan.tooNew, 1);
+});
+
+Deno.test('phase 2 deletes old unreferenced objects and keeps one a re-check finds', async () => {
+  const w = setup({
+    referenced: ['avatars/u1/me.jpg'],
+    any: ['observations/o2/raced.jpg'],
+    objects: {
+      'observations/': [obj('observations/o1/orphan.jpg', 30), obj('observations/o2/raced.jpg', 30), obj('observations/o3/fresh.jpg', 1)],
+      'avatars/': [obj('avatars/u1/me.jpg', 300), obj('avatars/u2/old.jpg', 300)],
+    },
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed.sort(), ['avatars/u2/old.jpg', 'observations/o1/orphan.jpg']);
+  assertEquals(report.orphans['observations/'].kept_on_recheck, 1);
+  assertEquals(report.orphans['observations/'].too_new, 1);
+  assertEquals(report.orphans['avatars/'].referenced, 1);
+});
+
+Deno.test('phase 2 fails closed: no reference set, nothing in phase 2 is deleted', async () => {
+  const w = setup({ failRefs: true, objects: { 'observations/': [obj('observations/o1/x.jpg', 99)] } });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assert(report.aborted.includes('orphans'));
+});
+
+// ── cap per run ─────────────────────────────────────────────────────
+
+Deno.test('at most maxDeletes objects per run, phase 1 first, capped is reported', async () => {
+  const w = setup({
+    soft: [row('r1', 'observations/s/1.jpg', 9), row('r2', 'observations/s/2.jpg', 9)],
+    objects: { 'observations/': ['a', 'b', 'c', 'd'].map((k) => obj(`observations/o/${k}.jpg`, 30)) },
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 3 }, w.store, w.storage);
+  assertEquals(w.removed.length, 3);
+  assert(w.removed.includes('observations/s/1.jpg') && w.removed.includes('observations/s/2.jpg'));
+  assertEquals(report.capped, true);
+});
+
+// ── reference reading ───────────────────────────────────────────────
+
+Deno.test('fetchAllPages reads past PostgREST\'s page limit and throws on an error', async () => {
+  const all = Array.from({ length: 2500 }, (_, i) => i);
+  const pages: Array<[number, number]> = [];
+  const rows = await fetchAllPages<number>((from, to) => {
+    pages.push([from, to]);
+    return Promise.resolve({ data: all.slice(from, to + 1), error: null });
+  }, 1000);
+  assertEquals(rows.length, 2500);
+  assertEquals(pages, [[0, 999], [1000, 1999], [2000, 2999]]);
+  await assertRejects(() => fetchAllPages(() => Promise.resolve({ data: null, error: { message: 'x' } })));
+});
+
+Deno.test('keysFromUrl finds the key behind any host, path prefix or query string', () => {
+  assertEquals(keysFromUrl('https://media.rastrum.org/observations/o/a.jpg'), ['observations/o/a.jpg']);
+  assert(keysFromUrl('https://x.supabase.co/storage/v1/object/public/avatars/u/me.png?v=3').includes('avatars/u/me.png'));
+  assertEquals(keysFromUrl('observations/o/b.jpg'), ['observations/o/b.jpg']);
+});
+
+// ── output never carries keys or URLs ───────────────────────────────
+
+Deno.test('the report holds counts only, never an object key', async () => {
+  const keys = ['observations/o1/secret-a.jpg', 'avatars/u9/secret-b.jpg'];
+  const w = setup({
+    soft: [row('r1', keys[0], 9)],
+    objects: { 'avatars/': [obj(keys[1], 99)] },
+    failRemove: [keys[1]],
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  const text = JSON.stringify(report);
+  for (const k of keys) assert(!text.includes(k), `report leaks ${k}`);
+  assert(!text.includes('media.rastrum.org'));
+});
+
+// ── handler gate ────────────────────────────────────────────────────
+
+Deno.test('handler: no X-Cron-Secret → 403; kill switch → skipped; missing env → 500', async () => {
+  const saved = ['CRON_SECRET', 'GC_ORPHAN_MEDIA_DISABLED', 'R2_BUCKET_NAME'].map((k) => [k, Deno.env.get(k)] as const);
+  try {
+    Deno.env.set('CRON_SECRET', 'expected');
+    const denied = await handler(new Request('http://localhost/', { method: 'POST' }));
+    assertEquals(denied.status, 403);
+    await denied.body?.cancel();
+
+    Deno.env.set('GC_ORPHAN_MEDIA_DISABLED', 'true');
+    const off = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'expected' }, body: '{"mode":"delete"}' }));
+    assertEquals((await off.json()).reason, 'kill_switch');
+
+    Deno.env.delete('GC_ORPHAN_MEDIA_DISABLED');
+    Deno.env.delete('R2_BUCKET_NAME');
+    const unconfigured = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'expected' } }));
+    assertEquals(unconfigured.status, 500);
+    await unconfigured.body?.cancel();
+  } finally {
+    for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  }
+});
+
+// ── Supabase-backed store against a fake PostgREST ──────────────────
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { supabaseStore } from './index.ts';
+
+async function withPostgrest<T>(
+  respond: (u: URL, req: Request) => Response,
+  fn: (store: GcStore, seen: URL[]) => Promise<T>,
+): Promise<T> {
+  const seen: URL[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(String(input), init);
+    const u = new URL(req.url);
+    seen.push(u);
+    return Promise.resolve(respond(u, req));
+  };
+  try {
+    const db = createClient('http://pg.test', 'k', { auth: { persistSession: false, autoRefreshToken: false } });
+    return await fn(supabaseStore(db), seen);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+const countResponse = (n: number) => new Response(null, { status: 200, headers: { 'content-range': `*/${n}` } });
+
+Deno.test('store.isReferenced: live-only filters media_files on deleted_at, and any match keeps the key', async () => {
+  const key = 'observations/o1/a_b.jpg';
+  await withPostgrest(
+    (u) => countResponse(u.pathname === '/rest/v1/users' ? 1 : 0),
+    async (store, seen) => {
+      assertEquals(await store.isReferenced(key, { liveOnly: true }), true);
+      const media = seen.filter((u) => u.pathname === '/rest/v1/media_files');
+      assertEquals(media.length, 2);
+      for (const u of media) assertEquals(u.searchParams.get('deleted_at'), 'is.null');
+      const users = seen.find((u) => u.pathname === '/rest/v1/users')!;
+      assertEquals(users.searchParams.get('avatar_url'), 'like.%observations/o1/a\\_b.jpg%');
+    },
+  );
+  await withPostgrest(() => countResponse(0), async (store, seen) => {
+    assertEquals(await store.isReferenced(key, { liveOnly: false }), false);
+    assert(seen.every((u) => !u.searchParams.has('deleted_at')));
+  });
+});
+
+Deno.test('store.isReferenced: a failed re-check throws instead of saying "unreferenced"', async () => {
+  await withPostgrest(
+    () => new Response('{"message":"x"}', { status: 500, headers: { 'content-type': 'application/json' } }),
+    async (store) => {
+      await assertRejects(() => store.isReferenced('observations/a/b.jpg', { liveOnly: false }));
+    },
+  );
+});
+
+Deno.test('store.allReferencedKeys pages through every table and throws on an error', async () => {
+  const media = Array.from({ length: 1500 }, (_, i) => ({ url: `https://media.rastrum.org/observations/o/${i}.jpg`, thumbnail_url: null }));
+  await withPostgrest((u, req) => {
+    if (u.pathname === '/rest/v1/media_files') {
+      const [from, to] = (req.headers.get('range') ?? u.searchParams.get('offset') ?? '0-999').split('-').map(Number);
+      const offset = Number(u.searchParams.get('offset') ?? from);
+      const limit = Number(u.searchParams.get('limit') ?? (to - from + 1));
+      return new Response(JSON.stringify(media.slice(offset, offset + limit)), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.pathname === '/rest/v1/users') {
+      return new Response(JSON.stringify([{ avatar_url: 'https://media.rastrum.org/avatars/u/me.png?v=2' }]), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  }, async (store) => {
+    const keys = await store.allReferencedKeys();
+    assert(keys.has('observations/o/0.jpg'));
+    assert(keys.has('observations/o/1499.jpg'), 'second page read');
+    assert(keys.has('avatars/u/me.png'));
+  });
+  await withPostgrest(
+    (u) => u.pathname === '/rest/v1/badges'
+      ? new Response('{"message":"x"}', { status: 500, headers: { 'content-type': 'application/json' } })
+      : new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }),
+    async (store) => { await assertRejects(() => store.allReferencedKeys()); },
+  );
+});
