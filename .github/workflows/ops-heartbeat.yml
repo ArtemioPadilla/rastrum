@@ -13,7 +13,9 @@ name: Ops heartbeat
 #   3. bursts of function_errors (≥ 5 of one function+code)
 #   4. daily-or-faster cron jobs that have not run in 26 hours
 # and, in a second job that needs no secret, when rastrum.org has not served
-# a commit of main for more than 8 days (deploys green but shipping nothing).
+# a commit of main for more than 8 days (deploys green but shipping nothing),
+# and in a third (also secret-free) when an Edge Function stops answering
+# OPTIONS or the rastrum.org registration is within 60 days of expiring.
 #
 # Only job names, status codes and counts are printed: Actions logs of a
 # public repo are public, so response bodies and error messages stay in
@@ -75,12 +77,20 @@ jobs:
               GROUP BY 1, 2) s
             WHERE n >= 5 ORDER BY n DESC")
 
+          # Runs match by jobid OR by command: cron-schedules.sql unschedules
+          # and reschedules every job, which gives it a new jobid, and its
+          # history stays under the old one. Without the command match every
+          # db-apply made all jobs look stalled. A job whose command changed
+          # is still flagged until its first run under the new command.
           stalled=$(q "
+            WITH runs AS (
+              SELECT jobid, command, max(start_time) AS last_run
+              FROM cron.job_run_details GROUP BY jobid, command)
             SELECT j.jobname
             FROM cron.job j
             LEFT JOIN LATERAL (
-              SELECT max(start_time) AS last_run
-              FROM cron.job_run_details r WHERE r.jobid = j.jobid) lr ON true
+              SELECT max(r.last_run) AS last_run FROM runs r
+              WHERE r.jobid = j.jobid OR r.command = j.command) lr ON true
             WHERE j.active
               AND split_part(j.schedule, ' ', 3) = '*'
               AND split_part(j.schedule, ' ', 4) = '*'
@@ -152,3 +162,28 @@ jobs:
             exit 1
           fi
           echo "### ✅ $msg" >> "$GITHUB_STEP_SUMMARY"
+
+  public-endpoints:
+    # Two outward checks that need no secret, each a script proven to fail on
+    # a bad input (tests/unit/ops-heartbeat-checks.test.ts):
+    #   - S12: every Edge Function under supabase/functions/ answers OPTIONS
+    #     (a 404 or 5xx means Supabase stopped serving it, even if the
+    #     dashboard says ACTIVE). The list comes from the checkout, not here.
+    #   - S15: rastrum.org does not expire within 60 days (RDAP).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PROJECT_REF: reppvlqejgoqvitturxp
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Every Edge Function is served
+        env:
+          FUNCTIONS_URL: https://${{ env.PROJECT_REF }}.supabase.co/functions/v1
+        run: scripts/check-ef-serving.sh "$FUNCTIONS_URL"
+
+      - name: rastrum.org registration is not about to expire
+        if: ${{ !cancelled() }}
+        run: scripts/check-domain-expiry.sh rastrum.org 60

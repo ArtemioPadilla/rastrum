@@ -36,6 +36,16 @@
 --   v10 (2026-05-08): added 'refresh-taxon-ranges-weekly' (Sundays 04:00 UTC)
 --                     for #742 — rebuilds the per-taxon convex-hull range
 --                     index used by the submit-time outlier alert.
+--   v11 (2026-12-20): added 'recompute-taxa-cache-nightly' (03:20 UTC). The
+--                     EF and its schema comment always said nightly, but no
+--                     job existed, so probable_taxa_cache never refreshed.
+--                     Added 'ai-accuracy-weekly' (Mondays 09:30 UTC), plain
+--                     SQL, snapshots public.ai_accuracy (plan 2.7).
+--   v12 (2026-12-20): every cron net.http_post passes timeout_milliseconds
+--                     := 120000. pg_net's default (5 s) cut off slow EFs and
+--                     the first ops heartbeat counted 17 timeouts in 6 h.
+--                     120 s stays under the Edge Function wall-clock limit.
+--                     Guarded by tests/unit/cron-http-timeout.test.ts.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -51,7 +61,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/recompute-streaks'));
 
@@ -61,7 +72,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/award-badges'));
 
@@ -73,7 +85,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/plantnet-monitor'));
 
@@ -86,7 +99,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/streak-push'));
 
@@ -113,7 +127,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/recompute-user-stats'));
 
@@ -191,7 +206,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/refresh-taxon-ranges'));
 
@@ -206,9 +222,36 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/kairos-fire'));
+
+  -- 14. recompute-taxa-cache-nightly — 03:20 UTC (#803)
+  --     Rebuilds probable_taxa_cache per geohash5 cell via the
+  --     recompute_probable_taxa_cache() RPC. 03:20 keeps it clear of the
+  --     03:00 rarity refresh and the 03:45 rarity-tier recompute.
+  PERFORM cron.unschedule('recompute-taxa-cache-nightly')
+    FROM cron.job WHERE jobname = 'recompute-taxa-cache-nightly';
+  PERFORM cron.schedule('recompute-taxa-cache-nightly', '20 3 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/recompute-taxa-cache'));
+
+  -- 15. ai-accuracy-weekly — Mondays 09:30 UTC (plan 2.7)
+  --     Plain SQL, no Edge Function: snapshot_ai_accuracy() replaces the
+  --     current ISO week's rows in ai_accuracy_weekly, so a re-run is safe.
+  PERFORM cron.unschedule('ai-accuracy-weekly')
+    FROM cron.job WHERE jobname = 'ai-accuracy-weekly';
+  PERFORM cron.schedule(
+    'ai-accuracy-weekly',
+    '30 9 * * 1',
+    $$ SELECT public.snapshot_ai_accuracy(); $$
+  );
 
   RAISE NOTICE '✓ Cron schedules applied';
 END
@@ -223,7 +266,9 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'auto-revoke-expired-roles-daily', 'expire-stale-proposals-hourly',
                   'reconcile-webhook-deliveries',
                   'kairos-fire-15min',
-                  'refresh-taxon-ranges-weekly')
+                  'refresh-taxon-ranges-weekly',
+                  'recompute-taxa-cache-nightly',
+                  'ai-accuracy-weekly')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
@@ -264,7 +309,8 @@ SELECT cron.unschedule('ai_credentials_heartbeat')
 SELECT cron.schedule('ai_credentials_heartbeat', '0 4 * * 0',
   $$SELECT net.http_post(
     url := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/sponsorships/heartbeat',
-    headers := jsonb_build_object('Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'sponsorships_cron_token' LIMIT 1))
+    headers := jsonb_build_object('Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'sponsorships_cron_token' LIMIT 1)),
+    timeout_milliseconds := 120000
   )$$);
 
 SELECT cron.unschedule('ai_notifications_monthly_reset')
@@ -353,7 +399,8 @@ SELECT cron.schedule('gc_orphan_media', '30 4 * * 0',
          WHERE name = 'gc_orphan_media_cron_token'
          LIMIT 1
       )
-    )
+    ),
+    timeout_milliseconds := 120000
   )$$);
 
 -- ─────────────────────────────────────────────────────────────────
@@ -375,7 +422,8 @@ SELECT cron.schedule('retry-unidentified', '*/30 * * * *',
   $$SELECT net.http_post(
     url     := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/retry-unidentified',
     headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-    body    := '{}'::jsonb
+    body    := '{}'::jsonb,
+    timeout_milliseconds := 120000
   )$$);
 
 -- ─────────────────────────────────────────────────────────────────

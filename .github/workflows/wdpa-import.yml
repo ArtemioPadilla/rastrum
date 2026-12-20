@@ -23,6 +23,10 @@ on:
         type: boolean
         required: false
         default: false
+      release:
+        description: 'Release file override, e.g. WDPA_Dec2026_Public_shp.zip (default: newest found)'
+        required: false
+        default: ''
   schedule:
     - cron: '0 6 1 1 *'   # Jan 1st 06:00 UTC
 
@@ -36,12 +40,12 @@ jobs:
     timeout-minutes: 60    # WDPA archive is ~500 MB; allow generous time
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Install GDAL (ogr2ogr)
         run: sudo apt-get install -y --no-install-recommends gdal-bin
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: '22'
           cache: npm
@@ -52,9 +56,12 @@ jobs:
       - name: Run WDPA import
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          WDPA_RELEASE: ${{ inputs.release }}
+          COUNTRY: ${{ inputs.country || 'MEX' }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS="--country ${{ inputs.country || 'MEX' }}"
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry-run"
+          ARGS=(--country "$COUNTRY")
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
           fi
-          npx tsx scripts/import-wdpa.ts $ARGS
+          npx tsx scripts/import-wdpa.ts "${ARGS[@]}"

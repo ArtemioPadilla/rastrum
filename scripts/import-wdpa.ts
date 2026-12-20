@@ -34,16 +34,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as https from "node:https";
 import * as http from "node:http";
+import { headStatusProbe, resolveWdpaUrl } from "./lib/wdpa-release";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
-// WDPA bulk download — free shapefile, no API key required (CC BY 4.0)
-// The shp_0 archive contains the main polygon layer for all countries.
-const WDPA_URL =
-  "https://d1gam3xoknrgr2.cloudfront.net/current/WDPA_May2026_Public_shp.zip";
-// NOTE: WDPA releases a new file monthly. If this URL returns 404, check:
-// https://www.protectedplanet.net/en/resources for the current filename.
-// Pattern: WDPA_<MonthYear>_Public_shp.zip
+// WDPA bulk download — free shapefile, no API key required (CC BY 4.0).
+// The release name changes monthly; resolveWdpaUrl() finds the current one.
+// Override with WDPA_RELEASE=WDPA_<Mon><YYYY>_Public_shp.zip if needed.
 
 // ISO3 codes to import (v1: Mexico only; expand for LATAM in v2)
 const DEFAULT_COUNTRIES = ["MEX"];
@@ -121,12 +118,18 @@ async function main() {
 
   try {
     // 1. Download
+    const wdpaUrl = await resolveWdpaUrl({
+      now: new Date(),
+      probe: headStatusProbe,
+      override: process.env.WDPA_RELEASE,
+    });
+    console.log(`[wdpa-import] Release: ${wdpaUrl}`);
     const zipPath = path.join(tmpDir, "wdpa.zip");
     if (DRY_RUN) {
-      console.log(`[wdpa-import] DRY RUN: would download ${WDPA_URL}`);
+      console.log(`[wdpa-import] DRY RUN: would download ${wdpaUrl}`);
     } else {
       console.log(`[wdpa-import] Downloading WDPA archive...`);
-      await downloadFile(WDPA_URL, zipPath);
+      await downloadFile(wdpaUrl, zipPath);
       console.log(`[wdpa-import] Download complete: ${zipPath}`);
     }
 
@@ -140,7 +143,7 @@ async function main() {
     }
 
     // 3. Find shapefile or GPKG — WDPA outer zip contains nested zips
-    //    e.g. WDPA_May2026_Public_shp.zip → WDPA_May2026_Public_shp_0.zip → *.shp
+    //    e.g. WDPA_Dec2026_Public_shp.zip → WDPA_Dec2026_Public_shp_0.zip → *.shp
     let sourceFile = "";
     if (!DRY_RUN) {
       // First pass: extract any nested zips
