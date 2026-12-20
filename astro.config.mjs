@@ -82,5 +82,12 @@ export default defineConfig({
     // re-add the redirects in the same PR that does the inlining.
     '/en/profile/edit':           { status: 301, destination: '/en/profile/settings/profile/' },
     '/es/perfil/editar':          { status: 301, destination: '/es/perfil/ajustes/profile/' },
+    // Species pages have per-locale slugs (/en/species/ ↔ /es/especies/).
+    // The header/footer language switchers swap only the locale prefix
+    // (getAlternateUrl), so the cross-locale spellings must resolve too.
+    '/es/species':                { status: 301, destination: '/es/especies/' },
+    '/en/especies':               { status: 301, destination: '/en/species/' },
+    '/es/species/[slug]':         { status: 301, destination: '/es/especies/[slug]' },
+    '/en/especies/[slug]':        { status: 301, destination: '/en/species/[slug]' },
   },
 });

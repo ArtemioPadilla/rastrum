@@ -17,6 +17,19 @@ describe('species pages EN/ES parity', () => {
     expect(read(es).replace("const lang = 'es';", "const lang = 'en';")).toBe(read(en));
   });
 
+  // Header/Footer/MobileDrawer language switchers swap only the locale
+  // prefix (getAlternateUrl), so /es/species/<slug>/ must resolve.
+  it.each([
+    ["'/es/species'", "'/es/especies/'"],
+    ["'/en/especies'", "'/en/species/'"],
+    ["'/es/species/[slug]'", "'/es/especies/[slug]'"],
+    ["'/en/especies/[slug]'", "'/en/species/[slug]'"],
+  ])('astro.config redirects %s to %s', (from, to) => {
+    const line = read('astro.config.mjs').split('\n').find((l) => l.trimStart().startsWith(from + ':'));
+    expect(line, `missing redirect ${from}`).toBeDefined();
+    expect(line).toContain(`destination: ${to}`);
+  });
+
   it('i18n species_page keys match across locales', async () => {
     const en = JSON.parse(read('src/i18n/en.json')).species_page;
     const es = JSON.parse(read('src/i18n/es.json')).species_page;
