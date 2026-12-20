@@ -1620,6 +1620,271 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- Signed-in-only SECURITY DEFINER functions are not executable by anon (the
+-- Supabase default privilege grants anon EXECUTE on every new function; the
+-- db-validate stub mirrors it). profile_pokedex_with_missing() stays
+-- callable: public pokedex pages use it signed out.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  v_fn text;
+  leaked text[] := '{}';
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.claude_eligibility()',
+    'public.compute_user_impact(uuid)',
+    'public.get_my_percentiles()',
+    'public.get_my_percentiles(text)',
+    'public.has_active_sponsorship(public.ai_provider)',
+    'public.list_admin_cron_runs_guarded(integer)',
+    'public.list_user_impact_obs(uuid,text,integer,integer)',
+    'public.pool_beneficiaries(uuid,date)',
+    'public.pool_daily_usage(uuid)',
+    'public.profile_karma_breakdown(uuid,interval)',
+    'public.record_surprise_event(uuid,text,jsonb)',
+    'public.set_credential_personal(uuid,boolean)',
+    'public.suggest_pokedex_target(uuid)',
+    'public.surprise_count_today()',
+    'public.touch_user_activity()',
+    'public.update_observation_location(uuid,double precision,double precision)',
+    'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
+    'public.upsert_project(text,text,text,text,text,text,jsonb)',
+    'public.recompute_streak(uuid)',
+    'public.recompute_consensus(uuid)',
+    'public.compute_moderator_trust_score(uuid)',
+    'public.pool_top_taxa(uuid)',
+    'public.daily_challenge_for_user(uuid)'
+  ] LOOP
+    IF has_function_privilege('anon', v_fn::regprocedure, 'EXECUTE') THEN
+      leaked := leaked || v_fn;
+    END IF;
+    IF NOT has_function_privilege('authenticated', v_fn::regprocedure, 'EXECUTE') THEN
+      RAISE EXCEPTION 'FAIL [anon-definer]: authenticated lost EXECUTE on %', v_fn;
+    END IF;
+  END LOOP;
+  IF cardinality(leaked) > 0 THEN
+    RAISE EXCEPTION 'FAIL [anon-definer]: anon can execute signed-in-only functions: %', leaked;
+  END IF;
+  IF NOT has_function_privilege('anon', 'public.profile_pokedex_with_missing(uuid,text,integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [anon-definer]: anon lost profile_pokedex_with_missing(), which public /u/dex pages call';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- expert_applications.reviewer_id: the expert_app.approve/reject admin
+-- handlers write it, so the column must exist (FK to users, SET NULL on
+-- delete) and the handlers' UPDATE must succeed.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  applicant CONSTANT uuid := 'e0a00000-0000-0000-0000-000000000001';
+  reviewer  CONSTANT uuid := 'e0a00000-0000-0000-0000-000000000002';
+  app_id    uuid;
+  got       uuid;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+     WHERE c.conrelid = 'public.expert_applications'::regclass
+       AND c.contype = 'f' AND a.attname = 'reviewer_id'
+       AND c.confrelid = 'public.users'::regclass
+       AND c.confdeltype = 'n'
+  ) THEN
+    RAISE EXCEPTION 'FAIL [expert_applications.reviewer_id]: column with FK to users ON DELETE SET NULL is missing';
+  END IF;
+
+  INSERT INTO auth.users (id, email) VALUES
+    (applicant, 'ea-applicant@test.rastrum'), (reviewer, 'ea-reviewer@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (applicant, 'rls_ea_applicant', 'Applicant'), (reviewer, 'rls_ea_reviewer', 'Reviewer')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES (applicant, ARRAY['Plantae'], 'test') RETURNING id INTO app_id;
+
+  -- The same UPDATE expert-app-approve.ts issues.
+  UPDATE public.expert_applications
+     SET status = 'approved', reviewer_id = reviewer, reviewed_at = now()
+   WHERE id = app_id
+  RETURNING reviewer_id INTO got;
+  IF got IS DISTINCT FROM reviewer THEN
+    RAISE EXCEPTION 'FAIL [expert_applications.reviewer_id]: approve UPDATE did not store the reviewer';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Sponsorship karma triggers are SECURITY DEFINER, so add_karma_simple() can
+-- be service_role-only while a pool donation inserted by a signed-in sponsor
+-- (src/lib/sponsorships.ts) still awards its karma.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ca000000-0000-0000-0000-000000000001';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (donor, 'karma-donor@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (donor, 'rls_karma_donor', 'Donor')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id)
+    VALUES ('ca000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'test', gen_random_uuid());
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'ca000000-0000-0000-0000-000000000001';
+
+-- Test karma-1: authenticated cannot call add_karma_simple() directly.
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.add_karma_simple('ca000000-0000-0000-0000-000000000001', 1000, 'manual_adjust');
+    RAISE EXCEPTION 'FAIL [karma-1]: authenticated executed add_karma_simple()';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test karma-2: the donation itself, as the sponsor inserts it.
+INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+  VALUES ('ca000000-0000-0000-0000-000000000001', 'ca000000-0000-0000-0000-0000000000c1', 100);
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.karma_events
+     WHERE user_id = 'ca000000-0000-0000-0000-000000000001' AND reason = 'pool_donation' AND delta = 20
+  ) THEN
+    RAISE EXCEPTION 'FAIL [karma-2]: a pool donation inserted as authenticated awarded no karma';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- sponsor_pools: a pool may only reference the sponsor's own credential, a
+-- new pool needs an unrevoked one, and pool_donation karma is paid once per
+-- (sponsor, credential). sponsorships.credential_id is not readable by
+-- anon/authenticated (column grant).
+-- policy:public.sponsor_pools.sponsor_pools_owner_write
+-- policy:public.sponsor_pools.sponsor_pools_insert_active_credential
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor  CONSTANT uuid := 'cb000000-0000-0000-0000-000000000001';
+  other  CONSTANT uuid := 'cb000000-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (donor, 'pool-donor@test.rastrum'), (other, 'pool-other@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (donor, 'rls_pool_donor', 'Donor'), (other, 'rls_pool_other', 'Other')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id, revoked_at) VALUES
+    ('cb000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'own active',  gen_random_uuid(), NULL),
+    ('cb000000-0000-0000-0000-0000000000c2', donor, 'anthropic', 'api_key', 'own revoked', gen_random_uuid(), now()),
+    ('cb000000-0000-0000-0000-0000000000c3', other, 'anthropic', 'api_key', 'not yours',   gen_random_uuid(), NULL);
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cb000000-0000-0000-0000-000000000001';
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'cb000000-0000-0000-0000-000000000001';
+  pool_id uuid;
+BEGIN
+  -- Test pools-1: someone else's credential is rejected.
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+      VALUES (donor, 'cb000000-0000-0000-0000-0000000000c3', 100);
+    RAISE EXCEPTION 'FAIL [pools-1]: pool created on another user''s credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools-2: the sponsor's own revoked credential is rejected.
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+      VALUES (donor, 'cb000000-0000-0000-0000-0000000000c2', 100);
+    RAISE EXCEPTION 'FAIL [pools-2]: pool created on a revoked credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools-3: the sponsor's own active credential works.
+  INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+    VALUES (donor, 'cb000000-0000-0000-0000-0000000000c1', 100)
+  RETURNING id INTO pool_id;
+
+  -- Test pools-4: the pool cannot be repointed at someone else's credential.
+  BEGIN
+    UPDATE public.sponsor_pools SET credential_id = 'cb000000-0000-0000-0000-0000000000c3' WHERE id = pool_id;
+    RAISE EXCEPTION 'FAIL [pools-4]: pool repointed at another user''s credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools-4b: nor onto the sponsor's own revoked credential.
+  BEGIN
+    UPDATE public.sponsor_pools SET credential_id = 'cb000000-0000-0000-0000-0000000000c2' WHERE id = pool_id;
+    RAISE EXCEPTION 'FAIL [pools-4b]: pool repointed at a revoked credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools-5: delete and re-create for the same credential pays no more karma.
+  DELETE FROM public.sponsor_pools WHERE id = pool_id;
+  INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+    VALUES (donor, 'cb000000-0000-0000-0000-0000000000c1', 100);
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.karma_events
+   WHERE user_id = 'cb000000-0000-0000-0000-000000000001' AND reason = 'pool_donation';
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [pools-5]: % pool_donation awards for one (sponsor, credential), expected 1', n;
+  END IF;
+END $$;
+
+-- Test pools-6: sponsorships.credential_id is not readable by anon or authenticated.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  PERFORM id, sponsor_id FROM public.sponsorships LIMIT 1;   -- still readable
+  BEGIN
+    PERFORM credential_id FROM public.sponsorships LIMIT 1;
+    RAISE EXCEPTION 'FAIL [pools-6]: anon can select sponsorships.credential_id';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF has_column_privilege('authenticated', 'public.sponsorships', 'credential_id', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [pools-6]: authenticated can select sponsorships.credential_id';
+  END IF;
+  IF NOT has_column_privilege('service_role', 'public.sponsorships', 'credential_id', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [pools-6]: service_role lost sponsorships.credential_id';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- sync_failures dedupes anonymous reports too: UNIQUE NULLS NOT DISTINCT on
 -- (user_id, error_hash, failure_day), so a second anonymous insert for the
 -- same key fails and the sync-error upsert (ON CONFLICT) bumps hit_count.

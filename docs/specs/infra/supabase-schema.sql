@@ -1471,6 +1471,12 @@ CREATE INDEX IF NOT EXISTS idx_expert_apps_pending
   ON public.expert_applications(created_at)
   WHERE status = 'pending';
 
+-- Reviewer of the approve/reject transition. The expert_app.approve/reject
+-- admin handlers have always written it; without the column every review
+-- failed at its own UPDATE. Mirrors ban_appeals.reviewer_id.
+ALTER TABLE public.expert_applications
+  ADD COLUMN IF NOT EXISTS reviewer_id uuid REFERENCES public.users(id) ON DELETE SET NULL;
+
 ALTER TABLE public.expert_applications ENABLE ROW LEVEL SECURITY;
 
 -- A user reads & inserts their own applications. UPDATE is admin-only
@@ -4513,8 +4519,13 @@ GRANT EXECUTE ON FUNCTION public.add_karma_simple(uuid, numeric, text) TO servic
 
 -- 12. award_sponsor_karma — +1 per call mientras under cap; sin karma para
 --     self-sponsoring; sin karma si beneficiary <10 karma propio.
+-- The three karma triggers on sponsorship tables (this one,
+-- award_sponsorship_base_karma, award_pool_donation_karma) run SECURITY
+-- DEFINER so that add_karma_simple() can stay service_role-only. Each
+-- credits only NEW.sponsor_id: sponsorships and ai_usage have no client
+-- write policy, and sponsor_pools' RLS pins sponsor_id = auth.uid().
 CREATE OR REPLACE FUNCTION public.award_sponsor_karma() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE cap int; used int; beneficiary_karma numeric;
 BEGIN
   IF NEW.sponsor_id = NEW.beneficiary_id THEN RETURN NEW; END IF;
@@ -4535,7 +4546,7 @@ CREATE TRIGGER ai_usage_award_karma AFTER INSERT ON public.ai_usage
 
 -- 13. award_sponsorship_base_karma — +20 al activar, -20 al revocar/pausar.
 CREATE OR REPLACE FUNCTION public.award_sponsorship_base_karma() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 BEGIN
   IF NEW.sponsor_id = NEW.beneficiary_id THEN RETURN NEW; END IF;
   IF (TG_OP = 'INSERT' AND NEW.status = 'active') OR
@@ -6692,11 +6703,9 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- Admin dispatcher ops that had no enum value, so their audit insert could
 -- never succeed. 'user.merge' keeps the dotted spelling both writers use
--- (the handler and merge_user_accounts()). This alone does not make those
--- actions work: expert_app.* also write a missing expert_applications
--- .reviewer_id column, and merge_user_accounts() references missing tables
--- and a missing admin_audit.payload column (owner follow-up). Guarded by
--- tests/unit/admin-audit-op-enum.test.ts.
+-- (the handler and merge_user_accounts()). merge_user_accounts() still
+-- references missing tables and a missing admin_audit.payload column (owner
+-- follow-up). Guarded by tests/unit/admin-audit-op-enum.test.ts.
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -6828,11 +6837,52 @@ CREATE POLICY sponsor_pools_owner_read ON public.sponsor_pools
   FOR SELECT TO authenticated
   USING (sponsor_id = auth.uid());
 
+-- A pool may only reference the sponsor's own credential (on insert and on
+-- any update, so it cannot be repointed), and a new pool needs an active,
+-- unrevoked one. The revoked check is a separate RESTRICTIVE INSERT policy
+-- so a pool whose credential was revoked later can still be paused or
+-- soft-deleted.
 DROP POLICY IF EXISTS sponsor_pools_owner_write ON public.sponsor_pools;
 CREATE POLICY sponsor_pools_owner_write ON public.sponsor_pools
   FOR ALL TO authenticated
   USING (sponsor_id = auth.uid())
-  WITH CHECK (sponsor_id = auth.uid());
+  WITH CHECK (
+    sponsor_id = auth.uid()
+    AND EXISTS (
+      SELECT 1 FROM public.sponsor_credentials c
+       WHERE c.id = credential_id AND c.user_id = auth.uid()
+    )
+  );
+
+DROP POLICY IF EXISTS sponsor_pools_insert_active_credential ON public.sponsor_pools;
+CREATE POLICY sponsor_pools_insert_active_credential ON public.sponsor_pools
+  AS RESTRICTIVE
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.sponsor_credentials c
+       WHERE c.id = credential_id AND c.user_id = auth.uid() AND c.revoked_at IS NULL
+    )
+  );
+
+-- RLS cannot see OLD, so moving an existing pool onto a revoked credential
+-- is blocked here; a revoked credential must not start serving a pool.
+CREATE OR REPLACE FUNCTION public.sponsor_pools_block_revoked_credential()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.credential_id IS DISTINCT FROM OLD.credential_id AND EXISTS (
+    SELECT 1 FROM public.sponsor_credentials c
+     WHERE c.id = NEW.credential_id AND c.revoked_at IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'sponsor_pools: credential % is revoked', NEW.credential_id
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_pools_block_revoked_credential ON public.sponsor_pools;
+CREATE TRIGGER sponsor_pools_block_revoked_credential
+  BEFORE UPDATE OF credential_id ON public.sponsor_pools
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_block_revoked_credential();
 
 -- pool_consumption is read-only for the user themselves; service role
 -- (the identify EF) does the increments via RPC.
@@ -6906,10 +6956,38 @@ GRANT EXECUTE ON FUNCTION public.consume_pool_slot(uuid) TO service_role;
 
 -- ── Pool donation karma — +20 on INSERT to sponsor_pools ────────────
 -- Awards pool_donation karma to the sponsor when they create a new pool.
+-- pool_donation karma is paid once per (sponsor, credential), however many
+-- pools are created or deleted for it. The ledger survives pool deletion.
+CREATE TABLE IF NOT EXISTS public.pool_donation_awards (
+  sponsor_id    uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  credential_id uuid NOT NULL,
+  awarded_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (sponsor_id, credential_id)
+);
+ALTER TABLE public.pool_donation_awards ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.pool_donation_awards FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_donation_awards TO service_role;
+
+-- Pools that already exist were already paid: record them so re-creating a
+-- pool for the same credential does not pay again. Insert-only, idempotent.
+INSERT INTO public.pool_donation_awards (sponsor_id, credential_id, awarded_at)
+SELECT sponsor_id, credential_id, min(created_at)
+  FROM public.sponsor_pools
+ GROUP BY sponsor_id, credential_id
+ON CONFLICT (sponsor_id, credential_id) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION public.award_pool_donation_karma() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
+DECLARE
+  v_new integer;
 BEGIN
-  PERFORM public.add_karma_simple(NEW.sponsor_id, 20, 'pool_donation');
+  INSERT INTO public.pool_donation_awards (sponsor_id, credential_id)
+  VALUES (NEW.sponsor_id, NEW.credential_id)
+  ON CONFLICT (sponsor_id, credential_id) DO NOTHING;
+  GET DIAGNOSTICS v_new = ROW_COUNT;
+  IF v_new > 0 THEN
+    PERFORM public.add_karma_simple(NEW.sponsor_id, 20, 'pool_donation');
+  END IF;
   RETURN NEW;
 END $$;
 DROP TRIGGER IF EXISTS sponsor_pools_award_donation_karma ON public.sponsor_pools;
@@ -7933,13 +8011,15 @@ BEGIN
     SELECT i.taxon_id,
            SUM(
              CASE
-               -- Expertise anywhere in the taxon's lineage (self || ancestors).
-               -- Joined rather than `= ANY (SELECT array…)`, which compares
-               -- uuid with uuid[] and failed every call.
+               -- Verified expertise anywhere in the taxon's lineage (self ||
+               -- ancestors). Auto-accrued (unverified) scores still accumulate
+               -- in user_expertise but do not weigh 3x. Joined rather than
+               -- `= ANY (SELECT array…)`, which compares uuid with uuid[].
                WHEN EXISTS (
                  SELECT 1 FROM public.user_expertise ue
                  JOIN public.taxa t ON t.id = i.taxon_id
                  WHERE ue.user_id = i.validated_by
+                   AND ue.verified_at IS NOT NULL
                    AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                )
                THEN 3.0
@@ -7969,6 +8049,7 @@ BEGIN
                      SELECT 1 FROM public.user_expertise ue
                      JOIN public.taxa t ON t.id = i.taxon_id
                      WHERE ue.user_id = i.validated_by
+                       AND ue.verified_at IS NOT NULL
                        AND ue.taxon_id = ANY(array_prepend(t.id, t.ancestor_path))
                    )
                    THEN 3.0
@@ -13026,10 +13107,7 @@ COMMENT ON TABLE public.regional_taxa_baseline IS
   '#802 GBIF Option B baseline for falta-dex. Nightly ETL via sync-gbif-regional-baseline EF. '
   'v1.1: kingdom-level occurrence counts. v1.2: per-species rows via GBIF download API.';
 
--- pg_cron: nightly sync at 03:00 UTC
--- SELECT cron.schedule('sync-gbif-regional-baseline','0 3 * * *',
---   $$SELECT net.http_post(url:=current_setting('app.supabase_functions_url') || '/sync-gbif-regional-baseline',
---     headers:='{"x-cron-secret":"<secret>"}'::jsonb)$$);
+-- Scheduled nightly in cron-schedules.sql ('sync-gbif-regional-baseline-nightly').
 
 -- ============================================================
 -- #725: RASTRUM WRAPPED (Principle of Self-Monitoring)
@@ -13526,12 +13604,18 @@ GRANT EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) TO service_role;
 -- created further down the file than the blanket grant). Verified per function: every Edge Function caller
 -- uses a service-role client; no SECURITY INVOKER function, view, policy or
 -- trigger running as anon/authenticated calls it; src/ has no .rpc() to it.
+-- The three sponsorship karma trigger functions are listed too: they are
+-- SECURITY DEFINER and fire as triggers, never through rpc().
 -- Enforced by check 4 in infra/lint-schema-security.sql.
 DO $restore_service_role_only$
 DECLARE
   v_fn text;
 BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
+    'public.add_karma_simple(uuid,numeric,text)',
+    'public.award_pool_donation_karma()',
+    'public.award_sponsor_karma()',
+    'public.award_sponsorship_base_karma()',
     'public.admin_platform_metrics()',
     'public.auto_revoke_expired_roles()',
     'public.award_karma(uuid,uuid,uuid,text,numeric)',
@@ -13581,6 +13665,67 @@ REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
 -- asserted in tests/sql/rls.sql); its definition revokes only PUBLIC, which
 -- leaves anon's default-privilege grant in place.
 REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
+
+-- SECURITY DEFINER functions for signed-in users: each reads auth.uid() or is
+-- only called by signed-in pages, the console or service_role, and no
+-- signed-out page calls it. Supabase's default privileges give anon an
+-- explicit EXECUTE that the definitions' `REVOKE ... FROM PUBLIC` leaves in
+-- place, so anon is revoked here, after every definition. authenticated
+-- keeps its grant. profile_pokedex_with_missing() is deliberately absent:
+-- public pokedex pages (/u/dex) call it signed out, gated by can_see_facet().
+-- Also kept for anon on purpose: has_karma_privilege() (evaluated inside RLS
+-- policies on role public) and chat_find_location() (granted to anon by its
+-- definition). Asserted in tests/sql/rls.sql.
+DO $revoke_anon_signed_in_only$
+DECLARE
+  v_fn text;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.claude_eligibility()',
+    'public.compute_user_impact(uuid)',
+    'public.get_my_percentiles()',
+    'public.get_my_percentiles(text)',
+    'public.has_active_sponsorship(public.ai_provider)',
+    'public.list_admin_cron_runs_guarded(integer)',
+    'public.list_user_impact_obs(uuid,text,integer,integer)',
+    'public.pool_beneficiaries(uuid,date)',
+    'public.pool_daily_usage(uuid)',
+    'public.profile_karma_breakdown(uuid,interval)',
+    'public.record_surprise_event(uuid,text,jsonb)',
+    'public.set_credential_personal(uuid,boolean)',
+    'public.suggest_pokedex_target(uuid)',
+    'public.surprise_count_today()',
+    'public.touch_user_activity()',
+    'public.update_observation_location(uuid,double precision,double precision)',
+    'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
+    'public.upsert_project(text,text,text,text,text,text,jsonb)',
+    'public.recompute_streak(uuid)',
+    'public.recompute_consensus(uuid)',
+    'public.compute_moderator_trust_score(uuid)',
+    'public.pool_top_taxa(uuid)',
+    'public.daily_challenge_for_user(uuid)'
+  ] LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', v_fn);
+  END LOOP;
+END
+$revoke_anon_signed_in_only$;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- SPONSORSHIPS COLUMN-LEVEL SELECT
+-- ════════════════════════════════════════════════════════════════════════
+-- sponsorships_public_read shows active public sponsorships to anon and
+-- authenticated; the row's credential_id (a sponsor_credentials id) is not
+-- for them. Clients only read id / sponsor_id here; the sponsorships Edge
+-- Function reads full rows with service_role, which keeps its table grant.
+-- Like the observations block below, this must come after the blanket
+-- `GRANT SELECT ON ALL TABLES` near the top, which re-grants on every apply.
+-- MAINTENANCE: a new sponsorships column must be added to this list.
+REVOKE SELECT ON public.sponsorships FROM anon, authenticated;
+GRANT SELECT (
+  id, sponsor_id, beneficiary_id, provider, monthly_call_cap, priority,
+  status, paused_reason, paused_at, beneficiary_public, sponsor_public,
+  created_at, updated_at
+) ON public.sponsorships TO anon, authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)

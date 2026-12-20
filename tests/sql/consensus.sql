@@ -4,9 +4,9 @@
 -- compared uuid with uuid[] (`= ANY (SELECT array_prepend(...))`), so every
 -- call failed and research grade was never computed; nothing exercised it.
 --
--- Rules asserted (unchanged by the fix): votes are identifications with
--- validated_by; a validator with expertise anywhere in the taxon's lineage
--- weighs 3.0, anyone else 1.0; a unique top score >= 2.0 with >= 2
+-- Rules asserted: votes are identifications with validated_by; a validator
+-- with VERIFIED expertise anywhere in the taxon's lineage weighs 3.0, anyone
+-- else (including auto-accrued, unverified expertise) 1.0; a unique top score >= 2.0 with >= 2
 -- validators promotes the primary row; the research-grade floor (confidence
 -- >= 0.4, enforce_rg_quality_trigger) still blocks promotion; karma is paid
 -- once, on an actual promotion, and never on a repeated call.
@@ -26,14 +26,16 @@ DECLARE
   ex CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000e1';  -- expert on g
   n  integer;
 BEGIN
-  -- Validators v01..v13 (…0000000000f01 style ids). Each case uses its own:
+  -- Validators v01..v16 (…0000000000f01 style ids). Each case uses its own:
   -- a win grants the winners lineage expertise (award_karma), which would
   -- otherwise change the weights of a later case.
-  INSERT INTO auth.users (id, email) VALUES (obs, 'cons-obs@test.rastrum'), (ex, 'cons-ex@test.rastrum')
+  INSERT INTO auth.users (id, email) VALUES (obs, 'cons-obs@test.rastrum'), (ex, 'cons-ex@test.rastrum'),
+    ('c0c00000-0000-0000-0000-0000000000e2', 'cons-ux@test.rastrum')
   ON CONFLICT (id) DO NOTHING;
-  INSERT INTO public.users (id, username, display_name) VALUES (obs, 'cons_obs', 'Obs'), (ex, 'cons_ex', 'Expert')
+  INSERT INTO public.users (id, username, display_name) VALUES (obs, 'cons_obs', 'Obs'), (ex, 'cons_ex', 'Expert'),
+    ('c0c00000-0000-0000-0000-0000000000e2', 'cons_ux', 'Unverified')
   ON CONFLICT (id) DO NOTHING;
-  FOR n IN 1..13 LOOP
+  FOR n IN 1..16 LOOP
     INSERT INTO auth.users (id, email)
       VALUES (format('c0c00000-0000-0000-0000-000000000f%s', lpad(n::text, 2, '0'))::uuid,
               format('cons-v%s@test.rastrum', n))
@@ -47,8 +49,10 @@ BEGIN
     (g, 'Consensia',          'Plantae', NULL),
     (s, 'Consensia vera',     'Plantae', g),
     (z, 'Consensia altera',   'Plantae', g);
-  -- Expertise on the genus: an ancestor of s, so votes on s weigh 3.0.
-  INSERT INTO public.user_expertise (user_id, taxon_id) VALUES (ex, g);
+  -- Verified expertise on the genus (an ancestor of s): votes on s weigh 3.0.
+  INSERT INTO public.user_expertise (user_id, taxon_id, verified_at) VALUES (ex, g, now());
+  -- Unverified expertise on the same ancestor, as award_karma accrues it.
+  INSERT INTO public.user_expertise (user_id, taxon_id) VALUES ('c0c00000-0000-0000-0000-0000000000e2', g);
 END $$;
 
 -- Helper fixture per case: observation with a machine primary row.
@@ -65,7 +69,8 @@ BEGIN
       ('tie',            'c0c00000-0000-0000-0000-0000000000a2'::uuid, 0.80),
       ('expert_weight',  'c0c00000-0000-0000-0000-0000000000a3'::uuid, 0.80),
       ('floor',          'c0c00000-0000-0000-0000-0000000000a4'::uuid, 0.30),
-      ('winner_not_primary', 'c0c00000-0000-0000-0000-0000000000a5'::uuid, 0.80)
+      ('winner_not_primary', 'c0c00000-0000-0000-0000-0000000000a5'::uuid, 0.80),
+      ('unverified_expert',  'c0c00000-0000-0000-0000-0000000000a6'::uuid, 0.80)
     ) AS t(k, id, conf)
   LOOP
     INSERT INTO public.observations (id, observer_id, sync_status) VALUES (r.id, observer, 'synced');
@@ -82,14 +87,16 @@ DECLARE
   z  CONSTANT uuid := 'c0c00000-0000-0000-0000-000000000003';
   ex CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000e1';
   v  uuid[] := ARRAY(SELECT format('c0c00000-0000-0000-0000-000000000f%s', lpad(n::text, 2, '0'))::uuid
-                       FROM generate_series(1, 13) n);
-  a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid;
+                       FROM generate_series(1, 16) n);
+  a1 uuid; a2 uuid; a3 uuid; a4 uuid; a5 uuid; a6 uuid;
+  ux CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000e2';
 BEGIN
   SELECT obs_id INTO a1 FROM pg_temp._cons_case WHERE k = 'two_validators';
   SELECT obs_id INTO a2 FROM pg_temp._cons_case WHERE k = 'tie';
   SELECT obs_id INTO a3 FROM pg_temp._cons_case WHERE k = 'expert_weight';
   SELECT obs_id INTO a4 FROM pg_temp._cons_case WHERE k = 'floor';
   SELECT obs_id INTO a5 FROM pg_temp._cons_case WHERE k = 'winner_not_primary';
+  SELECT obs_id INTO a6 FROM pg_temp._cons_case WHERE k = 'unverified_expert';
   INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by) VALUES
     -- two_validators: s 1+1 = 2.0, 2 validators -> RG
     (a1, s, 0.9, 'human', false, v[1]), (a1, s, 0.9, 'human', false, v[2]),
@@ -104,7 +111,11 @@ BEGIN
     (a4, s, 0.9, 'human', false, v[10]), (a4, s, 0.9, 'human', false, v[11]),
     -- winner_not_primary: z wins 2.0 but the primary row is s, so nothing
     -- is promoted and no karma may be paid, however often it is called
-    (a5, z, 0.9, 'human', false, v[12]), (a5, z, 0.9, 'human', false, v[13]);
+    (a5, z, 0.9, 'human', false, v[12]), (a5, z, 0.9, 'human', false, v[13]),
+    -- unverified_expert: same shape as expert_weight, but the expertise is
+    -- unverified, so it weighs 1.0: s 2.0 vs z 2.0 -> tie -> no RG
+    (a6, s, 0.9, 'human', false, ux),    (a6, s, 0.9, 'human', false, v[14]),
+    (a6, z, 0.9, 'human', false, v[15]), (a6, z, 0.9, 'human', false, v[16]);
 END $$;
 
 -- Case 1: two agreeing validators promote the primary row. Called as
@@ -203,6 +214,18 @@ BEGIN
   END IF;
 END $$;
 
-DO $$ BEGIN RAISE NOTICE 'consensus suite: 6 of 6 cases passed'; END $$;
+-- Case 7: unverified (auto-accrued) expertise weighs 1.0, not 3.0.
+SELECT public.recompute_consensus('c0c00000-0000-0000-0000-0000000000a6');
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM public.identifications
+     WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a6' AND is_research_grade
+  ) THEN
+    RAISE EXCEPTION 'FAIL [consensus unverified_expert]: unverified expertise weighed 3.0';
+  END IF;
+END $$;
+
+DO $$ BEGIN RAISE NOTICE 'consensus suite: 7 of 7 cases passed'; END $$;
 
 ROLLBACK;
