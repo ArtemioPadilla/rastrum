@@ -28,7 +28,7 @@ const KINGDOMS = [
 const GBIF_BASE = 'https://api.gbif.org/v1';
 const RATE_LIMIT_MS = 200; // 5 req/s = 200 ms between requests
 
-serve(withErrorReporting('sync-gbif-regional-baseline', async (req) => {
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -95,7 +95,9 @@ serve(withErrorReporting('sync-gbif-regional-baseline', async (req) => {
     JSON.stringify({ upserted: totalUpserted, errors }),
     { headers: { 'content-type': 'application/json' }, status: errors.length > 0 ? 207 : 200 },
   );
-}));
+}
+
+serve(withErrorReporting('sync-gbif-regional-baseline', handler));
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
