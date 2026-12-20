@@ -260,6 +260,87 @@ BEGIN
 END
 $test4_check3$;
 
+-- ─────────────────────────────────────────────────────────────────────────
+-- Test 5: check4 (definer functions callable by anon/authenticated must be
+-- on tests/sql/definer-exec-allowlist.txt; stale entries fail too)
+-- ─────────────────────────────────────────────────────────────────────────
+CREATE TEMP TABLE _t5_allowlist (line text) ON COMMIT DROP;
+\copy pg_temp._t5_allowlist (line) FROM 'tests/sql/definer-exec-allowlist.txt' WITH (FORMAT csv, DELIMITER E'\x1f', QUOTE E'\x1e')
+
+CREATE TEMP VIEW _t5_listed AS
+  SELECT DISTINCT btrim(split_part(COALESCE(line, ''), '#', 1)) AS sig
+    FROM pg_temp._t5_allowlist
+   WHERE btrim(split_part(COALESCE(line, ''), '#', 1)) <> '';
+
+CREATE TEMP VIEW _t5_actual AS
+  SELECT p.oid::regprocedure::text AS sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public'
+     AND p.prosecdef
+     AND p.prokind IN ('f', 'p')
+     AND p.prorettype <> 'pg_catalog.trigger'::regtype
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_depend d
+        WHERE d.objid = p.oid AND d.deptype = 'e'
+     )
+     AND (has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          OR has_function_privilege('anon', p.oid, 'EXECUTE'));
+
+SET LOCAL search_path = pg_catalog;
+
+-- 5a: an unlisted definer function granted to authenticated is caught.
+SAVEPOINT t5a;
+CREATE FUNCTION public._test_unlisted_definer()
+RETURNS int LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$ BEGIN RETURN 1; END $fn$;
+REVOKE EXECUTE ON FUNCTION public._test_unlisted_definer() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public._test_unlisted_definer() TO authenticated;
+DO $test5a$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_temp._t5_actual
+     WHERE sig = 'public._test_unlisted_definer()'
+       AND sig NOT IN (SELECT sig FROM pg_temp._t5_listed)
+  ) THEN
+    RAISE EXCEPTION 'check4 did not detect unlisted public._test_unlisted_definer() — linter is broken';
+  END IF;
+  RAISE NOTICE 'check4: correctly detected an unlisted definer function';
+END
+$test5a$;
+ROLLBACK TO SAVEPOINT t5a;
+
+-- 5b: a listed function that stops being executable is reported as stale.
+SAVEPOINT t5b;
+DO $test5b$
+DECLARE
+  v_sig text;
+BEGIN
+  SELECT sig INTO v_sig FROM pg_temp._t5_listed ORDER BY sig LIMIT 1;
+  EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', v_sig);
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_temp._t5_listed
+     WHERE sig = v_sig AND sig NOT IN (SELECT sig FROM pg_temp._t5_actual)
+  ) THEN
+    RAISE EXCEPTION 'check4 did not report % as stale after revoke — linter is broken', v_sig;
+  END IF;
+  RAISE NOTICE 'check4: correctly reported a stale allowlist entry (%)', v_sig;
+END
+$test5b$;
+ROLLBACK TO SAVEPOINT t5b;
+
+-- 5c (positive): the current schema matches the allowlist exactly.
+DO $test5c$
+BEGIN
+  IF EXISTS (SELECT sig FROM pg_temp._t5_actual EXCEPT SELECT sig FROM pg_temp._t5_listed)
+     OR EXISTS (SELECT sig FROM pg_temp._t5_listed EXCEPT SELECT sig FROM pg_temp._t5_actual) THEN
+    RAISE EXCEPTION 'positive check4: schema and tests/sql/definer-exec-allowlist.txt differ';
+  END IF;
+  RAISE NOTICE 'positive check4: allowlist matches the schema ✓';
+END
+$test5c$;
+
 COMMIT;
 
-\echo 'lint-schema-security regression suite passed: 3 negative + 3 positive checks'
+\echo 'lint-schema-security regression suite passed: 5 negative + 4 positive checks'
