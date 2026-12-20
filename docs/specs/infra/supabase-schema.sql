@@ -13280,13 +13280,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS taxa_scientific_name_key
 -- AI ACCURACY (autonomy plan 2.7)
 -- ════════════════════════════════════════════════════════════════════════
 -- How often a machine identifier's top taxon matches the taxon the
--- community later promoted to research grade. Read-only over
--- identifications/taxa: it does not touch recompute_consensus or the RG
--- floor. "Final" = the research-grade identification of the observation
--- (set only by recompute_consensus, which needs >= 2 human validators).
--- "Machine top" = per (observation, source) the highest-confidence non-human
--- identification. kingdom is the kingdom of the final taxon.
---   n            observations where that source made a call and RG exists
+-- community settled on. Read-only over identifications/taxa/user_expertise:
+-- it does not touch recompute_consensus or the RG floor.
+--   final        per observation, the community winner computed the same way
+--                recompute_consensus does (votes = rows with validated_by;
+--                expert-in-lineage weight 3, else 1; unique top score;
+--                score >= 2 and >= 2 validators). Computed here rather than
+--                read from is_research_grade, because that flag only lands on
+--                the primary row when its taxon already equals the winner, so
+--                observations where the machine was wrong would drop out.
+--   machine top  per (observation, source) the highest-confidence non-human
+--                identification created before the first community vote, so
+--                a re-run that could see the community answer is not scored.
+--   kingdom      kingdom of the final taxon.
+--   n            observations where that source made a call and a final exists
 --   n_exact      machine taxon = final taxon
 --   n_ancestor   machine taxon is a strict ancestor of the final taxon
 --                (right lineage, coarser rank)
@@ -13294,19 +13301,49 @@ CREATE UNIQUE INDEX IF NOT EXISTS taxa_scientific_name_key
 -- both objects are REVOKEd from anon/authenticated, so no new policy ships.
 CREATE OR REPLACE VIEW public.ai_accuracy
 WITH (security_invoker = true) AS
-WITH final AS (
-  SELECT DISTINCT ON (i.observation_id) i.observation_id, i.taxon_id
+WITH votes AS (
+  SELECT i.observation_id, i.taxon_id, i.created_at,
+         i.validated_by,
+         CASE WHEN EXISTS (
+                SELECT 1 FROM public.user_expertise ue
+                  JOIN public.taxa t ON t.id = i.taxon_id
+                 WHERE ue.user_id = i.validated_by
+                   AND ue.taxon_id = ANY (array_prepend(t.id, t.ancestor_path)))
+              THEN 3.0 ELSE 1.0 END AS weight
     FROM public.identifications i
-   WHERE i.is_research_grade = true
-     AND i.taxon_id IS NOT NULL
-   ORDER BY i.observation_id, i.created_at DESC
+   WHERE i.taxon_id IS NOT NULL
+     AND i.validated_by IS NOT NULL
+),
+scored AS (
+  SELECT observation_id, taxon_id,
+         sum(weight)                  AS score,
+         count(DISTINCT validated_by) AS validators
+    FROM votes
+   GROUP BY observation_id, taxon_id
+),
+ranked AS (
+  SELECT s.*,
+         rank()   OVER (PARTITION BY observation_id ORDER BY score DESC) AS rk,
+         count(*) OVER (PARTITION BY observation_id, score)              AS same_score
+    FROM scored s
+),
+final AS (
+  SELECT r.observation_id, r.taxon_id,
+         (SELECT min(v.created_at) FROM votes v
+           WHERE v.observation_id = r.observation_id) AS first_vote_at
+    FROM ranked r
+   WHERE r.rk = 1 AND r.same_score = 1
+     AND r.score >= 2.0 AND r.validators >= 2
 ),
 machine AS (
   SELECT DISTINCT ON (i.observation_id, i.source)
          i.observation_id, i.source, i.taxon_id
     FROM public.identifications i
+    JOIN final f ON f.observation_id = i.observation_id
    WHERE i.source <> 'human'
      AND i.taxon_id IS NOT NULL
+     AND i.validated_by IS NULL
+     AND i.created_at < f.first_vote_at
    ORDER BY i.observation_id, i.source, i.confidence DESC NULLS LAST, i.created_at ASC
 )
 SELECT m.source,
@@ -13329,7 +13366,8 @@ GRANT SELECT ON public.ai_accuracy TO service_role;
 
 COMMENT ON VIEW public.ai_accuracy IS
   'Plan 2.7: per identification source and kingdom, how often the machine top '
-  'taxon matches the research-grade taxon. Cumulative over all time. '
+  'taxon (made before any community vote) matches the community consensus '
+  'taxon (recompute_consensus weighting and RG thresholds). Cumulative. '
   'service_role only; weekly snapshots in ai_accuracy_weekly.';
 
 -- One row set per ISO week (iso_week = the Monday, UTC). Each row is the

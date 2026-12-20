@@ -1374,7 +1374,9 @@ END $$;
 -- ────────────────────────────────────────────────────────────────────────────
 BEGIN;
 
--- Test ai_accuracy-1: the view counts exact and ancestor matches per source.
+-- Test ai_accuracy-1: the view scores machine calls against the community
+-- winner, built the way production writes it: the machine ID is the primary
+-- row, community votes are non-primary rows with validated_by.
 DO $$
 DECLARE
   g    CONSTANT uuid := 'acc00000-0000-0000-0000-000000000001';
@@ -1383,38 +1385,63 @@ DECLARE
   o1   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a1';
   o2   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a2';
   o3   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a3';
-  uid  CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f1';
+  o4   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a4';
+  o5   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000a5';
+  obs  CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f1';
+  v1   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f2';
+  v2   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f3';
+  v3   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f4';
+  v4   CONSTANT uuid := 'acc00000-0000-0000-0000-0000000000f5';
+  t_ai   CONSTANT timestamptz := now() - interval '2 days';
+  t_vote CONSTANT timestamptz := now() - interval '1 day';
   r    record;
 BEGIN
-  INSERT INTO auth.users (id, email) VALUES (uid, 'acc@test.rastrum') ON CONFLICT (id) DO NOTHING;
-  INSERT INTO public.users (id, username, display_name) VALUES (uid, 'rls_acc', 'Acc')
-    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO auth.users (id, email) VALUES
+    (obs, 'acc-obs@test.rastrum'), (v1, 'acc-v1@test.rastrum'), (v2, 'acc-v2@test.rastrum'),
+    (v3, 'acc-v3@test.rastrum'), (v4, 'acc-v4@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (obs, 'rls_acc_obs', 'Acc obs'), (v1, 'rls_acc_v1', 'Acc v1'), (v2, 'rls_acc_v2', 'Acc v2'),
+    (v3, 'rls_acc_v3', 'Acc v3'), (v4, 'rls_acc_v4', 'Acc v4')
+  ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.taxa (id, scientific_name, kingdom, parent_id) VALUES
     (g, 'Accuratus',         'AccTestKingdom', NULL),
     (s, 'Accuratus verus',   'AccTestKingdom', g),
     (x, 'Accuratus falsus',  'AccTestKingdom', g);
   INSERT INTO public.observations (id, observer_id, sync_status) VALUES
-    (o1, uid, 'synced'), (o2, uid, 'synced'), (o3, uid, 'synced');
+    (o1, obs, 'synced'), (o2, obs, 'synced'), (o3, obs, 'synced'),
+    (o4, obs, 'synced'), (o5, obs, 'synced');
 
-  -- o1: claude_haiku exact; plantnet's top (0.8) is the genus = ancestor.
-  -- o2: claude_haiku wrong. o3: no research grade yet, so excluded.
-  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary) VALUES
-    (o1, s, 0.90, 'claude_haiku', false),
-    (o1, g, 0.80, 'plantnet',     false),
-    (o1, x, 0.30, 'plantnet',     false),
-    (o2, x, 0.70, 'claude_haiku', false),
-    (o3, s, 0.90, 'claude_haiku', false);
-  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, is_research_grade) VALUES
-    (o1, s, 0.95, 'human', true, true),
-    (o2, s, 0.95, 'human', true, true);
+  -- Machine calls, made before any vote.
+  -- o1: claude_haiku right; plantnet's top (0.8) is the genus = ancestor.
+  -- o2: claude_haiku wrong (must still be counted).
+  -- o3: no votes, so no final -> excluded.
+  -- o5: votes tie 2-2 (both above the RG floor) -> no final -> excluded.
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, created_at) VALUES
+    (o1, s, 0.90, 'claude_haiku', true,  t_ai),
+    (o1, g, 0.80, 'plantnet',     false, t_ai),
+    (o1, x, 0.30, 'plantnet',     false, t_ai),
+    (o2, x, 0.70, 'claude_haiku', true,  t_ai),
+    (o3, s, 0.90, 'claude_haiku', true,  t_ai),
+    (o5, s, 0.90, 'claude_haiku', true,  t_ai);
+  -- o4: the only machine call comes after the votes -> not a blind call.
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, created_at) VALUES
+    (o4, s, 0.90, 'claude_haiku', true, now());
+
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by, created_at) VALUES
+    (o1, s, 0.9, 'human', false, v1, t_vote), (o1, s, 0.9, 'human', false, v2, t_vote),
+    (o2, s, 0.9, 'human', false, v1, t_vote), (o2, s, 0.9, 'human', false, v2, t_vote),
+    (o4, s, 0.9, 'human', false, v1, t_vote), (o4, s, 0.9, 'human', false, v2, t_vote),
+    (o5, s, 0.9, 'human', false, v1, t_vote), (o5, s, 0.9, 'human', false, v2, t_vote),
+    (o5, x, 0.9, 'human', false, v3, t_vote), (o5, x, 0.9, 'human', false, v4, t_vote);
 
   SELECT * INTO r FROM public.ai_accuracy WHERE kingdom = 'AccTestKingdom' AND source = 'claude_haiku';
-  IF r.n <> 2 OR r.n_exact <> 1 OR r.n_ancestor <> 0 OR r.exact_rate <> 0.5 THEN
-    RAISE EXCEPTION 'FAIL [ai_accuracy-1 claude_haiku]: got n=% exact=% ancestor=% rate=%',
+  IF r.n IS DISTINCT FROM 2 OR r.n_exact <> 1 OR r.n_ancestor <> 0 OR r.exact_rate <> 0.5 THEN
+    RAISE EXCEPTION 'FAIL [ai_accuracy-1 claude_haiku]: got n=% exact=% ancestor=% rate=% (want 2/1/0/0.5)',
       r.n, r.n_exact, r.n_ancestor, r.exact_rate;
   END IF;
   SELECT * INTO r FROM public.ai_accuracy WHERE kingdom = 'AccTestKingdom' AND source = 'plantnet';
-  IF r.n <> 1 OR r.n_exact <> 0 OR r.n_ancestor <> 1 THEN
+  IF r.n IS DISTINCT FROM 1 OR r.n_exact <> 0 OR r.n_ancestor <> 1 THEN
     RAISE EXCEPTION 'FAIL [ai_accuracy-1 plantnet]: got n=% exact=% ancestor=%', r.n, r.n_exact, r.n_ancestor;
   END IF;
   IF EXISTS (SELECT 1 FROM public.ai_accuracy WHERE kingdom = 'AccTestKingdom' AND source = 'human') THEN
