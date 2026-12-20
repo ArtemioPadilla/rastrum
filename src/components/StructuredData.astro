@@ -3,8 +3,18 @@ interface OrganizationProps { type: 'organization' }
 interface WebSiteProps { type: 'website'; lang: 'en' | 'es' }
 interface BreadcrumbItem { name: string; url?: string }
 interface BreadcrumbProps { type: 'breadcrumb'; items: BreadcrumbItem[] }
+interface TaxonProps {
+  type: 'taxon';
+  url: string;
+  lang: 'en' | 'es';
+  scientificName: string;
+  commonName?: string | null;
+  rank: string;
+  parent?: { name: string; rank: string } | null;
+  gbifKey: number;
+}
 
-type Props = OrganizationProps | WebSiteProps | BreadcrumbProps;
+type Props = OrganizationProps | WebSiteProps | BreadcrumbProps | TaxonProps;
 const props = Astro.props;
 
 const SITE = 'https://rastrum.org';
@@ -50,7 +60,25 @@ if (props.type === 'organization') {
       ...(item.url ? { item: item.url } : {}),
     })),
   };
+} else if (props.type === 'taxon') {
+  const gbifUrl = `https://www.gbif.org/species/${props.gbifKey}`;
+  json = {
+    '@context': 'https://schema.org',
+    '@type': 'Taxon',
+    '@id': props.url,
+    url: props.url,
+    name: props.scientificName,
+    ...(props.commonName ? { alternateName: props.commonName } : {}),
+    inLanguage: props.lang,
+    taxonRank: props.rank,
+    ...(props.parent ? { parentTaxon: { '@type': 'Taxon', name: props.parent.name, taxonRank: props.parent.rank } } : {}),
+    identifier: { '@type': 'PropertyValue', propertyID: 'GBIF taxonKey', value: String(props.gbifKey) },
+    sameAs: gbifUrl,
+  };
 }
+
+// `<` is escaped so data-derived strings can never close the script element.
+const serialized = JSON.stringify(json).replace(/</g, '\\u003c');
 ---
 
-<script type="application/ld+json" set:html={JSON.stringify(json)}></script>
+<script type="application/ld+json" set:html={serialized}></script>

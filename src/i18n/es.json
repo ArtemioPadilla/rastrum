@@ -98,7 +98,7 @@
       },
       {
         "title": "Contribuye",
-        "description": "Las observaciones validadas se suman a un dataset abierto exportado a GBIF y CONABIO para conservación real."
+        "description": "Las observaciones validadas se suman a un dataset abierto que puedes exportar en Darwin Core para GBIF y SNIB-CONABIO."
       }
     ],
     "why_title": "¿Por Qué Rastrum?",
@@ -125,7 +125,7 @@
       },
       {
         "title": "Pipeline de Conservación",
-        "description": "Exportaciones directas a GBIF, CONABIO, CONANP y herbarios regionales en América Latina."
+        "description": "Exportaciones Darwin Core con presets para GBIF, SNIB-CONABIO y CONANP."
       }
     ],
     "docs_cta": "Leer la Documentación",
@@ -4105,5 +4105,31 @@
     "rastrum_suffix": "— Rastrum",
     "page_title": "Lista de especies — Rastrum",
     "meta_description": "Una lista de especies curada por una persona usuaria de Rastrum."
+  },
+  "species_page": {
+    "index_title": "Especies registradas en {country}",
+    "index_meta_description": "Las {n} especies con más registros de ocurrencia en GBIF para {country}: nombres comunes, clasificación y enlaces para observarlas e identificarlas con Rastrum.",
+    "index_intro": "Las {n} especies con más registros de ocurrencia en {country} según GBIF, agrupadas por clase. Las especies sin nombre común en español aparecen al final.",
+    "no_common_name_heading": "Aún sin nombre común en español",
+    "detail_meta_description": "{name} ({sci}), familia {family}: {count} registros de ocurrencia en {country} según GBIF. Obsérvala e identifícala con Rastrum.",
+    "detail_meta_description_no_name": "{sci}, familia {family}: {count} registros de ocurrencia en {country} según GBIF. Obsérvala e identifícala con Rastrum.",
+    "breadcrumb_species": "Especies",
+    "classification": "Clasificación",
+    "rank_kingdom": "Reino",
+    "rank_phylum": "Filo",
+    "rank_class": "Clase",
+    "rank_order": "Orden",
+    "rank_family": "Familia",
+    "rank_genus": "Género",
+    "occurrences_label": "Registros de ocurrencia en {country} según GBIF",
+    "no_common_name": "Aún sin nombre común en español.",
+    "cta_heading": "¿La has visto?",
+    "cta_observe": "Registrar una observación",
+    "cta_explore": "Observaciones en Rastrum",
+    "cta_gbif": "Ver en GBIF",
+    "source_heading": "Fuente de datos",
+    "source_text": "Clasificación y conteo de ocurrencias de GBIF Backbone Taxonomy y la búsqueda de ocurrencias de GBIF.org ({licence}), consultados el {date}. No se actualiza en vivo.",
+    "name_source": "Nombre común según: {sources}.",
+    "all_species": "Todas las especies de {country}"
   }
 }
