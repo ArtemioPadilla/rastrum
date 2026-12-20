@@ -143,6 +143,17 @@ Deno.test('phase 1: a row restored since the read is left alone (objects and row
   assertEquals(report.soft_deleted.restored, 1);
 });
 
+Deno.test('phase 1: a restore between the re-check and the delete stops the row', async () => {
+  const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8, 'observations/o1/t.jpg')] });
+  let calls = 0;
+  // still soft-deleted at the first check, restored by the second
+  w.store.stillSoftDeleted = () => Promise.resolve(++calls === 1);
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(w.hardDeleted, []);
+  assertEquals(report.soft_deleted.restored, 1);
+});
+
 Deno.test('phase 1: an observation folder named after another user is foreign (spoofed id)', async () => {
   const victim = 'victim-user';
   const w = setup({
@@ -383,6 +394,14 @@ Deno.test('store.isReferenced: a failed re-check throws instead of saying "unref
       await assertRejects(() => store.isReferenced('observations/a/b.jpg', {}));
     },
   );
+});
+
+Deno.test('store: a response without a count fails closed (no "unreferenced", no "not a user")', async () => {
+  await withPostgrest(() => new Response(null, { status: 200 }), async (store) => {
+    await assertRejects(() => store.isReferenced('observations/a/b.jpg', {}));
+    await assertRejects(() => store.isUserId('u'));
+    await assertRejects(() => store.stillSoftDeleted('r1', new Date()));
+  });
 });
 
 Deno.test('store.allReferencedKeys pages through every table and throws on an error', async () => {

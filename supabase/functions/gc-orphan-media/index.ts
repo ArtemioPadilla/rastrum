@@ -405,6 +405,7 @@ export async function runGc(
       // Only an R2 failure keeps the row for the next run. A key another row
       // uses belongs to that row: the object stays, this row still goes.
       let failed = false;
+      let restoredMidRow = false;
       for (const k of keys) {
         if (k.via === 'observation' && k.folderId !== row.observer_id && await store.isUserId(k.folderId)) {
           sd.foreign_url++;
@@ -415,10 +416,14 @@ export async function runGc(
           sd.kept_other_reference++;
           continue;
         }
+        // The re-check above ignores this row; make sure it was not restored
+        // in the meantime, as close to the delete as possible.
+        if (!(await store.stillSoftDeleted(row.id, softCutoff))) { restoredMidRow = true; break; }
         budget--;
         if ((await removeOne(k.key)) === 'deleted') sd.deleted++;
         else { sd.errors++; failed = true; }
       }
+      if (restoredMidRow) { sd.restored++; continue; }
       if (!failed) hardDelete.push(row.id);
     }
     if (hardDelete.length > 0) {
@@ -497,8 +502,8 @@ export function supabaseStore(db: Db): GcStore {
     let q = db.from(table).select(column, { count: 'exact', head: true }).like(column, likeContains(key));
     if (excludeMediaId && table === 'media_files') q = q.neq('id', excludeMediaId);
     const { count, error } = await q;
-    if (error) throw new Error('re-check failed');
-    return count ?? 0;
+    if (error || typeof count !== 'number') throw new Error('re-check failed');
+    return count;
   };
   return {
     async softDeletedRows(cutoff, limit) {
@@ -551,13 +556,13 @@ export function supabaseStore(db: Db): GcStore {
         .eq('id', mediaId)
         .not('deleted_at', 'is', null)
         .lte('deleted_at', cutoff.toISOString());
-      if (error) throw new Error('row re-check failed');
-      return (count ?? 0) > 0;
+      if (error || typeof count !== 'number') throw new Error('row re-check failed');
+      return count > 0;
     },
     async isUserId(id) {
       const { count, error } = await db.from('users').select('id', { count: 'exact', head: true }).eq('id', id);
-      if (error) throw new Error('user check failed');
-      return (count ?? 0) > 0;
+      if (error || typeof count !== 'number') throw new Error('user check failed');
+      return count > 0;
     },
     async hardDeleteRows(ids, cutoff) {
       const { error, count } = await db.from('media_files').delete({ count: 'exact' })
