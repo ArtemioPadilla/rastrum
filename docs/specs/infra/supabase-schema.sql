@@ -11792,7 +11792,8 @@ SELECT cron.schedule(
     headers := ('{"Content-Type":"application/json","X-Cron-Secret":"'
                  || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret')
                  || '"}')::jsonb,
-    body    := '{}'::jsonb
+    body    := '{}'::jsonb,
+    timeout_milliseconds := 120000
   )$$
 );
 
@@ -12320,7 +12321,8 @@ BEGIN
           headers := ('{"Content-Type":"application/json","X-Cron-Secret":"'
                        || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret')
                        || '"}')::jsonb,
-          body   := '{}'::jsonb
+          body   := '{}'::jsonb,
+          timeout_milliseconds := 120000
       )$cron$
     );
   END IF;
