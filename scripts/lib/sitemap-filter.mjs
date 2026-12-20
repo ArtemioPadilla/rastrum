@@ -32,11 +32,17 @@ export const NOINDEX_PATHS = [
   '/es/identificar/',     // Astro.redirect → /es/observar/?mode=identify
 ];
 
+/** Path with trailing slash, or null when the URL is not on this site. */
 function pathOf(page) {
-  let p = page.startsWith(SITE) ? page.slice(SITE.length) : page;
-  if (!p.startsWith('/')) p = '/' + p;
-  if (!p.endsWith('/')) p += '/';
-  return p;
+  let url;
+  try {
+    url = new URL(page, SITE);
+  } catch {
+    return null;
+  }
+  if (url.origin !== SITE) return null;
+  const p = url.pathname;
+  return p.endsWith('/') ? p : p + '/';
 }
 
 /**
@@ -45,6 +51,7 @@ function pathOf(page) {
  */
 export function includeInSitemap(page, extraNoindex = new Set()) {
   const p = pathOf(page);
+  if (p === null) return false;
   if (NOINDEX_PATHS.includes(p) || extraNoindex.has(p)) return false;
   const rest = p.replace(/^\/(en|es)(?=\/)/, '');
   return !EXCLUDED_PREFIXES.some((prefix) => rest.startsWith(prefix));

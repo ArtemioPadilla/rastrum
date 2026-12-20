@@ -54,6 +54,11 @@ describe('includeInSitemap', () => {
     expect(inc('/en/about')).toBe(true);
   });
 
+  it('drops URLs on any other origin, including lookalike hosts', () => {
+    expect(includeInSitemap('https://rastrum.org.evil.example/en/about/')).toBe(false);
+    expect(includeInSitemap('https://evil.example/en/about/')).toBe(false);
+  });
+
   it('honours extra noindex paths (thin species pages)', () => {
     const extra = new Set(['/en/species/foo-bar/']);
     expect(inc('/en/species/foo-bar/', extra)).toBe(false);
