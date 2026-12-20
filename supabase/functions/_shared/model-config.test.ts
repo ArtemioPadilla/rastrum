@@ -79,6 +79,20 @@ Deno.test('model defaults: env overrides each default', async () => {
   });
 });
 
+Deno.test('defaultModelFor: the shared Claude/Bedrock knobs move the probe defaults too', async () => {
+  await withEnv({
+    VISION_DEFAULT_CLAUDE_MODEL: 'claude-haiku-9',
+    VISION_DEFAULT_BEDROCK_MODEL: 'us.anthropic.claude-haiku-9-v1:0',
+    VISION_DEFAULT_MODEL_OAUTH_TOKEN: undefined,
+    VISION_DEFAULT_MODEL_API_KEY: 'claude-sonnet-9',
+  }, () => {
+    assertEquals(defaultModelFor('oauth_token'), 'claude-haiku-9');
+    assertEquals(defaultModelFor('api_key'), 'claude-sonnet-9');
+    assertEquals(defaultModelFor('bedrock'), 'us.anthropic.claude-haiku-9-v1:0');
+    assertEquals(defaultModelFor('openai_api_key'), 'gpt-4o-mini');
+  });
+});
+
 Deno.test('readEnvList trims and drops empties', async () => {
   await withEnv({ X_TEST_LIST: ' a, ,b ,' }, () => {
     assertEquals(readEnvList('X_TEST_LIST'), ['a', 'b']);
