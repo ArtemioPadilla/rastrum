@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { dismissConsent } from './fixtures/journey-helpers';
 
 // WCAG 2.5.3 Label in Name: the floating "Report an issue" button shows an
 // error-count badge once console errors or failed requests are captured.
@@ -12,6 +13,8 @@ for (const { path, base } of [
   { path: '/es/', base: 'Reportar un problema' },
 ]) {
   test(`report button keeps its badge count in the accessible name (${path})`, async ({ page }) => {
+    // The consent banner's region would otherwise intercept the click below.
+    await dismissConsent(page);
     await page.goto(path);
     const btn = page.locator('#report-issue-btn');
     // Not asserting the bare label here: a failed background request during
