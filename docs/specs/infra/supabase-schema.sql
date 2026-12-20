@@ -13115,8 +13115,23 @@ ALTER TABLE public.notifications
     'expert_id_lottery_win'
   ));
 
--- pg_cron: weekly-expert-lottery is scheduled in cron-schedules.sql
--- (Sunday 17:47 UTC, vault X-Cron-Secret).
+-- One lottery winner per ISO week, enforced by the database: the EF's own
+-- check-then-insert cannot stop two overlapping runs (UNIQUE is
+-- (week_iso, user_id)). Created only when no week already has two rows, so
+-- an old duplicate can never make the schema apply fail; the EF falls back
+-- to a server-time tie-break without it.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM public.weekly_validator_rewards GROUP BY week_iso HAVING count(*) > 1
+  ) THEN
+    CREATE UNIQUE INDEX IF NOT EXISTS weekly_validator_rewards_one_per_week
+      ON public.weekly_validator_rewards (week_iso);
+  END IF;
+END $$;
+
+-- pg_cron: weekly-expert-lottery is not scheduled yet (it waits for the
+-- expert-ID claim flow and an inbox template); see cron-only-scheduled.test.ts.
 
 -- ============================================================
 -- #748: OBSERVADOR DEL MES (Principle of Recognition)
