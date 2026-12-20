@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 /**
  * CommunityMapView — aggregated heatmap of observer activity.
  *
@@ -127,11 +129,11 @@ const stringsJson = JSON.stringify({
 <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4.7.0/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.0/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
