@@ -430,3 +430,100 @@ Deno.test('store.allReferencedKeys pages through every table and throws on an er
     async (store) => { await assertRejects(() => store.allReferencedKeys()); },
   );
 });
+
+// ── R2 signing, endpoint and listing (why every list aborted) ───────
+
+import { errorClass, listR2Objects, parseListPage, R2Error, resolveR2Endpoint, rfc3986, s3ErrorCode, signR2, type R2Config } from './index.ts';
+
+const CFG: R2Config = {
+  endpoint: 'https://acct123.r2.cloudflarestorage.com',
+  accessKeyId: 'AKIDEXAMPLE',
+  secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY',
+  bucketName: 'rastrum-media',
+};
+const SIGNED_AT = new Date('2026-12-20T19:53:30Z');
+const sigOf = (h: Record<string, string>) => h.Authorization.split('Signature=')[1];
+
+// Reference signatures computed with botocore (S3SigV4Auth, region auto,
+// payload hash of the empty body) for the same requests. The first run in
+// production aborted on both list calls: the old signer sent the query in
+// insertion order (list-type, prefix, max-keys) while SigV4 signs it sorted.
+Deno.test('signR2 matches botocore for ListObjectsV2 (sorted query)', async () => {
+  const { url, headers } = await signR2(CFG, 'GET', '', { 'list-type': '2', prefix: 'observations/', 'max-keys': '1000' }, SIGNED_AT);
+  assertEquals(url, 'https://acct123.r2.cloudflarestorage.com/rastrum-media?list-type=2&max-keys=1000&prefix=observations%2F');
+  assertEquals(headers['x-amz-date'], '20261220T195330Z');
+  assertEquals(sigOf(headers), 'b5fc592fc234439a9f01d6c6a77b0f094ca17f2aa7e2375e3f6e545c969ac02c');
+});
+
+Deno.test('signR2 matches botocore with a continuation token', async () => {
+  const { headers } = await signR2(CFG, 'GET', '', { 'list-type': '2', prefix: 'avatars/', 'max-keys': '1000', 'continuation-token': 'abc+def=' }, SIGNED_AT);
+  assertEquals(sigOf(headers), '493c411012378d918239f5eda69bd71daf0579c833785e5be8bb2fa7c4351cee');
+});
+
+Deno.test("signR2 matches botocore for DELETE with !'() in the key", async () => {
+  const { url, headers } = await signR2(CFG, 'DELETE', 'observations/o1/a b(c)!.jpg', {}, SIGNED_AT);
+  assertEquals(url, 'https://acct123.r2.cloudflarestorage.com/rastrum-media/observations/o1/a%20b%28c%29%21.jpg');
+  assertEquals(sigOf(headers), '4a3081e29cf760a928f6235be3a1a8470cafa703aaf4c9f9590ba1db6f99edb3');
+});
+
+Deno.test('rfc3986 encodes what encodeURIComponent leaves', () => {
+  assertEquals(rfc3986("a!b'c(d)e*"), 'a%21b%27c%28d%29e%2A');
+});
+
+Deno.test('resolveR2Endpoint: R2_ENDPOINT_URL wins (same as get-upload-url), else the account endpoint', () => {
+  const env = (o: Record<string, string>) => (k: string) => o[k];
+  assertEquals(resolveR2Endpoint(env({ R2_ENDPOINT_URL: 'https://acct.eu.r2.cloudflarestorage.com/', CF_ACCOUNT_ID: 'x' })), 'https://acct.eu.r2.cloudflarestorage.com');
+  assertEquals(resolveR2Endpoint(env({ CF_ACCOUNT_ID: 'acct' })), 'https://acct.r2.cloudflarestorage.com');
+  assertEquals(resolveR2Endpoint(env({ R2_ACCOUNT_ID: 'a1', CF_ACCOUNT_ID: 'a2' })), 'https://a1.r2.cloudflarestorage.com');
+  assertEquals(resolveR2Endpoint(env({ R2_ENDPOINT_URL: 'http://insecure.example' })), null);
+  assertEquals(resolveR2Endpoint(env({})), null);
+});
+
+Deno.test('parseListPage: per-object parsing, XML entities, truncation', () => {
+  const xml = `<ListBucketResult><IsTruncated>true</IsTruncated>
+    <Contents><Key>observations/o1/a&amp;b.jpg</Key><LastModified>2026-11-01T00:00:00.000Z</LastModified><Size>12</Size></Contents>
+    <Contents><Key>observations/o2/c.jpg</Key><Size>5</Size><LastModified>2026-10-01T00:00:00.000Z</LastModified></Contents>
+    <NextContinuationToken>tok&amp;1</NextContinuationToken></ListBucketResult>`;
+  const page = parseListPage(xml);
+  assertEquals(page.objects.map((o) => [o.key, o.size]), [['observations/o1/a&b.jpg', 12], ['observations/o2/c.jpg', 5]]);
+  assertEquals(page.objects[1].lastModified.toISOString(), '2026-10-01T00:00:00.000Z');
+  assertEquals(page.nextToken, 'tok&1');
+  assertEquals(parseListPage('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>').nextToken, null);
+});
+
+Deno.test('listR2Objects: a 403 becomes R2Error(status, S3 code), with no key or URL in it', async () => {
+  const fake = () => Promise.resolve(new Response(
+    '<Error><Code>SignatureDoesNotMatch</Code><Message>for observations/secret.jpg at https://acct/x</Message></Error>',
+    { status: 403 },
+  ));
+  let caught: unknown;
+  try { await listR2Objects(CFG, 'observations/', fake as typeof fetch); } catch (e) { caught = e; }
+  assert(caught instanceof R2Error);
+  assertEquals([caught.status, caught.code], [403, 'SignatureDoesNotMatch']);
+  assert(!/secret|https?:/.test(caught.message), caught.message);
+  assertEquals(s3ErrorCode('<Error><Code>Access Denied</Code></Error>'), 'unknown');
+});
+
+Deno.test('listR2Objects follows continuation tokens', async () => {
+  const pages = [
+    '<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>observations/a.jpg</Key><Size>1</Size></Contents><NextContinuationToken>t2</NextContinuationToken></ListBucketResult>',
+    '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>observations/b.jpg</Key><Size>1</Size></Contents></ListBucketResult>',
+  ];
+  const urls: string[] = [];
+  const fake = (u: string) => { urls.push(u); return Promise.resolve(new Response(pages[urls.length - 1])); };
+  const objs = await listR2Objects(CFG, 'observations/', fake as unknown as typeof fetch);
+  assertEquals(objs.map((o) => o.key), ['observations/a.jpg', 'observations/b.jpg']);
+  assert(urls[1].includes('continuation-token=t2'));
+});
+
+Deno.test('runGc records why a phase aborted: fixed label, status, code', async () => {
+  const w = setup({ objects: {} });
+  w.storage.list = (prefix) => Promise.reject(prefix === 'avatars/' ? new R2Error(404, 'NoSuchBucket') : new R2Error(403, 'AccessDenied'));
+  const report = await runGc({ mode: 'dry_run', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(report.abort_details, [
+    { phase: 'list:observations/', status: 403, code: 'AccessDenied' },
+    { phase: 'list:avatars/', status: 404, code: 'NoSuchBucket' },
+  ]);
+  assertEquals(errorClass(new Error('reference read failed')), { status: 0, code: 'db_read' });
+  assertEquals(errorClass('weird'), { status: 0, code: 'unknown' });
+});

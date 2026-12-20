@@ -56,6 +56,10 @@ const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 500;
 
 // ── R2 S3-compatible helpers ──────────────────────────────────────────────────
+//
+// Hand-rolled SigV4 (no AWS SDK in this bundle). Signatures are pinned
+// against botocore in index.test.ts. Path-style addressing on the
+// configured endpoint, like get-upload-url's S3Client.
 
 async function hmacSha256(key: ArrayBuffer, data: string): Promise<ArrayBuffer> {
   const cryptoKey = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -63,61 +67,98 @@ async function hmacSha256(key: ArrayBuffer, data: string): Promise<ArrayBuffer> 
 }
 async function sha256Hex(data: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  return toHex(buf);
 }
 function toHex(buf: ArrayBuffer): string {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-interface R2Config {
-  accountId: string;
+/** RFC 3986 encoding SigV4 requires (encodeURIComponent leaves !'()* alone). */
+export function rfc3986(s: string): string {
+  return encodeURIComponent(s).replace(/[!'()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
+export interface R2Config {
+  /** Origin, e.g. https://<account>.r2.cloudflarestorage.com (no bucket). */
+  endpoint: string;
   accessKeyId: string;
   secretAccessKey: string;
   bucketName: string;
 }
 
-async function r2SignedHeaders(
+/** R2_ENDPOINT_URL when set (the value get-upload-url uses), else the
+ *  account endpoint from R2_ACCOUNT_ID / CF_ACCOUNT_ID. */
+export function resolveR2Endpoint(env: (k: string) => string | undefined): string | null {
+  const explicit = env('R2_ENDPOINT_URL')?.trim();
+  if (explicit) {
+    try {
+      const u = new URL(explicit);
+      if (u.protocol !== 'https:') return null;
+      return u.origin;
+    } catch {
+      return null;
+    }
+  }
+  const account = env('R2_ACCOUNT_ID') ?? env('CF_ACCOUNT_ID');
+  return account ? `https://${account}.r2.cloudflarestorage.com` : null;
+}
+
+/** Sign one request. `key` is the object key ('' for the bucket itself). */
+export async function signR2(
   cfg: R2Config,
   method: string,
-  path: string,
-  query: string,
-  body = '',
+  key: string,
+  query: Record<string, string>,
+  now: Date = new Date(),
 ): Promise<{ url: string; headers: Record<string, string> }> {
-  const host = `${cfg.bucketName}.${cfg.accountId}.r2.cloudflarestorage.com`;
-  const endpoint = `https://${host}`;
-
-  const now = new Date();
+  const host = new URL(cfg.endpoint).host;
   const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const dateStamp = amzDate.slice(0, 8);
   const region = 'auto';
   const service = 's3';
 
-  const payloadHash = await sha256Hex(body);
+  const path = '/' + [cfg.bucketName, ...(key ? key.split('/') : [])].map(rfc3986).join('/');
+  // SigV4: parameters sorted by encoded name (then value).
+  const canonicalQuery = Object.entries(query)
+    .map(([k, v]) => [rfc3986(k), rfc3986(v)] as const)
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+
+  const payloadHash = await sha256Hex('');
   const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-
-  const canonicalRequest = [method, path, query, canonicalHeaders, signedHeaders, payloadHash].join('\n');
+  const canonicalRequest = [method, path, canonicalQuery, canonicalHeaders, signedHeaders, payloadHash].join('\n');
   const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
   const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${credentialScope}\n${await sha256Hex(canonicalRequest)}`;
 
-  const enc = new TextEncoder();
-  let key: ArrayBuffer = enc.encode(`AWS4${cfg.secretAccessKey}`).buffer as ArrayBuffer;
-  for (const msg of [dateStamp, region, service, 'aws4_request']) {
-    key = await hmacSha256(key, msg);
-  }
-  const sig = toHex(await hmacSha256(key, stringToSign));
-  const auth = `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${sig}`;
+  let k: ArrayBuffer = new TextEncoder().encode(`AWS4${cfg.secretAccessKey}`).buffer as ArrayBuffer;
+  for (const msg of [dateStamp, region, service, 'aws4_request']) k = await hmacSha256(k, msg);
+  const sig = toHex(await hmacSha256(k, stringToSign));
 
-  const url = `${endpoint}${path}${query ? '?' + query : ''}`;
   return {
-    url,
+    url: `${cfg.endpoint}${path}${canonicalQuery ? '?' + canonicalQuery : ''}`,
     headers: {
-      'Authorization': auth,
+      'Authorization': `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${sig}`,
       'x-amz-date': amzDate,
       'x-amz-content-sha256': payloadHash,
-      'Host': host,
     },
   };
+}
+
+/** An R2 failure reduced to what is safe to log: the HTTP status and the S3
+ *  error code (a fixed vocabulary such as AccessDenied, NoSuchBucket,
+ *  SignatureDoesNotMatch). Never a key, URL or response body. */
+export class R2Error extends Error {
+  constructor(public readonly status: number, public readonly code: string) {
+    super(`r2_${status}_${code}`);
+    this.name = 'R2Error';
+  }
+}
+
+export function s3ErrorCode(body: string): string {
+  const m = body.match(/<Code>([A-Za-z]{1,64})<\/Code>/);
+  return m ? m[1] : 'unknown';
 }
 
 export interface R2Object {
@@ -126,65 +167,80 @@ export interface R2Object {
   size: number;
 }
 
-async function listR2Objects(cfg: R2Config, prefix: string): Promise<R2Object[]> {
+function xmlUnescape(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);/g, (_, e: string) => {
+    switch (e) {
+      case 'amp': return '&';
+      case 'lt': return '<';
+      case 'gt': return '>';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      default: return String.fromCodePoint(e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+    }
+  });
+}
+
+/** Parse one ListObjectsV2 page, object by object. */
+export function parseListPage(xml: string): { objects: R2Object[]; nextToken: string | null } {
   const objects: R2Object[] = [];
-  let continuationToken: string | null = null;
+  for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+    const block = m[1];
+    const key = block.match(/<Key>([\s\S]*?)<\/Key>/)?.[1];
+    if (!key) continue;
+    objects.push({
+      key: xmlUnescape(key),
+      lastModified: new Date(block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1] ?? 0),
+      size: Number(block.match(/<Size>(\d+)<\/Size>/)?.[1] ?? 0),
+    });
+  }
+  const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+  const token = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)?.[1];
+  return { objects, nextToken: truncated && token ? xmlUnescape(token) : null };
+}
 
+export async function listR2Objects(cfg: R2Config, prefix: string, doFetch: typeof fetch = fetch): Promise<R2Object[]> {
+  const objects: R2Object[] = [];
+  let token: string | null = null;
   do {
-    const queryParams: Record<string, string> = {
-      'list-type': '2',
-      prefix,
-      'max-keys': '1000',
-    };
-    if (continuationToken) queryParams['continuation-token'] = continuationToken;
-    const query = Object.entries(queryParams).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
-
-    const { url, headers } = await r2SignedHeaders(cfg, 'GET', '/', query);
-    const res = await fetch(url, { headers });
-    if (!res.ok) {
-      const body = await res.text();
-      throw new Error(`R2 list failed (${res.status}): ${body}`);
+    const query: Record<string, string> = { 'list-type': '2', prefix, 'max-keys': '1000' };
+    if (token) query['continuation-token'] = token;
+    const { url, headers } = await signR2(cfg, 'GET', '', query);
+    let res: Response;
+    try {
+      res = await doFetch(url, { headers });
+    } catch {
+      throw new R2Error(0, 'network');
     }
-    const xml = await res.text();
-
-    const keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map(m => m[1]);
-    const sizes = [...xml.matchAll(/<Size>([^<]+)<\/Size>/g)].map(m => parseInt(m[1]));
-    const dates = [...xml.matchAll(/<LastModified>([^<]+)<\/LastModified>/g)].map(m => m[1]);
-
-    for (let i = 0; i < keys.length; i++) {
-      objects.push({
-        key: keys[i],
-        lastModified: new Date(dates[i] ?? 0),
-        size: sizes[i] ?? 0,
-      });
-    }
-
-    const nextToken = xml.match(/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/)?.[1];
-    continuationToken = nextToken ?? null;
-  } while (continuationToken);
-
+    const body = await res.text();
+    if (!res.ok) throw new R2Error(res.status, s3ErrorCode(body));
+    const page = parseListPage(body);
+    objects.push(...page.objects);
+    token = page.nextToken;
+  } while (token);
   return objects;
 }
 
-async function deleteR2Object(cfg: R2Config, key: string): Promise<void> {
-  const encodedKey = '/' + key.split('/').map(encodeURIComponent).join('/');
-  const { url, headers } = await r2SignedHeaders(cfg, 'DELETE', encodedKey, '');
-  const res = await fetch(url, { method: 'DELETE', headers });
-  if (!res.ok && res.status !== 204) {
-    const body = await res.text();
-    throw new Error(`R2 delete failed for ${key} (${res.status}): ${body}`);
+async function deleteR2Object(cfg: R2Config, key: string, doFetch: typeof fetch = fetch): Promise<void> {
+  const { url, headers } = await signR2(cfg, 'DELETE', key, {});
+  let res: Response;
+  try {
+    res = await doFetch(url, { method: 'DELETE', headers });
+  } catch {
+    throw new R2Error(0, 'network');
   }
+  const body = await res.text();
+  if (!res.ok && res.status !== 204) throw new R2Error(res.status, s3ErrorCode(body));
 }
 
 /** Retry an R2 delete up to MAX_RETRIES times with a short delay. */
 async function deleteR2ObjectWithRetry(cfg: R2Config, key: string): Promise<void> {
-  let lastErr: Error | undefined;
+  let lastErr: unknown;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       await deleteR2Object(cfg, key);
       return;
     } catch (err) {
-      lastErr = err as Error;
+      lastErr = err;
       if (attempt < MAX_RETRIES) {
         await new Promise(r => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)));
       }
@@ -365,6 +421,16 @@ export interface GcReport {
     deleted: number; kept_on_recheck: number; errors: number;
   }>;
   aborted: string[];
+  /** Why each phase aborted: fixed label, HTTP status (0 = network / none)
+   *  and a code (S3 error code, or db_read / unknown). No keys, no URLs. */
+  abort_details: Array<{ phase: string; status: number; code: string }>;
+}
+
+/** Reduce a thrown error to { status, code } that is safe to report. */
+export function errorClass(err: unknown): { status: number; code: string } {
+  if (err instanceof R2Error) return { status: err.status, code: err.code };
+  if (err instanceof Error && /read failed|re-check failed|check failed/.test(err.message)) return { status: 0, code: 'db_read' };
+  return { status: 0, code: 'unknown' };
 }
 
 export async function runGc(
@@ -381,6 +447,11 @@ export async function runGc(
     soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, restored: 0, deleted: 0, kept_other_reference: 0, rows_hard_deleted: 0, errors: 0 },
     orphans: {},
     aborted: [],
+    abort_details: [],
+  };
+  const abort = (phase: string, err: unknown) => {
+    report.aborted.push(phase);
+    report.abort_details.push({ phase, ...errorClass(err) });
   };
 
   /** "Delete" one object: in a dry run, count it as deleted without touching R2. */
@@ -429,23 +500,23 @@ export async function runGc(
     if (hardDelete.length > 0) {
       sd.rows_hard_deleted = dry ? hardDelete.length : await store.hardDeleteRows(hardDelete, softCutoff);
     }
-  } catch {
-    report.aborted.push('soft_deleted');
+  } catch (err) {
+    abort('soft_deleted', err);
   }
 
   // Phase 2 — orphans. No reference set, no phase.
   let referenced: Set<string> | null = null;
   try {
     referenced = await store.allReferencedKeys();
-  } catch {
-    report.aborted.push('orphans');
+  } catch (err) {
+    abort('orphans', err);
   }
   if (referenced) {
     for (const prefix of PREFIXES) {
       const r = { scanned: 0, too_new: 0, referenced: 0, candidates: 0, bytes: 0, deleted: 0, kept_on_recheck: 0, errors: 0 };
       report.orphans[prefix] = r;
       let objects: R2Object[];
-      try { objects = await storage.list(prefix); } catch { report.aborted.push(`list:${prefix}`); continue; }
+      try { objects = await storage.list(prefix); } catch (err) { abort(`list:${prefix}`, err); continue; }
       const plan = orphanCandidates(objects, referenced, opts.now, opts.orphanMinDays ?? ORPHAN_MIN_DAYS);
       r.scanned = objects.length;
       r.too_new = plan.tooNew;
@@ -593,17 +664,25 @@ export async function handler(req: Request): Promise<Response> {
   if (mode === 'disabled') return json({ skipped: true, reason: 'kill_switch' });
 
   const cfg: R2Config = {
-    accountId:       Deno.env.get('R2_ACCOUNT_ID') ?? Deno.env.get('CF_ACCOUNT_ID') ?? '',
+    endpoint:        resolveR2Endpoint((k) => Deno.env.get(k)) ?? '',
     accessKeyId:     Deno.env.get('R2_ACCESS_KEY_ID') ?? '',
     secretAccessKey: Deno.env.get('R2_SECRET_ACCESS_KEY') ?? '',
     bucketName:      Deno.env.get('R2_BUCKET_NAME') ?? '',
   };
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!cfg.accountId || !cfg.accessKeyId || !cfg.secretAccessKey || !cfg.bucketName || !url || !role) {
-    return json({ error: 'not_configured' }, 500);
+  // Names only: which settings are missing, never their values.
+  const settings: Array<[string, string | undefined]> = [
+    ['R2_ENDPOINT_URL|CF_ACCOUNT_ID', cfg.endpoint], ['R2_ACCESS_KEY_ID', cfg.accessKeyId],
+    ['R2_SECRET_ACCESS_KEY', cfg.secretAccessKey], ['R2_BUCKET_NAME', cfg.bucketName],
+    ['SUPABASE_URL', url], ['SUPABASE_SERVICE_ROLE_KEY', role],
+  ];
+  const missing = settings.filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length > 0) {
+    await recordFunctionError('gc-orphan-media', 'not_configured', { severity: 'error', context: { missing } });
+    return json({ error: 'not_configured', missing }, 500);
   }
-  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
+  const db = createClient(url!, role!, { auth: { persistSession: false, autoRefreshToken: false } });
 
   const started = Date.now();
   const report = await runGc(
@@ -633,7 +712,7 @@ export async function handler(req: Request): Promise<Response> {
   if (errors > 0 || report.aborted.length > 0) {
     await recordFunctionError('gc-orphan-media', 'gc_incomplete', {
       severity: 'error',
-      context: { mode: report.mode, errors, aborted: report.aborted },
+      context: { mode: report.mode, errors, aborted: report.aborted, abort_details: report.abort_details },
     });
   }
   return json({ ...report, duration_ms: durationMs });
