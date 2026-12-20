@@ -98,7 +98,7 @@
       },
       {
         "title": "Contribute",
-        "description": "Validated observations join a growing open dataset exported to GBIF and CONABIO for real conservation."
+        "description": "Validated observations join a growing open dataset you can export as Darwin Core for GBIF and SNIB-CONABIO."
       }
     ],
     "why_title": "Why Rastrum",
@@ -125,7 +125,7 @@
       },
       {
         "title": "Conservation Pipeline",
-        "description": "Direct exports to GBIF, CONABIO, CONANP, and regional herbaria across Latin America."
+        "description": "Darwin Core exports with presets for GBIF, SNIB-CONABIO and CONANP."
       }
     ],
     "docs_cta": "Read the Docs",
@@ -4105,5 +4105,36 @@
     "rastrum_suffix": "— Rastrum",
     "page_title": "Species list — Rastrum",
     "meta_description": "A user-curated species list on Rastrum."
+  },
+  "species_page": {
+    "index_title": "Species recorded in {country}",
+    "index_meta_description": "The {n} species with the most GBIF occurrence records in {country}: common names, classification and links to observe and identify them with Rastrum.",
+    "index_intro": "The {n} species with the most occurrence records in {country} on GBIF, grouped by class. Species without a common name in English are listed at the end.",
+    "no_common_name_heading": "Without a common name in English yet",
+    "detail_meta_description": "{name} ({sci}), family {family}: {count} occurrence records in {country} on GBIF. Observe and identify it with Rastrum.",
+    "detail_meta_description_no_name": "{sci}, family {family}: {count} occurrence records in {country} on GBIF. Observe and identify it with Rastrum.",
+    "breadcrumb_species": "Species",
+    "classification": "Classification",
+    "rank_kingdom": "Kingdom",
+    "rank_phylum": "Phylum",
+    "rank_class": "Class",
+    "rank_order": "Order",
+    "rank_family": "Family",
+    "rank_genus": "Genus",
+    "occurrences_label": "Occurrence records in {country} on GBIF",
+    "no_common_name": "No common name in English yet.",
+    "cta_heading": "Seen it?",
+    "cta_observe": "Record an observation",
+    "cta_explore": "Rastrum observations",
+    "cta_gbif": "View on GBIF",
+    "source_heading": "Data source",
+    "source_text": "Classification and occurrence count from the GBIF Backbone Taxonomy and GBIF.org occurrence search ({licence}), retrieved {date}. Not updated live.",
+    "name_source": "Common name as listed by: {sources}.",
+    "all_species": "All species in {country}"
+  },
+  "my_lists": {
+    "page_title": "My lists — Rastrum",
+    "meta_description": "Your curated species lists on Rastrum.",
+    "back_to_profile": "← Profile"
   }
 }

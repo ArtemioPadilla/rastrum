@@ -75,3 +75,68 @@ Deno.test({
 // user_api_tokens — covered by mcp e2e probes once a real fixture
 // exists. Out of scope for Tier 1a.
 Deno.test.ignore('mcp: POST tools/call identify_species → 200', () => {});
+
+// identify answers 400 without an observation_id; the tool used to send
+// none and always failed. It must ask for a no-write cascade.
+Deno.test({
+  name: 'mcp: identify_species sends a cascade-only request for the token user',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const { TOOLS } = await import('./index.ts');
+    const tool = TOOLS.find((t) => t.name === 'identify_species')!;
+    const sent: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      sent.push(await req.json());
+      return new Response(JSON.stringify({ scientific_name: 'X' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    try {
+      // deno-lint-ignore no-explicit-any
+      const out = await tool.handler({ image_url: 'https://media.rastrum.org/x.jpg' }, { user_id: 'token-user' } as any);
+      assertEquals((out as { scientific_name: string }).scientific_name, 'X');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assertEquals(sent[0].observation_id, 'cascade-only');
+    assertEquals(sent[0].actor_user_id, 'token-user');
+  },
+});
+
+Deno.test({
+  name: 'mcp: an authenticated call sends the last_used_at PATCH',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const patches: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      const u = new globalThis.URL(req.url);
+      if (u.pathname === '/rest/v1/user_api_tokens' && req.method === 'GET') {
+        return new Response(JSON.stringify([{ id: 'tok-9', user_id: 'token-user', scopes: ['identify'], expires_at: null }]),
+          { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.pathname === '/rest/v1/user_api_tokens' && req.method === 'PATCH') {
+        patches.push(u.search);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected fetch ${req.method} ${u.href}`);
+    };
+    try {
+      const res = await handler(new Request(URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer rst_testtoken' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      }));
+      assertEquals(res.status, 200);
+      await res.body?.cancel();
+      await new Promise((r) => setTimeout(r, 10));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assertEquals(patches.length, 1);
+    assertEquals(patches[0].includes('id=eq.tok-9'), true);
+  },
+});

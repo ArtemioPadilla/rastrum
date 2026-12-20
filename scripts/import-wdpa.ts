@@ -6,7 +6,7 @@
  * features with ogr2ogr, and upsert into public.places as place_type='protected_area'.
  *
  * Usage:
- *   npx tsx scripts/import-wdpa.ts [--dry-run] [--country MEX]
+ *   npx tsx scripts/import-wdpa.ts [--dry-run | --sample] [--country MEX] [--archive <release.zip>]
  *
  * Env:
  *   SUPABASE_DB  — postgres:// connection string (required unless --dry-run)
@@ -28,22 +28,21 @@
  *   - v1: MEX only. v2: extend COUNTRY_CODES list for LATAM.
  */
 
-import { execSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import * as readline from "node:readline";
 import * as https from "node:https";
 import * as http from "node:http";
+import { headStatusProbe, resolveWdpaUrl } from "./lib/wdpa-release";
+import { countryWhere, partArchives, polygonMembers, siteFields } from "./lib/wdpa-archive";
 
 // ─── Config ───────────────────────────────────────────────────────────────────
 
-// WDPA bulk download — free shapefile, no API key required (CC BY 4.0)
-// The shp_0 archive contains the main polygon layer for all countries.
-const WDPA_URL =
-  "https://d1gam3xoknrgr2.cloudfront.net/current/WDPA_May2026_Public_shp.zip";
-// NOTE: WDPA releases a new file monthly. If this URL returns 404, check:
-// https://www.protectedplanet.net/en/resources for the current filename.
-// Pattern: WDPA_<MonthYear>_Public_shp.zip
+// WDPA bulk download — free shapefile, no API key required (CC BY 4.0).
+// The release name changes monthly; resolveWdpaUrl() finds the current one.
+// Override with WDPA_RELEASE=WDPA_<Mon><YYYY>_Public_shp.zip if needed.
 
 // ISO3 codes to import (v1: Mexico only; expand for LATAM in v2)
 const DEFAULT_COUNTRIES = ["MEX"];
@@ -51,15 +50,23 @@ const DEFAULT_COUNTRIES = ["MEX"];
 // ─── CLI args ─────────────────────────────────────────────────────────────────
 
 const args = process.argv.slice(2);
-const DRY_RUN = args.includes("--dry-run");
+// --dry-run: everything (download, extract, filter) except the DB writes.
+// --sample: skip the download and use one built-in feature (implies --dry-run).
+const SAMPLE = args.includes("--sample");
+const DRY_RUN = SAMPLE || args.includes("--dry-run");
 const countryIdx = args.indexOf("--country");
 const COUNTRIES: string[] =
   countryIdx !== -1 && args[countryIdx + 1]
     ? [args[countryIdx + 1].toUpperCase()]
     : DEFAULT_COUNTRIES;
+// --archive <file>: use a local release zip instead of downloading (tests,
+// dry runs over real data). With --dry-run it is read but nothing is written.
+const archiveIdx = args.indexOf("--archive");
+const ARCHIVE: string | undefined =
+  archiveIdx !== -1 && args[archiveIdx + 1] ? path.resolve(args[archiveIdx + 1]) : undefined;
 
 console.log(
-  `[wdpa-import] countries=${COUNTRIES.join(",")} dry_run=${DRY_RUN}`
+  `[wdpa-import] countries=${COUNTRIES.join(",")} dry_run=${DRY_RUN} sample=${SAMPLE}`
 );
 
 // ─── DB connection ────────────────────────────────────────────────────────────
@@ -115,152 +122,157 @@ function downloadFile(url: string, dest: string): Promise<void> {
 
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
+type Feature = { type: string; properties: Record<string, unknown>; geometry: object };
+
+function zipEntries(zipPath: string): string[] {
+  const res = spawnSync("unzip", ["-Z1", zipPath], { encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
+  if (res.status !== 0) throw new Error(`unzip -Z1 ${zipPath} failed: ${res.stderr}`);
+  return res.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+function unzipMembers(zipPath: string, members: string[], destDir: string): void {
+  fs.mkdirSync(destDir, { recursive: true });
+  const res = spawnSync("unzip", ["-q", "-o", zipPath, ...members, "-d", destDir], { stdio: "inherit" });
+  if (res.status !== 0) throw new Error(`unzip ${zipPath} (${members.join(", ")}) failed with exit code ${res.status}`);
+}
+
+function freeGb(dir: string): string {
+  try {
+    const s = fs.statfsSync(dir);
+    return ((s.bavail * s.bsize) / 1e9).toFixed(1);
+  } catch {
+    return "?";
+  }
+}
+
+function countLines(file: string): number {
+  const fd = fs.openSync(file, "r");
+  const buf = Buffer.alloc(1 << 20);
+  let n = 0;
+  try {
+    for (let read; (read = fs.readSync(fd, buf, 0, buf.length, null)) > 0; ) {
+      for (let i = 0; i < read; i++) if (buf[i] === 10) n++;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return n;
+}
+
+/**
+ * Extracts one part at a time (and only its polygon layer), filters it to
+ * the requested countries with ogr2ogr into line-delimited GeoJSON, then
+ * deletes the extracted files before the next part, so peak disk is the
+ * archive + one part + one layer. Returns the per-part GeoJSONSeq files:
+ * one feature per line, streamed later, because a single GeoJSON document
+ * for a country with many sites can exceed Node's 512 MB string limit.
+ */
+function extractParts(archive: string, workDir: string, where: string): string[] {
+  const parts = partArchives(zipEntries(archive));
+  console.log(`[wdpa-import] ${parts.length} parts: ${parts.join(", ")}`);
+  return parts.map((part, i) => {
+    const t0 = Date.now();
+    const partDir = path.join(workDir, `part-${i}`);
+    unzipMembers(archive, [part], partDir);
+    const partZip = path.join(partDir, part);
+    const members = polygonMembers(zipEntries(partZip));
+    const layerDir = path.join(partDir, "layer");
+    unzipMembers(partZip, members, layerDir);
+    fs.rmSync(partZip);
+
+    const out = path.join(workDir, `part-${i}.geojsonl`);
+    const res = spawnSync(
+      "ogr2ogr",
+      ["-f", "GeoJSONSeq", out, path.join(layerDir, members[0]), "-where", where, "-t_srs", "EPSG:4326"],
+      { stdio: "inherit" }
+    );
+    const free = freeGb(workDir);
+    fs.rmSync(partDir, { recursive: true, force: true });
+    if (res.status !== 0) throw new Error(`ogr2ogr failed on ${part} with exit code ${res.status}`);
+    console.log(
+      `[wdpa-import] ${part}: ${countLines(out)} features in ${((Date.now() - t0) / 1000).toFixed(0)} s (free disk before cleanup: ${free} GB)`
+    );
+    return out;
+  });
+}
+
+async function* readFeatures(files: string[]): AsyncGenerator<Feature> {
+  for (const file of files) {
+    const lines = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
+    for await (const raw of lines) {
+      const line = raw.replace(/^\x1e/, "").trim();
+      if (line) yield JSON.parse(line) as Feature;
+    }
+  }
+}
+
+const SAMPLE_FEATURE: Feature = {
+  type: "Feature",
+  properties: {
+    SITE_ID: 555705445,
+    SITE_TYPE: "PA",
+    NAME: "Reserva de la Biosfera Tehuacán-Cuicatlán",
+    ISO3: "MEX",
+  },
+  geometry: {
+    type: "Polygon",
+    coordinates: [[[-97.7, 18.1], [-97.0, 18.1], [-97.0, 18.8], [-97.7, 18.8], [-97.7, 18.1]]],
+  },
+};
+
 async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "wdpa-"));
-  console.log(`[wdpa-import] workdir: ${tmpDir}`);
+  console.log(`[wdpa-import] workdir: ${tmpDir} (free: ${freeGb(tmpDir)} GB)`);
+  const where = countryWhere(COUNTRIES);
 
   try {
-    // 1. Download
-    const zipPath = path.join(tmpDir, "wdpa.zip");
-    if (DRY_RUN) {
-      console.log(`[wdpa-import] DRY RUN: would download ${WDPA_URL}`);
-    } else {
-      console.log(`[wdpa-import] Downloading WDPA archive...`);
-      await downloadFile(WDPA_URL, zipPath);
-      console.log(`[wdpa-import] Download complete: ${zipPath}`);
-    }
-
-    // 2. Unzip
-    const extractDir = path.join(tmpDir, "extracted");
-    fs.mkdirSync(extractDir, { recursive: true });
-    if (!DRY_RUN) {
-      execSync(`unzip -q "${zipPath}" -d "${extractDir}"`, { stdio: "inherit" });
-    } else {
-      console.log(`[wdpa-import] DRY RUN: would unzip to ${extractDir}`);
-    }
-
-    // 3. Find shapefile or GPKG — WDPA outer zip contains nested zips
-    //    e.g. WDPA_May2026_Public_shp.zip → WDPA_May2026_Public_shp_0.zip → *.shp
-    let sourceFile = "";
-    if (!DRY_RUN) {
-      // First pass: extract any nested zips
-      const nestedZips = fs
-        .readdirSync(extractDir, { recursive: true })
-        .map((f) => String(f))
-        .filter((f) => f.endsWith(".zip"));
-      for (const nested of nestedZips) {
-        const nestedPath = path.join(extractDir, nested);
-        const nestedDir = nestedPath.replace(/\.zip$/, "");
-        fs.mkdirSync(nestedDir, { recursive: true });
-        execSync(`unzip -q "${nestedPath}" -d "${nestedDir}"`, { stdio: "pipe" });
-        console.log(`[wdpa-import] Extracted nested zip: ${nested}`);
+    // 1. Get the archive: --archive <file>, else download the current release.
+    let archive = ARCHIVE;
+    if (!archive) {
+      const wdpaUrl = await resolveWdpaUrl({
+        now: new Date(),
+        probe: headStatusProbe,
+        override: process.env.WDPA_RELEASE,
+      });
+      console.log(`[wdpa-import] Release: ${wdpaUrl}`);
+      if (SAMPLE) {
+        console.log(`[wdpa-import] SAMPLE: not downloading ${wdpaUrl}; using one built-in feature`);
+      } else {
+        archive = path.join(tmpDir, "wdpa.zip");
+        const t0 = Date.now();
+        await downloadFile(wdpaUrl, archive);
+        const gb = (fs.statSync(archive).size / 1e9).toFixed(2);
+        console.log(`[wdpa-import] Downloaded ${gb} GB in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
       }
-      const gpkgFiles = fs
-        .readdirSync(extractDir, { recursive: true })
-        .map((f) => String(f))
-        .filter((f) => f.endsWith(".gpkg") || (f.endsWith(".shp") && !f.includes("point") && !f.includes("line")));
-      if (gpkgFiles.length === 0) {
-        // Print what's actually in the archive to help diagnose
-        const allFiles = fs.readdirSync(extractDir, { recursive: true }).map(String).slice(0, 30);
-        throw new Error(`No .gpkg or .shp found in archive. Contents: ${allFiles.join(", ")}`);
-      }
-      // Prefer polygon shapefile (WDPA_polygons) over points or lines
-      const polyFile = gpkgFiles.find(f => f.includes("polygon") || f.includes("poly")) ?? gpkgFiles[0];
-      sourceFile = path.join(extractDir, polyFile);
-      console.log(`[wdpa-import] Source file: ${sourceFile}`);
     }
 
-    // 4. Convert to GeoJSON with ogr2ogr, filtered by ISO3
-    const geoJsonPath = path.join(tmpDir, "wdpa_filtered.geojson");
-    const whereClause = COUNTRIES.map((c) => `ISO3='${c}'`).join(" OR ");
+    // 2. Every part's polygon layer, filtered by country.
+    const seqFiles = archive ? extractParts(archive, tmpDir, where) : [];
+    if (archive && archive !== ARCHIVE) fs.rmSync(archive);
+    const features: AsyncIterable<Feature> = archive
+      ? readFeatures(seqFiles)
+      : (async function* () {
+          yield SAMPLE_FEATURE;
+        })();
 
-    if (!DRY_RUN) {
-      console.log(
-        `[wdpa-import] Converting to GeoJSON (where: ${whereClause})...`
-      );
-      const result = spawnSync(
-        "ogr2ogr",
-        [
-          "-f",
-          "GeoJSON",
-          geoJsonPath,
-          sourceFile,
-          "-where",
-          whereClause,
-          "-t_srs",
-          "EPSG:4326",
-        ],
-        { stdio: "inherit" }
-      );
-      if (result.status !== 0) {
-        throw new Error(`ogr2ogr failed with exit code ${result.status}`);
-      }
-      console.log(`[wdpa-import] GeoJSON written: ${geoJsonPath}`);
-    } else {
-      console.log(
-        `[wdpa-import] DRY RUN: would run ogr2ogr -where "${whereClause}"`
-      );
-      // Write a minimal test GeoJSON for dry-run validation
-      const testGeoJson = {
-        type: "FeatureCollection",
-        features: [
-          {
-            type: "Feature",
-            properties: {
-              WDPAID: 555705445,
-              NAME: "Reserva de la Biosfera Tehuacán-Cuicatlán",
-              ISO3: "MEX",
-              DESIG_ENG: "Biosphere Reserve",
-              STATUS: "Designated",
-              GIS_AREA: 490186.89,
-            },
-            geometry: {
-              type: "Polygon",
-              coordinates: [
-                [
-                  [-97.7, 18.1],
-                  [-97.0, 18.1],
-                  [-97.0, 18.8],
-                  [-97.7, 18.8],
-                  [-97.7, 18.1],
-                ],
-              ],
-            },
-          },
-        ],
-      };
-      fs.writeFileSync(geoJsonPath, JSON.stringify(testGeoJson));
-      console.log(`[wdpa-import] DRY RUN: wrote test GeoJSON for validation`);
-    }
-
-    // 5. Parse and upsert
-    const geojson = JSON.parse(fs.readFileSync(geoJsonPath, "utf-8"));
-    const features = geojson.features as Array<{
-      type: string;
-      properties: Record<string, unknown>;
-      geometry: object;
-    }>;
-
-    console.log(`[wdpa-import] Processing ${features.length} features...`);
-
+    // 3. Keep protected areas (not OECMs) with an id and a name; upsert each.
     const seenSlugs = new Set<string>();
-    let inserted = 0,
+    let total = 0,
+      importable = 0,
+      inserted = 0,
       updated = 0,
-      skipped = 0;
+      failed = 0;
 
-    for (const feature of features) {
-      const props = feature.properties;
-      const wdpaId = String(props.WDPAID ?? props.wdpaid ?? "");
-      const name = String(props.NAME ?? props.name ?? "").trim();
-      const iso3 = String(props.ISO3 ?? props.iso3 ?? "").trim();
-
-      if (!wdpaId || !name) {
-        skipped++;
-        continue;
-      }
+    for await (const feature of features) {
+      total++;
+      const fields = siteFields(feature.properties ?? {});
+      if (!fields || !feature.geometry) continue;
+      importable++;
+      const { id: wdpaId, name, iso3 } = fields;
+      const geometry = feature.geometry;
 
       // Build slug (dedup with numeric suffix)
-      let baseSlug = slugify(name);
+      const baseSlug = slugify(name);
       let slug = baseSlug;
       let dedup = 2;
       while (seenSlugs.has(slug)) {
@@ -268,12 +280,12 @@ async function main() {
       }
       seenSlugs.add(slug);
 
-      const geometryWkt = JSON.stringify(feature.geometry);
+      const geometryWkt = JSON.stringify(geometry);
 
       if (DRY_RUN) {
-        console.log(
-          `  [dry-run] Would upsert: slug=${slug} source_id=${wdpaId} iso3=${iso3}`
-        );
+        if (inserted < 5) {
+          console.log(`  [dry-run] Would upsert: slug=${slug} source_id=${wdpaId} iso3=${iso3}`);
+        }
         inserted++;
         continue;
       }
@@ -301,22 +313,40 @@ async function main() {
         RETURNING (xmax = 0) AS was_inserted;
       `;
 
-      try {
-        const out = execSync(
-          `psql ${quoteShell(DB_URL!)} -t -A -c ${quoteShell(sql)}`,
-          { encoding: "utf-8", timeout: 30_000 }
-        ).trim();
-        if (out === "t") inserted++;
+      // SQL goes on stdin: one argv string is capped at 128 KB on Linux, and
+      // large polygons exceed it. Errors log the id and psql's first line
+      // only, never the command (connection string) or the geometry.
+      const res = spawnSync("psql", [DB_URL!, "-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"], {
+        input: sql,
+        encoding: "utf-8",
+        timeout: 60_000,
+        maxBuffer: 1024 * 1024,
+      });
+      if (res.status === 0) {
+        if (res.stdout.trim() === "t") inserted++;
         else updated++;
-      } catch (err) {
-        console.error(`[wdpa-import] Failed for WDPAID=${wdpaId}: ${err}`);
-        skipped++;
+      } else {
+        failed++;
+        const reason = (res.stderr || res.error?.message || `exit ${res.status}`).split("\n")[0];
+        console.error(`[wdpa-import] Upsert failed for site ${wdpaId}: ${reason}`);
       }
     }
 
     console.log(
-      `\n[wdpa-import] Done. Inserted: ${inserted}  Updated: ${updated}  Skipped: ${skipped}`
+      `[wdpa-import] ${total} features for ${COUNTRIES.join(",")}: ${importable} protected areas, ${total - importable} skipped (OECM, or no id/name/geometry)`
     );
+    console.log(
+      `\n[wdpa-import] Done. Inserted: ${inserted}  Updated: ${updated}  Failed: ${failed}`
+    );
+    if (importable === 0) {
+      throw new Error(
+        `No importable protected areas for ${COUNTRIES.join(",")} (${total} features). ` +
+          `The archive layout or attribute names may have changed.`
+      );
+    }
+    if (failed > 0) {
+      throw new Error(`${failed} of ${importable} upserts failed`);
+    }
   } finally {
     // Cleanup temp dir
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -329,9 +359,6 @@ function quoteSQL(s: string): string {
   return "'" + s.replace(/'/g, "''") + "'";
 }
 
-function quoteShell(s: string): string {
-  return "'" + s.replace(/'/g, "'\\''") + "'";
-}
 
 // Basic ISO3 → ISO2 mapping for common LATAM/MX countries (v1: MEX only needed)
 const ISO3_TO_ISO2: Record<string, string> = {

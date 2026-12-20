@@ -28,6 +28,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { lookupGbif, type Lineage } from '../_shared/gbif.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const GBIF_RATE_DELAY_MS = 220; // ~4.5 req/s — under GBIF's polite ceiling
 const BATCH_LIMIT_DEFAULT = 100;
@@ -179,7 +180,7 @@ export async function handler(req: Request): Promise<Response> {
   }), { headers: { 'content-type': 'application/json' } });
 }
 
-serve(handler);
+serve(withErrorReporting('enrich-taxon', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

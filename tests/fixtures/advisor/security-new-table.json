@@ -1,0 +1,6 @@
+{
+  "lints": [
+    { "name": "rls_disabled_in_public", "level": "ERROR", "facing": "EXTERNAL", "categories": ["SECURITY"], "title": "t", "description": "d", "detail": "Table `public.spatial_ref_sys` ...", "remediation": "r", "metadata": { "schema": "public", "name": "spatial_ref_sys", "type": "table" }, "cache_key": "rls_disabled_in_public_public_spatial_ref_sys" },
+    { "name": "rls_disabled_in_public", "level": "ERROR", "facing": "EXTERNAL", "categories": ["SECURITY"], "title": "t", "description": "d", "detail": "Table `public.fixture_private_table` ...", "remediation": "r", "metadata": { "schema": "public", "name": "fixture_private_table", "type": "table" }, "cache_key": "rls_disabled_in_public_public_fixture_private_table" }
+  ]
+}

@@ -1,0 +1,9 @@
+# Supabase advisor findings accepted by db-advisor-smoke.yml.
+#
+# One splinter cache_key per line, matched exactly (no prefixes, no
+# patterns), each followed by "# justification". An accepted finding does
+# not fail the job at any level. An entry no longer reported by the advisor
+# shows as a "stale" warning: remove it then. Logic and tests:
+# scripts/advisor-summary.py, tests/unit/advisor-summary.test.ts.
+
+rls_disabled_in_public_public_spatial_ref_sys # PostGIS-owned SRID metadata, not user data; the apply role cannot ALTER it (supabase-schema.sql, "6. PostGIS spatial_ref_sys")

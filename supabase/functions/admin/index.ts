@@ -21,6 +21,7 @@ import {
   stripViaProposal,
 } from './_shared/irreversible-enforcement.ts';
 import { HANDLERS } from './handlers/index.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const ALLOWED_ORIGINS = [
   'https://rastrum.org',
@@ -160,4 +161,4 @@ export async function handler(req: Request): Promise<Response> {
   }
 }
 
-serve(handler);
+serve(withErrorReporting('admin', handler, { report5xx: false }));

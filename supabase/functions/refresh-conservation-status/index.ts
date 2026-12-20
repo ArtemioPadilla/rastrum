@@ -31,6 +31,7 @@
 
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
@@ -144,7 +145,7 @@ const RATE_DELAY_MS   = 220; // ~4.5 req/s — GBIF polite limit
 const BATCH_DEFAULT   = 100;
 const BATCH_MAX       = 500;
 
-serve(async (req) => {
+serve(withErrorReporting('refresh-conservation-status', async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, {
       headers: {
@@ -263,7 +264,7 @@ serve(async (req) => {
   return new Response(JSON.stringify(result), {
     headers: { 'Content-Type': 'application/json' },
   });
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

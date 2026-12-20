@@ -27,6 +27,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -203,7 +204,7 @@ function chunk<T>(arr: T[], size: number): T[][] {
 
 // ── Edge Function handler ─────────────────────────────────────────────────────
 
-Deno.serve(async (req) => {
+Deno.serve(withErrorReporting('gc-orphan-media', async (req) => {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -492,4 +493,4 @@ Deno.serve(async (req) => {
     }),
     { headers: { 'Content-Type': 'application/json' } },
   );
-});
+}));

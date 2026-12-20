@@ -31,6 +31,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 type Rule = Record<string, unknown>;
 type Badge = { key: string; rule_json: Rule };
@@ -99,7 +100,7 @@ async function eligibleUserIds(db: SupabaseClient, badge: Badge): Promise<string
   }
 }
 
-serve(async (req) => {
+serve(withErrorReporting('award-badges', async (req) => {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -133,7 +134,7 @@ serve(async (req) => {
   return new Response(JSON.stringify({ awarded }), {
     headers: { 'content-type': 'application/json' },
   });
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

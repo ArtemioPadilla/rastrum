@@ -19,6 +19,7 @@
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -49,7 +50,7 @@ async function sha256(s: string): Promise<string> {
     .map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
 }
 
-serve(async (req) => {
+serve(withErrorReporting('sync-error', async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -94,7 +95,7 @@ serve(async (req) => {
   }
 
   return jsonResponse({ ok: true });
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

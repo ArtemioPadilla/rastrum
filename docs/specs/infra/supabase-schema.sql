@@ -5052,7 +5052,6 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.delete_photo_atomic(uuid, uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.delete_photo_atomic(uuid, uuid, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_photo_atomic(uuid, uuid, boolean) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
@@ -6638,6 +6637,22 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'webhook_replay';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+-- Admin dispatcher ops that had no enum value, so their audit insert could
+-- never succeed. 'user.merge' keeps the dotted spelling both writers use
+-- (the handler and merge_user_accounts()). This alone does not make those
+-- actions work: expert_app.* also write a missing expert_applications
+-- .reviewer_id column, and merge_user_accounts() references missing tables
+-- and a missing admin_audit.payload column (owner follow-up). Guarded by
+-- tests/unit/admin-audit-op-enum.test.ts.
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_reject';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'user.merge';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- 2. function_errors — acknowledge audit fields.
 -- The Errors tab (/console/errors/) lets admins triage and acknowledge
@@ -7184,7 +7199,7 @@ CREATE OR REPLACE FUNCTION public.merge_user_accounts(
 RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, auth
+SET search_path = public, auth, pg_temp
 AS $$
 DECLARE
   v_summary jsonb := '{}'::jsonb;
@@ -11030,6 +11045,13 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM authenticated;
 GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
 
+-- merge_user_accounts() rewrites any two users' data and trusts its p_actor
+-- argument, so only the admin dispatcher (service_role) may call it. It must
+-- be revoked HERE, after the blanket re-grant above: a REVOKE next to its
+-- definition would be undone by that grant on every apply.
+REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
+
 -- ─────────────────────────────────────────────────────────────────────────
 -- 6. PostGIS spatial_ref_sys — enable RLS with a permissive read policy
 -- ─────────────────────────────────────────────────────────────────────────
@@ -11802,7 +11824,8 @@ SELECT cron.schedule(
     headers := ('{"Content-Type":"application/json","X-Cron-Secret":"'
                  || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret')
                  || '"}')::jsonb,
-    body    := '{}'::jsonb
+    body    := '{}'::jsonb,
+    timeout_milliseconds := 120000
   )$$
 );
 
@@ -12330,7 +12353,8 @@ BEGIN
           headers := ('{"Content-Type":"application/json","X-Cron-Secret":"'
                        || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret')
                        || '"}')::jsonb,
-          body   := '{}'::jsonb
+          body   := '{}'::jsonb,
+          timeout_milliseconds := 120000
       )$cron$
     );
   END IF;
@@ -13285,6 +13309,214 @@ $taxa_dedup$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS taxa_scientific_name_key
   ON public.taxa (scientific_name);
+
+-- ════════════════════════════════════════════════════════════════════════
+-- AI ACCURACY (autonomy plan 2.7)
+-- ════════════════════════════════════════════════════════════════════════
+-- How often a machine identifier's top taxon matches the taxon the
+-- community settled on. Read-only over identifications/taxa/user_expertise:
+-- it does not touch recompute_consensus or the RG floor.
+--   final        per observation, the community winner computed the same way
+--                recompute_consensus does (votes = rows with validated_by;
+--                expert-in-lineage weight 3, else 1; unique top score;
+--                score >= 2 and >= 2 validators). Computed here rather than
+--                read from is_research_grade, because that flag only lands on
+--                the primary row when its taxon already equals the winner, so
+--                observations where the machine was wrong would drop out.
+--   machine top  per (observation, source) the highest-confidence non-human
+--                identification created before the first community vote, so
+--                a re-run that could see the community answer is not scored.
+--   kingdom      kingdom of the final taxon.
+--   n            observations where that source made a call and a final exists
+--   n_exact      machine taxon = final taxon
+--   n_ancestor   machine taxon is a strict ancestor of the final taxon
+--                (right lineage, coarser rank)
+-- Access: service_role only. The table has RLS enabled and NO policy, and
+-- both objects are REVOKEd from anon/authenticated, so no new policy ships.
+CREATE OR REPLACE VIEW public.ai_accuracy
+WITH (security_invoker = true) AS
+WITH votes AS (
+  SELECT i.observation_id, i.taxon_id, i.created_at,
+         i.validated_by,
+         CASE WHEN EXISTS (
+                SELECT 1 FROM public.user_expertise ue
+                  JOIN public.taxa t ON t.id = i.taxon_id
+                 WHERE ue.user_id = i.validated_by
+                   AND ue.taxon_id = ANY (array_prepend(t.id, t.ancestor_path)))
+              THEN 3.0 ELSE 1.0 END AS weight
+    FROM public.identifications i
+   WHERE i.taxon_id IS NOT NULL
+     AND i.validated_by IS NOT NULL
+),
+scored AS (
+  SELECT observation_id, taxon_id,
+         sum(weight)                  AS score,
+         count(DISTINCT validated_by) AS validators
+    FROM votes
+   GROUP BY observation_id, taxon_id
+),
+ranked AS (
+  SELECT s.*,
+         rank()   OVER (PARTITION BY observation_id ORDER BY score DESC) AS rk,
+         count(*) OVER (PARTITION BY observation_id, score)              AS same_score
+    FROM scored s
+),
+final AS (
+  SELECT r.observation_id, r.taxon_id,
+         (SELECT min(v.created_at) FROM votes v
+           WHERE v.observation_id = r.observation_id) AS first_vote_at
+    FROM ranked r
+   WHERE r.rk = 1 AND r.same_score = 1
+     AND r.score >= 2.0 AND r.validators >= 2
+),
+machine AS (
+  SELECT DISTINCT ON (i.observation_id, i.source)
+         i.observation_id, i.source, i.taxon_id
+    FROM public.identifications i
+    JOIN final f ON f.observation_id = i.observation_id
+   WHERE i.source <> 'human'
+     AND i.taxon_id IS NOT NULL
+     AND i.validated_by IS NULL
+     AND i.created_at < f.first_vote_at
+   ORDER BY i.observation_id, i.source, i.confidence DESC NULLS LAST, i.created_at ASC
+)
+SELECT m.source,
+       COALESCE(t.kingdom, 'unknown')                              AS kingdom,
+       count(*)::integer                                           AS n,
+       count(*) FILTER (WHERE m.taxon_id = f.taxon_id)::integer    AS n_exact,
+       count(*) FILTER (
+         WHERE m.taxon_id <> f.taxon_id
+           AND m.taxon_id = ANY (COALESCE(t.ancestor_path, '{}'::uuid[]))
+       )::integer                                                  AS n_ancestor,
+       round(count(*) FILTER (WHERE m.taxon_id = f.taxon_id)::numeric
+             / count(*), 4)                                        AS exact_rate
+  FROM machine m
+  JOIN final f        ON f.observation_id = m.observation_id
+  LEFT JOIN public.taxa t ON t.id = f.taxon_id
+ GROUP BY m.source, COALESCE(t.kingdom, 'unknown');
+
+REVOKE ALL ON public.ai_accuracy FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.ai_accuracy TO service_role;
+
+COMMENT ON VIEW public.ai_accuracy IS
+  'Plan 2.7: per identification source and kingdom, how often the machine top '
+  'taxon (made before any community vote) matches the community consensus '
+  'taxon (recompute_consensus weighting and RG thresholds). Cumulative. '
+  'service_role only; weekly snapshots in ai_accuracy_weekly.';
+
+-- One row set per ISO week (iso_week = the Monday, UTC). Each row is the
+-- cumulative ai_accuracy view as of the snapshot, so week-over-week
+-- deltas show drift.
+CREATE TABLE IF NOT EXISTS public.ai_accuracy_weekly (
+  iso_week    date        NOT NULL CHECK (extract(isodow FROM iso_week) = 1),
+  source      text        NOT NULL,
+  kingdom     text        NOT NULL,
+  n           integer     NOT NULL,
+  n_exact     integer     NOT NULL,
+  n_ancestor  integer     NOT NULL,
+  exact_rate  numeric(5,4),
+  computed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (iso_week, source, kingdom)
+);
+
+ALTER TABLE public.ai_accuracy_weekly ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.ai_accuracy_weekly FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_accuracy_weekly TO service_role;
+
+-- Replaces the given week's rows with the current view, so a re-run in the
+-- same week (manual or a retried cron) converges on one row set. Returns
+-- the number of rows written.
+CREATE OR REPLACE FUNCTION public.snapshot_ai_accuracy(
+  p_week date DEFAULT date_trunc('week', now() AT TIME ZONE 'UTC')::date
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_week date := date_trunc('week', p_week)::date;
+  v_rows integer;
+BEGIN
+  DELETE FROM public.ai_accuracy_weekly WHERE iso_week = v_week;
+  INSERT INTO public.ai_accuracy_weekly
+    (iso_week, source, kingdom, n, n_exact, n_ancestor, exact_rate)
+  SELECT v_week, a.source, a.kingdom, a.n, a.n_exact, a.n_ancestor, a.exact_rate
+    FROM public.ai_accuracy a;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) TO service_role;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- SERVICE_ROLE-ONLY DEFINER FUNCTIONS
+-- ════════════════════════════════════════════════════════════════════════
+-- Functions whose definition grants EXECUTE only to service_role (or that
+-- are only called from Edge Functions with the service-role client, from
+-- pg_cron, or from other SECURITY DEFINER functions). The blanket grant above
+-- re-adds `authenticated` on every apply, so service_role-only EXECUTE is
+-- restored here, after it and after every definition (some of these are
+-- created further down the file than the blanket grant). Verified per function: every Edge Function caller
+-- uses a service-role client; no SECURITY INVOKER function, view, policy or
+-- trigger running as anon/authenticated calls it; src/ has no .rpc() to it.
+-- Enforced by check 4 in infra/lint-schema-security.sql.
+DO $restore_service_role_only$
+DECLARE
+  v_fn text;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.admin_platform_metrics()',
+    'public.auto_revoke_expired_roles()',
+    'public.award_karma(uuid,uuid,uuid,text,numeric)',
+    'public.badge_eligible_birthday_observation(uuid)',
+    'public.badge_eligible_kingdom_diversity(integer)',
+    'public.badge_eligible_kingdom_first(text)',
+    'public.badge_eligible_midnight_observation(uuid)',
+    'public.badge_eligible_rg_count(text,text,integer)',
+    'public.badge_eligible_species_count(integer)',
+    'public.badge_eligible_state_diversity(integer)',
+    'public.badge_eligible_streak(integer)',
+    'public.compute_admin_health_digest()',
+    'public.consume_pool_slot(uuid)',
+    'public.consume_rate_limit_token(uuid,numeric,numeric,numeric)',
+    'public.create_vault_secret(text,text)',
+    'public.delete_vault_secret(uuid)',
+    'public.detect_admin_anomalies()',
+    'public.digest_recipients()',
+    'public.dispatch_admin_webhooks(text,jsonb)',
+    'public.expire_stale_proposals()',
+    'public.increment_rate_limit_bucket(uuid,public.ai_provider,timestamp with time zone)',
+    'public.list_admin_cron_runs(integer)',
+    'public.platform_status_metrics()',
+    'public.read_vault_secret(uuid)',
+    'public.recompute_probable_taxa_cache()',
+    'public.recompute_taxa_rarity()',
+    'public.recompute_user_metrics_percentile()',
+    'public.recompute_user_stats()',
+    'public.reconcile_webhook_deliveries()',
+    'public.refresh_taxon_ranges()',
+    'public.refresh_taxon_rarity()',
+    'public.resolve_sponsorship(uuid,public.ai_provider)',
+    'public.upsert_vault_secret_by_name(text,text)',
+    'public.delete_photo_atomic(uuid,uuid,boolean)'
+  ] LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', v_fn);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_fn);
+  END LOOP;
+END
+$restore_service_role_only$;
+
+-- prune_old_notifications() is cron-only; its earlier revoke covers
+-- authenticated but not anon's explicit default-privilege grant.
+REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
+
+-- get_own_observation_locations() is for signed-in owners (2026-06 audit F1,
+-- asserted in tests/sql/rls.sql); its definition revokes only PUBLIC, which
+-- leaves anon's default-privilege grant in place.
+REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)

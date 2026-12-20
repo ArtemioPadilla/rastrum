@@ -212,7 +212,7 @@ const item = map[key];
 
 ### Schema security invariants
 
-Three rules are enforced in `db-validate.yml` via
+Four rules are enforced in `db-validate.yml` via
 [`infra/lint-schema-security.sql`](infra/lint-schema-security.sql) and will
 fail any PR that breaks them:
 
@@ -236,6 +236,8 @@ fail any PR that breaks them:
    this entry, so adding a new function without the clause will still
    pass — but explicit is better than implicit. `LANGUAGE sql` functions
    are exempt because they bind references at definition time.
+
+4. **Every SECURITY DEFINER function `anon`/`authenticated` can EXECUTE is on `tests/sql/definer-exec-allowlist.txt`** (check 4; the list only shrinks). To keep one private, revoke it from `authenticated` *after* the blanket `GRANT EXECUTE ON ALL FUNCTIONS … TO authenticated` in the schema's remediation block. A revoke placed beside the definition is undone on every apply.
 
 `pg_trgm` lives in the `extensions` schema (post-2026-05-08); `pg_net`
 keeps its self-managed `net` schema; `postgis` stays in `public` because

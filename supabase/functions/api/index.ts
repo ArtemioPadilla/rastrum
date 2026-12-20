@@ -12,6 +12,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -42,10 +44,8 @@ async function verifyToken(
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || !data.scopes.includes(requiredScope)) return null;
 
-  // Update last_used_at — fire and forget
-  supabase.from('user_api_tokens')
-    .update({ last_used_at: new Date().toISOString() })
-    .eq('id', data.id);
+  // Not awaited: the response does not wait on it (see _shared/token-usage.ts).
+  void touchTokenLastUsed(supabase, String(data.id), 'api');
 
   return { user_id: data.user_id, scopes: data.scopes };
 }
@@ -182,6 +182,9 @@ export async function handler(req: Request): Promise<Response> {
           observation_id: body.observation_id ?? 'cascade-only',
           location: body.lat != null ? { lat: body.lat, lng: body.lng } : undefined,
           user_hint: body.user_hint,
+          // identify writes onto observation_id only if this token's user
+          // owns it (identify/write-auth.ts).
+          actor_user_id: auth.user_id,
         }),
       }
     );
@@ -330,7 +333,7 @@ export async function handler(req: Request): Promise<Response> {
   }
 }
 
-Deno.serve(handler);
+Deno.serve(withErrorReporting('api', handler));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

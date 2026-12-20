@@ -122,18 +122,27 @@ export type Locale = (typeof locales)[number];
 export const routes: Record<string, Record<Locale, string>> = {
   home: { en: '', es: '' },
   identify: { en: '/observe', es: '/observar' },   // consolidated: identify → observe (issue #273)
+  // Legacy /identify pages are redirect stubs; listed after `identify` so
+  // links built from routes.identify still point at /observe.
+  identifyLegacy: { en: '/identify', es: '/identificar' },
   explore: { en: '/explore', es: '/explorar' },
   exploreMap: { en: '/explore/map', es: '/explorar/mapa' },
   exploreRecent: { en: '/explore/recent', es: '/explorar/recientes' },
   exploreWatchlist: { en: '/explore/watchlist', es: '/explorar/seguimiento' },
   exploreSpecies: { en: '/explore/species', es: '/explorar/especies' },
   explorePlaces:  { en: '/explore/places',  es: '/explorar/lugares' },
+  explorePlacesCompare: { en: '/explore/places/compare', es: '/explorar/lugares/comparar' },
   exploreSpeciesDetail: { en: '/explore/species', es: '/explorar/especies' },
   exploreTrails:    { en: '/explore/trails', es: '/explorar/senderos' },
   explorePits:      { en: '/explore/pits',   es: '/explorar/pits' },
   fieldGuide:       { en: '/explore/trails/field-guide', es: '/explorar/senderos/guia-de-campo' },
   exploreValidate: { en: '/explore/validate', es: '/explorar/validar' },
   observe: { en: '/observe', es: '/observar' },
+  observeClassic: { en: '/observe/classic', es: '/observar/clasico' },
+  // Static GBIF species pages: /en/species/<slug>/ ↔ /es/especies/<slug>/
+  // (dynamic children resolve through the prefix fallback in getAlternateUrl).
+  species: { en: '/species', es: '/especies' },
+  docsSurprises: { en: '/docs/surprises', es: '/docs/sorpresas' },
   about: { en: '/about', es: '/acerca' },
   docs: { en: '/docs', es: '/docs' },
   signIn: { en: '/sign-in', es: '/ingresar' },
@@ -141,6 +150,9 @@ export const routes: Record<string, Record<Locale, string>> = {
   profileEdit: { en: '/profile/edit', es: '/perfil/editar' },
   profileExport: { en: '/profile/export', es: '/perfil/exportar' },
   profileObservations: { en: '/profile/observations', es: '/perfil/observaciones' },
+  profileObservationsLocal: { en: '/profile/observations/local', es: '/perfil/observaciones/local' },
+  profileWrapped:      { en: '/profile/wrapped',      es: '/perfil/wrapped' },
+  profileLists:        { en: '/profile/lists',        es: '/perfil/listas' },
   profileImpact:       { en: '/profile/impact',       es: '/perfil/impacto' },
   profileExpertApply: { en: '/profile/expert-apply', es: '/perfil/aplicar-experto' },
   profileTokens:      { en: '/profile/tokens',       es: '/perfil/tokens' },
@@ -218,11 +230,13 @@ export const routes: Record<string, Record<Locale, string>> = {
   profileAppeal: { en: '/profile/appeal', es: '/perfil/apelar' },
   // Social graph (M26)
   inbox:            { en: '/inbox',     es: '/bandeja' },
-  profileFollowers: { en: '/profile/u', es: '/perfil/u' },
-  profileFollowing: { en: '/profile/u', es: '/perfil/u' },
+  profileFollowers: { en: '/profile/u/followers', es: '/perfil/u/seguidores' },
+  profileFollowing: { en: '/profile/u/following', es: '/perfil/u/siguiendo' },
+  profileUserLists: { en: '/profile/u/lists',     es: '/perfil/u/listas' },
   // Projects (M29)
   projects:     { en: '/projects',     es: '/proyectos' },
   projectNew:   { en: '/projects/new', es: '/proyectos/nuevo' },
+  projectDetail: { en: '/projects/detail', es: '/proyectos/detail' },
 };
 
 export const docPages = [
@@ -271,6 +285,10 @@ export interface RouteNode {
 export const routeTree: Record<string, RouteNode> = {
   home:        { labels: { en: 'Home',         es: 'Inicio' } },
   identify:    { labels: { en: 'Identify',     es: 'Identificar' } },
+  identifyLegacy: { labels: { en: 'Identify',  es: 'Identificar' } },
+  observeClassic: { labels: { en: 'Classic',   es: 'Clásico' },      parent: 'observe' },
+  species:     { labels: { en: 'Species',      es: 'Especies' } },
+  docsSurprises: { labels: { en: 'Surprises',  es: 'Sorpresas' },    parent: 'docs' },
   observe:     { labels: { en: 'Observe',      es: 'Observar' } },
   explore:     { labels: { en: 'Explore',      es: 'Explorar' } },
   exploreMap:        { labels: { en: 'Map',       es: 'Mapa' },         parent: 'explore' },
@@ -279,6 +297,7 @@ export const routeTree: Record<string, RouteNode> = {
   exploreSpecies:    { labels: { en: 'Species',   es: 'Especies' },     parent: 'explore' },
   exploreSpeciesDetail: { labels: { en: 'Species profile', es: 'Perfil de especie' }, parent: 'exploreSpecies' },
   explorePlaces:     { labels: { en: 'Places',    es: 'Lugares' },      parent: 'explore' },
+  explorePlacesCompare: { labels: { en: 'Compare', es: 'Comparar' },  parent: 'explorePlaces' },
   exploreTrails:     { labels: { en: 'Trails',    es: 'Senderos' },     parent: 'explore' },
   explorePits:       { labels: { en: 'PIT',       es: 'PIT' },          parent: 'explore' },
   fieldGuide:        { labels: { en: 'Field guide', es: 'Guía de campo' }, parent: 'exploreTrails' },
@@ -299,6 +318,9 @@ export const routeTree: Record<string, RouteNode> = {
   profileEdit:               { labels: { en: 'Edit profile',     es: 'Editar perfil' },     parent: 'profile' },
   profileExport:             { labels: { en: 'Export',           es: 'Exportar' },          parent: 'profile' },
   profileObservations:       { labels: { en: 'My observations',  es: 'Mis observaciones' }, parent: 'profile' },
+  profileObservationsLocal:  { labels: { en: 'On this device',   es: 'En este dispositivo' }, parent: 'profileObservations' },
+  profileWrapped:            { labels: { en: 'Wrapped',          es: 'Resumen' },           parent: 'profile' },
+  profileLists:              { labels: { en: 'My lists',         es: 'Mis listas' },        parent: 'profile' },
   profileImpact:             { labels: { en: 'My impact',         es: 'Mi impacto' },        parent: 'profile' },
   profileExpertApply:        { labels: { en: 'Apply expert',     es: 'Aplicar experto' },   parent: 'profile' },
   profileTokens:             { labels: { en: 'API tokens',       es: 'Tokens API' },        parent: 'profile' },
@@ -370,6 +392,7 @@ export const routeTree: Record<string, RouteNode> = {
   inbox:             { labels: { en: 'Inbox',     es: 'Bandeja' } },
   profileFollowers:  { labels: { en: 'Followers', es: 'Seguidores' }, parent: 'profileUser' },
   profileFollowing:  { labels: { en: 'Following', es: 'Siguiendo' },  parent: 'profileUser' },
+  profileUserLists:  { labels: { en: 'Lists', es: 'Listas' },  parent: 'profileUser' },
 };
 
 export function getRouteLabel(key: string, lang: string): string {
@@ -506,6 +529,22 @@ export function getAlternateUrl(currentPath: string, targetLang: 'en' | 'es'): s
     const slug = routes[key][currentLang as Locale] || '';
     return slug === currentSlug || (currentSlug === '/' && slug === '');
   });
-  const altSlug = matchedKey ? (routes[matchedKey][targetLang] || '') : currentSlug;
-  return `${base}/${targetLang}${altSlug}/`;
+  if (matchedKey) return `${base}/${targetLang}${routes[matchedKey][targetLang] || ''}/`;
+
+  // Dynamic children of a mapped route (/en/species/<slug>/,
+  // /en/profile/settings/<tab>/): translate the longest mapped prefix and
+  // keep the tail.
+  let prefixKey: string | undefined;
+  for (const key of Object.keys(routes)) {
+    const slug = routes[key][currentLang as Locale] || '';
+    if (slug && currentSlug.startsWith(slug + '/')
+        && slug.length > (prefixKey ? routes[prefixKey][currentLang as Locale].length : 0)) {
+      prefixKey = key;
+    }
+  }
+  if (prefixKey) {
+    const tail = currentSlug.slice(routes[prefixKey][currentLang as Locale].length);
+    return `${base}/${targetLang}${routes[prefixKey][targetLang]}${tail}/`;
+  }
+  return `${base}/${targetLang}${currentSlug}/`;
 }

@@ -1,0 +1,7 @@
+{
+  "lints": [
+    { "name": "rls_disabled_in_public", "level": "ERROR", "facing": "EXTERNAL", "categories": ["SECURITY"], "title": "RLS Disabled in Public", "description": "d", "detail": "Table `public.spatial_ref_sys` is public, but RLS has not been enabled.", "remediation": "r", "metadata": { "schema": "public", "name": "spatial_ref_sys", "type": "table" }, "cache_key": "rls_disabled_in_public_public_spatial_ref_sys" },
+    { "name": "anon_security_definer_function_executable", "level": "WARN", "facing": "EXTERNAL", "categories": ["SECURITY"], "title": "t", "description": "d", "detail": "Function `public.fixture_secret_fn` ...", "remediation": "r", "metadata": { "schema": "public", "name": "fixture_secret_fn" }, "cache_key": "anon_security_definer_function_executable_public_fixture_secret_fn" },
+    { "name": "auth_leaked_password_protection", "level": "WARN", "facing": "EXTERNAL", "categories": ["SECURITY"], "title": "t", "description": "d", "detail": "x", "remediation": "r", "cache_key": "auth_leaked_password_protection" }
+  ]
+}

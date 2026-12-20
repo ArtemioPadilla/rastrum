@@ -8,6 +8,7 @@
  * See docs/specs/modules/14-user-api-tokens.md
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -121,7 +122,7 @@ export async function handler(req: Request): Promise<Response> {
   return json({ error: 'Not found' }, 404);
 }
 
-Deno.serve(handler);
+Deno.serve(withErrorReporting('tokens', handler));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

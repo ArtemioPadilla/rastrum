@@ -42,6 +42,8 @@
  * Tokens are issued at https://rastrum.org/profile/tokens.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -74,7 +76,7 @@ interface ToolCtx {
   user_id: string;
 }
 
-const TOOLS: Tool[] = [
+export const TOOLS: Tool[] = [
   {
     name: 'identify_species',
     description:
@@ -100,6 +102,10 @@ const TOOLS: Tool[] = [
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
+            // identify requires an observation_id and answers 400 without
+            // one, so this tool always failed. It writes nothing:
+            // 'cascade-only' returns the result without touching any row.
+            observation_id: 'cascade-only',
             image_url: args.image_url,
             location: args.lat != null ? { lat: args.lat, lng: args.lng } : undefined,
             user_hint: args.user_hint,
@@ -341,10 +347,8 @@ async function verifyToken(
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || data.scopes.length === 0) return null;
 
-  // Fire-and-forget last_used_at update
-  supabase.from('user_api_tokens')
-    .update({ last_used_at: new Date().toISOString() })
-    .eq('id', data.id);
+  // Not awaited: the response does not wait on it (see _shared/token-usage.ts).
+  void touchTokenLastUsed(supabase, String(data.id), 'mcp');
 
   return { user_id: data.user_id, scopes: data.scopes };
 }
@@ -514,7 +518,7 @@ export async function handler(req: Request): Promise<Response> {
   return rpcError(body.id, -32601, `Method not found: ${body.method}`);
 }
 
-Deno.serve(handler);
+Deno.serve(withErrorReporting('mcp', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

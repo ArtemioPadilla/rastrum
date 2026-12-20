@@ -67,7 +67,7 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/rastrum_test
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Stub Supabase auth schema and helpers
         # The schema references auth.uid() and auth.users (Supabase managed).
@@ -105,6 +105,15 @@ jobs:
           DO $$ BEGIN CREATE ROLE service_role  NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
           GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
+
+          -- Supabase projects ship this default privilege, so every function
+          -- the schema creates gets an explicit EXECUTE grant for anon and
+          -- authenticated that `REVOKE ... FROM PUBLIC` does not remove.
+          -- Mirrored here (functions only) so lint check 4 sees function
+          -- EXECUTE for anon as production does. Supabase's defaults also
+          -- cover tables and sequences; those are not mirrored yet.
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
 
           -- Storage stubs (Supabase manages these on real projects).
           CREATE SCHEMA IF NOT EXISTS storage;

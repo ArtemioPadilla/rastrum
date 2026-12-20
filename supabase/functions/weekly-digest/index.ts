@@ -16,6 +16,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { checkResendBudget, emailErrorCode, recordResendSends } from '../_shared/email-budget.ts';
 
 // ---------------------------------------------------------------------------
 // Types matching DB rows
@@ -89,7 +91,7 @@ function buildShareUrl(shareToken: string | null, obsId: string): string {
 // Main handler
 // ---------------------------------------------------------------------------
 
-serve(async (req) => {
+serve(withErrorReporting('weekly-digest', async (req) => {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -123,6 +125,13 @@ serve(async (req) => {
   let sent = 0;
   let failed = 0;
   const errors: string[] = [];
+  const failureCodes: Record<string, number> = {};
+
+  // S11: Resend allows 100/day. Warn before this hour's batch would go
+  // over; sending itself is unchanged.
+  if (targetUsers.length > 0) {
+    await checkResendBudget(db, 'weekly-digest', targetUsers.length);
+  }
 
   for (const u of targetUsers) {
     try {
@@ -142,7 +151,9 @@ serve(async (req) => {
         .order('created_at', { ascending: false })
         .limit(3);
 
-      const follower_obs = ((followerObsRaw ?? []) as ObsRow[]).map((obs) => ({
+      // PostgREST types the many-to-one embed as an array; at runtime it is
+      // the single row ObsRow describes.
+      const follower_obs = ((followerObsRaw ?? []) as unknown as ObsRow[]).map((obs) => ({
         scientific_name: obs.scientific_name ?? 'Unknown',
         observer_name: obs.users?.display_name ?? 'Unknown',
         observed_at: obs.created_at,
@@ -260,12 +271,25 @@ serve(async (req) => {
       } else if (!result.skipped) {
         failed++;
         errors.push(`${u.id}: ${result.error}`);
+        const code = emailErrorCode(result.error);
+        failureCodes[code] = (failureCodes[code] ?? 0) + 1;
       }
     } catch (e) {
       failed++;
       errors.push(`${u.id}: ${(e as Error).message}`);
+      failureCodes.exception = (failureCodes.exception ?? 0) + 1;
       console.error('[weekly-digest] error for user', u.id, e);
     }
+  }
+
+  await recordResendSends(db, 'weekly-digest', sent);
+  if (failed > 0) {
+    // The run still answers 200 (pg_cron can't tell), so the failures go
+    // where the heartbeat looks. Counts and codes only, no recipients.
+    await recordFunctionError('weekly-digest', 'digest_send_failed', {
+      severity: 'error',
+      context: { failed, sent, eligible: targetUsers.length, reasons: failureCodes },
+    });
   }
 
   return new Response(
@@ -277,7 +301,7 @@ serve(async (req) => {
     }),
     { headers: { 'content-type': 'application/json' } }
   );
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

@@ -46,10 +46,12 @@ import {
   buildProvider,
   DEFAULT_SYSTEM_PROMPT,
   CredentialUnauthorizedError,
+  type ModelUnavailableInfo,
   type ResolvedCredential,
   type VisionResult,
 } from '../_shared/vision-provider.ts';
-import { reportFunctionError } from '../admin/_shared/error-reporter.ts';
+import { recordFunctionError, reportFunctionError } from '../_shared/error-reporter.ts';
+import { defaultClaudeModel } from '../_shared/model-config.ts';
 import { checkAnonRateLimit } from '../_shared/anon-rate-limit.ts';
 
 type IdentifyRequest = {
@@ -108,6 +110,12 @@ type IdentifyRequest = {
    * PlantNet ignores this (plant-focused, no bbox hint support).
    */
   crop_bbox?: [number, number, number, number];
+  /**
+   * Server-to-server only (api, mcp): the token user the service-role
+   * caller acts for. When set, that user must own observation_id for the
+   * result to be written. Ignored for non-service callers.
+   */
+  actor_user_id?: string;
 };
 
 type IDResult = {
@@ -128,6 +136,10 @@ type CascadeAttempt = {
 };
 
 import { isPlantLikeHint } from './_helpers.ts';
+import { CASCADE_ONLY, decideIdentificationWrite, timingSafeEqual, type ObserverLookup } from './write-auth.ts';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CONFIDENCE_THRESHOLD = 0.7;
 const RACE_TIMEOUT_MS = 30_000;
@@ -172,7 +184,7 @@ async function resolvePersonalCredential(
   return {
     secret,
     kind: row.kind,
-    model: row.preferred_model ?? 'claude-haiku-4-5',
+    model: row.preferred_model ?? defaultClaudeModel(),
     endpoint: row.endpoint,
   };
 }
@@ -295,10 +307,29 @@ async function callClaudeHaiku(
   const legacyCred: ResolvedCredential = {
     kind: context.credential.kind,
     secret: context.credential.secret,
-    model: 'claude-haiku-4-5',
+    model: defaultClaudeModel(),
     endpoint: null,
   };
   return await callViaProvider(imageBytes, mimeType, context, legacyCred);
+}
+
+/**
+ * A retired or unknown model id used to degrade cloud ID to PlantNet-only
+ * with nothing but a null result (S10). The cascade still falls back the
+ * same way; this makes it an `error` row the ops heartbeat counts.
+ * Model ids are not secret; no key or body is recorded.
+ */
+async function reportModelUnavailable(info: ModelUnavailableInfo): Promise<void> {
+  console.warn(`[identify] vision model unavailable kind=${info.kind} model=${info.model} status=${info.status} reason=${info.reason}`);
+  await recordFunctionError('identify', 'vision_model_unavailable', {
+    severity: 'error',
+    context: {
+      provider_kind: info.kind,
+      model: info.model,
+      http_status: info.status,
+      reason: info.reason,
+    },
+  });
 }
 
 async function callViaProvider(
@@ -331,6 +362,7 @@ async function callViaProvider(
       userText,
       signal: context.signal,
       crop_bbox: context.crop_bbox,
+      onModelUnavailable: reportModelUnavailable,
     });
   } catch (err) {
     // Re-throw 401s so the cascade can fall through to the next credential.
@@ -480,7 +512,7 @@ export async function handler(req: Request): Promise<Response> {
     const supabaseUrlForRl = Deno.env.get('SUPABASE_URL');
     const serviceRoleForRl = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     if (supabaseUrlForRl && serviceRoleForRl) {
-      const dbForRl = createClient(supabaseUrlForRl, serviceRoleForRl, { auth: { persistSession: false } });
+      const dbForRl = createClient(supabaseUrlForRl, serviceRoleForRl, { auth: { persistSession: false, autoRefreshToken: false } });
       const allowed = await checkAnonRateLimit(dbForRl, ip, 'identify', ANON_LIMIT, WINDOW_SEC);
       if (!allowed) {
         return corsResponse(
@@ -503,6 +535,81 @@ export async function handler(req: Request): Promise<Response> {
 
   if (!body.observation_id || (!body.image_url && !body.image_data)) {
     return corsResponse('Missing observation_id and image_url or image_data', { status: 400 });
+  }
+
+  // observation_id is 'cascade-only' or an observation UUID. Anything else
+  // would only reach the owner lookup as a Postgres cast error.
+  if (body.observation_id !== CASCADE_ONLY && !UUID_RE.test(String(body.observation_id))) {
+    return corsResponse(
+      JSON.stringify({ error: 'invalid_observation_id' }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    );
+  }
+
+  const byoPlantnet = body.client_keys?.plantnet;
+  const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
+
+  // Service-role client for sponsorship lookups, vault decryption, usage
+  // writes, and the eventual identifications insert. Created lazily so
+  // anonymous BYO calls (no JWT, no sponsorship) don't pay the round trip.
+  const serviceRole = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  let serviceDb: SupabaseClient | null = null;
+  function db(): SupabaseClient {
+    if (!serviceDb) {
+      if (!serviceRole || !supabaseUrl) {
+        throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
+      }
+      serviceDb = createClient(supabaseUrl, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } });
+    }
+    return serviceDb;
+  }
+
+  // Resolve the JWT-bearing user (if any). Used as the sponsorship beneficiary
+  // and as the rate-limit subject. Anonymous callers fall through to BYO-only.
+  let beneficiaryId: string | null = null;
+  const bearer = hasAuth ? req.headers.get('authorization')!.slice('Bearer '.length).trim() : '';
+  // Server-to-server callers (retry-unidentified, api, mcp) send the
+  // service-role key itself as the bearer.
+  const isServiceCaller = !!serviceRole && bearer.length > 0 && timingSafeEqual(bearer, serviceRole);
+  if (hasAuth && !isServiceCaller && serviceRole && supabaseUrl) {
+    try {
+      const { data, error } = await db().auth.getUser(bearer);
+      if (!error && data.user) beneficiaryId = data.user.id;
+    } catch {
+      beneficiaryId = null;
+    }
+  }
+
+  // Write gate: decide up front whether a result may be written onto
+  // body.observation_id, so a caller who may not write is refused before
+  // any provider quota is spent. See ./write-auth.ts.
+  const writeDecision = await decideIdentificationWrite({
+    observationId: body.observation_id,
+    isServiceCaller,
+    userId: beneficiaryId,
+    actorUserId: isServiceCaller && typeof body.actor_user_id === 'string' && body.actor_user_id.length > 0
+      ? body.actor_user_id
+      : null,
+    lookupObserver: async (id: string): Promise<ObserverLookup> => {
+      const { data, error } = await db()
+        .from('observations')
+        .select('observer_id')
+        .eq('id', id)
+        .maybeSingle();
+      if (error) return { error: true };
+      if (!data) return { found: false };
+      return { found: true, observerId: (data as { observer_id: string | null }).observer_id };
+    },
+  });
+  if (writeDecision.kind === 'deny') {
+    return corsResponse(
+      JSON.stringify({ error: 'forbidden', reason: writeDecision.reason }),
+      { status: 403, headers: { 'content-type': 'application/json' } },
+    );
+  }
+  if (writeDecision.kind === 'skip' && writeDecision.reason === 'owner_lookup_failed') {
+    await recordFunctionError('identify', 'write_owner_lookup_failed', { severity: 'error' });
   }
 
   // Resolve image bytes — prefer image_data (already on the wire) over
@@ -535,38 +642,6 @@ export async function handler(req: Request): Promise<Response> {
     );
   }
   const mimeType = 'image/jpeg';
-
-  const byoPlantnet = body.client_keys?.plantnet;
-  const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
-
-  // Service-role client for sponsorship lookups, vault decryption, usage
-  // writes, and the eventual identifications insert. Created lazily so
-  // anonymous BYO calls (no JWT, no sponsorship) don't pay the round trip.
-  const serviceRole = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  let serviceDb: SupabaseClient | null = null;
-  function db(): SupabaseClient {
-    if (!serviceDb) {
-      if (!serviceRole || !supabaseUrl) {
-        throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
-      }
-      serviceDb = createClient(supabaseUrl, serviceRole);
-    }
-    return serviceDb;
-  }
-
-  // Resolve the JWT-bearing user (if any). Used as the sponsorship beneficiary
-  // and as the rate-limit subject. Anonymous callers fall through to BYO-only.
-  let beneficiaryId: string | null = null;
-  if (hasAuth && serviceRole && supabaseUrl) {
-    const jwt = req.headers.get('authorization')!.slice('Bearer '.length).trim();
-    try {
-      const { data, error } = await db().auth.getUser(jwt);
-      if (!error && data.user) beneficiaryId = data.user.id;
-    } catch {
-      beneficiaryId = null;
-    }
-  }
 
   // Credential resolution — ordered fallback chain (#693).
   //
@@ -620,7 +695,7 @@ export async function handler(req: Request): Promise<Response> {
   const byoSupplier = (): CredentialWithMeta | null => {
     if (!byoAnthropic) return null;
     return {
-      cred: { kind: 'api_key', secret: byoAnthropic, model: 'claude-haiku-4-5', endpoint: null },
+      cred: { kind: 'api_key', secret: byoAnthropic, model: defaultClaudeModel(), endpoint: null },
       sponsorCtx: null,
       poolInfo: null,
       label: 'byo',
@@ -952,7 +1027,7 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
-  if (body.observation_id !== 'cascade-only') {
+  if (writeDecision.kind === 'persist') {
     if (serviceRole && supabaseUrl) {
       // Upsert the taxon so observations.primary_taxon_id can be resolved.
       // The identify cascade returns enough metadata (scientific_name, kingdom,
@@ -1027,13 +1102,22 @@ export async function handler(req: Request): Promise<Response> {
   // #693: surface which credential tier ultimately succeeded so the UI can
   // render correctly (e.g. "Identified via sponsorship" after BYO key 401).
   if (providerUsed) responsePayload.credential_used = providerUsed;
+  // Callers that named a real observation learn whether the result was
+  // saved (it is not when the row does not exist yet or the owner lookup
+  // failed). cascade-only responses are unchanged.
+  if (writeDecision.kind === 'persist') {
+    responsePayload.persisted = true;
+  } else if (writeDecision.kind === 'skip') {
+    responsePayload.persisted = false;
+    responsePayload.persist_skipped_reason = writeDecision.reason;
+  }
 
   return corsResponse(JSON.stringify(responsePayload), {
     headers: { 'content-type': 'application/json' },
   });
 }
 
-serve(handler);
+serve(withErrorReporting('identify', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

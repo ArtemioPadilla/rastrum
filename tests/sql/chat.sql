@@ -68,6 +68,7 @@ END $$;
 -- 2. chat_obs_card returns precise coords when caller is the observer.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '11111111-1111-1111-1111-000000000001';
 DO $$
 DECLARE
@@ -86,6 +87,7 @@ RESET ROLE;
 -- 3. chat_obs_card returns obscured coords for non-observer.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '22222222-2222-2222-2222-000000000002';
 DO $$
 DECLARE
@@ -104,6 +106,7 @@ RESET ROLE;
 -- 4. chat_self_profile_card refuses other-user lookup.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '22222222-2222-2222-2222-000000000002';
 DO $$
 DECLARE
@@ -118,6 +121,7 @@ RESET ROLE;
 -- 5. chat_self_profile_card returns the row when caller IS p_id.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '11111111-1111-1111-1111-000000000001';
 DO $$
 DECLARE
@@ -132,6 +136,7 @@ RESET ROLE;
 -- 6. Dispatcher routes to the right per-kind function.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '11111111-1111-1111-1111-000000000001';
 DO $$
 DECLARE
@@ -163,6 +168,7 @@ END $$;
 -- 9. chat_find_observations respects owner=me filter.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '11111111-1111-1111-1111-000000000001';
 DO $$
 DECLARE

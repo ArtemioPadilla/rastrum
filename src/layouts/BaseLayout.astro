@@ -47,9 +47,15 @@ interface Props {
    * crawlers, so the call site must set it deliberately.
    */
   robots?: string;
+  /**
+   * Explicit EN/ES alternate paths for routes the `routes` map cannot
+   * translate (generated pages such as /en/species/<slug>/ ↔
+   * /es/especies/<slug>/). Overrides the hreflang links derived from the path.
+   */
+  alternates?: { en: string; es: string };
 }
 
-const { title, description = 'Species identification platform', lang = 'en', ogImage, ogType, robots } = Astro.props;
+const { title, description = 'Species identification platform', lang = 'en', ogImage, ogType, robots, alternates } = Astro.props;
 const currentPath = Astro.url.pathname;
 const installLang: 'en' | 'es' = lang === 'es' ? 'es' : 'en';
 
@@ -65,9 +71,10 @@ const SITE_URL = 'https://rastrum.org';
 const canonical = `${SITE_URL}${currentPath}${currentPath.endsWith('/') ? '' : '/'}`;
 const altLang: 'en' | 'es' = lang === 'es' ? 'en' : 'es';
 const sameLang: 'en' | 'es' = lang === 'es' ? 'es' : 'en';
-const altUrl = `${SITE_URL}${getAlternateUrl(currentPath, altLang)}`;
-const sameUrl = `${SITE_URL}${getAlternateUrl(currentPath, sameLang)}`;
-const xDefaultUrl = `${SITE_URL}${getAlternateUrl(currentPath, 'en')}`;
+const altPath = (l: 'en' | 'es') => alternates ? alternates[l] : getAlternateUrl(currentPath, l);
+const altUrl = `${SITE_URL}${altPath(altLang)}`;
+const sameUrl = `${SITE_URL}${altPath(sameLang)}`;
+const xDefaultUrl = `${SITE_URL}${altPath('en')}`;
 const ogTypeFinal = ogType ?? 'website';
 const ogLocale = lang === 'es' ? 'es_MX' : 'en_US';
 const ogLocaleAlt = lang === 'es' ? 'en_US' : 'es_MX';
