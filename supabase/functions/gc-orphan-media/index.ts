@@ -7,6 +7,14 @@
  * override that. A dry run computes exactly what a real run would do
  * (including the re-checks) and reports counts.
  *
+ * "Delete" is reversible: an object is copied to
+ * trash/<yyyy-mm-dd>/<16 random hex>/<original key> and the original is
+ * deleted only after the copy is confirmed (a 200 whose body is a
+ * CopyObjectResult, not an <Error>). The random segment keeps a quarantined
+ * photo off a guessable public URL. Restore: docs/runbooks/gc-orphan-media-trash.md.
+ * Only observations/ and avatars/ can be quarantined and only trash/ can be
+ * purged; nothing else in the bucket is listed or deleted.
+ *
  * Phase 1 — soft-deleted media: media_files rows with deleted_at at least
  *   SOFT_DELETE_MIN_DAYS (7) ago. A url / thumbnail_url object is deleted
  *   only if it is on the R2 public host (or a bare key) and its key is
@@ -27,7 +35,12 @@
  *   days must not lose its photos. The reference set is read page by page;
  *   any read error aborts the phase (fail closed). Each candidate is
  *   re-checked right before deletion.
- * At most MAX_DELETES (500) objects are deleted per run, phase 1 first.
+ * Phase 3 — trash/ objects at least TRASH_RETENTION_DAYS (30) old are
+ *   deleted for good.
+ * Objects with no LastModified or Size from R2 are kept (unknown_age /
+ *   unknown_size), never treated as 1970.
+ * At most MAX_DELETES objects are moved or purged per run, in phase order:
+ *   50 by default in delete mode, 500 in a dry run, GC_MAX_DELETES 1..500.
  *
  * Output is counts and byte totals only (response, gc_orphan_media_log,
  * function_errors): never object keys or URLs.
@@ -50,6 +63,10 @@ export const ORPHAN_MIN_DAYS = 30;
 /** Hosts whose URL paths are keys in our bucket. */
 export const R2_PUBLIC_HOSTS = new Set(['media.rastrum.org']);
 export const MAX_DELETES = 500;
+/** Delete-mode default for the first weeks; GC_MAX_DELETES can change it (≤ 500). */
+export const DELETE_MODE_DEFAULT_MAX = 50;
+/** Quarantined objects are purged for good after this many days in trash/. */
+export const TRASH_RETENTION_DAYS = 30;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
 const PAGE = 1000;
 const MAX_RETRIES = 2;
@@ -110,6 +127,8 @@ export async function signR2(
   key: string,
   query: Record<string, string>,
   now: Date = new Date(),
+  /** Extra x-amz-* headers; S3 requires them to be signed. Lower-case names. */
+  extraHeaders: Record<string, string> = {},
 ): Promise<{ url: string; headers: Record<string, string> }> {
   const host = new URL(cfg.endpoint).host;
   const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
@@ -126,8 +145,15 @@ export async function signR2(
     .join('&');
 
   const payloadHash = await sha256Hex('');
-  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
-  const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
+  const signed: Record<string, string> = {
+    host,
+    'x-amz-content-sha256': payloadHash,
+    'x-amz-date': amzDate,
+    ...Object.fromEntries(Object.entries(extraHeaders).map(([k, v]) => [k.toLowerCase(), v.trim()])),
+  };
+  const names = Object.keys(signed).sort();
+  const canonicalHeaders = names.map((n) => `${n}:${signed[n]}\n`).join('');
+  const signedHeaders = names.join(';');
   const canonicalRequest = [method, path, canonicalQuery, canonicalHeaders, signedHeaders, payloadHash].join('\n');
   const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
   const stringToSign = `AWS4-HMAC-SHA256\n${amzDate}\n${credentialScope}\n${await sha256Hex(canonicalRequest)}`;
@@ -142,6 +168,7 @@ export async function signR2(
       'Authorization': `AWS4-HMAC-SHA256 Credential=${cfg.accessKeyId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${sig}`,
       'x-amz-date': amzDate,
       'x-amz-content-sha256': payloadHash,
+      ...extraHeaders,
     },
   };
 }
@@ -163,8 +190,10 @@ export function s3ErrorCode(body: string): string {
 
 export interface R2Object {
   key: string;
-  lastModified: Date;
-  size: number;
+  /** null when R2 sent no date or an unparseable one: such objects are kept. */
+  lastModified: Date | null;
+  /** null when R2 sent no size. */
+  size: number | null;
 }
 
 function xmlUnescape(s: string): string {
@@ -187,10 +216,13 @@ export function parseListPage(xml: string): { objects: R2Object[]; nextToken: st
     const block = m[1];
     const key = block.match(/<Key>([\s\S]*?)<\/Key>/)?.[1];
     if (!key) continue;
+    const lm = block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1];
+    const lmMs = lm ? Date.parse(lm) : NaN;
+    const sz = block.match(/<Size>(\d+)<\/Size>/)?.[1];
     objects.push({
       key: xmlUnescape(key),
-      lastModified: new Date(block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1] ?? 0),
-      size: Number(block.match(/<Size>(\d+)<\/Size>/)?.[1] ?? 0),
+      lastModified: Number.isFinite(lmMs) ? new Date(lmMs) : null,
+      size: sz !== undefined ? Number(sz) : null,
     });
   }
   const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml);
@@ -220,33 +252,74 @@ export async function listR2Objects(cfg: R2Config, prefix: string, doFetch: type
   return objects;
 }
 
-async function deleteR2Object(cfg: R2Config, key: string, doFetch: typeof fetch = fetch): Promise<void> {
-  const { url, headers } = await signR2(cfg, 'DELETE', key, {});
-  let res: Response;
-  try {
-    res = await doFetch(url, { method: 'DELETE', headers });
-  } catch {
-    throw new R2Error(0, 'network');
+/** Prefixes the function may ever touch. */
+export const QUARANTINE_FROM = ['observations/', 'avatars/'] as const;
+export const TRASH_PREFIX = 'trash/';
+
+function assertPrefix(key: string, allowed: readonly string[]): void {
+  if (!allowed.some((p) => key.startsWith(p)) || key.includes('..')) {
+    throw new R2Error(0, 'forbidden_prefix');
   }
-  const body = await res.text();
-  if (!res.ok && res.status !== 204) throw new R2Error(res.status, s3ErrorCode(body));
 }
 
-/** Retry an R2 delete up to MAX_RETRIES times with a short delay. */
-async function deleteR2ObjectWithRetry(cfg: R2Config, key: string): Promise<void> {
+/** trash/<yyyy-mm-dd>/<16 random hex>/<original key>. The random segment
+ *  keeps a quarantined photo off a guessable public URL. */
+export function trashKeyFor(key: string, now: Date, rand: () => string = randomHex): string {
+  return `${TRASH_PREFIX}${now.toISOString().slice(0, 10)}/${rand()}/${key}`;
+}
+
+function randomHex(): string {
+  const b = new Uint8Array(8);
+  crypto.getRandomValues(b);
+  return Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+async function call(doFetch: typeof fetch, url: string, init: RequestInit): Promise<{ status: number; body: string; ok: boolean }> {
+  let res: Response;
+  try { res = await doFetch(url, init); } catch { throw new R2Error(0, 'network'); }
+  const body = await res.text();
+  return { status: res.status, body, ok: res.ok };
+}
+
+/** Server-side copy. S3 can answer 200 with an <Error> body: that is a failure. */
+export async function copyR2Object(cfg: R2Config, from: string, to: string, doFetch: typeof fetch = fetch, signedAt = new Date()): Promise<void> {
+  const source = '/' + [cfg.bucketName, ...from.split('/')].map(rfc3986).join('/');
+  const { url, headers } = await signR2(cfg, 'PUT', to, {}, signedAt, { 'x-amz-copy-source': source });
+  const r = await call(doFetch, url, { method: 'PUT', headers });
+  if (!r.ok) throw new R2Error(r.status, s3ErrorCode(r.body));
+  if (/<Error>/.test(r.body) || !/<CopyObjectResult/.test(r.body)) throw new R2Error(r.status, s3ErrorCode(r.body));
+}
+
+async function deleteR2Object(cfg: R2Config, key: string, doFetch: typeof fetch = fetch): Promise<void> {
+  const { url, headers } = await signR2(cfg, 'DELETE', key, {});
+  const r = await call(doFetch, url, { method: 'DELETE', headers });
+  if (!r.ok && r.status !== 204) throw new R2Error(r.status, s3ErrorCode(r.body));
+}
+
+async function withRetry(fn: () => Promise<void>): Promise<void> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-    try {
-      await deleteR2Object(cfg, key);
-      return;
-    } catch (err) {
+    try { await fn(); return; } catch (err) {
       lastErr = err;
-      if (attempt < MAX_RETRIES) {
-        await new Promise(r => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)));
-      }
+      if (attempt < MAX_RETRIES) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)));
     }
   }
   throw lastErr;
+}
+
+/** Move an object to trash/: copy first, delete the original only after a
+ *  confirmed copy. Only observations/ and avatars/ can be quarantined. */
+export async function quarantineR2Object(cfg: R2Config, key: string, now: Date, doFetch: typeof fetch = fetch, rand?: () => string): Promise<void> {
+  assertPrefix(key, QUARANTINE_FROM);
+  const dest = trashKeyFor(key, now, rand);
+  await withRetry(() => copyR2Object(cfg, key, dest, doFetch));
+  await withRetry(() => deleteR2Object(cfg, key, doFetch));
+}
+
+/** Permanently delete an expired trash/ object. Nothing else can be purged. */
+export async function purgeR2Object(cfg: R2Config, key: string, doFetch: typeof fetch = fetch): Promise<void> {
+  assertPrefix(key, [TRASH_PREFIX]);
+  await withRetry(() => deleteR2Object(cfg, key, doFetch));
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -286,9 +359,10 @@ export function resolveOrphanMinDays(raw: string | undefined): number {
   return Number.isInteger(n) && n >= SOFT_DELETE_MIN_DAYS ? n : ORPHAN_MIN_DAYS;
 }
 
-export function resolveMaxDeletes(raw: string | undefined): number {
+export function resolveMaxDeletes(raw: string | undefined, mode: 'dry_run' | 'delete' = 'dry_run'): number {
   const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 && n <= MAX_DELETES ? n : MAX_DELETES;
+  if (Number.isInteger(n) && n >= 1 && n <= MAX_DELETES) return n;
+  return mode === 'delete' ? DELETE_MODE_DEFAULT_MAX : MAX_DELETES;
 }
 
 export interface SoftDeletedRow {
@@ -356,18 +430,38 @@ export function eligibleSoftDeleted(rows: SoftDeletedRow[], now: Date): Array<{ 
 
 /** Objects no row references and old enough to delete. */
 export function orphanCandidates(objects: R2Object[], referenced: Set<string>, now: Date, minDays = ORPHAN_MIN_DAYS): {
-  candidates: R2Object[]; tooNew: number; referenced: number;
+  candidates: R2Object[]; tooNew: number; referenced: number; unknownAge: number; unknownSize: number;
 } {
   const cutoff = cutoffFor(now, minDays).getTime();
   let tooNew = 0;
   let ref = 0;
+  let unknownAge = 0;
+  let unknownSize = 0;
   const candidates: R2Object[] = [];
   for (const o of objects) {
     if (referenced.has(o.key)) { ref++; continue; }
+    // No date or size from R2: never guess (a missing date is not 1970).
+    if (!o.lastModified || !Number.isFinite(o.lastModified.getTime())) { unknownAge++; continue; }
+    if (o.size === null || !Number.isFinite(o.size)) { unknownSize++; continue; }
     if (!(o.lastModified.getTime() <= cutoff)) { tooNew++; continue; }
     candidates.push(o);
   }
-  return { candidates, tooNew, referenced: ref };
+  return { candidates, tooNew, referenced: ref, unknownAge, unknownSize };
+}
+
+/** trash/ objects old enough to purge; unknown dates are kept. */
+export function expiredTrash(objects: R2Object[], now: Date, days = TRASH_RETENTION_DAYS): {
+  expired: R2Object[]; unknownAge: number;
+} {
+  const cutoff = cutoffFor(now, days).getTime();
+  let unknownAge = 0;
+  const expired: R2Object[] = [];
+  for (const o of objects) {
+    if (!o.key.startsWith(TRASH_PREFIX)) continue;
+    if (!o.lastModified || !Number.isFinite(o.lastModified.getTime())) { unknownAge++; continue; }
+    if (o.lastModified.getTime() <= cutoff) expired.push(o);
+  }
+  return { expired, unknownAge };
 }
 
 /** Read every page; throws on the first error (callers fail closed). */
@@ -405,7 +499,10 @@ export interface GcStore {
 
 export interface GcStorage {
   list(prefix: string): Promise<R2Object[]>;
-  remove(key: string): Promise<void>;
+  /** Move to trash/ (copy, then delete the original). */
+  quarantine(key: string): Promise<void>;
+  /** Permanently delete an expired trash/ object. */
+  purge(key: string): Promise<void>;
 }
 
 export interface GcReport {
@@ -417,9 +514,11 @@ export interface GcReport {
     deleted: number; kept_other_reference: number; rows_hard_deleted: number; errors: number;
   };
   orphans: Record<string, {
-    scanned: number; too_new: number; referenced: number; candidates: number; bytes: number;
-    deleted: number; kept_on_recheck: number; errors: number;
+    scanned: number; too_new: number; referenced: number; unknown_age: number; unknown_size: number;
+    candidates: number; bytes: number; deleted: number; kept_on_recheck: number; errors: number;
   }>;
+  /** trash/ retention: quarantined objects purged after TRASH_RETENTION_DAYS. */
+  trash: { scanned: number; unknown_age: number; expired: number; bytes: number; purged: number; errors: number };
   aborted: string[];
   /** Why each phase aborted: fixed label, HTTP status (0 = network / none)
    *  and a code (S3 error code, or db_read / unknown). No keys, no URLs. */
@@ -446,6 +545,7 @@ export async function runGc(
     capped: false,
     soft_deleted: { eligible_rows: 0, objects: 0, bytes: 0, foreign_url: 0, restored: 0, deleted: 0, kept_other_reference: 0, rows_hard_deleted: 0, errors: 0 },
     orphans: {},
+    trash: { scanned: 0, unknown_age: 0, expired: 0, bytes: 0, purged: 0, errors: 0 },
     aborted: [],
     abort_details: [],
   };
@@ -454,10 +554,10 @@ export async function runGc(
     report.abort_details.push({ phase, ...errorClass(err) });
   };
 
-  /** "Delete" one object: in a dry run, count it as deleted without touching R2. */
+  /** "Delete" = move to trash/. A dry run counts it without touching R2. */
   const removeOne = async (key: string): Promise<'deleted' | 'error'> => {
     if (dry) return 'deleted';
-    try { await storage.remove(key); return 'deleted'; } catch { return 'error'; }
+    try { await storage.quarantine(key); return 'deleted'; } catch { return 'error'; }
   };
 
   // Phase 1 — soft-deleted rows.
@@ -513,7 +613,7 @@ export async function runGc(
   }
   if (referenced) {
     for (const prefix of PREFIXES) {
-      const r = { scanned: 0, too_new: 0, referenced: 0, candidates: 0, bytes: 0, deleted: 0, kept_on_recheck: 0, errors: 0 };
+      const r = { scanned: 0, too_new: 0, referenced: 0, unknown_age: 0, unknown_size: 0, candidates: 0, bytes: 0, deleted: 0, kept_on_recheck: 0, errors: 0 };
       report.orphans[prefix] = r;
       let objects: R2Object[];
       try { objects = await storage.list(prefix); } catch (err) { abort(`list:${prefix}`, err); continue; }
@@ -521,8 +621,10 @@ export async function runGc(
       r.scanned = objects.length;
       r.too_new = plan.tooNew;
       r.referenced = plan.referenced;
+      r.unknown_age = plan.unknownAge;
+      r.unknown_size = plan.unknownSize;
       r.candidates = plan.candidates.length;
-      r.bytes = plan.candidates.reduce((s, o) => s + o.size, 0);
+      r.bytes = plan.candidates.reduce((s, o) => s + (o.size ?? 0), 0);
       for (const obj of plan.candidates) {
         if (budget <= 0) { report.capped = true; break; }
         try {
@@ -534,6 +636,26 @@ export async function runGc(
         budget--;
         if ((await removeOne(obj.key)) === 'deleted') r.deleted++;
         else r.errors++;
+      }
+    }
+  }
+
+  // Phase 3 — purge trash/ objects older than TRASH_RETENTION_DAYS.
+  {
+    const t = report.trash;
+    let objects: R2Object[] | null = null;
+    try { objects = await storage.list(TRASH_PREFIX); } catch (err) { abort(`list:${TRASH_PREFIX}`, err); }
+    if (objects) {
+      const plan = expiredTrash(objects, opts.now);
+      t.scanned = objects.length;
+      t.unknown_age = plan.unknownAge;
+      t.expired = plan.expired.length;
+      t.bytes = plan.expired.reduce((s, o) => s + (o.size ?? 0), 0);
+      for (const obj of plan.expired) {
+        if (budget <= 0) { report.capped = true; break; }
+        budget--;
+        if (dry) { t.purged++; continue; }
+        try { await storage.purge(obj.key); t.purged++; } catch { t.errors++; }
       }
     }
   }
@@ -689,16 +811,21 @@ export async function handler(req: Request): Promise<Response> {
     {
       mode,
       now: new Date(),
-      maxDeletes: resolveMaxDeletes(Deno.env.get('GC_MAX_DELETES')),
+      maxDeletes: resolveMaxDeletes(Deno.env.get('GC_MAX_DELETES'), mode),
       orphanMinDays: resolveOrphanMinDays(Deno.env.get('GC_ORPHAN_MIN_AGE_DAYS')),
     },
     supabaseStore(db),
-    { list: (prefix) => listR2Objects(cfg, prefix), remove: (key) => deleteR2ObjectWithRetry(cfg, key) },
+    {
+      list: (prefix) => listR2Objects(cfg, prefix),
+      quarantine: (key) => quarantineR2Object(cfg, key, new Date()),
+      purge: (key) => purgeR2Object(cfg, key),
+    },
   );
   const durationMs = Date.now() - started;
 
   const orphanDeleted = Object.values(report.orphans).reduce((s, r) => s + r.deleted, 0);
-  const errors = report.soft_deleted.errors + Object.values(report.orphans).reduce((s, r) => s + r.errors, 0);
+  const errors = report.soft_deleted.errors + report.trash.errors
+    + Object.values(report.orphans).reduce((s, r) => s + r.errors, 0);
   const { error: logErr } = await db.from('gc_orphan_media_log').insert({
     prefix: 'all',
     scanned: Object.values(report.orphans).reduce((s, r) => s + r.scanned, 0) + report.soft_deleted.eligible_rows,
