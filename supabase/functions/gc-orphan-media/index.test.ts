@@ -18,7 +18,7 @@ import {
 
 const NOW = new Date('2026-12-20T12:00:00Z');
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000);
-/** A folder that is an observation id (the fake store says every uuid is). */
+/** A folder that is an observation with media rows (the fake store says every uuid is). */
 const OF = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const URL_OF = (key: string) => `https://media.rastrum.org/${key}`;
 
@@ -54,7 +54,7 @@ interface World {
   failRemove?: string[];
   /** keys whose R2 object is already gone (quarantine answers 'gone'). */
   gone?: string[];
-  /** ids that are observations.id values; undefined = every uuid folder is. */
+  /** observation ids with at least one media_files row; undefined = every uuid folder. */
   observationIds?: string[];
 }
 
@@ -73,7 +73,7 @@ function setup(w: World) {
     stillSoftDeleted: (id) => Promise.resolve(!(w.restored ?? []).includes(id)),
     isUserId: (id) => Promise.resolve((w.userIds ?? []).includes(id)),
     hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
-    isObservationId: (id) => Promise.resolve(w.observationIds ? w.observationIds.includes(id) : true),
+    observationHasMedia: (id) => Promise.resolve(w.observationIds ? w.observationIds.includes(id) : true),
   };
   const storage: GcStorage = {
     list: (prefix) => Promise.resolve(w.objects?.[prefix] ?? []),
@@ -581,10 +581,22 @@ Deno.test('parseListPage: a missing or invalid date or size is null', () => {
 Deno.test('trash/ objects are purged at 30 days or more, only under trash/', () => {
   const objects = [
     obj('trash/2026-11-01/aa/observations/o/old.jpg', 30),
-    obj('trash/2026-12-10/bb/observations/o/new.jpg', 29),
+    obj('trash/2026-11-01/bb/observations/o/new.jpg', 29),
     obj('observations/o/not-trash.jpg', 400),
   ];
   assertEquals(expiredTrash(objects, NOW).expired.map((o) => o.key), ['trash/2026-11-01/aa/observations/o/old.jpg']);
+});
+
+Deno.test('trash age is the later of the move date in the key and LastModified', () => {
+  // Moved today but the copy kept the source's old LastModified: not expired.
+  const keptOldDate = obj('trash/2026-12-20/aa/observations/o/a.jpg', 90);
+  // Old move date, fresh LastModified: not expired either.
+  const freshCopy = obj('trash/2026-10-01/bb/observations/o/b.jpg', 1);
+  const both = obj('trash/2026-10-01/cc/observations/o/c.jpg', 90);
+  const noDate = obj('trash/zzz/dd/observations/o/d.jpg', 90);
+  const plan = expiredTrash([keptOldDate, freshCopy, both, noDate], NOW);
+  assertEquals(plan.expired.map((o) => o.key), [both.key]);
+  assertEquals(plan.unknownAge, 1);
 });
 
 Deno.test('runGc purges expired trash in delete mode under its own cap, counts only in a dry run', async () => {
@@ -608,7 +620,7 @@ Deno.test('runGc purges expired trash in delete mode under its own cap, counts o
   const br = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, busy.store, busy.storage);
   assertEquals([busy.removed.length, busy.purged.length, br.capped, br.trash.capped], [1, 1, true, false]);
 
-  const many = setup({ objects: { 'trash/': [obj('trash/d/a/observations/x/1.jpg', 40), obj('trash/d/b/observations/x/2.jpg', 40)] } });
+  const many = setup({ objects: { 'trash/': [obj('trash/2026-11-01/a/observations/x/1.jpg', 40), obj('trash/2026-11-01/b/observations/x/2.jpg', 40)] } });
   const mr = await runGc({ mode: 'delete', now: NOW, maxDeletes: 1 }, many.store, many.storage);
   assertEquals([many.purged.length, mr.trash.capped, mr.capped], [1, true, true]);
 });
@@ -616,7 +628,7 @@ Deno.test('runGc purges expired trash in delete mode under its own cap, counts o
 const OBS = '11111111-2222-4333-8444-555555555555';
 const OTHER = '99999999-2222-4333-8444-555555555555';
 
-Deno.test('an orphan whose folder is not an observation (yet) is kept for 180 days: it may be waiting to sync', async () => {
+Deno.test('an orphan whose folder is not an observation with media rows is kept for 180 days: it may be waiting to sync', async () => {
   const w = setup({
     observationIds: [OBS],
     objects: {

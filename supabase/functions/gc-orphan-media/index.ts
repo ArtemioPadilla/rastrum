@@ -35,13 +35,15 @@
  *   days must not lose its photos. The reference set is read page by page;
  *   any read error aborts the phase (fail closed). Each candidate is
  *   re-checked right before deletion.
- *   An orphan under observations/<folder>/ whose folder is not an
- *   observation id is kept until PENDING_SYNC_MIN_DAYS (180): its
- *   observation may still be waiting in a device's outbox.
+ *   An orphan under observations/<folder>/ is kept until
+ *   PENDING_SYNC_MIN_DAYS (180) unless the folder is an observation with
+ *   at least one media_files row: otherwise its rows may still be waiting
+ *   in a device's outbox.
  *   A copy whose source is already missing (404 NoSuchKey) counts as
  *   already_gone, so its row can still be hard-deleted.
  * Phase 3 — trash/ objects at least TRASH_RETENTION_DAYS (30) old are
- *   deleted for good, with their own budget of the same size.
+ *   deleted for good, with their own budget of the same size. The age is
+ *   the later of the move date in the key and LastModified.
  * Objects with no LastModified or Size from R2 are kept (unknown_age /
  *   unknown_size), never treated as 1970.
  * At most MAX_DELETES objects are moved per run (phases 1 and 2) and as
@@ -73,9 +75,10 @@ export const MAX_DELETES = 500;
 export const DELETE_MODE_DEFAULT_MAX = 50;
 /** Quarantined objects are purged for good after this many days in trash/. */
 export const TRASH_RETENTION_DAYS = 30;
-/** An orphan under observations/<folder>/ whose folder is not (yet) an
- *  observation may belong to an upload whose observation has not synced:
- *  the PWA uploads blobs before it inserts the rows. Keep those this long. */
+/** The PWA uploads blobs first, then upserts the observation, then all of
+ *  its media_files rows in one call. An orphan under observations/<folder>/
+ *  whose folder is not an observation with at least one media row may still
+ *  be waiting in a device's outbox: keep it this long. */
 export const PENDING_SYNC_MIN_DAYS = 180;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
@@ -469,7 +472,10 @@ export function orphanCandidates(objects: R2Object[], referenced: Set<string>, n
   return { candidates, tooNew, referenced: ref, unknownAge, unknownSize };
 }
 
-/** trash/ objects old enough to purge; unknown dates are kept. */
+/** trash/ objects old enough to purge. The age is the later of the move
+ *  date in the key (trash/<yyyy-mm-dd>/…) and LastModified, so an object is
+ *  never purged early even if a copy kept the source's LastModified. A
+ *  missing or invalid date of either kind keeps the object. */
 export function expiredTrash(objects: R2Object[], now: Date, days = TRASH_RETENTION_DAYS): {
   expired: R2Object[]; unknownAge: number;
 } {
@@ -478,8 +484,11 @@ export function expiredTrash(objects: R2Object[], now: Date, days = TRASH_RETENT
   const expired: R2Object[] = [];
   for (const o of objects) {
     if (!o.key.startsWith(TRASH_PREFIX)) continue;
-    if (!o.lastModified || !Number.isFinite(o.lastModified.getTime())) { unknownAge++; continue; }
-    if (o.lastModified.getTime() <= cutoff) expired.push(o);
+    const day = o.key.slice(TRASH_PREFIX.length).match(/^(\d{4}-\d{2}-\d{2})\//)?.[1];
+    const movedAt = day ? Date.parse(`${day}T00:00:00Z`) : NaN;
+    const lm = o.lastModified ? o.lastModified.getTime() : NaN;
+    if (!Number.isFinite(movedAt) || !Number.isFinite(lm)) { unknownAge++; continue; }
+    if (Math.max(movedAt, lm) <= cutoff) expired.push(o);
   }
   return { expired, unknownAge };
 }
@@ -515,8 +524,9 @@ export interface GcStore {
   isUserId(id: string): Promise<boolean>;
   /** Hard-deletes only rows still soft-deleted at or before the cutoff. */
   hardDeleteRows(ids: string[], cutoff: Date): Promise<number>;
-  /** Is this id an observations.id? Throws on error. */
-  isObservationId(id: string): Promise<boolean>;
+  /** Does any media_files row (any state) belong to this observation id?
+   *  False for an id that is not an observation. Throws on error. */
+  observationHasMedia(id: string): Promise<boolean>;
 }
 
 export interface GcStorage {
@@ -630,14 +640,15 @@ export async function runGc(
     abort('soft_deleted', err);
   }
 
-  /** Under observations/<folder>/, younger than PENDING_SYNC_MIN_DAYS and
-   *  the folder is not an observation (yet): may still be waiting to sync. */
+  /** Under observations/<folder>/, younger than PENDING_SYNC_MIN_DAYS, and
+   *  the folder is not an observation whose media rows landed: may still be
+   *  waiting to sync. */
   const maybePendingSync = async (obj: R2Object): Promise<boolean> => {
     const ageCutoff = cutoffFor(opts.now, PENDING_SYNC_MIN_DAYS).getTime();
     if (obj.lastModified && obj.lastModified.getTime() <= ageCutoff) return false;
     const folder = obj.key.split('/')[1] ?? '';
     if (!UUID_RE.test(folder)) return true;
-    return !(await store.isObservationId(folder));
+    return !(await store.observationHasMedia(folder));
   };
 
   // Phase 2 — orphans. No reference set, no phase.
@@ -798,9 +809,9 @@ export function supabaseStore(db: Db): GcStore {
       if (error || typeof count !== 'number') throw new Error('user check failed');
       return count > 0;
     },
-    async isObservationId(id) {
-      const { count, error } = await db.from('observations').select('id', { count: 'exact', head: true }).eq('id', id);
-      if (error || typeof count !== 'number') throw new Error('observation check failed');
+    async observationHasMedia(id) {
+      const { count, error } = await db.from('media_files').select('id', { count: 'exact', head: true }).eq('observation_id', id);
+      if (error || typeof count !== 'number') throw new Error('observation media check failed');
       return count > 0;
     },
     async hardDeleteRows(ids, cutoff) {

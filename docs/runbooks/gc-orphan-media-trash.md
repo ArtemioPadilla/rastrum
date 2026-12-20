@@ -19,10 +19,11 @@ deleted for good.
   `badges.art_url`). `tests/unit/gc-media-reference-columns.test.ts`
   fails if a new URL column shows up in the schema without being
   classified.
-- An orphan under `observations/<folder>/` whose folder is not an
-  observation id is kept until it is 180 days old (`pending_sync`): the
-  PWA uploads photos before it inserts the observation, so a device whose
-  sync keeps failing may still claim it.
+- An orphan under `observations/<folder>/` is kept until it is 180 days
+  old (`pending_sync`) unless the folder is an observation that already
+  has at least one `media_files` row: the PWA uploads photos before it
+  writes the observation and its media rows, so a device whose sync keeps
+  failing may still claim it.
 - Objects whose LastModified or Size R2 does not report are kept
   (`unknown_age` / `unknown_size` in the report).
 - An object that is already missing when the move starts is counted as
@@ -89,7 +90,8 @@ The object is back at the same URL. Two cases need more than that:
   column to the function and to the ratchet test before running again.
 
 After 30 days in `trash/` an object is deleted permanently and cannot be
-restored.
+restored. The 30 days count from the later of the date in the trash key
+and the object's LastModified.
 
 ## Pause or go back to counting only
 
