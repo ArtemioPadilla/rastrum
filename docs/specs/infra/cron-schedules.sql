@@ -46,6 +46,10 @@
 --                     the first ops heartbeat counted 17 timeouts in 6 h.
 --                     120 s stays under the Edge Function wall-clock limit.
 --                     Guarded by tests/unit/cron-http-timeout.test.ts.
+--   v13 (2026-12-20): added 'sync-gbif-regional-baseline-nightly' (05:10 UTC):
+--                     ~30 GBIF requests 200 ms apart (~10 s), upserts on
+--                     (region_code, kingdom). 05:10 sits between the 03:xx /
+--                     04:30 maintenance jobs and the 06:00 enrich-taxa GBIF run.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -242,6 +246,21 @@ BEGIN
     );
   $body$, v_base || '/recompute-taxa-cache'));
 
+  -- 16. sync-gbif-regional-baseline-nightly — 05:10 UTC (#802)
+  --     Refreshes regional_taxa_baseline (per-country, per-kingdom GBIF
+  --     occurrence counts) for falta-dex. Idempotent upserts; GBIF is polite-
+  --     rate-limited inside the EF.
+  PERFORM cron.unschedule('sync-gbif-regional-baseline-nightly')
+    FROM cron.job WHERE jobname = 'sync-gbif-regional-baseline-nightly';
+  PERFORM cron.schedule('sync-gbif-regional-baseline-nightly', '10 5 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/sync-gbif-regional-baseline'));
+
   -- 15. ai-accuracy-weekly — Mondays 09:30 UTC (plan 2.7)
   --     Plain SQL, no Edge Function: snapshot_ai_accuracy() replaces the
   --     current ISO week's rows in ai_accuracy_weekly, so a re-run is safe.
@@ -268,7 +287,8 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'kairos-fire-15min',
                   'refresh-taxon-ranges-weekly',
                   'recompute-taxa-cache-nightly',
-                  'ai-accuracy-weekly')
+                  'ai-accuracy-weekly',
+                  'sync-gbif-regional-baseline-nightly')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.

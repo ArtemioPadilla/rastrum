@@ -12976,10 +12976,7 @@ COMMENT ON TABLE public.regional_taxa_baseline IS
   '#802 GBIF Option B baseline for falta-dex. Nightly ETL via sync-gbif-regional-baseline EF. '
   'v1.1: kingdom-level occurrence counts. v1.2: per-species rows via GBIF download API.';
 
--- pg_cron: nightly sync at 03:00 UTC
--- SELECT cron.schedule('sync-gbif-regional-baseline','0 3 * * *',
---   $$SELECT net.http_post(url:=current_setting('app.supabase_functions_url') || '/sync-gbif-regional-baseline',
---     headers:='{"x-cron-secret":"<secret>"}'::jsonb)$$);
+-- Scheduled nightly in cron-schedules.sql ('sync-gbif-regional-baseline-nightly').
 
 -- ============================================================
 -- #725: RASTRUM WRAPPED (Principle of Self-Monitoring)
