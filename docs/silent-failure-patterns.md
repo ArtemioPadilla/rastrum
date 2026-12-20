@@ -34,6 +34,14 @@ re-discovering it the hard way.
   names the source `speciesnet_distilled`. If rows are written with the
   latter, `ceilingForSource()` returns 1 and the cap does not apply. Find
   the string the SpeciesNet runner actually writes before changing either.
+- Found by the first Deno 2 `deno check` run (2026-12-20, `ci.yml` job
+  `deno-check`, report-only): `kairos-fire/index.ts:382` reads `sub.user_id`
+  outside the loop that declares `sub`, so it would throw a ReferenceError
+  each time a golden-hour push is due; `recompute-user-stats/index.ts:49`
+  chains `.catch()` on a Postgrest builder, which has no such method, so the
+  MV refresh would throw a TypeError instead of falling back. Check the
+  functions' logs / `net._http_response` before fixing (lane L2 owns them).
+  Guard once fixed: drop `continue-on-error` from the `deno-check` step.
 - `db-advisor-smoke` fails every Monday; the endpoint or the token is the
   likely cause, not yet confirmed.
 
