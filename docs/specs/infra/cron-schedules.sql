@@ -272,20 +272,6 @@ BEGIN
     $$ SELECT public.snapshot_ai_accuracy(); $$
   );
 
-  -- 16. weekly-expert-lottery — Sundays 17:47 UTC (≈ 11:47 Mexico City)
-  --     Picks one active validator per ISO week (idempotent: a second run
-  --     the same week awards nothing; last week's winner is skipped).
-  PERFORM cron.unschedule('weekly-expert-lottery')
-    FROM cron.job WHERE jobname = 'weekly-expert-lottery';
-  PERFORM cron.schedule('weekly-expert-lottery', '47 17 * * 0', format($body$
-    SELECT net.http_post(
-      url     := %L,
-      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb,
-      timeout_milliseconds := 120000
-    );
-  $body$, v_base || '/weekly-expert-lottery'));
-
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -302,8 +288,7 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'refresh-taxon-ranges-weekly',
                   'recompute-taxa-cache-nightly',
                   'ai-accuracy-weekly',
-                  'sync-gbif-regional-baseline-nightly',
-                  'weekly-expert-lottery')
+                  'sync-gbif-regional-baseline-nightly')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
