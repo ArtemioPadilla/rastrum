@@ -1,0 +1,12 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import MetricsView from '../../../components/MetricsView.astro';
+import { t } from '../../../i18n/utils';
+
+const lang = 'en';
+const mp = (t(lang) as unknown as { metrics_page: Record<string, string> }).metrics_page;
+---
+
+<BaseLayout title={`${mp.title} — Rastrum`} description={mp.meta_description} lang={lang}>
+  <MetricsView lang={lang} />
+</BaseLayout>

@@ -142,6 +142,7 @@ export const routes: Record<string, Record<Locale, string>> = {
   // Static GBIF species pages: /en/species/<slug>/ ↔ /es/especies/<slug>/
   // (dynamic children resolve through the prefix fallback in getAlternateUrl).
   species: { en: '/species', es: '/especies' },
+  metrics: { en: '/metrics', es: '/metricas' },
   docsSurprises: { en: '/docs/surprises', es: '/docs/sorpresas' },
   about: { en: '/about', es: '/acerca' },
   docs: { en: '/docs', es: '/docs' },
@@ -288,6 +289,7 @@ export const routeTree: Record<string, RouteNode> = {
   identifyLegacy: { labels: { en: 'Identify',  es: 'Identificar' } },
   observeClassic: { labels: { en: 'Classic',   es: 'Clásico' },      parent: 'observe' },
   species:     { labels: { en: 'Species',      es: 'Especies' } },
+  metrics:     { labels: { en: 'Metrics',      es: 'Métricas' } },
   docsSurprises: { labels: { en: 'Surprises',  es: 'Sorpresas' },    parent: 'docs' },
   observe:     { labels: { en: 'Observe',      es: 'Observar' } },
   explore:     { labels: { en: 'Explore',      es: 'Explorar' } },

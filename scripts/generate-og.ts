@@ -86,6 +86,13 @@ const PAGES: PageSpec[] = [
     },
   },
   {
+    slug: 'metrics',
+    cards: {
+      en: { kind: 'static', title: 'Rastrum in numbers',  subtitle: 'Observations, species and AI accuracy. Aggregates only.', accent: 'stone' },
+      es: { kind: 'static', title: 'Rastrum en cifras',   subtitle: 'Observaciones, especies y precisión de IA. Solo agregados.', accent: 'stone' },
+    },
+  },
+  {
     slug: 'docs-roadmap',
     cards: {
       en: { kind: 'static', title: 'Roadmap',                       subtitle: 'What we shipped and what comes next.',                                   accent: 'stone' },
