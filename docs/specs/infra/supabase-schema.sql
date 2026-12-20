@@ -6637,10 +6637,12 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'webhook_replay';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
--- Admin dispatcher ops that had no enum value, so their audit insert failed
--- after the action itself had already run (expert_app.approve/reject) or the
--- whole call failed (user.merge, also written by merge_user_accounts()).
--- 'user.merge' keeps the dotted spelling both writers use. Guarded by
+-- Admin dispatcher ops that had no enum value, so their audit insert could
+-- never succeed. 'user.merge' keeps the dotted spelling both writers use
+-- (the handler and merge_user_accounts()). This alone does not make those
+-- actions work: expert_app.* also write a missing expert_applications
+-- .reviewer_id column, and merge_user_accounts() references missing tables
+-- and a missing admin_audit.payload column (owner follow-up). Guarded by
 -- tests/unit/admin-audit-op-enum.test.ts.
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
