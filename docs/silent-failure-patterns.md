@@ -1,0 +1,71 @@
+# Silent failure patterns
+
+Cases where something reported success (or reported nothing) while the work
+it stood for did not happen. Each row was verified against the code, the
+GitHub API or the live site on the date given. Add a row whenever you find
+a new one, and a guard (test, check or alert) in the same PR when you can.
+
+The format follows the same catalogue in the Watchboard repo, which proved
+useful there: writing the case down once keeps the next agent from
+re-discovering it the hard way.
+
+## The cases
+
+| # | Looked fine | What was actually happening | Found | Guard |
+|---|---|---|---|---|
+| 1 | Nothing red: scheduled workflows simply stopped running | GitHub disables a workflow with a `schedule:` trigger after 60 days without commits in a public repo. 8 workflows were `disabled_inactivity` on 2026-12-19 (since 2026-08-17), including `codeql.yml` and `lhci.yml`, which produce the required checks `CodeQL`, `Analyze (…)` and `audit`, so every new PR would wait forever on checks that never report. | 2026-12-19, Actions API | `keepalive.yml` re-enables every workflow on the 1st and 15th; `tests/unit/required-checks-unscheduled.test.ts` keeps `schedule:` out of required-check workflows (their schedules live in `scheduled-scans.yml`). |
+| 2 | pg_cron job status `succeeded` | `net.http_post` is async: the job succeeds when the request is queued. `retry-unidentified` sent no `X-Cron-Secret` header and `gc_orphan_media` sends `Authorization: Bearer` instead, so both functions answer 403 on every run. The response only lands in `net._http_response`, pruned after about 6 h. | 2026-12-19, reading `cron-schedules.sql` against `requireCronSecret()` | `retry-unidentified` fixed; `gc-orphan-media` deliberately left (its first real run deletes R2 blobs, so it needs a `GC_DRY_RUN` pass first). `tests/unit/cron-secret-headers.test.ts` fails on any new cron call without the header; `ops-heartbeat.yml` reads `net._http_response` every 6 h. |
+| 3 | A nightly production smoke exists | "Smoke Test – Nightly" ran `playwright test tests/smoke/` with the main config, whose `testDir` is `tests/e2e`: 0 tests found, job red every night since 2026-06-05, nobody looking. The three smoke tests themselves pass against production. | 2026-06 (#1215), re-checked 2026-12-19 with `playwright test --list` | #1215 ports its assertions into `tests/e2e/smoke.spec.ts` and deletes the duplicate workflow (pending merge); `Nightly Smoke Test` failures open an `ops-alert` issue. |
+| 4 | A red X in the Actions tab | Failing scheduled jobs (row 3, `db-advisor-smoke` every Monday, `WDPA Import`) were visible only to someone who opened the Actions tab. | 2026-12-19 | `ops-alert.yml`: one self-closing issue per failing workflow, plus a 6-hourly reconcile in case the event never arrives. |
+| 5 | The docs said alerts existed | `docs/runbooks/ci-smoke-checks.md` promised that nightly failures open `smoke-test` issues and that the model-asset smoke runs nightly. Neither was true. | 2026-12-19 | Runbook corrected; the issues it promised now exist (`ops-alert`). |
+| 6 | `WDPA Import` is configured | It downloads a hard-coded monthly release URL (`…May2026…`), which now answers 404. A literal that encodes a date goes stale without any code change. | 2026-12-19, `curl` | Watched by `ops-alert`; the URL needs to be resolved at run time. |
+| 7 | Sync failures are reported to the server | `sendSyncErrorBeacon()` in `src/lib/sync.ts` posts with `navigator.sendBeacon`, which cannot send an `Authorization` header. `sync-error` is not in `deploy-functions.yml`'s no-JWT lists, so the Supabase gateway answers 401 before the function runs, though its own header says "anonymous OK". An anonymous POST answers 401 today. Client errors from the field never arrive. | 2026-12-19, live POST | **None yet.** Deploying it with `--no-verify-jwt` (it already rate-limits by IP) is the owner's call. |
+| 8 | Shared observation links have a preview card | The `share-card` function returns its OG HTML from `*.supabase.co`, which serves HTML as `text/plain` with `x-content-type-options: nosniff`. `cloudflare-workers/og-card/wrangler.toml` routes `og.rastrum.org/*` to a `src/index.ts` that does not exist, and that host does not resolve. | 2026-12-19, `curl -I` | **None yet.** See R1 in `docs/autonomy-audit-2026-12-19.md`. |
+| 9 | New issues are triaged | `triage.yml` is green, but each of the last 4 issues (#1190, #1192, #1203, #1221) got its fallback comment "Could not auto-classify this issue" instead of labels. The cause is not diagnosed yet. | 2026-12-19, issue comments API | **None yet.** |
+| 10 | On-device identifications are saved | `identifications_source_check` allows `phi_vision` but the client writes `webllm_phi35_vision` (and `onnx_gemma4_vision`), which the CHECK constraint rejects. The production effect has not been measured. | 2026-12-19, reading schema + `identify-runners.ts` | **None yet.** Widening a CHECK is additive, but it sits next to the consensus firewall (#1128), so it needs a deliberate PR. |
+| 11 | `recompute-taxa-cache` keeps the taxa cache fresh | It is deployed as a cron-only function and the schema says it runs nightly at 03:00 UTC, but no `cron.schedule` calls it. | 2026-12-19, `grep` | **None yet.** A ratchet that every `CRON_ONLY` function has a schedule would catch it. |
+| 12 | The sitemap helps crawlers | Of its 253 URLs, 150 are private or `noindex` pages, and none has `lastmod`. The build is green either way. | 2026-12-19, live `sitemap.xml` | **None yet.** See R3 in the audit. |
+| 13 | (prevented) A weekly scheduled deploy | The CalVer guard failed the build when the month had no commits yet (`PATCH < 1`). Adding the weekly schedule would have made every deploy in a quiet month fail. | 2026-12-19, before shipping | The guard now checks for a shallow clone instead. |
+| 14 | No code changed, so CI should stay green | `ubuntu-latest` moved to Ubuntu 26.04, where Playwright 1.59 cannot install browsers. The required `test` check failed on every PR at "Install Playwright browsers", before any test ran. A floating runner image is a dependency nobody pinned. | 2026-12-20, on #1222 | Playwright jobs pin `ubuntu-24.04`; `tests/unit/playwright-runner-pinned.test.ts` keeps them pinned. |
+
+## To check (not yet confirmed)
+
+- `CONFIDENCE_CEILING` keys SpeciesNet as `speciesnet`, while `cascade-trace.ts`
+  names the source `speciesnet_distilled`. If rows are written with the
+  latter, `ceilingForSource()` returns 1 and the cap does not apply. Find
+  the string the SpeciesNet runner actually writes before changing either.
+- `db-advisor-smoke` fails every Monday; the endpoint or the token is the
+  likely cause, not yet confirmed.
+
+## What catches these
+
+Exit codes did not catch a single row above. What does:
+
+- **Check the outcome, not the job.** `ops-heartbeat.yml` reads
+  `net._http_response` (row 2) and compares the `build-sha` that rastrum.org
+  serves with `main` (deploys can be green and ship nothing).
+- **Two clocks.** `ops-alert.yml` reacts to every finished run and also
+  reconciles every 6 hours, so a missed event is not a missed alert.
+- **Ratchet tests over memory.** Rows 1 and 2 have a unit test that fails the
+  moment someone reintroduces the pattern. Prefer that to a comment.
+- **Read the docs against the code.** Row 5 survived because nobody compared
+  the runbook with the workflows.
+
+## The inverse: false alarms
+
+An alert that fires on every run stops being read. Keep it quiet:
+
+- One `ops-alert` issue per workflow, never one per run. Repeats add a
+  comment with a count, and the next green run closes it.
+- Read-only, flake-prone workflows get one `rerun-failed-jobs` before an
+  issue opens (`RERUN_SAFE` in `scripts/ops-alert.sh`). Deploys, `db-apply`
+  and anything that writes data or bills a provider never do.
+- The first reconcile after `ops-alert.yml` lands opens issues for every
+  watched workflow whose last run on `main` failed, even long ago. That is
+  accurate, not noise; close the ones you accept by hand.
+
+## The rule
+
+**Verify the artefact, not the exit code.** When you add an unattended job,
+also add the check that its result exists: a row written, a page served, a
+response with status 2xx. Then add it to `ops-alert.yml`'s watch list.

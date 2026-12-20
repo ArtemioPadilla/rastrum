@@ -1,0 +1,84 @@
+# Ops alerts, keepalive and unattended dependency updates
+
+> How Rastrum keeps its unattended jobs alive and tells the maintainer
+> when one breaks, without anyone watching the Actions tab.
+
+Background: the last commit to `main` landed on 2026-05-29. On 2026-08-17
+GitHub disabled eight scheduled workflows for 60 days of repo inactivity
+(nightly smoke, CodeQL, LHCI, enrich-taxa, vision-providers-smoke,
+db-advisor-smoke, admin-observability-dryrun, the duplicate smoke). Before
+that, `Smoke Test – Nightly` had failed every night and `db-advisor-smoke`
+every Monday, and nobody was told. Because CodeQL is a required check,
+the disabled `codeql.yml` also made every *new* PR unmergeable without an
+admin override. Full context: [`../autonomy-audit-2026-12-19.md`](../autonomy-audit-2026-12-19.md).
+
+## The pieces
+
+| File | What it does |
+|---|---|
+| `.github/workflows/keepalive.yml` | 1st and 15th of each month: calls `PUT /actions/workflows/{id}/enable` on every workflow not disabled *manually*. Resets the 60-day timer and revives anything already disabled for inactivity. Revivals show as `::warning::` lines in the run. |
+| `.github/workflows/ops-alert.yml` + `scripts/ops-alert.sh` | `workflow_run` listener for every unattended workflow (schedules + deploys on `main`). Failure → opens **one** issue per workflow titled `ops-alert: <workflow name>`, labelled `ops-alert`; repeat failures add a comment with a running count; the next green run comments and closes it. Read-only, flake-prone workflows (`RERUN_SAFE` in the script) first get **one** `rerun-failed-jobs`, and only while no alert is open for them. A second job **reconciles every 6 hours** from the latest run of each watched workflow, so a missed event still opens or closes the issue. GitHub's own notifications (email / mobile) deliver the alert. |
+| `.github/workflows/ops-heartbeat.yml` | Every 6 hours. Job 1 (needs `SUPABASE_DB_URL`): failed pg_cron runs, non-2xx `net._http_response` rows (cron → Edge Function calls), `function_errors` bursts, daily cron jobs that stopped. Job 2 (no secret): rastrum.org must serve a `build-sha` that is `main`, or at most 8 days behind it. A failure opens an `ops-alert` issue like any other. |
+| `.github/dependabot.yml` | Weekly grouped minor+patch PR for the PWA, monthly for `cli/` and GitHub Actions. Majors come as separate PRs. |
+| `.github/workflows/dependabot-automerge.yml` | Arms GitHub auto-merge on non-major Dependabot PRs. The merge happens only when every required check on `main` is green. |
+
+`deploy.yml` also gained a weekly schedule (Wednesdays 09:41 UTC) so that
+merges made with `GITHUB_TOKEN` (which never trigger push workflows) still
+reach production, and build-time data stays fresh in months without
+commits.
+
+## One-time setup
+
+1. **Merge to `main`.** `workflow_run` and `schedule` triggers only read
+   workflow files from the default branch.
+2. **Run Keepalive once by hand** (Actions → Keepalive → Run workflow) to
+   revive the workflows that are disabled today. Expect warnings listing
+   each one it revived.
+3. **Dependabot secrets.** Dependabot-triggered runs cannot read Actions
+   secrets. Copy `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`,
+   `PUBLIC_R2_MEDIA_URL` and `PUBLIC_R2_TILES_URL` into Settings → Secrets
+   and variables → Dependabot (same names). They already ship in the public
+   bundle, so nothing new is exposed. Without them the build/e2e jobs fail
+   on Dependabot PRs and nothing auto-merges.
+4. **Notifications.** Make sure GitHub notifications for this repo reach a
+   channel you read (Watch → Custom → Issues, plus the GitHub mobile app).
+   `ops-alert` issues are only as loud as that channel.
+
+## When an `ops-alert` issue opens
+
+1. Open the run linked in the issue; most schedules upload a report
+   artifact on failure.
+2. Fix forward on a branch. The issue closes itself when the workflow next
+   passes on `main` — do not close it by hand unless the workflow was
+   deleted or renamed.
+3. If the workflow is legitimately retired, delete its name from the
+   `workflows:` list in `ops-alert.yml` and close the issue manually.
+4. An issue that says "Opened by the 6-hourly reconcile" means the
+   event-driven path missed that run. The first reconcile after this lands
+   also opens issues for every watched workflow whose last run on `main`
+   failed, even long ago; close the ones you accept by hand.
+5. Found a new way for a job to look green and do nothing? Add a row to
+   [`../silent-failure-patterns.md`](../silent-failure-patterns.md).
+
+## Adding a new unattended workflow
+
+Add its exact `name:` to the `workflows:` list in `ops-alert.yml`. A name
+that matches no workflow would be silently ignored by GitHub, so
+`tests/unit/ops-alert-script.test.ts` fails on it. Add it to `RERUN_SAFE`
+in `scripts/ops-alert.sh` only if it is read-only (never deploys, writes,
+mail or anything billed). Keepalive needs no change: it enumerates
+workflows through the API.
+
+## Known limits
+
+- Keepalive relies on the enable endpoint resetting GitHub's inactivity
+  timer (the approach `keepalive-workflow` uses in API mode). Even if
+  GitHub changed that, the job also re-enables anything already disabled,
+  so the worst case is a gap of up to 15 days, not a permanent stop.
+- Everything rides on GitHub's own scheduler. If GitHub drops scheduled
+  runs (it throttles them under load), the reconcile and the heartbeat
+  run late too. An external clock (a Cloudflare Worker cron that
+  dispatches an allowlist, as Watchboard does) is the next step; see the
+  audit, section 8.
+- `pg_net` keeps responses for about 6 hours, so the heartbeat's 6-hour
+  cadence is the most it can be stretched to without missing rows.

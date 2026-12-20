@@ -17,7 +17,10 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.59 cannot
+    # install browsers on. Unpin once a Playwright bump supports it
+    # (tests/unit/playwright-runner-pinned.test.ts).
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - name: Checkout

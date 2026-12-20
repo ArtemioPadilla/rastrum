@@ -1,0 +1,102 @@
+name: Ops alert
+
+# Turns failures of unattended workflows (schedules + deploys on main) into a
+# single open GitHub issue per workflow, labelled `ops-alert`, and closes it
+# automatically on the next green run. Before this, "Smoke Test – Nightly"
+# failed every night for weeks and db-advisor-smoke failed every Monday
+# without anyone noticing — a red X in the Actions tab is not an alert.
+#
+# One issue per workflow (not per run) keeps the inbox quiet: repeat
+# failures add a comment with a running count instead of a new issue.
+#
+# Two clocks: `alert` reacts to each finished run; `reconcile` runs every
+# 6 hours and checks the latest run of every watched workflow, so a missed
+# event (ops-alert disabled, a re-run whose completion GitHub did not
+# report) still opens or closes the issue. Read-only, flake-prone workflows
+# get one rerun-failed-jobs before an issue opens (list in the script).
+# Logic: scripts/ops-alert.sh, tested in tests/unit/ops-alert-script.test.ts.
+
+on:
+  workflow_run:
+    workflows:
+      - Nightly Smoke Test
+      - CodeQL
+      - Scheduled scans
+      - db-advisor-smoke
+      - Enrich taxa lineage from GBIF
+      - vision-providers-smoke
+      - Admin observability dry-run
+      - Deploy to GitHub Pages
+      - Deploy Supabase Edge Functions
+      - db-apply
+      - WDPA Import
+      - Keepalive (re-enable scheduled workflows)
+      - Ops heartbeat
+    types: [completed]
+  schedule:
+    - cron: '37 */6 * * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  alert:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      actions: write   # one rerun-failed-jobs for the read-only allowlist
+    concurrency:
+      group: ops-alert-${{ github.event.workflow_run.workflow_id }}
+      cancel-in-progress: false
+    steps:
+      # Default branch, never the triggering run's head: no untrusted code.
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ops-alert.sh
+          sparse-checkout-cone-mode: false
+      - name: Open, update or close the alert issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          WF_NAME: ${{ github.event.workflow_run.name }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash scripts/ops-alert.sh event
+
+  reconcile:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    concurrency:
+      group: ops-alert-reconcile
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ops-alert.sh
+            .github/workflows/ops-alert.yml
+          sparse-checkout-cone-mode: false
+      - name: Reconcile alert issues with the latest runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/ops-alert.sh reconcile

@@ -6,10 +6,12 @@ The repo runs **two kinds** of automated smoke checks:
 
 1. **Playwright smoke** (`tests/e2e/smoke.spec.ts`) — per-route HTTP +
    console-error checks. Triggered on every PR (via `e2e.yml`) and
-   nightly at 09:17 UTC against production (via `nightly-smoke.yml`).
-   Tracking issues are auto-opened on failure under the `smoke-test`
-   label; the workflow comments on the existing tracker rather than
-   fanning out a new issue per night.
+   nightly at 06:00 UTC against production (via `nightly-smoke.yml`).
+   Failures on `main` open (or comment on) a single `ops-alert: Nightly
+   Smoke Test` issue via `ops-alert.yml`, which closes it on the next
+   green run — see [`ops-alerts.md`](ops-alerts.md). (Until 2026-12 this
+   paragraph promised `smoke-test`-labelled issues that no workflow ever
+   opened.)
 2. **Model-asset smoke** (`infra/smoke-model-assets.sh`) — curls every
    operator-configured `PUBLIC_*_URL` and asserts:
    - HTTP 200
@@ -18,8 +20,9 @@ The repo runs **two kinds** of automated smoke checks:
    - content-length within a sane minimum range per asset (catches the
      "wrong file uploaded to the right key" foot-gun)
 
-   Wired into `deploy.yml` (post-deploy job) and `nightly-smoke.yml`
-   (extra step after the Playwright run).
+   Wired into `deploy.yml` (post-deploy job, so it also runs on the
+   weekly scheduled rebuild). Not part of `nightly-smoke.yml`, despite
+   what this runbook said before 2026-12.
 
 This runbook focuses on the model-asset flavour — the Playwright one is
 covered by the auto-opened tracking issue + its attached HTML report.

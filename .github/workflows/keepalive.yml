@@ -1,0 +1,59 @@
+name: Keepalive (re-enable scheduled workflows)
+
+# GitHub disables every scheduled workflow in a public repo after 60 days
+# without commits. That silently killed 8 schedules on 2026-08-17 (nightly
+# smoke, CodeQL, LHCI, enrich-taxa, …) and, because CodeQL is a required
+# check, also left every new PR unmergeable. This job calls the "enable"
+# endpoint for each workflow twice a month — the same API-mode approach as
+# keepalive-workflow — which both resets the inactivity timer and revives
+# anything already disabled for inactivity. Workflows disabled *manually*
+# are left alone, and so are the KEEP_OFF ones below while they are off.
+
+on:
+  schedule:
+    - cron: '17 5 1,15 * *'
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-enable every workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Billed per run (real paid APIs): never revived automatically.
+          # Enable it by hand when you want it; from then on it is active
+          # and this job keeps it alive like any other.
+          KEEP_OFF=' .github/workflows/vision-providers-smoke.yml '
+          revived=0
+          while IFS=$'\t' read -r id state path name; do
+            if [ "$state" = "disabled_manually" ]; then
+              echo "skip (disabled manually): $name"
+              continue
+            fi
+            if [ "$state" != "active" ] && [[ "$KEEP_OFF" == *" $path "* ]]; then
+              echo "skip (billed, enable it on purpose): $name"
+              continue
+            fi
+            gh api -X PUT "repos/$REPO/actions/workflows/$id/enable" >/dev/null
+            if [ "$state" != "active" ]; then
+              revived=$((revived + 1))
+              echo "::warning::revived ($state): $name"
+            else
+              echo "refreshed: $name"
+            fi
+          done < <(gh api "repos/$REPO/actions/workflows?per_page=100" \
+            --jq '.workflows[] | select(.path | startswith(".github/workflows/")) | [.id, .state, .path, .name] | @tsv')
+          echo "revived=$revived" >> "$GITHUB_STEP_SUMMARY"

@@ -366,10 +366,15 @@ SELECT cron.schedule('gc_orphan_media', '30 4 * * 0',
 -- ─────────────────────────────────────────────────────────────────
 SELECT cron.unschedule('retry-unidentified')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'retry-unidentified');
+-- 2026-12-19: the EF calls requireCronSecret() but this job sent no
+--   X-Cron-Secret, so every run got 403 since v10 and the dormant-user
+--   retry + 30-day 'abandoned' flip never happened. Same header pattern as
+--   the jobs above. pg_net is async, so the job itself always looked
+--   green — ops-heartbeat.yml now watches net._http_response for this.
 SELECT cron.schedule('retry-unidentified', '*/30 * * * *',
   $$SELECT net.http_post(
     url     := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/retry-unidentified',
-    headers := '{"Content-Type":"application/json"}'::jsonb,
+    headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
     body    := '{}'::jsonb
   )$$);
 
