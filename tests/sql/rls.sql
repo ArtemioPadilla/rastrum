@@ -15,6 +15,13 @@
 --   SET LOCAL ROLE authenticated;
 --   SET LOCAL "request.jwt.claim.sub" = '<uuid>';
 -- to simulate the Supabase RLS context.
+--
+-- ROLE GUARD rule: SET LOCAL ROLE only takes effect inside a transaction
+-- block; outside one it is a silent no-op and the assertion runs as the
+-- superuser, passing vacuously. So every section that switches role sits
+-- between BEGIN; and ROLLBACK;, and every SET LOCAL ROLE <r> is followed by
+-- a check that current_user = <r>. tests/unit/sql-role-guard.test.ts enforces
+-- both statically; the guards fail the run if it ever happens anyway.
 
 BEGIN;
 
@@ -159,6 +166,7 @@ END $$;
 
 -- Admin sees all audit rows (expect >= 2 from the seed above).
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 
 -- Test 5 of 21: admin_audit: admin sees all rows (>= 2)
@@ -194,6 +202,7 @@ RESET ROLE;
 
 -- Admin sees all applications.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 
 -- Test 7 of 21: expert_applications: admin sees all rows (>= 2)
@@ -243,6 +252,7 @@ RESET ROLE;
 
 -- Admin sees all karma events.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 
 -- Test 10 of 21: karma_events: admin sees all rows (>= 2)
@@ -284,6 +294,7 @@ RESET ROLE;
 
 -- Admin sees all ban rows.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 
 -- Test 12 of 21: user_bans: admin sees all rows
@@ -354,6 +365,7 @@ RESET ROLE;
 -- the test's observer_id rows and bypass the hidden filter.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 16 of 21: observations: anon sees only public (non-hidden) rows
 DO $$
@@ -375,6 +387,7 @@ RESET ROLE;
 
 -- Owner (uid_user) sees both their own observations (including hidden).
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
 
 -- Test 17 of 21: observations: owner sees both their own observations including hidden
@@ -420,6 +433,7 @@ RESET ROLE;
 
 -- Anon can read feature flags.
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 19 of 21: app_feature_flags: anon can SELECT (public read policy)
 DO $$
@@ -436,6 +450,7 @@ RESET ROLE;
 
 -- Authenticated user cannot INSERT.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
 
 -- Test 20 of 21: app_feature_flags: authenticated user cannot INSERT (no_client_write policy)
@@ -458,6 +473,7 @@ RESET ROLE;
 
 -- Anon can read karma config.
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 21 of 27: karma_config: anon can SELECT (public read policy)
 DO $$
@@ -491,6 +507,7 @@ ON CONFLICT DO NOTHING;
 -- Anon cannot read.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 22 of 27: admin_anomalies: anon sees 0 rows (admin-only read)
 DO $$
@@ -507,6 +524,7 @@ RESET ROLE;
 
 -- Authenticated non-admin cannot read.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
 
 -- Test 23 of 27: admin_anomalies: non-admin authenticated user sees 0 rows
@@ -546,6 +564,7 @@ VALUES ('admin', 'rls_test_fixture', NULL, '{}'::jsonb, 'rls suite seed');
 -- Anon cannot read.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 25 of 27: function_errors: anon sees 0 rows (admin-only read)
 DO $$
@@ -562,6 +581,7 @@ RESET ROLE;
 
 -- Admin CAN read.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 
 -- Test 26 of 27: function_errors: admin sees the seeded row (>= 1)
@@ -592,6 +612,7 @@ ON CONFLICT DO NOTHING;
 -- Anon cannot read.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 27 of 27: admin_health_digests: anon sees 0 rows; admin sees >= 1
 DO $$
@@ -606,6 +627,7 @@ BEGIN
   RESET ROLE;
   -- Switch to admin within the same DO block so SET LOCAL stays in transaction scope.
   SET LOCAL ROLE authenticated;
+  IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF;
   SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
   SELECT count(*) INTO cnt_admin FROM public.admin_health_digests;
   IF cnt_admin < 1 THEN
@@ -633,6 +655,7 @@ ON CONFLICT DO NOTHING;
 -- Anon cannot read.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 28 of 31: admin_action_proposals: anon sees 0 rows (admin-only read)
 DO $$
@@ -649,6 +672,7 @@ RESET ROLE;
 
 -- Authenticated non-admin cannot read.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
 
 -- Test 29 of 31: admin_action_proposals: non-admin authenticated sees 0 rows
@@ -694,6 +718,7 @@ ON CONFLICT DO NOTHING;
 -- Anon cannot read either webhook table.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 31 of 31: admin_webhooks + deliveries: anon sees 0 rows; admin sees >= 1
 DO $$
@@ -711,6 +736,7 @@ BEGIN
   END IF;
   RESET ROLE;
   SET LOCAL ROLE authenticated;
+  IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF;
   SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
   SELECT count(*) INTO cnt_admin FROM public.admin_webhooks;
   IF cnt_admin < 1 THEN
@@ -730,6 +756,7 @@ ON CONFLICT DO NOTHING;
 
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- Test 32 of 32: function_errors visible to admin only; ack columns exist.
 DO $$
@@ -746,6 +773,7 @@ BEGIN
   END IF;
   RESET ROLE;
   SET LOCAL ROLE authenticated;
+  IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF;
   SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
   SELECT count(*) INTO cnt_admin FROM public.function_errors;
   IF cnt_admin < 1 THEN
@@ -835,6 +863,7 @@ END $$;
 
 -- Test 33 of 35: UPDATE observations.location as the writer must NOT throw 42P17.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000012';
 
 DO $$
@@ -939,6 +968,7 @@ END $$;
 -- ────────────────────────────────────────────────────────────────────────────
 
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
 
 -- Test 37 of 40: follows_read: uid_user sees own outgoing edge (follower_id = auth.uid())
@@ -1070,6 +1100,7 @@ END $$;
 
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 
 -- F1 test 1: anon reading observations.location → permission denied
 DO $$
@@ -1136,6 +1167,7 @@ RESET ROLE;
 
 -- Owner context (uid_user owns both observations).
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
 
 -- F1 test 5: even the owner cannot SELECT the raw location column
@@ -1287,10 +1319,13 @@ ROLLBACK;
 -- ────────────────────────────────────────────────────────────────────────────
 -- #866 Streak freeze assertions (plain SQL DO-blocks, not pgtap)
 -- ────────────────────────────────────────────────────────────────────────────
--- These blocks run as service_role (unrestricted) to validate freeze logic.
--- They use a temporary user row — no real data is touched.
+-- These blocks run as the session superuser, not service_role: the CI stub
+-- service_role lacks Supabase's BYPASSRLS and has no grant on auth.users.
+-- The suite's main transaction ended at the ROLLBACK above, so this section
+-- opens its own; without it the seeded rows were committed.
 
-RESET ROLE; -- ensure service_role for freeze tests below
+BEGIN;
+DO $$ BEGIN IF current_user <> session_user THEN RAISE EXCEPTION 'ROLE GUARD: expected session user %, running as %', session_user, current_user; END IF; END $$;
 
 DO $$
 DECLARE
@@ -1364,6 +1399,8 @@ BEGIN
 
   RAISE NOTICE '#866 streak-freeze assertions passed (day1 preserved, day2 reset)';
 END $$;
+
+ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- ai_accuracy view + ai_accuracy_weekly snapshot (autonomy plan 2.7)
@@ -1470,6 +1507,7 @@ END $$;
 
 -- Test ai_accuracy-3: anon cannot read the view or the table.
 SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 DO $$
 BEGIN
   BEGIN
@@ -1487,6 +1525,7 @@ RESET ROLE;
 
 -- Test ai_accuracy-4: authenticated cannot read either, nor run the snapshot.
 SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 DO $$
 BEGIN
@@ -1512,6 +1551,7 @@ RESET ROLE;
 -- Grant check only: the CI stub role lacks Supabase's BYPASSRLS, so the
 -- rows behind the security_invoker view are not visible to it here.
 SET LOCAL ROLE service_role;
+DO $$ BEGIN IF current_user <> 'service_role' THEN RAISE EXCEPTION 'ROLE GUARD: expected service_role, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 DO $$
 BEGIN
   PERFORM 1 FROM public.ai_accuracy LIMIT 1;
