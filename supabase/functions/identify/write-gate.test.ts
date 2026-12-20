@@ -23,6 +23,7 @@ interface Trace {
   rpcs: string[];
   lookups: number;
   providerCalls: number;
+  imageFetches: number;
   status: number;
   body: Record<string, unknown>;
 }
@@ -40,9 +41,9 @@ function json(body: unknown, status = 200): Response {
 
 async function call(
   world: World,
-  opts: { bearer?: string; observationId?: string; actor?: string },
+  opts: { bearer?: string; observationId?: string; actor?: string; imageUrl?: string },
 ): Promise<Trace> {
-  const t: Trace = { rpcs: [], lookups: 0, providerCalls: 0, status: 0, body: {} };
+  const t: Trace = { rpcs: [], lookups: 0, providerCalls: 0, imageFetches: 0, status: 0, body: {} };
   const saved = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
   Deno.env.set('SUPABASE_URL', SB);
   Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', SERVICE_KEY);
@@ -53,6 +54,7 @@ async function call(
     const req = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(req.url);
     if (url.origin === 'https://api.anthropic.com') { t.providerCalls++; return json(CLAUDE_OK); }
+    if (url.origin === 'https://images.test') { t.imageFetches++; return new Response(new Uint8Array([0xff, 0xd8, 0xff])); }
     if (url.href.startsWith(`${SB}/auth/v1/user`)) {
       const auth = req.headers.get('authorization') ?? '';
       if (auth === `Bearer ${JWT.owner}`) return json({ id: OWNER, aud: 'authenticated' });
@@ -81,7 +83,7 @@ async function call(
       headers,
       body: JSON.stringify({
         observation_id: opts.observationId ?? OBS,
-        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        ...(opts.imageUrl ? { image_url: opts.imageUrl } : { image_data: 'data:image/jpeg;base64,/9j/4AAQ' }),
         force_provider: 'claude_haiku',
         client_keys: { anthropic: 'sk-ant-api03-test' },
         ...(opts.actor ? { actor_user_id: opts.actor } : {}),
@@ -167,4 +169,32 @@ Deno.test('identify write gate: missing observation row returns the result witho
   assertEquals(t.status, 200);
   assertEquals(t.body.scientific_name, 'Quercus rugosa');
   assertEquals(t.rpcs.includes(WRITE), false);
+});
+
+Deno.test('identify write gate: a denied caller never makes the server fetch image_url', async () => {
+  const t = await call({ observer: OWNER }, { bearer: JWT.intruder, imageUrl: 'https://images.test/huge.jpg' });
+  assertEquals(t.status, 403);
+  assertEquals(t.imageFetches, 0);
+  const ok = await call({ observer: OWNER }, { bearer: JWT.owner, imageUrl: 'https://images.test/ok.jpg' });
+  assertEquals(ok.status, 200);
+  assertEquals(ok.imageFetches, 1);
+});
+
+Deno.test('identify write gate: a non-UUID observation_id is a 400 before any lookup', async () => {
+  for (const id of ['abc', '123', "1' OR '1'='1"]) {
+    const t = await call({ observer: OWNER }, { bearer: JWT.owner, observationId: id });
+    assertEquals(t.status, 400);
+    assertEquals(t.body.error, 'invalid_observation_id');
+    assertEquals(t.lookups, 0);
+  }
+});
+
+Deno.test('identify write gate: the response says whether the result was saved', async () => {
+  const saved = await call({ observer: OWNER }, { bearer: JWT.owner });
+  assertEquals(saved.body.persisted, true);
+  const skipped = await call({}, { bearer: JWT.owner });
+  assertEquals(skipped.body.persisted, false);
+  assertEquals(skipped.body.persist_skipped_reason, 'observation_not_found');
+  const cascade = await call({ observer: OWNER }, { bearer: JWT.owner, observationId: 'cascade-only' });
+  assertEquals('persisted' in cascade.body, false);
 });

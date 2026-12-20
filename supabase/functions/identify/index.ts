@@ -136,7 +136,9 @@ type CascadeAttempt = {
 };
 
 import { isPlantLikeHint } from './_helpers.ts';
-import { decideIdentificationWrite, timingSafeEqual, type ObserverLookup } from './write-auth.ts';
+import { CASCADE_ONLY, decideIdentificationWrite, timingSafeEqual, type ObserverLookup } from './write-auth.ts';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CONFIDENCE_THRESHOLD = 0.7;
@@ -535,36 +537,14 @@ export async function handler(req: Request): Promise<Response> {
     return corsResponse('Missing observation_id and image_url or image_data', { status: 400 });
   }
 
-  // Resolve image bytes — prefer image_data (already on the wire) over
-  // image_url. Both paths can throw (malformed base64, non-OK fetch); a
-  // bad image is a client/input problem, not a server fault — return a
-  // clean 422 JSON instead of an opaque 500 so the caller can show why.
-  let imageBytes: Uint8Array;
-  try {
-    if (body.image_data) {
-      const base64 = body.image_data.replace(/^data:[^;]+;base64,/, '');
-      const binary = atob(base64);
-      imageBytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) imageBytes[i] = binary.charCodeAt(i);
-    } else {
-      imageBytes = await fetchImageAsBytes(body.image_url!);
-    }
-  } catch (e) {
+  // observation_id is 'cascade-only' or an observation UUID. Anything else
+  // would only reach the owner lookup as a Postgres cast error.
+  if (body.observation_id !== CASCADE_ONLY && !UUID_RE.test(String(body.observation_id))) {
     return corsResponse(
-      JSON.stringify({
-        error: 'image_unreadable',
-        hint: `Could not read the image (${e instanceof Error ? e.message : 'decode failed'}). Re-upload a JPEG or PNG.`,
-      }),
-      { status: 422, headers: { 'content-type': 'application/json' } },
+      JSON.stringify({ error: 'invalid_observation_id' }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
     );
   }
-  if (imageBytes.byteLength === 0) {
-    return corsResponse(
-      JSON.stringify({ error: 'image_unreadable', hint: 'The image was empty. Re-upload a JPEG or PNG.' }),
-      { status: 422, headers: { 'content-type': 'application/json' } },
-    );
-  }
-  const mimeType = 'image/jpeg';
 
   const byoPlantnet = body.client_keys?.plantnet;
   const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
@@ -631,6 +611,37 @@ export async function handler(req: Request): Promise<Response> {
   if (writeDecision.kind === 'skip' && writeDecision.reason === 'owner_lookup_failed') {
     await recordFunctionError('identify', 'write_owner_lookup_failed', { severity: 'error' });
   }
+
+  // Resolve image bytes — prefer image_data (already on the wire) over
+  // image_url. Both paths can throw (malformed base64, non-OK fetch); a
+  // bad image is a client/input problem, not a server fault — return a
+  // clean 422 JSON instead of an opaque 500 so the caller can show why.
+  let imageBytes: Uint8Array;
+  try {
+    if (body.image_data) {
+      const base64 = body.image_data.replace(/^data:[^;]+;base64,/, '');
+      const binary = atob(base64);
+      imageBytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) imageBytes[i] = binary.charCodeAt(i);
+    } else {
+      imageBytes = await fetchImageAsBytes(body.image_url!);
+    }
+  } catch (e) {
+    return corsResponse(
+      JSON.stringify({
+        error: 'image_unreadable',
+        hint: `Could not read the image (${e instanceof Error ? e.message : 'decode failed'}). Re-upload a JPEG or PNG.`,
+      }),
+      { status: 422, headers: { 'content-type': 'application/json' } },
+    );
+  }
+  if (imageBytes.byteLength === 0) {
+    return corsResponse(
+      JSON.stringify({ error: 'image_unreadable', hint: 'The image was empty. Re-upload a JPEG or PNG.' }),
+      { status: 422, headers: { 'content-type': 'application/json' } },
+    );
+  }
+  const mimeType = 'image/jpeg';
 
   // Credential resolution — ordered fallback chain (#693).
   //
@@ -1091,6 +1102,15 @@ export async function handler(req: Request): Promise<Response> {
   // #693: surface which credential tier ultimately succeeded so the UI can
   // render correctly (e.g. "Identified via sponsorship" after BYO key 401).
   if (providerUsed) responsePayload.credential_used = providerUsed;
+  // Callers that named a real observation learn whether the result was
+  // saved (it is not when the row does not exist yet or the owner lookup
+  // failed). cascade-only responses are unchanged.
+  if (writeDecision.kind === 'persist') {
+    responsePayload.persisted = true;
+  } else if (writeDecision.kind === 'skip') {
+    responsePayload.persisted = false;
+    responsePayload.persist_skipped_reason = writeDecision.reason;
+  }
 
   return corsResponse(JSON.stringify(responsePayload), {
     headers: { 'content-type': 'application/json' },
