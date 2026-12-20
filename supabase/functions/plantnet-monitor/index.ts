@@ -154,7 +154,7 @@ export async function handler(req: Request): Promise<Response> {
   );
 }
 
-serve(withErrorReporting(FN, handler));
+serve(withErrorReporting('plantnet-monitor', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane
