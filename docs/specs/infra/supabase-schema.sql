@@ -13508,6 +13508,42 @@ REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
 -- leaves anon's default-privilege grant in place.
 REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
 
+-- SECURITY DEFINER functions for signed-in users: each reads auth.uid(), and
+-- no signed-out page calls it. Supabase's default privileges give anon an
+-- explicit EXECUTE that the definitions' `REVOKE ... FROM PUBLIC` leaves in
+-- place, so anon is revoked here, after every definition. authenticated
+-- keeps its grant. profile_pokedex_with_missing() is deliberately absent:
+-- public pokedex pages (/u/dex) call it signed out, gated by can_see_facet().
+-- Asserted in tests/sql/rls.sql.
+DO $revoke_anon_signed_in_only$
+DECLARE
+  v_fn text;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.claude_eligibility()',
+    'public.compute_user_impact(uuid)',
+    'public.get_my_percentiles()',
+    'public.get_my_percentiles(text)',
+    'public.has_active_sponsorship(public.ai_provider)',
+    'public.list_admin_cron_runs_guarded(integer)',
+    'public.list_user_impact_obs(uuid,text,integer,integer)',
+    'public.pool_beneficiaries(uuid,date)',
+    'public.pool_daily_usage(uuid)',
+    'public.profile_karma_breakdown(uuid,interval)',
+    'public.record_surprise_event(uuid,text,jsonb)',
+    'public.set_credential_personal(uuid,boolean)',
+    'public.suggest_pokedex_target(uuid)',
+    'public.surprise_count_today()',
+    'public.touch_user_activity()',
+    'public.update_observation_location(uuid,double precision,double precision)',
+    'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
+    'public.upsert_project(text,text,text,text,text,text,jsonb)'
+  ] LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', v_fn);
+  END LOOP;
+END
+$revoke_anon_signed_in_only$;
+
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)
 -- ════════════════════════════════════════════════════════════════════════

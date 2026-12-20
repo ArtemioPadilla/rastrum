@@ -1618,3 +1618,53 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Signed-in-only SECURITY DEFINER functions are not executable by anon (the
+-- Supabase default privilege grants anon EXECUTE on every new function; the
+-- db-validate stub mirrors it). profile_pokedex_with_missing() stays
+-- callable: public pokedex pages use it signed out.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  v_fn text;
+  leaked text[] := '{}';
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.claude_eligibility()',
+    'public.compute_user_impact(uuid)',
+    'public.get_my_percentiles()',
+    'public.get_my_percentiles(text)',
+    'public.has_active_sponsorship(public.ai_provider)',
+    'public.list_admin_cron_runs_guarded(integer)',
+    'public.list_user_impact_obs(uuid,text,integer,integer)',
+    'public.pool_beneficiaries(uuid,date)',
+    'public.pool_daily_usage(uuid)',
+    'public.profile_karma_breakdown(uuid,interval)',
+    'public.record_surprise_event(uuid,text,jsonb)',
+    'public.set_credential_personal(uuid,boolean)',
+    'public.suggest_pokedex_target(uuid)',
+    'public.surprise_count_today()',
+    'public.touch_user_activity()',
+    'public.update_observation_location(uuid,double precision,double precision)',
+    'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
+    'public.upsert_project(text,text,text,text,text,text,jsonb)'
+  ] LOOP
+    IF has_function_privilege('anon', v_fn::regprocedure, 'EXECUTE') THEN
+      leaked := leaked || v_fn;
+    END IF;
+    IF NOT has_function_privilege('authenticated', v_fn::regprocedure, 'EXECUTE') THEN
+      RAISE EXCEPTION 'FAIL [anon-definer]: authenticated lost EXECUTE on %', v_fn;
+    END IF;
+  END LOOP;
+  IF cardinality(leaked) > 0 THEN
+    RAISE EXCEPTION 'FAIL [anon-definer]: anon can execute signed-in-only functions: %', leaked;
+  END IF;
+  IF NOT has_function_privilege('anon', 'public.profile_pokedex_with_missing(uuid,text,integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [anon-definer]: anon lost profile_pokedex_with_missing(), which public /u/dex pages call';
+  END IF;
+END $$;
+
+ROLLBACK;
