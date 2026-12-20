@@ -51,6 +51,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   data-label-nom059={page.nom059_label}
   data-label-cites={page.cites_label}
   data-label-iucn={page.iucn_label}
+  data-label-description-source={page.description_source}
   data-label-taxonomy={page.taxonomy}
   data-label-distribution={page.distribution}
   data-label-recent-photos={page.recent_photos}
@@ -197,6 +198,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       </header>
 
       <p class="es-d-description text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed"></p>
+      <p class="es-d-description-source hidden text-xs text-zinc-600 dark:text-zinc-300"></p>
 
       <section>
         <h3 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-2">
@@ -264,6 +266,10 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     is_endemic_mexico: boolean | null;
     description_es: string | null;
     description_en: string | null;
+    description_es_source_url: string | null;
+    description_en_source_url: string | null;
+    description_es_license: string | null;
+    description_en_license: string | null;
   };
 
   type ObsRow = {
@@ -1361,7 +1367,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     try {
       const { data, error } = await supabase
         .from('taxa')
-        .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, description_es, description_en')
+        .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, description_es, description_en, description_es_source_url, description_en_source_url, description_es_license, description_en_license')
         .eq('scientific_name', slug)
         .maybeSingle();
       if (error) throw error;
@@ -1423,12 +1429,32 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       badgesEl.innerHTML = pills.join('');
     }
 
-    const description = lang === 'es'
-      ? (taxon.description_es ?? taxon.description_en ?? '')
-      : (taxon.description_en ?? taxon.description_es ?? '');
+    // The description may fall back to the other language; its attribution
+    // (Wikipedia text is CC BY-SA 4.0) must follow the text actually shown.
+    const descLang: 'es' | 'en' | null = lang === 'es'
+      ? (taxon.description_es ? 'es' : taxon.description_en ? 'en' : null)
+      : (taxon.description_en ? 'en' : taxon.description_es ? 'es' : null);
+    const description = descLang ? (taxon[`description_${descLang}`] ?? '') : '';
     if (descEl) {
       if (description) descEl.textContent = description;
       else descEl.classList.add('hidden');
+    }
+    const descSourceEl = root.querySelector('.es-d-description-source') as HTMLElement | null;
+    const sourceUrl = descLang ? taxon[`description_${descLang}_source_url`] : null;
+    const sourceLicense = descLang ? taxon[`description_${descLang}_license`] : null;
+    if (descSourceEl && description && sourceUrl && sourceLicense && /^https:\/\/[a-z-]+\.wikipedia\.org\//.test(sourceUrl)) {
+      const a = document.createElement('a');
+      a.href = sourceUrl;
+      a.rel = 'noopener noreferrer';
+      a.target = '_blank';
+      a.className = 'underline';
+      a.textContent = 'Wikipedia';
+      descSourceEl.replaceChildren(
+        document.createTextNode(`${root.dataset.labelDescriptionSource ?? 'Source:'} `),
+        a,
+        document.createTextNode(` (${sourceLicense})`),
+      );
+      descSourceEl.classList.remove('hidden');
     }
 
     if (taxonomyEl) {
