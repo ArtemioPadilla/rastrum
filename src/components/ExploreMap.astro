@@ -25,10 +25,13 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   <div class="relative">
     <div id="map" class="w-full h-[70vh] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900"></div>
     <div id="map-skeleton" class="absolute inset-0 w-full h-full rounded-lg bg-zinc-200 dark:bg-zinc-800 animate-pulse" aria-hidden="true"></div>
-    <!-- Places layer toggle -->
+    <!-- Places layer toggle. Mounted into MapLibre's top-right control stack
+         on load (below the zoom buttons); absolute positioning here covered "+".
+         The `!` backgrounds beat MapLibre's `.maplibregl-ctrl button:hover/:active`
+         tint, which would otherwise turn the button see-through. -->
     <button
       id="places-layer-toggle"
-      class="hidden absolute top-3 right-3 z-10 flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-sm hover:border-emerald-400 transition-colors"
+      class="hidden flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg !bg-white dark:!bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-sm hover:border-emerald-400 transition-colors"
       data-active="false"
     >
       <span>🗺️</span>
@@ -546,7 +549,19 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     const placeBase = isEs ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     let placesLoaded = false;
 
-    // Show toggle button once map is ready
+    // Show toggle button once map is ready, stacked under the zoom control in
+    // MapLibre's own corner container so neither covers the other.
+    if (toggleBtn) {
+      map.addControl({
+        onAdd: () => {
+          const wrap = document.createElement('div');
+          wrap.className = 'maplibregl-ctrl';
+          wrap.appendChild(toggleBtn);
+          return wrap;
+        },
+        onRemove: () => {},
+      }, 'top-right');
+    }
     toggleBtn?.classList.remove('hidden');
 
     toggleBtn?.addEventListener('click', async () => {

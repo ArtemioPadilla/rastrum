@@ -363,9 +363,13 @@ const stringsJson = JSON.stringify({
           style: basemapStyleUrl(),
           center: [-99.1, 19.4], // CDMX default
           zoom: 4,
-          attributionControl: { compact: true },
+          attributionControl: false,
         });
         map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'top-right');
+        // Attribution goes top-left: this map fills the viewport, so its
+        // bottom-right corner sits under the fixed report-issue button on
+        // phones and under the sign-in / privacy notes, which covered "i".
+        map.addControl(new maplibre.AttributionControl({ compact: true }), 'top-left');
         installSpriteFallback(map);
 
         await new Promise<void>((resolve) => {
