@@ -16,7 +16,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { checkResendBudget, emailErrorCode, recordResendSends } from '../_shared/email-budget.ts';
 
 // ---------------------------------------------------------------------------
 // Types matching DB rows
@@ -124,6 +125,13 @@ serve(withErrorReporting('weekly-digest', async (req) => {
   let sent = 0;
   let failed = 0;
   const errors: string[] = [];
+  const failureCodes: Record<string, number> = {};
+
+  // S11: Resend allows 100/day. Warn before this hour's batch would go
+  // over; sending itself is unchanged.
+  if (targetUsers.length > 0) {
+    await checkResendBudget(db, 'weekly-digest', targetUsers.length);
+  }
 
   for (const u of targetUsers) {
     try {
@@ -261,12 +269,25 @@ serve(withErrorReporting('weekly-digest', async (req) => {
       } else if (!result.skipped) {
         failed++;
         errors.push(`${u.id}: ${result.error}`);
+        const code = emailErrorCode(result.error);
+        failureCodes[code] = (failureCodes[code] ?? 0) + 1;
       }
     } catch (e) {
       failed++;
       errors.push(`${u.id}: ${(e as Error).message}`);
+      failureCodes.exception = (failureCodes.exception ?? 0) + 1;
       console.error('[weekly-digest] error for user', u.id, e);
     }
+  }
+
+  await recordResendSends(db, 'weekly-digest', sent);
+  if (failed > 0) {
+    // The run still answers 200 (pg_cron can't tell), so the failures go
+    // where the heartbeat looks. Counts and codes only, no recipients.
+    await recordFunctionError('weekly-digest', 'digest_send_failed', {
+      severity: 'error',
+      context: { failed, sent, eligible: targetUsers.length, reasons: failureCodes },
+    });
   }
 
   return new Response(

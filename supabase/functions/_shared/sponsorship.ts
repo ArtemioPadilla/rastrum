@@ -1,5 +1,5 @@
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { sendEmail } from './email.ts';
+import { sendCountedEmail } from './email-budget.ts';
 import { defaultClaudeModel } from './model-config.ts';
 
 // Provider variants from M27.1 (#116/#118). Direct-Anthropic remains
@@ -182,7 +182,8 @@ export async function maybeNotifyThreshold(
 
   const text = `${sponsorDisplay},\n\n@${beneficiaryHandle} has used ${threshold}% of the ${sCtx.monthly_call_cap} AI calls you sponsored this month.\n\nManage at https://rastrum.org/en/profile/sponsoring/`;
 
-  await sendEmail({ to: sponsorEmail, subject, html, text });
+  // Called from identify; counted against the Resend daily budget (S11).
+  await sendCountedEmail(supabase, 'identify', { to: sponsorEmail, subject, html, text });
 }
 
 export async function checkAndBumpRateLimit(
@@ -255,6 +256,6 @@ export async function autoPauseSponsorship(
   <p style="color:#71717a;font-size:12px;margin-top:24px">You can also revoke the sponsorship from that page.</p>
 </body></html>`;
     const text = `${sponsorDisplay},\n\nWe auto-paused your sponsorship of @${beneficiaryHandle} because of: ${reason}\n\nReactivate or revoke at https://rastrum.org/en/profile/sponsoring/`;
-    await sendEmail({ to: sponsorEmail, subject, html, text });
+    await sendCountedEmail(supabase, 'identify', { to: sponsorEmail, subject, html, text });
   } catch { /* best-effort */ }
 }

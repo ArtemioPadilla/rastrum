@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { checkResendBudget, recordResendSends } from '../_shared/email-budget.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -71,10 +72,15 @@ export async function handler(req: Request): Promise<Response> {
     .single();
   if (error) return json({ error: error.message }, 400);
 
-  // Best-effort operator email; never fail the request on email error.
+  // Best-effort operator email; never fail the request on email error, but
+  // count it against the Resend daily budget and record a failed send (S11).
+  // The client above carries the reporter's JWT, so usage writes need a
+  // plain service-role client.
   if (RESEND_API_KEY) {
+    const service = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
     try {
-      await fetch('https://api.resend.com/emails', {
+      await checkResendBudget(service, 'report', 1);
+      const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${RESEND_API_KEY}`,
@@ -87,7 +93,17 @@ export async function handler(req: Request): Promise<Response> {
           text: `Reporter: ${userId}\nTarget: ${target}/${targetId}\nReason: ${reason}\nNote: ${note ?? '(none)'}\n\nReport ID: ${inserted.id}`,
         }),
       });
-    } catch { /* ignore */ }
+      if (res.ok) {
+        await recordResendSends(service, 'report', 1);
+      } else {
+        await recordFunctionError('report', 'operator_email_failed', {
+          severity: 'error',
+          context: { status: res.status },
+        });
+      }
+    } catch (err) {
+      await recordFunctionError('report', 'operator_email_failed', { severity: 'error', err });
+    }
   }
 
   return json({ ok: true, id: inserted.id });
