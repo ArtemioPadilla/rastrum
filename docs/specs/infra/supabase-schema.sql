@@ -13532,6 +13532,50 @@ REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM PUBLIC, anon;
 -- leaves anon's default-privilege grant in place.
 REVOKE EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) FROM anon;
 
+-- SECURITY DEFINER functions for signed-in users: each reads auth.uid() or is
+-- only called by signed-in pages, the console or service_role, and no
+-- signed-out page calls it. Supabase's default privileges give anon an
+-- explicit EXECUTE that the definitions' `REVOKE ... FROM PUBLIC` leaves in
+-- place, so anon is revoked here, after every definition. authenticated
+-- keeps its grant. profile_pokedex_with_missing() is deliberately absent:
+-- public pokedex pages (/u/dex) call it signed out, gated by can_see_facet().
+-- Also kept for anon on purpose: has_karma_privilege() (evaluated inside RLS
+-- policies on role public) and chat_find_location() (granted to anon by its
+-- definition). Asserted in tests/sql/rls.sql.
+DO $revoke_anon_signed_in_only$
+DECLARE
+  v_fn text;
+BEGIN
+  FOREACH v_fn IN ARRAY ARRAY[
+    'public.claude_eligibility()',
+    'public.compute_user_impact(uuid)',
+    'public.get_my_percentiles()',
+    'public.get_my_percentiles(text)',
+    'public.has_active_sponsorship(public.ai_provider)',
+    'public.list_admin_cron_runs_guarded(integer)',
+    'public.list_user_impact_obs(uuid,text,integer,integer)',
+    'public.pool_beneficiaries(uuid,date)',
+    'public.pool_daily_usage(uuid)',
+    'public.profile_karma_breakdown(uuid,interval)',
+    'public.record_surprise_event(uuid,text,jsonb)',
+    'public.set_credential_personal(uuid,boolean)',
+    'public.suggest_pokedex_target(uuid)',
+    'public.surprise_count_today()',
+    'public.touch_user_activity()',
+    'public.update_observation_location(uuid,double precision,double precision)',
+    'public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)',
+    'public.upsert_project(text,text,text,text,text,text,jsonb)',
+    'public.recompute_streak(uuid)',
+    'public.recompute_consensus(uuid)',
+    'public.compute_moderator_trust_score(uuid)',
+    'public.pool_top_taxa(uuid)',
+    'public.daily_challenge_for_user(uuid)'
+  ] LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', v_fn);
+  END LOOP;
+END
+$revoke_anon_signed_in_only$;
+
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)
 -- ════════════════════════════════════════════════════════════════════════
