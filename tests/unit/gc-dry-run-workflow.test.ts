@@ -36,4 +36,11 @@ describe('gc-orphan-media dry run workflow', () => {
     const run = body.slice(body.indexOf('run: |'));
     expect(run).not.toMatch(/\$\{\{\s*secrets\./);
   });
+
+  it('prints abort reasons only as fixed labels and closed-pattern codes', () => {
+    const labels = '"soft_deleted", "orphans", "list:observations/", "list:avatars/"';
+    expect(body.split(labels).length - 1).toBe(2);
+    expect(body).toContain('test("^[A-Za-z_]{1,64}$")');
+    expect(body).toContain('status: (.status | numbers)');
+  });
 });

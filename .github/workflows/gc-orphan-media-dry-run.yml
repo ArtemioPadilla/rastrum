@@ -49,13 +49,19 @@ jobs:
             exit 1
           fi
 
-          # Numbers and booleans only; labels are the fixed category names.
+          # Numbers and booleans only, plus fixed phase labels and S3 error
+          # codes (e.g. AccessDenied) filtered to a closed pattern.
           counts=$(jq '{
             mode,
             max_deletes,
             capped,
             duration_ms,
             aborted_phases: (.aborted | length),
+            aborted: [.aborted[]? | select(IN("soft_deleted", "orphans", "list:observations/", "list:avatars/"))],
+            abort_details: [.abort_details[]?
+              | select(.phase | IN("soft_deleted", "orphans", "list:observations/", "list:avatars/"))
+              | select((.code | type) == "string" and (.code | test("^[A-Za-z_]{1,64}$")))
+              | {phase, status: (.status | numbers), code}],
             soft_deleted: (.soft_deleted | with_entries(select(.value | type == "number"))),
             orphans: (.orphans | with_entries(.value |= with_entries(select(.value | type == "number"))))
           }' "$report")
