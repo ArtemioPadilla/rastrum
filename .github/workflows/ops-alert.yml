@@ -32,6 +32,7 @@ on:
       - WDPA Import
       - Keepalive (re-enable scheduled workflows)
       - Ops heartbeat
+      - Triage issue
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'
