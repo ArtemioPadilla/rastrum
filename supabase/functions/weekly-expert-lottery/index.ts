@@ -1,99 +1,136 @@
 /**
  * weekly-expert-lottery — Principle of Reciprocity (Fogg ch. 5, p. 108).
  *
- * Runs weekly (Sunday 18:00 UTC via pg_cron).
- * Picks 1 random active validator (≥3 accepted community validations in the
- * last 7 days) and awards them an expert_id_lottery_win karma event plus a
+ * Weekly (Sunday 17:47 UTC, pg_cron in cron-schedules.sql). Picks one
+ * random active validator (≥3 accepted community validations in the last
+ * 7 days) and awards them an expert_id_lottery_win karma event plus a
  * notification.
+ *
+ *   - One winner per ISO week: if this week's weekly_validator_rewards row
+ *     exists, the run does nothing, so a manual dispatch next to the cron
+ *     cannot award twice. The ledger row is written first and acts as the
+ *     lock (UNIQUE (week_iso, user_id)).
+ *   - Last week's winner is excluded, unless nobody else is eligible.
+ *   - Every write is checked; a failure is a function_errors row and a 500.
+ *   - The response carries no user id.
  *
  * Issue #734.
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 
-serve(withErrorReporting('weekly-expert-lottery', async (req) => {
+const FN = 'weekly-expert-lottery';
+export const MIN_VALIDATIONS = 3;
+const PAGE = 1000;
+
+/** ISO-8601 week of `d` in UTC, e.g. "2026-W51". */
+export function isoWeek(d: Date): string {
+  const thursday = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  thursday.setUTCDate(thursday.getUTCDate() - ((thursday.getUTCDay() + 6) % 7) + 3);
+  // The week belongs to the year of its Thursday; count that Thursday's day of year.
+  const dayOfYear = Math.round((thursday.getTime() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / 86_400_000);
+  const week = 1 + Math.floor(dayOfYear / 7);
+  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+export function previousIsoWeek(d: Date): string {
+  return isoWeek(new Date(d.getTime() - 7 * 86_400_000));
+}
+
+/** Validators with at least `min` accepted validations. */
+export function eligibleValidators(rows: Array<{ validated_by: string | null }>, min = MIN_VALIDATIONS): string[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    if (r.validated_by) counts.set(r.validated_by, (counts.get(r.validated_by) ?? 0) + 1);
+  }
+  return [...counts].filter(([, c]) => c >= min).map(([uid]) => uid).sort();
+}
+
+/** Pick a winner, skipping last week's winners unless nobody else is left. */
+export function chooseWinner(eligible: string[], lastWeek: string[], rand: () => number = Math.random): string | null {
+  if (eligible.length === 0) return null;
+  const fresh = eligible.filter((u) => !lastWeek.includes(u));
+  const pool = fresh.length > 0 ? fresh : eligible;
+  return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+async function fail(code: string, err?: unknown): Promise<Response> {
+  await recordFunctionError(FN, code, { severity: 'error', err: err ? String((err as { message?: string }).message ?? err) : undefined });
+  return json({ error: code }, 500);
+}
+
+export async function handler(req: Request, now: () => Date = () => new Date()): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
   const url  = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !role) return new Response('Function not configured', { status: 500 });
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
 
-  const db = createClient(url, role);
+  const at = now();
+  const week = isoWeek(at);
 
-  // -------------------------------------------------------------------------
-  // 1. Find active validators: users with ≥3 accepted community validations
-  //    in the last 7 days. An "accepted" validation = the identification they
-  //    cast ended up on a research-grade observation (is_research_grade=true).
-  // -------------------------------------------------------------------------
-  const { data: candidates, error: candidateErr } = await db
-    .from('identifications')
-    .select('validated_by')
-    .eq('source', 'human')
-    .eq('is_research_grade', true)
-    .gte('validated_at', new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
-    .not('validated_by', 'is', null);
+  // 1. One winner per ISO week.
+  const { count: already, error: alreadyErr } = await db
+    .from('weekly_validator_rewards')
+    .select('id', { count: 'exact', head: true })
+    .eq('week_iso', week);
+  if (alreadyErr || typeof already !== 'number') return fail('ledger_read_failed', alreadyErr);
+  if (already > 0) return json({ awarded: false, reason: 'already_awarded', week });
 
-  if (candidateErr) {
-    console.error('[expert-lottery] candidate query failed', candidateErr);
-    return new Response(JSON.stringify({ error: candidateErr.message }), { status: 500 });
+  // 2. Active validators: their identification ended up research grade in
+  //    the last 7 days. Read every page (PostgREST caps a response).
+  const since = new Date(at.getTime() - 7 * 86_400_000).toISOString();
+  const rows: Array<{ validated_by: string | null }> = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await db
+      .from('identifications')
+      .select('validated_by')
+      .eq('source', 'human')
+      .eq('is_research_grade', true)
+      .gte('validated_at', since)
+      .not('validated_by', 'is', null)
+      .order('validated_at', { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) return fail('candidate_query_failed', error);
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < PAGE) break;
   }
+  const eligible = eligibleValidators(rows);
+  if (eligible.length === 0) return json({ awarded: false, reason: 'no_eligible_validators', week });
 
-  // Group by user_id, count, filter to ≥3
-  const counts: Record<string, number> = {};
-  for (const row of candidates ?? []) {
-    if (!row.validated_by) continue;
-    counts[row.validated_by] = (counts[row.validated_by] ?? 0) + 1;
-  }
-  const eligible = Object.entries(counts)
-    .filter(([, c]) => c >= 3)
-    .map(([uid]) => uid);
+  // 3. Last week's winner(s).
+  const { data: lastRows, error: lastErr } = await db
+    .from('weekly_validator_rewards')
+    .select('user_id')
+    .eq('week_iso', previousIsoWeek(at));
+  if (lastErr) return fail('ledger_read_failed', lastErr);
+  const lastWeek = (lastRows ?? []).map((r: { user_id: string }) => r.user_id);
 
-  if (eligible.length === 0) {
-    return new Response(JSON.stringify({ awarded: false, reason: 'no_eligible_validators' }), {
-      headers: { 'content-type': 'application/json' },
-    });
-  }
+  const winner = chooseWinner(eligible, lastWeek);
+  if (!winner) return json({ awarded: false, reason: 'no_eligible_validators', week });
 
-  // -------------------------------------------------------------------------
-  // 2. Pick one at random
-  // -------------------------------------------------------------------------
-  const winner = eligible[Math.floor(Math.random() * eligible.length)];
+  // 4. Ledger first: it is the per-week lock.
+  const { error: ledgerErr } = await db
+    .from('weekly_validator_rewards')
+    .insert({ week_iso: week, user_id: winner, awarded_at: at.toISOString() });
+  if (ledgerErr) return fail('ledger_insert_failed', ledgerErr);
 
-  // -------------------------------------------------------------------------
-  // 3. Record the lottery win as a karma event
-  // -------------------------------------------------------------------------
+  // 5. Karma event (karma-neutral; the prize is the expert ID credit).
   const { error: karmaErr } = await db
     .from('karma_events')
-    .insert({
-      user_id:   winner,
-      delta:     0,                // karma-neutral; the prize is the expert ID credit
-      reason:    'expert_id_lottery_win',
-      // metadata stored in a separate weekly_validator_rewards row below
-    });
+    .insert({ user_id: winner, delta: 0, reason: 'expert_id_lottery_win' });
+  if (karmaErr) return fail('karma_insert_failed', karmaErr);
 
-  if (karmaErr) {
-    console.error('[expert-lottery] karma_events insert failed', karmaErr);
-    return new Response(JSON.stringify({ error: karmaErr.message }), { status: 500 });
-  }
-
-  // -------------------------------------------------------------------------
-  // 3b. Record in weekly_validator_rewards ledger
-  // -------------------------------------------------------------------------
-  await db
-    .from('weekly_validator_rewards')
-    .insert({
-      week_iso:   getIsoWeek(),
-      user_id:    winner,
-      awarded_at: new Date().toISOString(),
-    });
-
-  // -------------------------------------------------------------------------
-  // 4. Send an in-app notification
-  // -------------------------------------------------------------------------
-  await db
+  // 6. In-app notification.
+  const { error: notifErr } = await db
     .from('notifications')
     .insert({
       user_id: winner,
@@ -106,22 +143,12 @@ serve(withErrorReporting('weekly-expert-lottery', async (req) => {
         cta_url:  '/es/observaciones/?filter=pending',
       },
     });
+  if (notifErr) return fail('notification_insert_failed', notifErr);
 
-  return new Response(
-    JSON.stringify({ awarded: true, winner, week: getIsoWeek() }),
-    { headers: { 'content-type': 'application/json' } },
-  );
-}));
-
-/** Returns the current ISO week string, e.g. "2026-W20". */
-function getIsoWeek(): string {
-  const d = new Date();
-  const thursday = new Date(d);
-  thursday.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7 + 3);
-  const jan4 = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 4));
-  const week = Math.ceil(((thursday.getTime() - jan4.getTime()) / 86_400_000 + 1) / 7);
-  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+  return json({ awarded: true, week, eligible: eligible.length, excluded_last_week: lastWeek.length });
 }
+
+serve(withErrorReporting('weekly-expert-lottery', (req) => handler(req)));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane
