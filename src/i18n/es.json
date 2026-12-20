@@ -2264,6 +2264,7 @@
       "nom059_label": "NOM-059",
       "cites_label": "CITES",
       "iucn_label": "UICN",
+      "description_source": "Fuente:",
       "taxonomy": "Taxonomía",
       "distribution": "Distribución",
       "recent_photos": "Fotos recientes",
