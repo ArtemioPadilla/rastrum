@@ -1471,6 +1471,12 @@ CREATE INDEX IF NOT EXISTS idx_expert_apps_pending
   ON public.expert_applications(created_at)
   WHERE status = 'pending';
 
+-- Reviewer of the approve/reject transition. The expert_app.approve/reject
+-- admin handlers have always written it; without the column every review
+-- failed at its own UPDATE. Mirrors ban_appeals.reviewer_id.
+ALTER TABLE public.expert_applications
+  ADD COLUMN IF NOT EXISTS reviewer_id uuid REFERENCES public.users(id) ON DELETE SET NULL;
+
 ALTER TABLE public.expert_applications ENABLE ROW LEVEL SECURITY;
 
 -- A user reads & inserts their own applications. UPDATE is admin-only
@@ -6644,11 +6650,9 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- Admin dispatcher ops that had no enum value, so their audit insert could
 -- never succeed. 'user.merge' keeps the dotted spelling both writers use
--- (the handler and merge_user_accounts()). This alone does not make those
--- actions work: expert_app.* also write a missing expert_applications
--- .reviewer_id column, and merge_user_accounts() references missing tables
--- and a missing admin_audit.payload column (owner follow-up). Guarded by
--- tests/unit/admin-audit-op-enum.test.ts.
+-- (the handler and merge_user_accounts()). merge_user_accounts() still
+-- references missing tables and a missing admin_audit.payload column (owner
+-- follow-up). Guarded by tests/unit/admin-audit-op-enum.test.ts.
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -12981,10 +12985,7 @@ COMMENT ON TABLE public.regional_taxa_baseline IS
   '#802 GBIF Option B baseline for falta-dex. Nightly ETL via sync-gbif-regional-baseline EF. '
   'v1.1: kingdom-level occurrence counts. v1.2: per-species rows via GBIF download API.';
 
--- pg_cron: nightly sync at 03:00 UTC
--- SELECT cron.schedule('sync-gbif-regional-baseline','0 3 * * *',
---   $$SELECT net.http_post(url:=current_setting('app.supabase_functions_url') || '/sync-gbif-regional-baseline',
---     headers:='{"x-cron-secret":"<secret>"}'::jsonb)$$);
+-- Scheduled nightly in cron-schedules.sql ('sync-gbif-regional-baseline-nightly').
 
 -- ============================================================
 -- #725: RASTRUM WRAPPED (Principle of Self-Monitoring)

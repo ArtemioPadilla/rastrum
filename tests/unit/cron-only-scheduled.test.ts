@@ -26,9 +26,6 @@ const ALLOWLIST: Record<string, string> = {
     'Batch mode is fired by .github/workflows/enrich-taxa.yml; single mode by identify.',
   'weekly-expert-lottery':
     'Awards karma to users; scheduling it is an owner decision.',
-  'sync-gbif-regional-baseline':
-    'Deployed with gateway JWT verification (not in CRON_ONLY or config.toml '
-    + 'verify_jwt = false), so a cron call would 401 before the function runs.',
   'enrich-environment':
     'User-facing (JWT); its X-Cron-Secret path is for Edge Function callers, not a schedule.',
 };

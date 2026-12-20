@@ -1675,6 +1675,52 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- expert_applications.reviewer_id: the expert_app.approve/reject admin
+-- handlers write it, so the column must exist (FK to users, SET NULL on
+-- delete) and the handlers' UPDATE must succeed.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  applicant CONSTANT uuid := 'e0a00000-0000-0000-0000-000000000001';
+  reviewer  CONSTANT uuid := 'e0a00000-0000-0000-0000-000000000002';
+  app_id    uuid;
+  got       uuid;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+     WHERE c.conrelid = 'public.expert_applications'::regclass
+       AND c.contype = 'f' AND a.attname = 'reviewer_id'
+       AND c.confrelid = 'public.users'::regclass
+       AND c.confdeltype = 'n'
+  ) THEN
+    RAISE EXCEPTION 'FAIL [expert_applications.reviewer_id]: column with FK to users ON DELETE SET NULL is missing';
+  END IF;
+
+  INSERT INTO auth.users (id, email) VALUES
+    (applicant, 'ea-applicant@test.rastrum'), (reviewer, 'ea-reviewer@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (applicant, 'rls_ea_applicant', 'Applicant'), (reviewer, 'rls_ea_reviewer', 'Reviewer')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES (applicant, ARRAY['Plantae'], 'test') RETURNING id INTO app_id;
+
+  -- The same UPDATE expert-app-approve.ts issues.
+  UPDATE public.expert_applications
+     SET status = 'approved', reviewer_id = reviewer, reviewed_at = now()
+   WHERE id = app_id
+  RETURNING reviewer_id INTO got;
+  IF got IS DISTINCT FROM reviewer THEN
+    RAISE EXCEPTION 'FAIL [expert_applications.reviewer_id]: approve UPDATE did not store the reviewer';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- Sponsorship karma triggers are SECURITY DEFINER, so add_karma_simple() can
 -- be service_role-only while a pool donation inserted by a signed-in sponsor
 -- (src/lib/sponsorships.ts) still awards its karma.
