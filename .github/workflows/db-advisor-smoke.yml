@@ -45,6 +45,10 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
       - name: Fetch advisor findings
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -77,39 +81,10 @@ jobs:
           done
 
       - name: Analyse findings
+        # Accepted findings (exact cache_key + justification) live in
+        # .github/advisor-accepted.txt; logic in scripts/advisor-summary.py.
         run: |
-          set -euo pipefail
-          python3 - "$RUNNER_TEMP/advisor-security.json" "$RUNNER_TEMP/advisor-performance.json" <<'PYEOF'
-          import collections, json, os, sys
-
-          errors, warns, total = collections.Counter(), collections.Counter(), 0
-          for path in sys.argv[1:]:
-              kind = os.path.basename(path)[len('advisor-'):-len('.json')]
-              with open(path) as f:
-                  data = json.load(f)
-              # The documented shape is {"lints": [...]}. An unknown shape fails:
-              # reading it as "0 findings" would be green and check nothing.
-              findings = data.get('lints') if isinstance(data, dict) else None
-              if not isinstance(findings, list):
-                  keys = sorted(data) if isinstance(data, dict) else type(data).__name__
-                  print(f'::error::Unexpected advisors/{kind} response shape (keys: {keys})')
-                  sys.exit(1)
-              total += len(findings)
-              for f in findings:
-                  level = str(f.get('level') or '').upper()
-                  name = f'{kind}/{f.get("name") or "unknown"}'
-                  if level == 'ERROR':
-                      errors[name] += 1
-                  elif level == 'WARN':
-                      warns[name] += 1
-
-          for n, c in sorted(warns.items()):
-              print(f'::warning::advisor WARN {n} x{c}')
-          for n, c in sorted(errors.items()):
-              print(f'::error::advisor ERROR {n} x{c}')
-
-          print(f'Database Advisor: {total} finding(s), '
-                f'{sum(warns.values())} warn(s), {sum(errors.values())} error(s). '
-                'Details: Supabase dashboard -> Advisors.')
-          sys.exit(1 if errors else 0)
-          PYEOF
+          python3 scripts/advisor-summary.py \
+            --accepted .github/advisor-accepted.txt \
+            "security=$RUNNER_TEMP/advisor-security.json" \
+            "performance=$RUNNER_TEMP/advisor-performance.json"
