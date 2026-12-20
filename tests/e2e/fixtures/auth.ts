@@ -8,6 +8,7 @@
  *   test('my journey', async ({ authedPage }) => { ... });
  */
 import { test as base, type Page } from '@playwright/test';
+import { SUPABASE_AUTH_STORAGE_KEY } from '../../../src/lib/auth-storage-key';
 
 interface MockProfile {
   userId?: string;
@@ -22,7 +23,9 @@ interface MockProfile {
 }
 
 async function injectMockSession(page: Page, profile: MockProfile): Promise<void> {
-  await page.addInitScript((p: MockProfile) => {
+  // The key comes from the app (one source): a fixture writing a key the
+  // client never reads leaves every "signed-in" test signed out.
+  await page.addInitScript(({ p, storageKey }: { p: MockProfile; storageKey: string }) => {
     const session = {
       // These are NOT real secrets — they are mock values for E2E testing
       // against the static preview server. The Supabase project ref
@@ -47,9 +50,8 @@ async function injectMockSession(page: Page, profile: MockProfile): Promise<void
         },
       },
     };
-    const key = 'sb-reppvlqejgoqvitturxp-auth-token';
-    localStorage.setItem(key, JSON.stringify(session));
-  }, profile);
+    localStorage.setItem(storageKey, JSON.stringify(session));
+  }, { p: profile, storageKey: SUPABASE_AUTH_STORAGE_KEY });
 }
 
 type AuthFixtures = {
