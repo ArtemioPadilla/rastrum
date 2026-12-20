@@ -400,6 +400,7 @@
   },
   "report": {
     "button_label": "Reportar un problema",
+    "button_label_with_errors": "Reportar un problema — errores detectados: {count}",
     "modal_title": "Reportar un problema",
     "type_label": "Tipo",
     "type_bug": "Error",
