@@ -75,12 +75,20 @@ jobs:
               GROUP BY 1, 2) s
             WHERE n >= 5 ORDER BY n DESC")
 
+          # Runs match by jobid OR by command: cron-schedules.sql unschedules
+          # and reschedules every job, which gives it a new jobid, and its
+          # history stays under the old one. Without the command match every
+          # db-apply made all jobs look stalled. A job whose command changed
+          # is still flagged until its first run under the new command.
           stalled=$(q "
+            WITH runs AS (
+              SELECT jobid, command, max(start_time) AS last_run
+              FROM cron.job_run_details GROUP BY jobid, command)
             SELECT j.jobname
             FROM cron.job j
             LEFT JOIN LATERAL (
-              SELECT max(start_time) AS last_run
-              FROM cron.job_run_details r WHERE r.jobid = j.jobid) lr ON true
+              SELECT max(r.last_run) AS last_run FROM runs r
+              WHERE r.jobid = j.jobid OR r.command = j.command) lr ON true
             WHERE j.active
               AND split_part(j.schedule, ' ', 3) = '*'
               AND split_part(j.schedule, ' ', 4) = '*'
