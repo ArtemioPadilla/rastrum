@@ -75,7 +75,10 @@ jobs:
               GROUP BY 1) s
             ORDER BY n DESC")
 
-          qf() { psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At -f "$1"; }
+          # An explicit per-statement cap: a slow query fails this job with a
+          # clear error well inside timeout-minutes, instead of whatever the
+          # role's default is. PGOPTIONS prints nothing, unlike a SET line.
+          qf() { PGOPTIONS='-c statement_timeout=60s' psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At -f "$1"; }
           fn_single=$(qf scripts/sql/heartbeat-fn-errors-single.sql)
           fn_errors=$(qf scripts/sql/heartbeat-fn-errors-burst.sql)
 

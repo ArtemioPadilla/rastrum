@@ -147,12 +147,14 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
            (104, 'moved-target-nightly', '0 5 * * *', ${q(newCmd('new-function'))}, true),
            (105, 'weekly-job', '0 9 * * 1', ${q(newCmd('weekly'))}, true),
            (106, 'paused-nightly', '0 6 * * *', ${q(newCmd('paused'))}, false),
-           (107, 'really-stalled-nightly', '0 7 * * *', ${q(newCmd('stalled'))}, true);
+           (107, 'really-stalled-nightly', '0 7 * * *', ${q(newCmd('stalled'))}, true),
+           (108, 'quiet-for-weeks-nightly', '0 8 * * *', ${q(newCmd('gone-quiet'))}, true);
          INSERT INTO cron.job_run_details VALUES
            (11, ${q(oldCmd('plantnet-monitor'))}, 'succeeded', now() - interval '13 hours'),
            (12, ${q('SELECT public.refresh_x();')}, 'succeeded', now() - interval '20 hours'),
            (14, ${q(oldCmd('old-function'))}, 'succeeded', now() - interval '2 hours'),
-           (17, ${q(oldCmd('stalled'))}, 'failed', '2026-12-18 07:00+00');`,
+           (17, ${q(oldCmd('stalled'))}, 'failed', date_trunc('minute', now() - interval '3 days')),
+           (18, ${q(oldCmd('gone-quiet'))}, 'succeeded', now() - interval '20 days');`,
       ]),
     );
     process.stderr.write(`[heartbeat-function-errors] startup ${Date.now() - t0} ms (${timings.join(', ')})\n`);
@@ -193,11 +195,14 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
   });
 
   it('stalled jobs: reports never-run, retargeted and really stalled daily jobs with schedule and last run', () => {
-    expect(lines(psql(['-f', STALLED]))).toEqual([
-      'moved-target-nightly  [0 5 * * *]  last run: never',
-      'never-ran-nightly  [0 4 * * *]  last run: never',
-      'really-stalled-nightly  [0 7 * * *]  last run: 2026-12-18 07:00 UTC failed',
-    ]);
+    const out = lines(psql(['-f', STALLED]));
+    expect(out).toHaveLength(4);
+    expect(out[0]).toBe('moved-target-nightly  [0 5 * * *]  last run: none in 14 d');
+    expect(out[1]).toBe('never-ran-nightly  [0 4 * * *]  last run: none in 14 d');
+    // Runs older than the 14-day window are not read (performance), so a job
+    // quiet for weeks reads like one that never ran.
+    expect(out[2]).toBe('quiet-for-weeks-nightly  [0 8 * * *]  last run: none in 14 d');
+    expect(out[3]).toMatch(/^really-stalled-nightly {2}\[0 7 \* \* \*\] {2}last run: \d{4}-\d\d-\d\d \d\d:\d\d UTC failed$/);
   });
 
   it('stalled jobs: ignores weekly and inactive jobs', () => {
@@ -205,6 +210,30 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
     expect(out).not.toContain('weekly-job');
     expect(out).not.toContain('paused-nightly');
   });
+
+  it('stalled jobs: stays fast on a large run history (production hit the statement timeout)', () => {
+    // 20 daily jobs and 100k runs over ~30 days. The version that compared
+    // every run with every job (a regex per row) took ~24 s on 200k rows
+    // locally; this one takes well under a second. The limit is loose so a
+    // loaded CI runner does not flake, but far below the old cost.
+    psql([
+      '-c',
+      `INSERT INTO cron.job SELECT 2000 + g, 'bulk-' || g, '0 ' || (g % 24) || ' * * *',
+         'SELECT net.http_post(url := ''https://x.supabase.co/functions/v1/bulk-' || g || ''', timeout_milliseconds := 120000);', true
+       FROM generate_series(1, 20) g;
+       INSERT INTO cron.job_run_details
+       SELECT 3000 + (g % 20), 'SELECT net.http_post(url := ''https://x.supabase.co/functions/v1/bulk-' || ((g % 20) + 1) || ''');',
+              'succeeded', now() - g * interval '26 seconds'
+       FROM generate_series(1, 100000) g;
+       ANALYZE cron.job_run_details;`,
+    ]);
+    const t0 = Date.now();
+    const out = psql(['-f', STALLED]);
+    const ms = Date.now() - t0;
+    process.stderr.write(`[heartbeat-function-errors] stalled-jobs query on 100k runs: ${ms} ms\n`);
+    expect(out).not.toContain('bulk-');
+    expect(ms).toBeLessThan(8_000);
+  }, 60_000);
 
   it('never prints error_message', () => {
     expect(psql(['-f', SINGLE]) + psql(['-f', BURST])).not.toMatch(/secret-ish|boom|resend 500/);
