@@ -645,6 +645,16 @@ const lang: 'en' | 'es' = 'en';
           const noPhotoLabel = askAiBtn.dataset.labelNoPhoto ?? 'No photo available.';
           const noResultLabel = askAiBtn.dataset.labelNoResult ?? 'AI could not identify.';
 
+          // #1221: a hidden sensitive photo is not loaded; ask the viewer to
+          // reveal it rather than reporting that there is no photo.
+          const revealBtn = document.querySelector<HTMLButtonElement>('[data-photo-hero-blur]:not(.hidden) [data-sensitive-reveal]');
+          if (revealBtn) {
+            askAiBtn.textContent = document.getElementById('rastrum-sensitive-dialog')?.dataset.labelRevealFirst ?? 'Press “Show image” first';
+            revealBtn.focus();
+            setTimeout(() => { askAiBtn.textContent = idleLabel; }, 3000);
+            return;
+          }
+
           const heroImg = document.querySelector<HTMLImageElement>('[data-photo-hero] img');
           // Guard: no src, or image definitively failed to load.
           // We only treat it as broken when complete===true AND naturalWidth===0,
