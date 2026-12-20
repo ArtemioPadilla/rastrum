@@ -15,6 +15,7 @@ import { join } from 'node:path';
 const ROOT = join(__dirname, '../..');
 const SINGLE = join(ROOT, 'scripts/sql/heartbeat-fn-errors-single.sql');
 const BURST = join(ROOT, 'scripts/sql/heartbeat-fn-errors-burst.sql');
+const STALLED = join(ROOT, 'scripts/sql/heartbeat-stalled-jobs.sql');
 
 function pgBin(): string | null {
   const base = '/usr/lib/postgresql';
@@ -125,6 +126,35 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
          ('follow', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
          ('identify', 'unhandled_exception', '{"severity":"error"}', 'x', now() - interval '1 hour', NULL);`,
     ]));
+    // A stand-in for pg_cron's two tables (only the columns the query reads),
+    // replaying 2026-12-20: every job recreated with a new jobid, and #1239
+    // edited each command (added timeout_milliseconds) after the last run.
+    const oldCmd = (fn: string) =>
+      `SELECT net.http_post(url := 'https://x.supabase.co/functions/v1/${fn}', headers := '{}'::jsonb, body := '{}'::jsonb);`;
+    const newCmd = (fn: string) =>
+      `SELECT net.http_post(\n  url := 'https://x.supabase.co/functions/v1/${fn}',\n  headers := '{}'::jsonb,\n  body := '{}'::jsonb,\n  timeout_milliseconds := 120000\n);`;
+    const q = (v: string) => `'${v.replace(/'/g, "''")}'`;
+    timed('cron fixtures', () =>
+      psql([
+        '-c',
+        `CREATE SCHEMA cron;
+         CREATE TABLE cron.job (jobid bigint, jobname text, schedule text, command text, active boolean);
+         CREATE TABLE cron.job_run_details (jobid bigint, command text, status text, start_time timestamptz);
+         INSERT INTO cron.job VALUES
+           (101, 'plantnet-quota-daily', '55 23 * * *', ${q(newCmd('plantnet-monitor'))}, true),
+           (102, 'refresh-sql-nightly', '0 3 * * *', ${q('SELECT  public.refresh_x();')}, true),
+           (103, 'never-ran-nightly', '0 4 * * *', ${q(newCmd('never-ran'))}, true),
+           (104, 'moved-target-nightly', '0 5 * * *', ${q(newCmd('new-function'))}, true),
+           (105, 'weekly-job', '0 9 * * 1', ${q(newCmd('weekly'))}, true),
+           (106, 'paused-nightly', '0 6 * * *', ${q(newCmd('paused'))}, false),
+           (107, 'really-stalled-nightly', '0 7 * * *', ${q(newCmd('stalled'))}, true);
+         INSERT INTO cron.job_run_details VALUES
+           (11, ${q(oldCmd('plantnet-monitor'))}, 'succeeded', now() - interval '13 hours'),
+           (12, ${q('SELECT public.refresh_x();')}, 'succeeded', now() - interval '20 hours'),
+           (14, ${q(oldCmd('old-function'))}, 'succeeded', now() - interval '2 hours'),
+           (17, ${q(oldCmd('stalled'))}, 'failed', '2026-12-18 07:00+00');`,
+      ]),
+    );
     process.stderr.write(`[heartbeat-function-errors] startup ${Date.now() - t0} ms (${timings.join(', ')})\n`);
   }, STARTUP_TIMEOUT_MS);
 
@@ -156,6 +186,26 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
     expect(lines(psql(['-f', BURST]))).toEqual(['react/rate_limited x5']);
   });
 
+  it('stalled jobs: a recreated job whose command was only edited keeps its history', () => {
+    const out = psql(['-f', STALLED]);
+    expect(out).not.toContain('plantnet-quota-daily');
+    expect(out).not.toContain('refresh-sql-nightly');
+  });
+
+  it('stalled jobs: reports never-run, retargeted and really stalled daily jobs with schedule and last run', () => {
+    expect(lines(psql(['-f', STALLED]))).toEqual([
+      'moved-target-nightly  [0 5 * * *]  last run: never',
+      'never-ran-nightly  [0 4 * * *]  last run: never',
+      'really-stalled-nightly  [0 7 * * *]  last run: 2026-12-18 07:00 UTC failed',
+    ]);
+  });
+
+  it('stalled jobs: ignores weekly and inactive jobs', () => {
+    const out = psql(['-f', STALLED]);
+    expect(out).not.toContain('weekly-job');
+    expect(out).not.toContain('paused-nightly');
+  });
+
   it('never prints error_message', () => {
     expect(psql(['-f', SINGLE]) + psql(['-f', BURST])).not.toMatch(/secret-ish|boom|resend 500/);
   });
@@ -166,6 +216,7 @@ describe('ops-heartbeat wiring', () => {
     const wf = readFileSync(join(ROOT, '.github/workflows/ops-heartbeat.yml'), 'utf8');
     expect(wf).toContain('scripts/sql/heartbeat-fn-errors-single.sql');
     expect(wf).toContain('scripts/sql/heartbeat-fn-errors-burst.sql');
+    expect(wf).toContain('scripts/sql/heartbeat-stalled-jobs.sql');
     const codes = (f: string) => [...readFileSync(f, 'utf8').matchAll(/^\s+'([a-z_]+)',?$/gm)].map((m) => m[1]).sort();
     expect(codes(SINGLE).length).toBeGreaterThanOrEqual(6);
     expect(codes(BURST)).toEqual(codes(SINGLE));
