@@ -79,26 +79,8 @@ jobs:
           fn_single=$(qf scripts/sql/heartbeat-fn-errors-single.sql)
           fn_errors=$(qf scripts/sql/heartbeat-fn-errors-burst.sql)
 
-          # Runs match by jobid OR by command: cron-schedules.sql unschedules
-          # and reschedules every job, which gives it a new jobid, and its
-          # history stays under the old one. Without the command match every
-          # db-apply made all jobs look stalled. A job whose command changed
-          # is still flagged until its first run under the new command.
-          stalled=$(q "
-            WITH runs AS (
-              SELECT jobid, command, max(start_time) AS last_run
-              FROM cron.job_run_details GROUP BY jobid, command)
-            SELECT j.jobname
-            FROM cron.job j
-            LEFT JOIN LATERAL (
-              SELECT max(r.last_run) AS last_run FROM runs r
-              WHERE r.jobid = j.jobid OR r.command = j.command) lr ON true
-            WHERE j.active
-              AND split_part(j.schedule, ' ', 3) = '*'
-              AND split_part(j.schedule, ' ', 4) = '*'
-              AND split_part(j.schedule, ' ', 5) = '*'
-              AND coalesce(lr.last_run, '-infinity') < now() - interval '26 hours'
-            ORDER BY 1")
+          # Matching rules and why: scripts/sql/heartbeat-stalled-jobs.sql
+          stalled=$(qf scripts/sql/heartbeat-stalled-jobs.sql)
 
           status=0
           report() {
@@ -116,7 +98,7 @@ jobs:
           report "pg_net non-2xx responses (6h) — cron → Edge Function calls" "$http_failed"
           report "function_errors that alert on one row (24h: severity error or a monitored code, unacknowledged)" "$fn_single"
           report "function_errors bursts (6h, ≥5 per function/code, other rows)" "$fn_errors"
-          report "Daily cron jobs with no run in 26h" "$stalled"
+          report "Daily cron jobs with no run in 26h (schedule, last run)" "$stalled"
           exit "$status"
 
   deployed-site:

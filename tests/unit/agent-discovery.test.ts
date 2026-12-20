@@ -77,7 +77,7 @@ describe('buildLlmsTxt', () => {
     for (const p of paths) {
       if (p === '/openapi.json' || p === '/llms.txt') continue;
       const base = resolve(ROOT, 'src/pages', p.replace(/^\/|\/$/g, ''));
-      const ok = [`${base}.astro`, `${base}/index.astro`].some((f) => existsSync(f));
+      const ok = [`${base}.astro`, `${base}/index.astro`, `${base}.ts`].some((f) => existsSync(f));
       expect(ok, `${p} has no page source`).toBe(true);
     }
   });

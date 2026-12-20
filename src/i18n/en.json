@@ -2264,6 +2264,7 @@
       "nom059_label": "NOM-059",
       "cites_label": "CITES",
       "iucn_label": "IUCN",
+      "description_source": "Source:",
       "taxonomy": "Taxonomy",
       "distribution": "Distribution",
       "recent_photos": "Recent photos",
@@ -4153,5 +4154,17 @@
     "pref_title": "Sensitive content",
     "pref_hint": "Photos of dead organisms or marked as graphic are hidden behind a “Show image” button by default. This setting is saved on this device.",
     "pref_toggle": "Always show sensitive content"
+  },
+  "feeds": {
+    "observations_title": "Rastrum — latest observations",
+    "observations_subtitle": "The 50 most recent public observations on Rastrum. Coordinates are never included.",
+    "species_title": "Rastrum — species recorded in Mexico",
+    "species_subtitle": "Species pages for the species with the most GBIF occurrence records in Mexico.",
+    "unidentified": "Unidentified observation",
+    "observed_on": "{name}, observed on {date}.",
+    "observed_on_in": "{name}, observed on {date} in {region}.",
+    "species_summary": "{name}{classification}. {n} GBIF occurrence records in Mexico.",
+    "observations_link_title": "Rastrum: latest observations (Atom)",
+    "species_link_title": "Rastrum: species pages (Atom)"
   }
 }

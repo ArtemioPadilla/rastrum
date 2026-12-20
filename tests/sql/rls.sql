@@ -2037,3 +2037,37 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- taxa enrichment columns (enrich-taxon): the Wikipedia attribution for each
+-- description and the retry timestamp exist, and anon can read the
+-- attribution, because signed-out species pages must show it.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  c text;
+BEGIN
+  FOREACH c IN ARRAY ARRAY['description_es_source_url', 'description_en_source_url',
+                           'description_es_license', 'description_en_license', 'enrich_attempted_at'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'taxa' AND column_name = c) THEN
+      RAISE EXCEPTION 'FAIL [taxa-enrichment]: column taxa.% is missing', c;
+    END IF;
+  END LOOP;
+END $$;
+
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  PERFORM description_es, description_es_source_url, description_es_license,
+          description_en, description_en_source_url, description_en_license
+     FROM public.taxa LIMIT 1;
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE EXCEPTION 'FAIL [taxa-enrichment]: anon cannot read a description''s attribution';
+END $$;
+RESET ROLE;
+
+ROLLBACK;

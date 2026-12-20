@@ -205,6 +205,18 @@ CREATE INDEX IF NOT EXISTS idx_taxa_scientific_name ON taxa(scientific_name);
 CREATE INDEX IF NOT EXISTS idx_taxa_gbif ON taxa(gbif_taxon_key);
 CREATE INDEX IF NOT EXISTS idx_taxa_family ON taxa(family);
 
+-- Enrichment bookkeeping (enrich-taxon Edge Function). description_<lang>
+-- may come from the Wikipedia REST summary, which is CC BY-SA 4.0: the
+-- source page and licence are stored alongside so every place that shows
+-- the description can attribute it. NULL source/licence = written by hand.
+-- enrich_attempted_at lets the nightly batch skip taxa it tried recently
+-- (30 days) instead of re-querying names GBIF/Wikipedia cannot resolve.
+ALTER TABLE public.taxa ADD COLUMN IF NOT EXISTS description_es_source_url text;
+ALTER TABLE public.taxa ADD COLUMN IF NOT EXISTS description_en_source_url text;
+ALTER TABLE public.taxa ADD COLUMN IF NOT EXISTS description_es_license text;
+ALTER TABLE public.taxa ADD COLUMN IF NOT EXISTS description_en_license text;
+ALTER TABLE public.taxa ADD COLUMN IF NOT EXISTS enrich_attempted_at timestamptz;
+
 -- Taxon usage history (never rewrite historical IDs)
 CREATE TABLE IF NOT EXISTS public.taxon_usage_history (
   id                  uuid PRIMARY KEY DEFAULT uuid_generate_v4(),

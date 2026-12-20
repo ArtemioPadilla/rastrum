@@ -20,7 +20,8 @@ import WhyAmISeeingThisDialog from '../components/WhyAmISeeingThisDialog.astro';
 import SurpriseOverlay from '../components/SurpriseOverlay.astro';
 import BanBanner from '../components/BanBanner.astro';
 import ConsentBanner from '../components/ConsentBanner.astro';
-import { getAlternateUrl } from '../i18n/utils';
+import { getAlternateUrl, t } from '../i18n/utils';
+import { FEED_PATHS } from '../lib/atom-feed';
 import StructuredData from '../components/StructuredData.astro';
 import Breadcrumbs from '../components/Breadcrumbs.astro';
 import { resolveChromeMode } from '../lib/chrome-mode';
@@ -76,6 +77,8 @@ const altPath = (l: 'en' | 'es') => alternates ? alternates[l] : getAlternateUrl
 const altUrl = `${SITE_URL}${altPath(altLang)}`;
 const sameUrl = `${SITE_URL}${altPath(sameLang)}`;
 const xDefaultUrl = `${SITE_URL}${altPath('en')}`;
+const feedLabels = t(sameLang).feeds;
+const feedHref = (path: string) => `${import.meta.env.BASE_URL.replace(/\/$/, '')}${path}`;
 const ogTypeFinal = ogType ?? 'website';
 const ogLocale = lang === 'es' ? 'es_MX' : 'en_US';
 const ogLocaleAlt = lang === 'es' ? 'en_US' : 'es_MX';
@@ -129,6 +132,8 @@ const resolvedOgImage = ogImage ?? `${SITE_URL}/og/${ogLang}/${ogSlugForPath(cur
     <link rel="alternate" hreflang={sameLang} href={sameUrl} />
     <link rel="alternate" hreflang={altLang} href={altUrl} />
     <link rel="alternate" hreflang="x-default" href={xDefaultUrl} />
+    <link rel="alternate" type="application/atom+xml" title={feedLabels.observations_link_title} href={feedHref(FEED_PATHS[sameLang].observations)} />
+    <link rel="alternate" type="application/atom+xml" title={feedLabels.species_link_title} href={feedHref(FEED_PATHS[sameLang].species)} />
     <link rel="icon" type="image/svg+xml" href={`${import.meta.env.BASE_URL}favicon.svg`} />
     <link rel="apple-touch-icon" sizes="180x180" href={`${import.meta.env.BASE_URL}rastrum-logo-240.png`} />
     <link rel="manifest" href={`${import.meta.env.BASE_URL}manifest.webmanifest`} />

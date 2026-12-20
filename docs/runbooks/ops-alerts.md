@@ -34,12 +34,12 @@ commits.
 2. **Run Keepalive once by hand** (Actions → Keepalive → Run workflow) to
    revive the workflows that are disabled today. Expect warnings listing
    each one it revived.
-3. **Dependabot secrets.** Dependabot-triggered runs cannot read Actions
-   secrets. Copy `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`,
-   `PUBLIC_R2_MEDIA_URL` and `PUBLIC_R2_TILES_URL` into Settings → Secrets
-   and variables → Dependabot (same names). They already ship in the public
-   bundle, so nothing new is exposed. Without them the build/e2e jobs fail
-   on Dependabot PRs and nothing auto-merges.
+3. **Dependabot secrets: nothing to do.** Dependabot-triggered runs cannot
+   read Actions secrets, so the PR workflows (`ci.yml`, `e2e.yml`,
+   `lhci.yml`) fall back to the public build values (Supabase URL,
+   publishable key, media URL). They already ship in the site's JS bundle,
+   so nothing new is exposed. Guarded by
+   `tests/unit/ci-public-env-fallback.test.ts`.
 4. **Notifications.** Make sure GitHub notifications for this repo reach a
    channel you read (Watch → Custom → Issues, plus the GitHub mobile app).
    `ops-alert` issues are only as loud as that channel.

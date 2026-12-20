@@ -38,10 +38,15 @@ jobs:
         # Lighthouse loads shouldn't fire pageview events into prod analytics.
         # Only deploy.yml gets them. See docs/runbooks/posthog.md.
         run: npm run build
+        # These values ship in every page's JS bundle (the publishable key is
+        # public by design; RLS guards the data). The literals are fallbacks
+        # because Dependabot-triggered runs receive no Actions secrets, and an
+        # empty PUBLIC_SUPABASE_URL fails the build ("supabaseUrl is required").
+        # Keep in sync: tests/unit/ci-public-env-fallback.test.ts.
         env:
-          PUBLIC_SUPABASE_URL:       ${{ secrets.PUBLIC_SUPABASE_URL }}
-          PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY }}
-          PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL }}
+          PUBLIC_SUPABASE_URL:       ${{ secrets.PUBLIC_SUPABASE_URL || 'https://reppvlqejgoqvitturxp.supabase.co' }}
+          PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_fvnpAoHKBhQc-hYMzUTXjA_qQIewXpZ' }}
+          PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL || 'https://media.rastrum.org' }}
           PUBLIC_R2_TILES_URL:       ${{ secrets.PUBLIC_R2_TILES_URL }}
 
       - name: Run Lighthouse CI
