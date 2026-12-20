@@ -169,6 +169,9 @@ jobs:
         # version pin is also an integrity pin. shellcheck ships on the image.
         env:
           ACTIONLINT_VERSION: v1.7.12
+          # Block on shellcheck warnings/errors; its style/info notes (21 in
+          # existing workflows on 2026-12-20) would only bury real findings.
+          SHELLCHECK_OPTS: --severity=warning
         run: |
           go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
           "$(go env GOPATH)/bin/actionlint" -color
