@@ -224,7 +224,12 @@ function readCachedUserIdFromLocalStorage(): string | null {
   try {
     const raw = localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { user?: { id?: string } } | null;
+    const parsed = JSON.parse(raw) as { user?: { id?: string }; refresh_token?: string } | null;
+    // No refresh token: the session can never be renewed, so sync could not
+    // authenticate; let getSession() decide. An expired access token is fine
+    // (offline field use: supabase-js refreshes it once back online). A
+    // refresh token revoked server-side cannot be detected offline at all.
+    if (typeof parsed?.refresh_token !== 'string' || parsed.refresh_token.length === 0) return null;
     const uid = parsed?.user?.id;
     return typeof uid === 'string' && uid.length > 0 ? uid : null;
   } catch {
