@@ -2121,29 +2121,38 @@ END $$;
 
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
-SET LOCAL "request.jwt.claim.sub" = 'dc000000-0000-0000-0000-0000000000a2';
 
--- Test daily-challenge-1: no error for a user without a country, and for
--- one with a country; the country user never gets a taxon seen only in
--- another country, nor one they already observed.
+-- Test daily-challenge-1: a user without a country gets at most one
+-- challenge, without error.
+SET LOCAL "request.jwt.claim.sub" = 'dc000000-0000-0000-0000-0000000000a1';
 DO $$
-DECLARE
-  r record;
-  n integer;
+DECLARE n integer;
 BEGIN
   SELECT count(*) INTO n FROM public.daily_challenge_for_user('dc000000-0000-0000-0000-0000000000a1');
   IF n > 1 THEN RAISE EXCEPTION 'FAIL [daily-challenge-1]: more than one challenge (%)', n; END IF;
+END $$;
 
+-- Test daily-challenge-2: an MX user gets a taxon observed in MX: never one
+-- seen only in CO, nor one they already observed.
+SET LOCAL "request.jwt.claim.sub" = 'dc000000-0000-0000-0000-0000000000a2';
+DO $$
+DECLARE r record;
+BEGIN
   SELECT * INTO r FROM public.daily_challenge_for_user('dc000000-0000-0000-0000-0000000000a2');
-  IF r.taxon_id IS NULL THEN
-    RAISE EXCEPTION 'FAIL [daily-challenge-1]: no challenge for an MX user although an MX taxon qualifies';
+  IF r.taxon_id IS DISTINCT FROM 'dc000000-0000-0000-0000-0000000000b1' THEN
+    RAISE EXCEPTION 'FAIL [daily-challenge-2]: MX user got % (want the MX-only taxon)', r.taxon_id;
   END IF;
-  IF r.taxon_id = 'dc000000-0000-0000-0000-0000000000b2' THEN
-    RAISE EXCEPTION 'FAIL [daily-challenge-1]: MX user got a taxon observed only in CO';
-  END IF;
-  IF r.taxon_id = 'dc000000-0000-0000-0000-0000000000b3' THEN
-    RAISE EXCEPTION 'FAIL [daily-challenge-1]: user got a taxon they already observed';
-  END IF;
+END $$;
+
+-- Test daily-challenge-3: a signed-in user cannot ask for someone else's
+-- challenge (it would reveal which taxa that user has observed).
+DO $$
+BEGIN
+  BEGIN
+    PERFORM 1 FROM public.daily_challenge_for_user('dc000000-0000-0000-0000-0000000000a1');
+    RAISE EXCEPTION 'FAIL [daily-challenge-3]: user read another user''s daily challenge';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END $$;
 RESET ROLE;
 
