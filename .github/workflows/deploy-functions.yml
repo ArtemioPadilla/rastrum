@@ -70,10 +70,15 @@ jobs:
           # Need at least 2 commits so we can diff against the parent on push.
           fetch-depth: 2
 
+      # Pinned: `latest` became CLI 3.x on 2026-11-02, which refuses hosted
+      # changes in a non-interactive run without --yes. The 2026-12-20 deploy
+      # failed on that, leaving merged function fixes unserved. Bump on purpose,
+      # after checking the release notes. Guarded by
+      # tests/unit/supabase-cli-pinned.test.ts.
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 2.122.1
 
       - name: Determine deploy targets
         id: targets
@@ -165,7 +170,7 @@ jobs:
             local val="$2"
             if [ -n "$val" ]; then
               echo "→ syncing $supabase_name"
-              supabase secrets set "$supabase_name=$val" --project-ref "$PROJECT_REF" >/dev/null
+              supabase secrets set "$supabase_name=$val" --project-ref "$PROJECT_REF" --yes >/dev/null
             else
               echo "→ skipping $supabase_name (no value in GitHub)"
             fi
@@ -254,7 +259,7 @@ jobs:
             else
               echo "→ deploying $fn"
             fi
-            supabase functions deploy "$fn" --project-ref "$PROJECT_REF" $EXTRA_FLAGS
+            supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --yes $EXTRA_FLAGS
           done
 
       - name: Verify runtime serves every deployed function
