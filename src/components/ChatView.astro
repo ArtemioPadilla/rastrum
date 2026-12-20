@@ -723,10 +723,12 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 
   /**
    * Load the Phi-vision engine silently when its weights are already cached.
-   * #1203: deferred to an idle moment (and only while online) so it does not
+   * #1203: deferred to an idle moment so it does not
    * join the burst of requests at page init; reading multi-GB cached weights
    * on a busy mobile page start is a likely source of the concurrent
-   * "network error" rejections reported there. Errors stay silent.
+   * "network error" rejections reported there. Not gated on being online:
+   * the weights come from the Cache API, and field use is often offline.
+   * Errors stay silent.
    */
   function autoloadVisionEngineIfCached(): void {
     const run = () => {
@@ -740,13 +742,9 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         } catch { /* best effort */ }
       })().catch(() => { /* best effort */ });
     };
-    const whenIdle = () => {
-      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-      if (ric) ric(run, { timeout: 10_000 });
-      else setTimeout(run, 3_000);
-    };
-    if (navigator.onLine === false) window.addEventListener('online', whenIdle, { once: true });
-    else whenIdle();
+    const ric = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    if (ric) ric(run, { timeout: 10_000 });
+    else setTimeout(run, 3_000);
   }
 
   async function restoreChatHistory(): Promise<void> {
