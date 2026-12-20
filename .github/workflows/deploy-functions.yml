@@ -68,7 +68,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       PROJECT_REF: reppvlqejgoqvitturxp
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # Full history so `git diff <before> <sha>` always resolves. A
           # shallow clone (fetch-depth: 2) made github.event.before
@@ -84,7 +84,7 @@ jobs:
       # after checking the release notes. Guarded by
       # tests/unit/supabase-cli-pinned.test.ts.
       - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
         with:
           version: 2.122.1
 
@@ -99,8 +99,7 @@ jobs:
           # Filter out directories starting with `_` (e.g. `_shared` — shared
           # libs, not deployable functions). Supabase rejects function names
           # that don't match ^[A-Za-z][A-Za-z0-9_-]*$.
-          ALL_FNS=$(ls -d supabase/functions/*/ 2>/dev/null \
-            | xargs -n1 basename \
+          ALL_FNS=$(find supabase/functions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
             | grep -v '^_' \
             | sort -u \
             | tr '\n' ' ')

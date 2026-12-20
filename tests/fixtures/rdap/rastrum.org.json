@@ -1,0 +1,10 @@
+{
+  "_note": "Trimmed from the live RDAP answer for rastrum.org on 2026-12-20 (events only).",
+  "objectClassName": "domain",
+  "ldhName": "rastrum.org",
+  "events": [
+    { "eventAction": "expiration", "eventDate": "2027-04-26T22:48:20.334Z" },
+    { "eventAction": "registration", "eventDate": "2026-04-26T22:48:20.334Z" },
+    { "eventAction": "last changed", "eventDate": "2026-08-12T07:51:24.937Z" }
+  ]
+}
