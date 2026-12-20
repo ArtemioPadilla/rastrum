@@ -1667,3 +1667,71 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- sponsor_pools: a pool may only reference the sponsor's own credential, a
+-- new pool needs an unrevoked one, and pool_donation karma is paid once per
+-- (sponsor, credential). sponsorships.credential_id is not readable by
+-- anon/authenticated (column grant).
+-- policy:public.sponsor_pools.sponsor_pools_owner_write
+-- policy:public.sponsor_pools.sponsor_pools_insert_active_credential
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor  CONSTANT uuid := 'cb000000-0000-0000-0000-000000000001';
+  other  CONSTANT uuid := 'cb000000-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (donor, 'pool-donor@test.rastrum'), (other, 'pool-other@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (donor, 'rls_pool_donor', 'Donor'), (other, 'rls_pool_other', 'Other')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id, revoked_at) VALUES
+    ('cb000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'own active',  gen_random_uuid(), NULL),
+    ('cb000000-0000-0000-0000-0000000000c2', donor, 'anthropic', 'api_key', 'own revoked', gen_random_uuid(), now()),
+    ('cb000000-0000-0000-0000-0000000000c3', other, 'anthropic', 'api_key', 'not yours',   gen_random_uuid(), NULL);
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cb000000-0000-0000-0000-000000000001';
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'cb000000-0000-0000-0000-000000000001';
+  pool_id uuid;
+BEGIN
+  -- Test pools-1: someone else's credential is rejected.
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+      VALUES (donor, 'cb000000-0000-0000-0000-0000000000c3', 100);
+    RAISE EXCEPTION 'FAIL [pools-1]: pool created on another user''s credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools-2: the sponsor's own revoked credential is rejected.
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+      VALUES (donor, 'cb000000-0000-0000-0000-0000000000c2', 100);
+    RAISE EXCEPTION 'FAIL [pools-2]: pool created on a revoked credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools-3: the sponsor's own active credential works.
+  INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap)
+    VALUES (donor, 'cb000000-0000-0000-0000-0000000000c1', 100)
+  RETURNING id INTO pool_id;
+
+  -- Test pools-4: the pool cannot be repointed at someone else's credential.
+  BEGIN
+    UPDATE public.sponsor_pools SET credential_id = 'cb000000-0000-0000-0000-0000000000c3' WHERE id = pool_id;
+    RAISE EXCEPTION 'FAIL [pools-4]: pool repointed at another user''s credential';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+ROLLBACK;

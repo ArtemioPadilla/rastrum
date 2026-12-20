@@ -164,7 +164,6 @@ public.species_lists.species_lists_owner_write  # justification: initial seed 20
 public.species_lists.species_lists_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.sponsor_credentials.sponsor_credentials_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.sponsor_pools.sponsor_pools_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.sponsor_pools.sponsor_pools_owner_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.sponsorship_requests.sponsorship_requests_no_client_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.sponsorship_requests.sponsorship_requests_no_client_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.sponsorship_requests.sponsorship_requests_no_client_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched

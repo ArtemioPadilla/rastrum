@@ -6779,11 +6779,33 @@ CREATE POLICY sponsor_pools_owner_read ON public.sponsor_pools
   FOR SELECT TO authenticated
   USING (sponsor_id = auth.uid());
 
+-- A pool may only reference the sponsor's own credential (on insert and on
+-- any update, so it cannot be repointed), and a new pool needs an active,
+-- unrevoked one. The revoked check is a separate RESTRICTIVE INSERT policy
+-- so a pool whose credential was revoked later can still be paused or
+-- soft-deleted.
 DROP POLICY IF EXISTS sponsor_pools_owner_write ON public.sponsor_pools;
 CREATE POLICY sponsor_pools_owner_write ON public.sponsor_pools
   FOR ALL TO authenticated
   USING (sponsor_id = auth.uid())
-  WITH CHECK (sponsor_id = auth.uid());
+  WITH CHECK (
+    sponsor_id = auth.uid()
+    AND EXISTS (
+      SELECT 1 FROM public.sponsor_credentials c
+       WHERE c.id = credential_id AND c.user_id = auth.uid()
+    )
+  );
+
+DROP POLICY IF EXISTS sponsor_pools_insert_active_credential ON public.sponsor_pools;
+CREATE POLICY sponsor_pools_insert_active_credential ON public.sponsor_pools
+  AS RESTRICTIVE
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.sponsor_credentials c
+       WHERE c.id = credential_id AND c.user_id = auth.uid() AND c.revoked_at IS NULL
+    )
+  );
 
 -- pool_consumption is read-only for the user themselves; service role
 -- (the identify EF) does the increments via RPC.
