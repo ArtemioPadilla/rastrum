@@ -399,6 +399,7 @@
   },
   "report": {
     "button_label": "Report an issue",
+    "button_label_with_errors": "Report an issue — errors detected: {count}",
     "modal_title": "Report an issue",
     "type_label": "Type",
     "type_bug": "Bug",
