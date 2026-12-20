@@ -8737,6 +8737,11 @@ LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
+-- The RETURNS TABLE column pool_id clashes with pool_usage_daily.pool_id /
+-- pool_user_usage.pool_id in the ON CONFLICT targets below; without this,
+-- every call that found a live pool failed with "column reference pool_id
+-- is ambiguous", so no platform-pool slot was ever handed out.
+#variable_conflict use_column
 DECLARE
   v_today    date := current_date;
   v_used_today integer;
