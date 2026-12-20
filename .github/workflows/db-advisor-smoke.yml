@@ -18,8 +18,12 @@ name: db-advisor-smoke
 # Actions logs of this public repo are public: only lint names, levels and
 # counts are printed, never descriptions, table names or the raw response.
 #
-# API reference:
-#   GET https://api.supabase.com/v1/projects/{ref}/advisors/lint
+# API reference (https://api.supabase.com/api/v1-json, checked 2026-12-20):
+#   GET /v1/projects/{ref}/advisors/security
+#   GET /v1/projects/{ref}/advisors/performance
+# Both are marked experimental; the token needs read access to the project's
+# advisors (OAuth scope database:read; personal tokens: advisors_read).
+# Until 2026-12 this called /advisors/lint, which is not an endpoint (404).
 
 on:
   schedule:
@@ -51,53 +55,60 @@ jobs:
             echo "::error::Secret SUPABASE_ACCESS_TOKEN is not set; the advisor API needs it."
             exit 1
           fi
-          code=$(curl --silent --show-error --retry 2 --max-time 60 \
-            -o "$RUNNER_TEMP/advisor-findings.json" -w '%{http_code}' \
-            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
-            -H "Accept: application/json" \
-            "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/advisors/lint") || code=000
-          if [ "$code" != 200 ]; then
+          for kind in security performance; do
+            code=$(curl --silent --show-error --retry 2 --max-time 60 \
+              -o "$RUNNER_TEMP/advisor-$kind.json" -w '%{http_code}' \
+              -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
+              -H "Accept: application/json" \
+              "https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}/advisors/$kind") || code=000
             # Status only: the body may echo request details.
-            echo "::error::Supabase advisor API answered HTTP $code"
-            exit 1
-          fi
+            case "$code" in
+              200) echo "advisors/$kind: HTTP 200" ;;
+              401|403)
+                echo "::error::advisors/$kind answered HTTP $code: SUPABASE_ACCESS_TOKEN lacks permission to read this project's advisors (OAuth scope database:read; personal tokens need advisors_read)."
+                exit 1 ;;
+              404)
+                echo "::error::advisors/$kind answered HTTP 404: the endpoint (marked experimental) may have moved; check https://supabase.com/docs/reference/api"
+                exit 1 ;;
+              *)
+                echo "::error::advisors/$kind answered HTTP $code"
+                exit 1 ;;
+            esac
+          done
 
       - name: Analyse findings
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP/advisor-findings.json" <<'PYEOF'
-          import collections, json, sys
+          python3 - "$RUNNER_TEMP/advisor-security.json" "$RUNNER_TEMP/advisor-performance.json" <<'PYEOF'
+          import collections, json, os, sys
 
-          with open(sys.argv[1]) as f:
-              data = json.load(f)
-
-          # A list, or an object holding the list under one of these keys. An
-          # unknown shape fails: reading it as "0 findings" would be green and
-          # check nothing.
-          if isinstance(data, list):
-              findings = data
-          else:
-              findings = next((data[k] for k in ('lints', 'data', 'result') if isinstance(data.get(k), list)), None)
-          if findings is None:
-              keys = sorted(data) if isinstance(data, dict) else type(data).__name__
-              print(f'::error::Unexpected advisor response shape (keys: {keys})')
-              sys.exit(1)
-
-          def level(f):
-              return (f.get('level') or f.get('severity') or '').upper()
-
-          def name(f):
-              return str(f.get('name') or f.get('title') or f.get('type') or 'unknown')
-
-          errors = collections.Counter(name(f) for f in findings if level(f) in ('ERROR', 'CRITICAL'))
-          warns = collections.Counter(name(f) for f in findings if level(f) in ('WARN', 'WARNING'))
+          errors, warns, total = collections.Counter(), collections.Counter(), 0
+          for path in sys.argv[1:]:
+              kind = os.path.basename(path)[len('advisor-'):-len('.json')]
+              with open(path) as f:
+                  data = json.load(f)
+              # The documented shape is {"lints": [...]}. An unknown shape fails:
+              # reading it as "0 findings" would be green and check nothing.
+              findings = data.get('lints') if isinstance(data, dict) else None
+              if not isinstance(findings, list):
+                  keys = sorted(data) if isinstance(data, dict) else type(data).__name__
+                  print(f'::error::Unexpected advisors/{kind} response shape (keys: {keys})')
+                  sys.exit(1)
+              total += len(findings)
+              for f in findings:
+                  level = str(f.get('level') or '').upper()
+                  name = f'{kind}/{f.get("name") or "unknown"}'
+                  if level == 'ERROR':
+                      errors[name] += 1
+                  elif level == 'WARN':
+                      warns[name] += 1
 
           for n, c in sorted(warns.items()):
               print(f'::warning::advisor WARN {n} x{c}')
           for n, c in sorted(errors.items()):
               print(f'::error::advisor ERROR {n} x{c}')
 
-          print(f'Database Advisor: {len(findings)} finding(s), '
+          print(f'Database Advisor: {total} finding(s), '
                 f'{sum(warns.values())} warn(s), {sum(errors.values())} error(s). '
                 'Details: Supabase dashboard -> Advisors.')
           sys.exit(1 if errors else 0)
