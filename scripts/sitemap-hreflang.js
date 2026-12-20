@@ -52,6 +52,18 @@ const ROUTES = {
   '/privacy':                '/privacidad',
   '/terms':                  '/terminos',
   '/faq':                    '/preguntas-frecuentes',
+  '/observe/classic':        '/observar/clasico',
+  '/discover':               '/descubrir',
+  '/projects':               '/proyectos',
+  '/community/donate':       '/comunidad/donar',
+  '/community/leaderboard':  '/comunidad/tabla-de-lideres',
+  '/community/map':          '/comunidad/mapa',
+  '/community/observers':    '/comunidad/observadores',
+  '/explore/pits':           '/explorar/pits',
+  '/explore/places':         '/explorar/lugares',
+  '/explore/places/compare': '/explorar/lugares/comparar',
+  '/explore/trails':         '/explorar/senderos',
+  '/explore/trails/field-guide': '/explorar/senderos/guia-de-campo',
 };
 
 /** Build lookup: canonical URL → { en, es } absolute URLs */
@@ -126,25 +138,53 @@ function appendUserUrls(xml, usernames) {
   return { xml: injected, appended: usernames.length * 2 };
 }
 
+/**
+ * Adds hreflang alternates to every `<url>` whose loc has a known EN↔ES
+ * pair and no alternates yet. Entries may carry `<lastmod>` (added by the
+ * sitemap `serialize` hook); it is kept in place.
+ */
+export function injectHreflang(xml, pairMap = buildPairMap()) {
+  let injected = 0;
+  const out = xml.replace(
+    /<url><loc>(https:\/\/rastrum\.org\/[^<]+)<\/loc>((?:<lastmod>[^<]*<\/lastmod>)?)<\/url>/g,
+    (match, url, lastmod) => {
+      const pair = pairMap.get(url);
+      if (!pair) return match; // no known pair (e.g. /share/obs/)
+      injected++;
+      return `<url><loc>${url}</loc>${lastmod}${hreflangBlock(pair.en, pair.es)}</url>`;
+    },
+  );
+  return { xml: out, injected };
+}
+
+/** Known-pair URLs that are in the sitemap but still lack alternates. */
+export function unpairedKnownUrls(xml, pairMap = buildPairMap()) {
+  const missing = [];
+  for (const m of xml.matchAll(/<url>(.*?)<\/url>/g)) {
+    const loc = /<loc>([^<]+)<\/loc>/.exec(m[1])?.[1];
+    if (loc && pairMap.has(loc) && !m[1].includes('xhtml:link')) missing.push(loc);
+  }
+  return missing;
+}
+
 async function run() {
   const xml = readFileSync(SITEMAP, 'utf-8');
   const pairMap = buildPairMap();
 
-  let injected = 0;
-  let result = xml.replace(/<url><loc>(https:\/\/rastrum\.org\/[^<]+)<\/loc><\/url>/g, (match, url) => {
-    // Already has hreflang (shouldn't match — but be defensive)
-    if (match.includes('xhtml:link')) return match;
-
-    const pair = pairMap.get(url);
-    if (!pair) return match; // no known pair (e.g. /share/obs/)
-
-    injected++;
-    return `<url><loc>${url}</loc>${hreflangBlock(pair.en, pair.es)}</url>`;
-  });
+  const first = injectHreflang(xml, pairMap);
+  const injected = first.injected;
+  let result = first.xml;
 
   const usernames = await fetchPublicUsernames();
   const userResult = appendUserUrls(result, usernames);
   result = userResult.xml;
+
+  // Verify the artefact, not the exit code: a sitemap entry format change
+  // once made the pattern above match nothing and hreflang vanished silently.
+  const missing = unpairedKnownUrls(result, pairMap);
+  if (missing.length) {
+    throw new Error(`${missing.length} known EN/ES URLs still lack hreflang, e.g. ${missing[0]}`);
+  }
 
   if (injected === 0 && userResult.appended === 0) {
     console.log('[sitemap-hreflang] No unpaired URLs found — sitemap already complete.');
@@ -158,7 +198,9 @@ async function run() {
   }
 }
 
-run().catch((err) => {
-  console.error('[sitemap-hreflang] failed:', err);
-  process.exit(1);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run().catch((err) => {
+    console.error('[sitemap-hreflang] failed:', err);
+    process.exit(1);
+  });
+}
