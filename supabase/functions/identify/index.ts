@@ -49,7 +49,7 @@ import {
   type ResolvedCredential,
   type VisionResult,
 } from '../_shared/vision-provider.ts';
-import { reportFunctionError } from '../admin/_shared/error-reporter.ts';
+import { reportFunctionError } from '../_shared/error-reporter.ts';
 import { checkAnonRateLimit } from '../_shared/anon-rate-limit.ts';
 
 type IdentifyRequest = {
