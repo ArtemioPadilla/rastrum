@@ -36,6 +36,9 @@
 --   v10 (2026-05-08): added 'refresh-taxon-ranges-weekly' (Sundays 04:00 UTC)
 --                     for #742 — rebuilds the per-taxon convex-hull range
 --                     index used by the submit-time outlier alert.
+--   v11 (2026-12-20): added 'recompute-taxa-cache-nightly' (03:20 UTC). The
+--                     EF and its schema comment always said nightly, but no
+--                     job existed, so probable_taxa_cache never refreshed.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -210,6 +213,20 @@ BEGIN
     );
   $body$, v_base || '/kairos-fire'));
 
+  -- 14. recompute-taxa-cache-nightly — 03:20 UTC (#803)
+  --     Rebuilds probable_taxa_cache per geohash5 cell via the
+  --     recompute_probable_taxa_cache() RPC. 03:20 keeps it clear of the
+  --     03:00 rarity refresh and the 03:45 rarity-tier recompute.
+  PERFORM cron.unschedule('recompute-taxa-cache-nightly')
+    FROM cron.job WHERE jobname = 'recompute-taxa-cache-nightly';
+  PERFORM cron.schedule('recompute-taxa-cache-nightly', '20 3 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb
+    );
+  $body$, v_base || '/recompute-taxa-cache'));
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -223,7 +240,8 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'auto-revoke-expired-roles-daily', 'expire-stale-proposals-hourly',
                   'reconcile-webhook-deliveries',
                   'kairos-fire-15min',
-                  'refresh-taxon-ranges-weekly')
+                  'refresh-taxon-ranges-weekly',
+                  'recompute-taxa-cache-nightly')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
