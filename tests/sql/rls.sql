@@ -1581,12 +1581,12 @@ BEGIN
     o := gen_random_uuid();
     INSERT INTO public.observations (id, observer_id, sync_status) VALUES (o, obs, 'synced');
     INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, created_at)
-      VALUES (o, s, 0.9, 'acc_public_src', true, t_ai);
+      VALUES (o, s, 0.9, 'gemini', true, t_ai);
     INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by, created_at) VALUES
       (o, s, 0.9, 'human', false, v1, t_vote), (o, s, 0.9, 'human', false, v2, t_vote);
   END LOOP;
   PERFORM public.snapshot_ai_accuracy('2026-12-07');
-  SELECT * INTO r FROM public.ai_accuracy_public WHERE iso_week = '2026-12-07' AND source = 'acc_public_src';
+  SELECT * INTO r FROM public.ai_accuracy_public WHERE iso_week = '2026-12-07' AND source = 'gemini';
   IF r.n IS DISTINCT FROM 50 OR r.n_exact <> 50 OR r.exact_rate <> 1 THEN
     RAISE EXCEPTION 'FAIL [ai_accuracy_public-1]: got n=% exact=% rate=% (want 50/50/1)', r.n, r.n_exact, r.exact_rate;
   END IF;
@@ -1600,7 +1600,7 @@ SET LOCAL ROLE anon;
 DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE source = 'acc_public_src') THEN
+  IF NOT EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE source = 'gemini') THEN
     RAISE EXCEPTION 'FAIL [ai_accuracy_public-2]: anon cannot read public.ai_accuracy_public';
   END IF;
   BEGIN
@@ -1617,11 +1617,11 @@ DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD:
 SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000001';
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE source = 'acc_public_src') THEN
+  IF NOT EXISTS (SELECT 1 FROM public.ai_accuracy_public WHERE source = 'gemini') THEN
     RAISE EXCEPTION 'FAIL [ai_accuracy_public-3]: authenticated cannot read public.ai_accuracy_public';
   END IF;
   BEGIN
-    UPDATE public.ai_accuracy_public SET n = 1000 WHERE source = 'acc_public_src';
+    UPDATE public.ai_accuracy_public SET n = 1000 WHERE source = 'gemini';
     IF FOUND THEN RAISE EXCEPTION 'FAIL [ai_accuracy_public-3]: authenticated updated public.ai_accuracy_public'; END IF;
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
