@@ -1627,7 +1627,9 @@
       "kind_follow_request": "{{actor}} solicitó seguirte",
       "kind_follow_accepted": "{{actor}} aceptó tu solicitud de seguidor",
       "kind_reaction": "{{actor}} reaccionó a tu observación",
-      "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo"
+      "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
+      "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
+      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada."
     },
     "report": {
       "button": "Reportar",
@@ -1970,7 +1972,9 @@
       "push_id_accepted_on_my_obs": "ID aceptado en mi observación",
       "email_weekly_digest": "Resumen semanal",
       "email_badge_unlock": "Insignia desbloqueada",
-      "email_new_follower": "Nuevo seguidor"
+      "email_new_follower": "Nuevo seguidor",
+      "inbox_section": "Bandeja",
+      "inbox_validator_thanks": "Agradecimiento semanal a validadores (un sorteo entre quienes validan)"
     }
   },
   "surprises": {

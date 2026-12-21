@@ -44,6 +44,9 @@ const subtitleCopy = lang === 'es'
     data-label-kind-follow-accepted={inboxTr.kind_follow_accepted}
     data-label-kind-reaction={inboxTr.kind_reaction}
     data-label-kind-vertex-token-expiring={inboxTr.kind_vertex_token_expiring}
+    data-label-kind-validator-thanks={inboxTr.kind_validator_thanks}
+    data-label-kind-validator-thanks-no-count={inboxTr.kind_validator_thanks_no_count}
+    data-label-why={lang === 'es' ? '¿Por qué veo esto?' : 'Why am I seeing this?'}
     data-label-empty={inboxTr.empty}
     data-label-mark-read={lang === 'es' ? 'Marcar leído' : 'Mark read'}
     data-label-just-now={lang === 'es' ? 'ahora' : 'just now'}
@@ -176,6 +179,19 @@ const subtitleCopy = lang === 'es'
     return new Date(iso).toLocaleDateString(lang);
   }
 
+  /** The weekly thank-you draw (kind expert_id_lottery_win, kept for the
+   *  rows already written). Recognition only: the text says how the draw
+   *  works and among how many, and promises nothing. */
+  const VALIDATOR_THANKS = 'expert_id_lottery_win';
+
+  function validatorThanksText(n: NotificationRow): string {
+    const pool = (n.payload ?? {}).pool;
+    if (typeof pool === 'number' && Number.isInteger(pool) && pool > 0) {
+      return (root?.dataset.labelKindValidatorThanks ?? '').replace('{{n}}', String(pool));
+    }
+    return root?.dataset.labelKindValidatorThanksNoCount ?? '';
+  }
+
   function templateFor(kind: string): string {
     if (!root) return '';
     if (kind === 'follow') return root.dataset.labelKindFollow ?? '';
@@ -208,6 +224,11 @@ const subtitleCopy = lang === 'es'
     if (kind === 'identification' || kind === 'badge') {
       return `<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 ring-1 ring-amber-200 dark:ring-amber-900/60">
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15 8.5 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 9 8.5 12 2"/></svg>
+      </span>`;
+    }
+    if (kind === VALIDATOR_THANKS) {
+      return `<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 ring-1 ring-emerald-200 dark:ring-emerald-900/60">
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
       </span>`;
     }
     if (kind === 'vertex_token_expiring') {
@@ -247,6 +268,9 @@ const subtitleCopy = lang === 'es'
       const obsId = typeof p.target_id === 'string' ? (p.target_id as string) : '';
       if (obsId) return `/share/obs/?id=${encodeURIComponent(obsId)}`;
     }
+    if (n.kind === VALIDATOR_THANKS) {
+      return `/${lang === 'es' ? 'es/perfil' : 'en/profile'}/`;
+    }
     if (n.kind === 'vertex_token_expiring') {
       // Land the sponsor on their credentials page so they can rotate.
       return `/${lang === 'es' ? 'es/perfil/patrocinios' : 'en/profile/sponsoring'}/`;
@@ -272,8 +296,11 @@ const subtitleCopy = lang === 'es'
     actor: ActorInfo | null,
     thumbUrl: string | null,
   ): string {
-    const tpl = templateFor(n.kind);
-    const text = tpl ? tpl.replace('{{actor}}', `<span class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeText(actorLabel(n, actor))}</span>`) : '';
+    const thanks = n.kind === VALIDATOR_THANKS;
+    const tpl = thanks ? '' : templateFor(n.kind);
+    const text = thanks
+      ? escapeText(validatorThanksText(n))
+      : tpl ? tpl.replace('{{actor}}', `<span class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeText(actorLabel(n, actor))}</span>`) : '';
     const href = rowHref(n, actor);
     const when = timeAgo(n.created_at);
     const unread = !n.read_at;
@@ -289,7 +316,7 @@ const subtitleCopy = lang === 'es'
     // Strips HTML from the templated text and appends the relative time
     // and unread state. Without this, AT users hear only the time/avatar
     // and have to dive into the row to learn what kind of notification it is.
-    const plainText = (tpl ? tpl.replace('{{actor}}', actorLabel(n, actor)) : '').replace(/\s+/g, ' ').trim();
+    const plainText = (thanks ? validatorThanksText(n) : tpl ? tpl.replace('{{actor}}', actorLabel(n, actor)) : '').replace(/\s+/g, ' ').trim();
     const unreadSuffix = unread
       ? (lang === 'es' ? ' — sin leer' : ' — unread')
       : '';
@@ -311,7 +338,26 @@ const subtitleCopy = lang === 'es'
           ${thumb}
         </div>
       </a>
+      ${thanks ? `<button type="button" data-why-trigger data-algorithm="validator_thanks_draw"
+         class="ml-12 mt-1 inline-flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-sm">
+         <span aria-hidden="true" class="inline-flex h-4 w-4 items-center justify-center rounded-full ring-1 ring-zinc-300 dark:ring-zinc-700 text-[10px] font-semibold leading-none">i</span>
+         <span>${escapeText(root?.dataset.labelWhy ?? '')}</span>
+       </button>` : ''}
     </li>`;
+  }
+
+  /** Same contract as WhyAmISeeingThis.astro: set the id on the global
+   *  dialog (BaseLayout) and unhide it. */
+  function bindWhy() {
+    const dialog = document.getElementById('rastrum-why-dialog');
+    if (!dialog) return;
+    document.querySelectorAll<HTMLButtonElement>('#inbox-list [data-why-trigger]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        dialog.dataset.algoId = btn.dataset.algorithm ?? '';
+        dialog.classList.remove('hidden');
+      });
+    });
   }
 
   function showSignIn() {
@@ -431,6 +477,7 @@ const subtitleCopy = lang === 'es'
       return renderRow(n, actor, target);
     }).join('');
     showList(html, unread);
+    bindWhy();
 
     // Click row → mark this notification as read (best-effort) before
     // navigation. Fire-and-forget so the navigation isn't blocked.

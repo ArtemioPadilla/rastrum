@@ -18,7 +18,8 @@ export type AlgorithmId =
   | 'contextual_species_chips'
   | 'profile_percentile_cards'
   | 'active_observers_today'
-  | 'home_recent_nearby';
+  | 'home_recent_nearby'
+  | 'validator_thanks_draw';
 
 export interface AlgorithmCopy {
   /** Inputs the ranker consumes — one bullet per input. */
@@ -331,6 +332,46 @@ export const ALGORITHMS: Record<AlgorithmId, AlgorithmEntry> = {
     settings_path: {
       en: routes.profileEdit.en,
       es: routes.profileEdit.es,
+    },
+  },
+  // Not a ranking: a uniform random draw. Registered because it still
+  // selects a person from their activity, and "no black box" applies.
+  validator_thanks_draw: {
+    headline: {
+      en: 'Why did I get this thank-you?',
+      es: '¿Por qué recibí este agradecimiento?',
+    },
+    summary: {
+      en: 'Once a week one validator is drawn at random, with equal odds, among those with 3 or more accepted IDs in the last 7 days. It is a thank-you note and nothing else.',
+      es: 'Una vez por semana se sortea a una persona al azar, con las mismas probabilidades para todas, entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días. Es solo una nota de agradecimiento.',
+    },
+    copy: {
+      en: {
+        inputs: [
+          'Accepted IDs: your identifications that matched the community consensus when an observation reached research grade',
+          'At least 3 of them in the last 7 days to enter; more IDs do not raise your odds',
+          'Last week\'s person is left out, unless nobody else qualifies',
+          'Suspended and merged accounts are left out',
+          'No list of who was drawn is published',
+        ],
+        window: 'The 7 days before the weekly draw (Mondays)',
+        settings_label: 'Notification settings (turn this note off)',
+      },
+      es: {
+        inputs: [
+          'Identificaciones aceptadas: las tuyas que coincidieron con el consenso cuando una observación alcanzó grado de investigación',
+          'Al menos 3 en los últimos 7 días para participar; más identificaciones no aumentan tus probabilidades',
+          'Se excluye a la persona de la semana anterior, salvo que nadie más cumpla',
+          'Se excluyen cuentas suspendidas o fusionadas',
+          'No se publica ninguna lista de quién salió',
+        ],
+        window: 'Los 7 días anteriores al sorteo semanal (los lunes)',
+        settings_label: 'Ajustes de notificaciones (desactiva esta nota)',
+      },
+    },
+    settings_path: {
+      en: routes.profileNotifications.en,
+      es: routes.profileNotifications.es,
     },
   },
 };
