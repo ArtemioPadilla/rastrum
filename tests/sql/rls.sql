@@ -2427,3 +2427,132 @@ END $$;
 RESET ROLE;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- get_my_profile(): the caller's own non-public users columns. Signed-in
+-- only, own row only, and it covers exactly the columns anon may not read.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  u_a CONSTANT uuid := 'a1000000-0000-0000-0000-0000000000a1';
+  u_b CONSTANT uuid := 'a1000000-0000-0000-0000-0000000000b2';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u_a, 'mp-a@test.rastrum'), (u_b, 'mp-b@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (u_a, 'rls_mp_a', 'MP A'), (u_b, 'rls_mp_b', 'MP B')
+    ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET birthday = '1990-01-02', timezone = 'America/Mexico_City',
+         notification_prefs = '{"push":{"streak_reminder":false}}', preferred_lang = 'en'
+   WHERE id = u_a;
+  UPDATE public.users SET birthday = '1985-05-06', timezone = 'Europe/Madrid' WHERE id = u_b;
+END $$;
+
+-- Test my-profile-1: grants and definition.
+DO $$
+BEGIN
+  IF has_function_privilege('anon', 'public.get_my_profile()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [my-profile-1]: anon can EXECUTE get_my_profile()';
+  END IF;
+  IF NOT has_function_privilege('authenticated', 'public.get_my_profile()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [my-profile-1]: authenticated cannot EXECUTE get_my_profile()';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc
+     WHERE oid = 'public.get_my_profile()'::regprocedure
+       AND prosecdef AND provolatile = 's'
+       AND 'search_path=public, extensions, pg_temp' = ANY (proconfig)
+  ) THEN
+    RAISE EXCEPTION 'FAIL [my-profile-1]: not STABLE SECURITY DEFINER with a pinned search_path';
+  END IF;
+  -- Retired from the anon/authenticated allowlist in the same change.
+  IF has_function_privilege('anon', 'public.get_species_stats(uuid)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.get_species_stats(uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [my-profile-1]: get_species_stats() is executable by anon or authenticated';
+  END IF;
+END $$;
+
+-- Test my-profile-2: it returns exactly the users columns anon may not read
+-- (plus id), so the owner can read everything the table grants withhold.
+DO $$
+DECLARE
+  outs text[];
+  private text[];
+BEGIN
+  SELECT array_agg(n ORDER BY n) INTO outs
+    FROM pg_proc p, unnest(p.proargnames, p.proargmodes) AS a(n, m)
+   WHERE p.oid = 'public.get_my_profile()'::regprocedure AND m = 't' AND n <> 'id';
+  SELECT array_agg(attname::text ORDER BY attname) INTO private
+    FROM pg_attribute
+   WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped
+     AND NOT has_column_privilege('anon', 'public.users', attname, 'SELECT');
+  IF outs IS DISTINCT FROM private THEN
+    RAISE EXCEPTION 'FAIL [my-profile-2]: get_my_profile() returns %, the non-public columns are %', outs, private;
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+
+-- Test my-profile-3: A gets A's row and only A's; B gets B's; no session, nothing.
+SET LOCAL "request.jwt.claim.sub" = 'a1000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE n int; r record;
+BEGIN
+  SELECT count(*) INTO n FROM public.get_my_profile();
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [my-profile-3]: A got % rows', n; END IF;
+  SELECT * INTO r FROM public.get_my_profile();
+  IF r.id IS DISTINCT FROM 'a1000000-0000-0000-0000-0000000000a1'::uuid
+     OR r.birthday IS DISTINCT FROM '1990-01-02'::date
+     OR r.timezone IS DISTINCT FROM 'America/Mexico_City'
+     OR r.preferred_lang IS DISTINCT FROM 'en'
+     OR (r.notification_prefs #>> '{push,streak_reminder}') IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'FAIL [my-profile-3]: A got the wrong row or values';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.get_my_profile() WHERE id = 'a1000000-0000-0000-0000-0000000000b2') THEN
+    RAISE EXCEPTION 'FAIL [my-profile-3]: A got B''s row';
+  END IF;
+  -- The rewired helpers read the caller's private columns through it.
+  IF public.chat_self_profile_card('a1000000-0000-0000-0000-0000000000a1') IS NULL THEN
+    RAISE EXCEPTION 'FAIL [my-profile-3]: chat_self_profile_card(own id) returned NULL';
+  END IF;
+  IF public.chat_self_profile_card('a1000000-0000-0000-0000-0000000000b2') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [my-profile-3]: chat_self_profile_card returned another user''s card';
+  END IF;
+  PERFORM * FROM public.community_observers_nearby(200000, 20, 0, NULL, NULL, false);
+END $$;
+
+SET LOCAL "request.jwt.claim.sub" = 'a1000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.get_my_profile();
+  IF r.id IS DISTINCT FROM 'a1000000-0000-0000-0000-0000000000b2'::uuid OR r.birthday IS DISTINCT FROM '1985-05-06'::date THEN
+    RAISE EXCEPTION 'FAIL [my-profile-3]: B did not get B''s row';
+  END IF;
+END $$;
+
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.get_my_profile()) THEN
+    RAISE EXCEPTION 'FAIL [my-profile-3]: a row without a session';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test my-profile-4: anon is denied outright.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM * FROM public.get_my_profile();
+    RAISE EXCEPTION 'FAIL [my-profile-4]: anon executed get_my_profile()';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+ROLLBACK;

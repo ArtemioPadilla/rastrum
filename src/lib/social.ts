@@ -289,11 +289,9 @@ export async function followUser(targetUserId: string, tier: FollowTier = 'follo
         .select('*', { count: 'exact', head: true })
         .eq('follower_id', user.id);
       if (count === 1) {
-        const { data: userRow } = await supabase
-          .from('users')
-          .select('created_at')
-          .eq('id', user.id)
-          .maybeSingle();
+        // created_at is not a public users column: read through get_my_profile().
+        const { getMyProfile } = await import('./my-profile');
+        const userRow = await getMyProfile();
         const { cohortWeek, daysSince } = await import('./posthog-events');
         (window as unknown as { posthog?: { capture: (e: string, p?: Record<string, unknown>) => void } })
           .posthog?.capture('onboarding:first_follow', {

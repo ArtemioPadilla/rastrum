@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+
+// The hero's own-row read (timezone, expert_taxa) goes through getMyProfile().
+let myProfile: { timezone: string | null; expert_taxa: string[] | null } | null = null;
+vi.mock('../../src/lib/my-profile', () => ({ getMyProfile: () => Promise.resolve(myProfile) }));
+
 import {
   loadInboxCount, loadValidateCount, loadFaltaDexCount, loadWatchlistHit,
   loadStreak, loadHeroInputs,
@@ -130,12 +135,8 @@ describe('home-loaders', () => {
         }) }) }),
       }),
       'rpc:pending_validation_count': () => Promise.resolve({ data: 0, error: null }),
-      'from:users': () => ({
-        select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({
-          data: { timezone: 'America/Mexico_City', expert_taxa: ['Aves'] }, error: null,
-        }) }) }),
-      }),
     });
+    myProfile = { timezone: 'America/Mexico_City', expert_taxa: ['Aves'] };
     const inputs = await loadHeroInputs(c as never, 'u1', new Date('2026-05-09T20:00:00Z'));
     expect(inputs.streak).toMatchObject({ currentDays: 5, lastObsLocalDay: '2026-05-08' });
     expect(inputs.pendingIdsCount).toBe(0);
@@ -150,10 +151,8 @@ describe('home-loaders', () => {
         select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }),
       }),
       'rpc:pending_validation_count': () => Promise.resolve({ data: null, error: { message: 'x' } }),
-      'from:users': () => ({
-        select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }),
-      }),
     });
+    myProfile = null;
     const inputs = await loadHeroInputs(c as never, 'u1', new Date('2026-05-09T20:00:00Z'));
     expect(inputs.streak).toBeNull();
     expect(inputs.pendingIdsCount).toBe(0);

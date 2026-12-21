@@ -69,6 +69,65 @@ ALTER TABLE public.users
   -- users_self_update policies, never exposed via users_public_read.
   ADD COLUMN IF NOT EXISTS notification_prefs    jsonb NOT NULL DEFAULT '{}'::jsonb;
 
+-- The signed-in user's own non-public columns (every users column anon may
+-- not read: see "ANON: USERS COLUMN-LEVEL SELECT" at the end of this file).
+-- One row for auth.uid(), none without a session. This is the read path for
+-- one's own private settings, so table grants on users can narrow to public
+-- columns without breaking the owner. SECURITY DEFINER (it must read columns
+-- the caller cannot), EXECUTE for authenticated only (end of file). plpgsql
+-- resolves columns at run time, so it can sit here, before the columns added
+-- further down and before the SQL functions that call it.
+-- MAINTENANCE: a new users column that is not public goes here too;
+-- tests/sql/rls.sql (my-profile-*) checks this list against the anon grant.
+CREATE OR REPLACE FUNCTION public.get_my_profile()
+RETURNS TABLE (
+  id                          uuid,
+  created_at                  timestamptz,
+  updated_at                  timestamptz,
+  preferred_lang              text,
+  observer_license            text,
+  streak_digest_opt_in        boolean,
+  stats_cached_at             timestamptz,
+  stats_json                  jsonb,
+  credentialed_at             timestamptz,
+  credentialed_by             uuid,
+  notification_prefs          jsonb,
+  grace_until                 timestamptz,
+  vote_count                  integer,
+  dismissed_privacy_intro_at  timestamptz,
+  onboarding_completed_at     timestamptz,
+  centroid_geog               geography,
+  country_code_source         text,
+  timezone                    text,
+  last_active_at              timestamptz,
+  surprises_opt_in            boolean,
+  last_observation_defaults   jsonb,
+  email_notifications_enabled boolean,
+  last_digest_sent_at         timestamptz,
+  birthday                    date
+)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN;
+  END IF;
+  RETURN QUERY
+    SELECT u.id, u.created_at, u.updated_at, u.preferred_lang, u.observer_license,
+           u.streak_digest_opt_in, u.stats_cached_at, u.stats_json, u.credentialed_at,
+           u.credentialed_by, u.notification_prefs, u.grace_until, u.vote_count,
+           u.dismissed_privacy_intro_at, u.onboarding_completed_at, u.centroid_geog,
+           u.country_code_source, u.timezone, u.last_active_at, u.surprises_opt_in,
+           u.last_observation_defaults, u.email_notifications_enabled,
+           u.last_digest_sent_at, u.birthday
+      FROM public.users u
+     WHERE u.id = v_uid;
+END
+$$;
+
 -- Auto-create user profile on sign-up. Pulls avatar + display name from
 -- the OAuth provider's metadata when present:
 --   Google → user_metadata.picture (preferred) or .avatar_url
@@ -4999,8 +5058,10 @@ CREATE OR REPLACE FUNCTION public.community_observers_nearby(
 )
 RETURNS SETOF public.community_observers_with_centroid
 LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  -- The viewer's own centroid comes through get_my_profile(): it is not a
+  -- public column.
   WITH viewer AS (
-    SELECT centroid_geog FROM public.users WHERE id = auth.uid()
+    SELECT centroid_geog FROM public.get_my_profile()
   )
   SELECT v.*
     FROM public.community_observers_with_centroid v, viewer
@@ -10842,14 +10903,16 @@ RETURNS jsonb
 LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = public, extensions, pg_temp
 AS $$
+  -- preferred_lang and observer_license are not public columns: they come
+  -- from get_my_profile(), which only ever returns the caller's own row.
   WITH u AS (
-    SELECT id, username, display_name, bio, avatar_url, preferred_lang,
-           is_expert, expert_taxa, observer_license,
-           observation_count, country_code, region_primary,
-           karma_total, joined_at, last_observation_at
-    FROM public.users
-    WHERE id = p_id
-      AND id = auth.uid()
+    SELECT pub.id, pub.username, pub.display_name, pub.bio, pub.avatar_url, me.preferred_lang,
+           pub.is_expert, pub.expert_taxa, me.observer_license,
+           pub.observation_count, pub.country_code, pub.region_primary,
+           pub.karma_total, pub.joined_at, pub.last_observation_at
+    FROM public.users pub
+    JOIN public.get_my_profile() me ON me.id = pub.id
+    WHERE pub.id = p_id
   )
   SELECT CASE WHEN u.id IS NULL THEN NULL ELSE jsonb_build_object(
     'kind',          'self_profile',
@@ -13848,7 +13911,11 @@ BEGIN
     'public.refresh_taxon_rarity()',
     'public.resolve_sponsorship(uuid,public.ai_provider)',
     'public.upsert_vault_secret_by_name(text,text)',
-    'public.delete_photo_atomic(uuid,uuid,boolean)'
+    'public.delete_photo_atomic(uuid,uuid,boolean)',
+    -- No caller anywhere (src, Edge Functions, CLI, Worker); as a definer it
+    -- counted every observation regardless of RLS. Retired from the
+    -- anon/authenticated allowlist when get_my_profile() was added.
+    'public.get_species_stats(uuid)'
   ] LOOP
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', v_fn);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', v_fn);
@@ -14511,3 +14578,9 @@ GRANT SELECT (
   gamification_opt_in,
   hide_from_leaderboards
 ) ON public.users TO anon;
+
+-- get_my_profile(): the caller's own non-public users columns (defined near
+-- the users table). Signed-in only: revoke PUBLIC and anon's default-privilege
+-- grant here, after the definition; authenticated keeps EXECUTE.
+REVOKE EXECUTE ON FUNCTION public.get_my_profile() FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.get_my_profile() TO authenticated, service_role;

@@ -157,7 +157,8 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
-  import { USER_PROFILE_COLUMNS, type UserProfile } from '../lib/types';
+  import type { UserProfile } from '../lib/types';
+  import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
 
   const form = document.getElementById('edit-form') as HTMLFormElement | null;
   const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
@@ -222,11 +223,8 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
       window.location.replace(`${window.location.pathname.startsWith('/es/') ? '/es/ingresar/' : '/en/sign-in/'}`);
       return;
     }
-    const { data: profile } = await supabase
-      .from('users')
-      .select(USER_PROFILE_COLUMNS)
-      .eq('id', user.id)
-      .maybeSingle<UserProfile>();
+    // Own row, public and private columns (get_my_profile()).
+    const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
     if (!profile) return;
 
@@ -295,6 +293,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     if (!user) return;
 
     const { error } = await supabase.from('users').update(payload).eq('id', user.id);
+    invalidateMyProfile();
 
     saveBtn.disabled = false;
     btnLabel.textContent = ORIGINAL;
