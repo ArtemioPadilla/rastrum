@@ -11,7 +11,7 @@
  *   inbox: `inbox.<key> === false` checks (weekly-expert-lottery).
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import en from '../../src/i18n/en.json';
 import es from '../../src/i18n/es.json';
@@ -20,10 +20,10 @@ const ROOT = join(__dirname, '../..');
 const FN_DIR = join(ROOT, 'supabase/functions');
 
 function sources(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) return sources(p);
-    return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [readFileSync(p, 'utf8')] : [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const p = join(dir, entry.name);
+    if (entry.isDirectory()) return sources(p);
+    return entry.isFile() && /\.ts$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) ? [readFileSync(p, 'utf8')] : [];
   });
 }
 
