@@ -14185,3 +14185,23 @@ GRANT  EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) TO serv
 -- apply.
 REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM anon;
 REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
+
+-- Orphan of #766: nearby_similar_species(uuid, numeric, integer, integer)
+-- was removed from this file but never dropped, so it may still exist
+-- (production has it). It is SECURITY DEFINER and nothing calls it; until
+-- the owner decides on the drop, no client role may execute it, whatever
+-- overloads exist. After the blanket GRANT EXECUTE ... TO authenticated
+-- above, which would otherwise re-grant it on every apply. db-sentinel.sql
+-- fails if any overload is executable by anon or authenticated again.
+DO $$
+DECLARE
+  f regprocedure;
+BEGIN
+  FOR f IN
+    SELECT p.oid::regprocedure FROM pg_catalog.pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'nearby_similar_species'
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
+  END LOOP;
+END
+$$;
