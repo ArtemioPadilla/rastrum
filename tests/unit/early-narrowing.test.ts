@@ -1,0 +1,150 @@
+/**
+ * Blanket grants near the top of supabase-schema.sql give anon SELECT and
+ * authenticated SELECT/INSERT/UPDATE/DELETE on every table. db-apply runs the
+ * file statement by statement, so each object stays that open until its own
+ * narrowing further down: for the whole apply, or until the next good one if
+ * an apply stops part-way. Where RLS admits the rows, the narrowing is the
+ * only gate, so it must also happen right after the blanket grants.
+ *
+ * 1. The early lists in the "OTHER COLUMN-GATED OBJECTS" block equal the
+ *    grants restated further down.
+ * 2. Ratchet: every later REVOKE that narrows a blanket anon/authenticated
+ *    table privilege is either narrowed early too or listed in RLS_GATED
+ *    with the reason RLS alone already prevents harm.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const schema = readFileSync(join(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
+const sql = schema.replace(/--[^\n]*/g, '');
+
+const BLANKET = sql.indexOf('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES    IN SCHEMA public TO authenticated;');
+const EARLY_START = sql.indexOf('DO $narrow_column_gated$');
+const EARLY_END = sql.indexOf('$narrow_column_gated$;', EARLY_START);
+const USERS_EARLY_START = sql.indexOf('DO $narrow_users_select_anon$');
+const USERS_EARLY_END = sql.indexOf('$narrow_users_select$;');
+const early = sql.slice(EARLY_START, EARLY_END);
+
+function earlyArray(name: string): string[] {
+  const m = early.match(new RegExp(`${name} CONSTANT text\\[\\] := ARRAY\\[([^\\]]*)\\]`));
+  if (!m) throw new Error(`early block has no ${name}`);
+  return [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
+}
+
+/** Column lists of `GRANT <priv> (cols) ON public.<tbl> TO ...<role>...` after the early block. */
+function lateColumnGrants(priv: string, tbl: string, role: string): string[][] {
+  const late = sql.slice(EARLY_END);
+  const re = new RegExp(`GRANT\\s+${priv}\\s*\\(([^)]*)\\)\\s*ON\\s+public\\.${tbl}\\s+TO\\s+([^;]*);`, 'g');
+  return [...late.matchAll(re)]
+    .filter((m) => m[2].split(',').map((r) => r.trim()).includes(role))
+    .map((m) => m[1].split(',').map((c) => c.trim()).filter(Boolean));
+}
+
+const union = (lists: string[][]) => [...new Set(lists.flat())];
+const sorted = (xs: string[]) => [...xs].sort();
+
+describe('early narrowing lists equal the late grants', () => {
+  it('the blocks exist, right after the blanket grants and the users block', () => {
+    expect(BLANKET).toBeGreaterThan(0);
+    expect(USERS_EARLY_START).toBeGreaterThan(BLANKET);
+    expect(EARLY_START).toBeGreaterThan(USERS_EARLY_END);
+    // Nothing but the two users blocks sits between the blanket grants and this one.
+    expect(sql.slice(USERS_EARLY_END, EARLY_START)).not.toMatch(/CREATE|ALTER TABLE|INSERT INTO/);
+  });
+
+  it('observations SELECT (anon and authenticated)', () => {
+    for (const role of ['anon', 'authenticated']) {
+      const late = lateColumnGrants('SELECT', 'observations', role);
+      expect(late).toHaveLength(1);
+      expect(sorted(earlyArray('v_obs_select'))).toEqual(sorted(late[0]));
+    }
+    expect(earlyArray('v_obs_select')).not.toContain('location');
+  });
+
+  it('users UPDATE (authenticated): the union of every column grant', () => {
+    const late = lateColumnGrants('UPDATE', 'users', 'authenticated');
+    expect(late.length).toBeGreaterThan(1);
+    expect(sorted(earlyArray('v_users_update'))).toEqual(sorted(union(late)));
+    for (const guarded of ['is_expert', 'credentialed_researcher', 'karma_total']) {
+      expect(earlyArray('v_users_update')).not.toContain(guarded);
+    }
+  });
+
+  it('sponsorships SELECT and sponsor_pools UPDATE', () => {
+    for (const role of ['anon', 'authenticated']) {
+      expect(sorted(earlyArray('v_sponsorships_select')))
+        .toEqual(sorted(union(lateColumnGrants('SELECT', 'sponsorships', role))));
+    }
+    expect(sorted(earlyArray('v_sponsor_pools_update')))
+      .toEqual(sorted(union(lateColumnGrants('UPDATE', 'sponsor_pools', 'authenticated'))));
+  });
+
+  it('materialized views without RLS get no client privilege early', () => {
+    const late = [...sql.slice(EARLY_END).matchAll(
+      /REVOKE\s+(?:ALL|SELECT)\s+ON\s+public\.([a-z0-9_]+)\s+FROM\s+[^;]*\b(?:anon|authenticated)\b[^;]*;/g)]
+      .map((m) => m[1]);
+    for (const mv of earlyArray('v_no_client')) expect(late).toContain(mv);
+  });
+});
+
+// Late narrowings where RLS already prevents harm during the window.
+const RLS_GATED: Record<string, string> = {
+  pool_donation_awards: 'RLS on with no client policy: every client read and write is denied',
+  ai_accuracy_weekly: 'RLS on with no client policy: every client read and write is denied',
+  probable_taxa_cache: 'only writes are narrowed, and RLS has no write policy',
+  ai_accuracy: 'security_invoker view over RLS-protected tables',
+  ai_accuracy_public: 'public read is intended: revoked then SELECT re-granted to anon/authenticated',
+  community_observers_with_centroid: 'security_invoker view; centroid_geog is gated early by the users block',
+  moderator_trust_scores: 'security_invoker view over role-gated tables',
+};
+
+describe('ratchet: late narrowings of the blanket grants are covered early', () => {
+  const earlyObjects = new Set([
+    'observations', 'users', 'sponsorships', 'sponsor_pools',
+    ...earlyArray('v_no_client'),
+  ]);
+
+  const lateNarrowings = [...sql.slice(EARLY_END).matchAll(
+    /REVOKE\s+([^;]*?)\s+ON\s+(?:TABLE\s+)?public\.([a-z0-9_]+)\s+FROM\s+([^;]*);/g)]
+    .filter((m) => /\b(SELECT|INSERT|UPDATE|DELETE|ALL)\b/.test(m[1]) && !/\(/.test(m[1]))
+    .filter((m) => /\b(anon|authenticated)\b/.test(m[3]))
+    .map((m) => m[2]);
+
+  it('finds the known late narrowings (sanity)', () => {
+    expect(lateNarrowings).toEqual(expect.arrayContaining(['observations', 'users', 'sponsorships']));
+  });
+
+  it('every one is narrowed early or listed with a reason', () => {
+    const uncovered = [...new Set(lateNarrowings)].filter((t) => !earlyObjects.has(t) && !(t in RLS_GATED));
+    expect(uncovered, 'narrow it in the early block, or add it to RLS_GATED with the reason RLS suffices').toEqual([]);
+  });
+
+  it('nothing after the early block re-grants a narrowed privilege at table level', () => {
+    const narrowed: Array<[string, string[], string[]]> = [
+      ['observations', ['SELECT'], ['anon', 'authenticated']],
+      ['users', ['UPDATE'], ['authenticated']],
+      ['sponsorships', ['SELECT'], ['anon', 'authenticated']],
+      ['sponsor_pools', ['UPDATE'], ['authenticated']],
+      ...earlyArray('v_no_client').map((mv): [string, string[], string[]] =>
+        [mv, ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], ['anon', 'authenticated']]),
+    ];
+    const late = sql.slice(EARLY_END);
+    const reopened: string[] = [];
+    for (const m of late.matchAll(/GRANT\s+([^;(]*?)\s+ON\s+(?:TABLE\s+)?public\.([a-z0-9_]+)\s+TO\s+([^;]*);/g)) {
+      const privs = m[1].split(',').map((p) => p.trim().toUpperCase());
+      const roles = m[3].split(',').map((r) => r.trim());
+      for (const [obj, ps, rs] of narrowed) {
+        if (m[2] !== obj) continue;
+        if (!ps.some((p) => privs.includes(p) || privs.includes('ALL'))) continue;
+        if (!rs.some((r) => roles.includes(r))) continue;
+        reopened.push(m[0].replace(/\s+/g, ' '));
+      }
+    }
+    expect(reopened, 'grant columns, or a privilege the early block leaves alone').toEqual([]);
+  });
+
+  it('every RLS_GATED entry is still narrowed late', () => {
+    for (const t of Object.keys(RLS_GATED)) expect(lateNarrowings, t).toContain(t);
+  });
+});
