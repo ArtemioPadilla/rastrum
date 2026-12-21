@@ -154,11 +154,10 @@ async function syncOne(record: ObservationRecord): Promise<void> {
             localStorage.setItem('rastrum.obs.firstSyncedAt', new Date().toISOString());
           }
         } catch { /* private mode / storage disabled — non-fatal */ }
-        const { data: userRow } = await supabase
-          .from('users')
-          .select('created_at')
-          .eq('id', observerRef.id)
-          .maybeSingle();
+        // created_at is not a public users column: read through get_my_profile()
+        // (the observer here is the signed-in user).
+        const { getMyProfile } = await import('./my-profile');
+        const userRow = await getMyProfile();
         const { cohortWeek, daysSince } = await import('./posthog-events');
         (window as unknown as { posthog?: { capture: (e: string, p?: Record<string, unknown>) => void } })
           .posthog?.capture('onboarding:first_observation', {
