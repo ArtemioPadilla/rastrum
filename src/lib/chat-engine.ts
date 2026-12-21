@@ -9,6 +9,7 @@
  * of accumulated output. Anything else is treated as prose.
  */
 import { runTool, toolDefinitions, buildUpdateNotesAction } from './chat-tools';
+import type { ToolContext } from './chat-tools';
 import type { ChatAction } from './chat-tools';
 // NOTE: local-ai is dynamically imported below — a static import would
 // drag the ~5.8 MB WebLLM bundle into the initial load graph. The
@@ -29,6 +30,8 @@ export interface StreamChatInput {
   messages: ChatMessage[];
   /** Optional override; default tries Gemma then Llama. */
   prefer?: 'gemma' | 'llama';
+  /** Signed out, only anon-executable tools are offered and run. Default false. */
+  signedIn?: boolean;
 }
 
 const TOOL_RE = /^\s*\{\s*"tool"\s*:/;
@@ -41,8 +44,8 @@ const MAX_TOOL_ROUNDS = 3;
 const TOKEN_BUDGET_CHARS = 4000;
 const SYSTEM_TOOLS_PROMPT = `You may emit a JSON tool call to look up data. Tools available:\n%TOOLS%\nWhen calling a tool, respond with ONLY a JSON object: {"tool": "<name>", "args": { ... }}. Otherwise reply in prose. Use tools sparingly.`;
 
-function withToolPrompt(messages: ChatMessage[]): ChatMessage[] {
-  const sys = SYSTEM_TOOLS_PROMPT.replace('%TOOLS%', toolDefinitions());
+function withToolPrompt(messages: ChatMessage[], ctx: ToolContext): ChatMessage[] {
+  const sys = SYSTEM_TOOLS_PROMPT.replace('%TOOLS%', toolDefinitions(ctx));
   return [{ role: 'system', content: sys }, ...messages];
 }
 
@@ -125,7 +128,8 @@ function levenshtein(a: string, b: string, maxDist = 100): number {
  *   { type: 'error', message }         — terminal error
  */
 export async function* streamChat(input: StreamChatInput): AsyncIterable<StreamEvent> {
-  const messages = withToolPrompt(input.messages);
+  const ctx: ToolContext = { signedIn: input.signedIn ?? false };
+  const messages = withToolPrompt(input.messages, ctx);
   let toolRounds = 0;
   let accumulatedTextChars = 0;
   // Circuit breaker: track (toolName, stringifiedArgs) pairs called this turn.
@@ -204,7 +208,7 @@ export async function* streamChat(input: StreamChatInput): AsyncIterable<StreamE
 
       calledTools.push({ tool: parsed.tool, argsStr });
       yield { type: 'tool_call', tool: parsed.tool, args: parsed.args ?? {}, round: toolRounds };
-      const result = await runTool({ name: parsed.tool, args: parsed.args ?? {} });
+      const result = await runTool({ name: parsed.tool, args: parsed.args ?? {} }, ctx);
       yield { type: 'tool_result', tool: parsed.tool, result, round: toolRounds };
       toolRounds++;
       messages.push({ role: 'assistant', content: toolCallText });

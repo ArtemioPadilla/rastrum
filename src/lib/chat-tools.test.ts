@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const rpcMock = vi.fn();
 vi.mock('./supabase', () => ({ getSupabase: () => ({ rpc: rpcMock }) }));
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { runTool, listTools, toolDefinitions } from './chat-tools';
 
 beforeEach(() => {
@@ -46,16 +48,36 @@ describe('chat-tools', () => {
     expect(r).toEqual({ ok: true, data: [{ id: 'a' }] });
   });
 
-  it('runTool: RPC network error → {error: "network"}', async () => {
-    rpcMock.mockResolvedValue({ data: null, error: { message: 'fetch failed' } });
+  it('runTool: RPC error → bare {error: "network"}, never the database text', async () => {
+    rpcMock.mockResolvedValue({ data: null, error: { message: 'permission denied for function chat_find_species' } });
     const r = await runTool({ name: 'find_species', args: { p_query: 'x' } });
-    expect(r).toMatchObject({ error: 'network' });
+    expect(r).toEqual({ error: 'network' });
+    expect(JSON.stringify(r)).not.toContain('permission');
   });
 
-  it('runTool: thrown promise → {error: "offline"}', async () => {
+  it('runTool: thrown promise → bare {error: "offline"}', async () => {
     rpcMock.mockRejectedValue(new Error('Failed to fetch'));
     const r = await runTool({ name: 'find_species', args: { p_query: 'x' } });
-    expect(r).toMatchObject({ error: 'offline' });
+    expect(r).toEqual({ error: 'offline' });
+  });
+
+  it('signed out: only find_location is offered', () => {
+    expect(listTools({ signedIn: false }).map((t) => t.name)).toEqual(['find_location']);
+    expect(JSON.parse(toolDefinitions({ signedIn: false })).map((t: { name: string }) => t.name)).toEqual(['find_location']);
+    expect(listTools({ signedIn: true }).length).toBeGreaterThan(5);
+  });
+
+  it('signed out: a signed-in-only tool is refused without calling the database', async () => {
+    rpcMock.mockClear();
+    const r = await runTool({ name: 'find_species', args: { p_query: 'x' } }, { signedIn: false });
+    expect(r).toEqual({ error: 'auth_required' });
+    expect(rpcMock).not.toHaveBeenCalled();
+  });
+
+  it('signed out: find_location still runs', async () => {
+    rpcMock.mockResolvedValue({ data: [], error: null });
+    const r = await runTool({ name: 'find_location', args: { p_query: 'Oaxaca' } }, { signedIn: false });
+    expect(r).toEqual({ ok: true, data: [] });
   });
 
   it('find_observations validates radius_km is a number', async () => {
@@ -71,5 +93,15 @@ describe('chat-tools', () => {
       args: { p_filters: { radius_km: 'far' } },
     });
     expect(bad).toMatchObject({ error: 'invalid_args' });
+  });
+
+  it("each tool's anon flag matches the schema: offered signed out only if anon may execute its RPC", () => {
+    const schema = readFileSync(join(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
+    for (const t of listTools()) {
+      const rpc = `chat_${t.name}`;
+      expect(schema, rpc).toContain(`FUNCTION public.${rpc}(`);
+      const anonGrant = new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${rpc}\\([^)]*\\)[^;]*\\banon\\b`).test(schema);
+      expect(!!t.anon, rpc).toBe(anonGrant);
+    }
   });
 });
