@@ -129,6 +129,16 @@ describe('public.users reads', () => {
     }
   });
 
+  it("authenticated's column grant is MY_PUBLIC_COLUMNS plus centroid_geog and observer_license", () => {
+    const block = schema.split('-- AUTHENTICATED: USERS COLUMN-LEVEL SELECT')[1] ?? '';
+    const m = block.match(/v_public CONSTANT text := ((?:'[^']*'\s*)+);/);
+    expect(m, 'v_public in the authenticated block').toBeTruthy();
+    const list = [...m![1].matchAll(/'([^']*)'/g)].map((x) => x[1]).join('');
+    const cols = list.split(',').map((c) => c.trim()).filter(Boolean);
+    expect(cols).toEqual(MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim()));
+    expect(block).toContain("GRANT SELECT (%s, centroid_geog, observer_license) ON public.users TO authenticated");
+  });
+
   it('getMyProfile() covers every users column: public from the table (= the anon grant), private from get_my_profile()', () => {
     const cols = new Set<string>();
     const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);

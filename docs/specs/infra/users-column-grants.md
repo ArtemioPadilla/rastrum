@@ -99,8 +99,26 @@ readable by anon. Client code reads `users` with explicit column lists
 `tests/unit/users-select-explicit.test.ts` and `tests/sql/rls.sql`
 (`anon-users-*`).
 
-`authenticated` still holds table-level SELECT on `users` (an own-row read
-path is a separate change).
+## Readable by `authenticated` (column-level SELECT)
+
+Signed-in users read other users' public columns through the table and
+**their own** private columns only through `get_my_profile()` (SECURITY
+DEFINER, returns the caller's row; client: `getMyProfile()` in
+`src/lib/my-profile.ts`). `authenticated` gets the anon list plus:
+
+| Column | Needed by |
+|---|---|
+| `centroid_geog` | `community_observers_with_centroid` (M28 Nearby, signed-in only) and `community_observers_nearby()` |
+| `observer_license` | Moderation console: filter / show observers' default licence |
+
+The grant is applied by a guarded block (`AUTHENTICATED: USERS COLUMN-LEVEL
+SELECT`, end of `supabase-schema.sql`): it first checks, as authenticated for
+an existing user, that `get_my_profile()` and the client's table read work,
+then revokes and grants, then checks again (own private columns, client read,
+`birthday` denied, a `notification_prefs` update allowed). Any failure rolls
+the whole block back. `scripts/db-sentinel.sql` repeats the live check after
+every apply; `tests/sql/rls.sql` (`auth-users-*`) asserts the exact grant,
+cross-user denials and every settings write.
 
 ## Pattern checklist for new triggers / functions
 

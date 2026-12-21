@@ -220,4 +220,55 @@ SELECT proname FROM pg_proc
   JOIN pg_namespace ON pg_namespace.oid = pg_proc.pronamespace
   WHERE nspname = 'public' AND proname = 'has_active_sponsorship';
 
+-- Live check of the users read/write paths as a signed-in user (schema
+-- block "AUTHENTICATED: USERS COLUMN-LEVEL SELECT"). For one existing user,
+-- acting as authenticated: their own private columns come through
+-- get_my_profile(), SELECT birthday FROM users is denied, and an UPDATE of
+-- their own notification_prefs works (rolled back). Prints only
+-- pass / skipped (no users); raises on failure. Role and claims are local to
+-- this block's transaction.
+DO $users_live_check$
+DECLARE
+  v_uid uuid;
+  n int;
+  denied boolean := false;
+BEGIN
+  SELECT id INTO v_uid FROM public.users ORDER BY created_at LIMIT 1;
+  IF v_uid IS NULL THEN
+    RAISE NOTICE 'users live check: skipped (no users)';
+    RETURN;
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub', v_uid::text, true);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  SELECT count(*) INTO n FROM public.get_my_profile();
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'users live check failed: get_my_profile()';
+  END IF;
+
+  BEGIN
+    PERFORM birthday FROM public.users WHERE id = v_uid;
+  EXCEPTION WHEN insufficient_privilege THEN denied := true;
+  END;
+  IF NOT denied THEN
+    RAISE EXCEPTION 'users live check failed: birthday readable through the table';
+  END IF;
+
+  BEGIN
+    UPDATE public.users SET notification_prefs = '{"sentinel":true}'::jsonb WHERE id = v_uid;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'users live check failed: notification_prefs update';
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'sentinel-rollback';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'sentinel-rollback' THEN RAISE; END IF;
+  END;
+
+  EXECUTE 'RESET ROLE';
+  RAISE NOTICE 'users live check: pass';
+END
+$users_live_check$;
+
 SELECT 'sentinel ok' AS status;

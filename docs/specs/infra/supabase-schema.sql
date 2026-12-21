@@ -14584,3 +14584,116 @@ GRANT SELECT (
 -- grant here, after the definition; authenticated keeps EXECUTE.
 REVOKE EXECUTE ON FUNCTION public.get_my_profile() FROM PUBLIC, anon;
 GRANT  EXECUTE ON FUNCTION public.get_my_profile() TO authenticated, service_role;
+
+-- Settings the client writes to the user's own row that had no column-level
+-- UPDATE grant, so every save failed with "permission denied" (the callers
+-- swallow the error): Profile → Notifications (notification_prefs), the
+-- onboarding tour (onboarding_completed_at) and the observation form's
+-- remembered defaults (last_observation_defaults). RLS users_self_update
+-- still limits the row to the caller's own. Asserted in tests/sql/rls.sql
+-- (auth-users-3) and scripts/db-sentinel.sql.
+GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defaults)
+  ON public.users TO authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- AUTHENTICATED: USERS COLUMN-LEVEL SELECT (2026-12-21)
+-- ════════════════════════════════════════════════════════════════════════
+-- A signed-in user reads other users' public columns through the table and
+-- their own private ones only through get_my_profile() (src/lib/my-profile.ts
+-- getMyProfile()). So authenticated gets the anon list plus what signed-in
+-- surfaces need about other users:
+--   centroid_geog     community_observers_with_centroid (M28 Nearby, signed-in
+--                     only by design) and community_observers_nearby()
+--   observer_license  the moderation console filters and shows observers'
+--                     default licence (licences of published observations are
+--                     public anyway)
+-- Nothing that runs as the caller reads any other users column: no INVOKER
+-- trigger reads users; RLS policy subqueries read id, profile_public,
+-- gamification_opt_in, credentialed_researcher; INVOKER views and functions
+-- read public columns (chat_self_profile_card and community_observers_nearby
+-- read the caller's private ones through get_my_profile()). Writes keep
+-- working: UPDATE needs SELECT only on the columns it filters on (id).
+-- Asserted in tests/sql/rls.sql (auth-users-*) and scripts/db-sentinel.sql.
+--
+-- ⚠ MAINTENANCE: a new users column is private to authenticated unless added
+-- here (and to anon's list, if signed-out surfaces need it). Keep
+-- MY_PUBLIC_COLUMNS in src/lib/my-profile.ts in step.
+--
+-- Guarded, all or nothing: one DO block checks that the replacement read
+-- path works in THIS database (as authenticated, for an existing user:
+-- get_my_profile() returns the row, and the table read the client makes
+-- succeeds), then revokes and grants, then checks again under the new
+-- grants (own private columns via get_my_profile(), the client's table read,
+-- birthday denied, an UPDATE of notification_prefs allowed). Any failure
+-- raises, the whole block rolls back, and with ON_ERROR_STOP the apply stops
+-- with authenticated's access unchanged.
+DO $guard_authenticated_users$
+DECLARE
+  v_uid  uuid;
+  v_cols text;
+  v_public CONSTANT text := 'id, username, display_name, bio, avatar_url, region_primary, '
+    'country_code, joined_at, is_expert, expert_taxa, credentialed_researcher, karma_total, '
+    'karma_updated_at, observation_count, species_count, obs_count_7d, obs_count_30d, '
+    'last_observation_at, follower_count, following_count, profile_public, profile_privacy, '
+    'gamification_opt_in, hide_from_leaderboards';
+  n int;
+  denied boolean;
+BEGIN
+  SELECT id INTO v_uid FROM public.users ORDER BY created_at LIMIT 1;
+
+  -- 1. Before: the replacement path works for an existing user.
+  IF v_uid IS NOT NULL THEN
+    PERFORM set_config('request.jwt.claim.sub', v_uid::text, true);
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO n FROM public.get_my_profile();
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: get_my_profile() returned % rows for an existing user before the revoke', n;
+    END IF;
+    EXECUTE format('SELECT count(*) FROM (SELECT %s FROM public.users WHERE id = $1) s', v_public) INTO n USING v_uid;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: the client table read failed before the revoke';
+    END IF;
+    EXECUTE 'RESET ROLE';
+  END IF;
+
+  -- 2. Revoke table-level and every column, then grant the list.
+  REVOKE SELECT ON public.users FROM authenticated;
+  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) INTO v_cols
+    FROM pg_attribute
+   WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped;
+  EXECUTE format('REVOKE SELECT (%s) ON public.users FROM authenticated', v_cols);
+  EXECUTE format('GRANT SELECT (%s, centroid_geog, observer_license) ON public.users TO authenticated', v_public);
+
+  -- 3. After: same checks under the new grants, plus a denial and a write.
+  IF v_uid IS NOT NULL THEN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO n FROM public.get_my_profile() WHERE birthday IS NOT DISTINCT FROM birthday;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: get_my_profile() failed after the revoke';
+    END IF;
+    EXECUTE format('SELECT count(*) FROM (SELECT %s FROM public.users WHERE id = $1) s', v_public) INTO n USING v_uid;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: the client table read failed after the revoke';
+    END IF;
+    denied := false;
+    BEGIN
+      PERFORM birthday FROM public.users WHERE id = v_uid;
+    EXCEPTION WHEN insufficient_privilege THEN denied := true;
+    END;
+    IF NOT denied THEN
+      RAISE EXCEPTION 'guard: authenticated can still read users.birthday';
+    END IF;
+    BEGIN
+      -- As the client does: a literal value (rolled back right after).
+      UPDATE public.users SET notification_prefs = '{"guard":true}'::jsonb WHERE id = v_uid;
+      RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'guard-rollback';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'guard-rollback' THEN RAISE; END IF;
+    END;
+    EXECUTE 'RESET ROLE';
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claims', '', true);
+  END IF;
+END
+$guard_authenticated_users$;
