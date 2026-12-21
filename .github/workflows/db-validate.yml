@@ -225,8 +225,10 @@ jobs:
       - name: anon privileges after a single apply
         # A fresh install gets one apply. With Supabase's default privileges
         # every table starts with ALL for anon, so the schema's own revokes
-        # must leave anon read-only after that one pass, and no function the
-        # schema revokes from PUBLIC may still carry a PUBLIC grant.
+        # must leave anon read-only after that one pass (no table writes, no
+        # sequence USAGE/UPDATE), authenticated without TRUNCATE/REFERENCES/
+        # TRIGGER, and no function the schema revokes from PUBLIC may still
+        # carry a PUBLIC grant.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
@@ -244,6 +246,17 @@ jobs:
                WHERE p.oid = 'public.station_trap_nights(uuid,date,date)'::regprocedure
                  AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'),
               'station_trap_nights has no PUBLIC EXECUTE grant';
+            SELECT array_agg(c.relname::text || ':' || priv ORDER BY 1) INTO bad
+              FROM pg_class c, unnest(ARRAY['USAGE', 'UPDATE']) priv
+             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S'
+               AND has_sequence_privilege('anon', c.oid, priv);
+            ASSERT bad IS NULL, format('anon holds USAGE/UPDATE on sequences: %s', bad);
+            SELECT array_agg(DISTINCT table_name || ':' || privilege_type ORDER BY table_name || ':' || privilege_type)
+              INTO bad
+              FROM information_schema.role_table_grants
+             WHERE grantee = 'authenticated' AND table_schema = 'public'
+               AND privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER');
+            ASSERT bad IS NULL, format('authenticated holds TRUNCATE/REFERENCES/TRIGGER: %s', bad);
           END $$;
           SQL
 
@@ -256,8 +269,10 @@ jobs:
         # #867-proposed body, which reads places columns that do not exist),
         # badge_eligible_country_diversity(integer) with a parameter DEFAULT
         # (CREATE OR REPLACE cannot drop it; that broke db-apply after
-        # #1308), and the #766 orphan nearby_similar_species(), a definer
-        # function granted to anon (two overloads). The second pass must
+        # #1308), and the #766 leftovers (cascade_config,
+        # taxon_pair_disambiguations, nearby_similar_species x2,
+        # jsonb_to_geography, granted to anon) with duplicate places
+        # indexes. The second pass must
         # apply over all of it, as production does, and converge it (checked
         # after that pass).
         run: |
@@ -305,21 +320,43 @@ jobs:
           ALTER TABLE public.observations DISABLE TRIGGER USER;
           UPDATE public.observations SET country_code = 'mex' WHERE observer_id = 'd1f7d1f7-0000-0000-0000-000000000001';
           ALTER TABLE public.observations ENABLE TRIGGER USER;
-          -- #766 orphan: a definer function the schema no longer defines,
-          -- granted to anon as production has it.
+          -- #766 leftovers as production has them: two tables (with a
+          -- foreign key, constraints, a policy and the anon grant) and two
+          -- definer functions granted to everyone, plus duplicate indexes on
+          -- places.
+          CREATE TABLE public.cascade_config (
+            key text PRIMARY KEY, value jsonb, description_en text, description_es text,
+            updated_at timestamptz DEFAULT now(), updated_by uuid REFERENCES public.users(id));
+          ALTER TABLE public.cascade_config ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY cascade_config_public_read ON public.cascade_config FOR SELECT USING (true);
+          GRANT ALL ON public.cascade_config TO anon, authenticated;
+          CREATE TABLE public.taxon_pair_disambiguations (
+            taxon_a text NOT NULL, taxon_b text NOT NULL, prompt_en text, prompt_es text,
+            source text, created_at timestamptz DEFAULT now(),
+            PRIMARY KEY (taxon_a, taxon_b),
+            CONSTRAINT taxon_pair_disambiguations_canonical CHECK (taxon_a < taxon_b));
+          ALTER TABLE public.taxon_pair_disambiguations ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY taxon_pair_disambiguations_public_read ON public.taxon_pair_disambiguations FOR SELECT USING (true);
+          GRANT ALL ON public.taxon_pair_disambiguations TO anon, authenticated;
+          INSERT INTO public.cascade_config (key, value) VALUES ('drift_sim', '{"kept": true}');
+          INSERT INTO public.taxon_pair_disambiguations (taxon_a, taxon_b, source) VALUES ('Bufo', 'Rhinella', 'drift_sim');
           CREATE OR REPLACE FUNCTION public.nearby_similar_species(
               p_obs_id uuid, p_radius_m numeric, p_window_days integer, p_limit integer)
             RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
             SET search_path = public, pg_temp
-            AS $$ SELECT NULL::uuid WHERE false $$;
-          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer)
-            TO PUBLIC, anon, authenticated;
+            AS $$ SELECT o.id FROM public.observations o WHERE o.id = p_obs_id $$;
           CREATE OR REPLACE FUNCTION public.nearby_similar_species(p_obs_id uuid, p_radius_m double precision)
             RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
             SET search_path = public, pg_temp
             AS $$ SELECT NULL::uuid WHERE false $$;
-          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, double precision)
+          CREATE OR REPLACE FUNCTION public.jsonb_to_geography(g jsonb)
+            RETURNS geography LANGUAGE sql IMMUTABLE
+            AS $$ SELECT ST_GeomFromGeoJSON(g::text)::geography $$;
+          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer),
+            public.nearby_similar_species(uuid, double precision), public.jsonb_to_geography(jsonb)
             TO PUBLIC, anon, authenticated;
+          CREATE INDEX places_geo_idx ON public.places USING gist (geometry);
+          CREATE INDEX places_slug_idx ON public.places (slug);
           DROP FUNCTION IF EXISTS public.badge_eligible_country_diversity(integer);
           CREATE FUNCTION public.badge_eligible_country_diversity(p_min integer DEFAULT 2)
             RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = public, pg_temp
@@ -404,25 +441,119 @@ jobs:
           SQL
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
 
-      - name: Orphaned definer function revoked
-        # Every overload of the #766 orphan created by the drift step must
-        # end with no EXECUTE for PUBLIC, anon or authenticated after the
-        # second pass.
+      - name: Leftovers archived (#766)
+        # After the second pass the leftovers live in the private archive
+        # schema with no client privileges, the duplicate places indexes are
+        # gone, and the schema's own places indexes remain.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           DO $$
           BEGIN
-            ASSERT (SELECT count(*) FROM pg_proc
-                     WHERE pronamespace = 'public'::regnamespace AND proname = 'nearby_similar_species') = 2,
-              'drift step created both orphan overloads';
+            ASSERT to_regclass('public.cascade_config') IS NULL
+               AND to_regclass('public.taxon_pair_disambiguations') IS NULL, 'leftover tables left public';
+            ASSERT to_regclass('archive.cascade_config') IS NOT NULL
+               AND to_regclass('archive.taxon_pair_disambiguations') IS NOT NULL, 'leftover tables archived';
+            ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+                                AND proname IN ('nearby_similar_species', 'jsonb_to_geography')),
+              'leftover functions left public';
+            ASSERT (SELECT count(*) FROM pg_proc WHERE pronamespace = 'archive'::regnamespace
+                     AND proname IN ('nearby_similar_species', 'jsonb_to_geography')) = 3,
+              'all three leftover functions archived';
+            ASSERT (SELECT value ->> 'kept' FROM archive.cascade_config WHERE key = 'drift_sim') = 'true'
+               AND EXISTS (SELECT 1 FROM archive.taxon_pair_disambiguations WHERE source = 'drift_sim'),
+              'archived tables kept their rows';
             ASSERT NOT EXISTS (
-              SELECT 1 FROM pg_proc p
-               WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'nearby_similar_species'
-                 AND (has_function_privilege('anon', p.oid, 'EXECUTE')
-                      OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
-                      OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0))),
-              'no orphan overload is executable by PUBLIC, anon or authenticated';
+              SELECT 1 FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r
+               WHERE c.relnamespace = 'archive'::regnamespace AND c.relkind = 'r'
+                 AND has_table_privilege(r, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+              'no client privilege on archived tables';
+            ASSERT NOT EXISTS (
+              SELECT 1 FROM pg_proc p, unnest(ARRAY['anon', 'authenticated']) r
+               WHERE p.pronamespace = 'archive'::regnamespace AND has_function_privilege(r, p.oid, 'EXECUTE')),
+              'no client EXECUTE on archived functions';
+            ASSERT NOT has_schema_privilege('anon', 'archive', 'USAGE')
+               AND NOT has_schema_privilege('authenticated', 'archive', 'USAGE'), 'archive schema is private';
+            ASSERT to_regclass('public.places_geo_idx') IS NULL AND to_regclass('public.places_slug_idx') IS NULL,
+              'duplicate places indexes dropped';
+            ASSERT to_regclass('public.idx_places_geometry') IS NOT NULL, 'idx_places_geometry kept';
+            ASSERT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                            WHERE i.indrelid = 'public.places'::regclass AND i.indisunique
+                              AND i.indnatts = 1 AND a.attname = 'slug'), 'unique key on places(slug) kept';
           END $$;
+          SQL
+
+      - name: Archive and index safety cases
+        # A leftover still referenced (from a view, or a pg_cron command) must
+        # abort the apply with nothing moved; an index named like a duplicate
+        # but defined differently must be kept with a warning; a leftover
+        # recreated in public while its archive name is taken is kept with a
+        # warning but not callable. Each case is undone after.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.cascade_config (key text PRIMARY KEY);
+          CREATE VIEW public.drift_sim_uses_cascade_config WITH (security_invoker = true)
+            AS SELECT key FROM public.cascade_config;
+          CREATE OR REPLACE FUNCTION public.jsonb_to_geography(g jsonb)
+            RETURNS geography LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::geography $$;
+          SQL
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"; then
+            echo "apply succeeded although a leftover is still referenced" >&2; exit 1
+          fi
+          grep -q 'archiving the #766 leftovers aborted, nothing changed: still referenced by' "$RUNNER_TEMP/apply.err"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            ASSERT to_regclass('public.cascade_config') IS NOT NULL, 'referenced table not moved';
+            ASSERT to_regprocedure('public.jsonb_to_geography(jsonb)') IS NOT NULL, 'unreferenced leftover not moved either';
+          END $$;
+          DROP VIEW public.drift_sim_uses_cascade_config;
+          DROP TABLE public.cascade_config;
+          DROP FUNCTION public.jsonb_to_geography(jsonb);
+          CREATE INDEX places_geo_idx ON public.places USING gist (geometry) WHERE obs_count > 0;
+          CREATE INDEX places_slug_idx ON public.places (slug text_pattern_ops);
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  public.places_geo_idx kept: not identical to idx_places_geometry' "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  public.places_slug_idx kept: not a plain duplicate' "$RUNNER_TEMP/apply.err"
+          # Kept on purpose, so the sentinel must not fail on them.
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/db-sentinel.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            ASSERT to_regclass('public.places_geo_idx') IS NOT NULL AND to_regclass('public.places_slug_idx') IS NOT NULL,
+              'differently defined indexes kept';
+          END $$;
+          DROP INDEX public.places_geo_idx;
+          DROP INDEX public.places_slug_idx;
+          -- A pg_cron command that names a leftover also aborts the move.
+          CREATE FUNCTION public.jsonb_to_geography(g jsonb, srid integer)
+            RETURNS geography LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::geography $$;
+          SELECT cron.schedule('drift-sim-uses-leftover', '0 * * * *', 'SELECT public.jsonb_to_geography(''{}'', 4326)');
+          SQL
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"; then
+            echo "apply succeeded although a cron job names a leftover" >&2; exit 1
+          fi
+          grep -q 'cron job drift-sim-uses-leftover' "$RUNNER_TEMP/apply.err"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          SELECT cron.unschedule('drift-sim-uses-leftover');
+          DROP FUNCTION public.jsonb_to_geography(jsonb, integer);
+          -- A leftover recreated in public while its archive name is taken
+          -- is kept (with a warning) but loses every client privilege.
+          CREATE FUNCTION public.nearby_similar_species(
+              p_obs_id uuid, p_radius_m numeric, p_window_days integer, p_limit integer)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer) TO PUBLIC, anon, authenticated;
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  archiving the #766 leftovers skipped, nothing changed: archive already has' "$RUNNER_TEMP/apply.err"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE fn constant text := 'public.nearby_similar_species(uuid, numeric, integer, integer)';
+          BEGIN
+            ASSERT NOT has_function_privilege('anon', fn, 'EXECUTE')
+               AND NOT has_function_privilege('authenticated', fn, 'EXECUTE'), 'kept leftover is not callable';
+          END $$;
+          DROP FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer);
           SQL
 
       - name: Apply cron-schedules.sql (parse + replay-safe)
