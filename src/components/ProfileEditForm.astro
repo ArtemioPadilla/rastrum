@@ -393,7 +393,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
   import { openConfirmDialog } from '../lib/confirm-dialog';
-  import type { UserProfile } from '../lib/types';
+  import { USER_PROFILE_COLUMNS, type UserProfile } from '../lib/types';
 
   const form = document.getElementById('edit-form') as HTMLFormElement | null;
   const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
@@ -462,7 +462,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     }
     const { data: profile } = await supabase
       .from('users')
-      .select('*')
+      .select(USER_PROFILE_COLUMNS)
       .eq('id', user.id)
       .maybeSingle<UserProfile>();
 
