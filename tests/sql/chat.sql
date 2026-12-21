@@ -121,6 +121,7 @@ BEGIN
     'public.chat_camera_station_card(uuid)',
     'public.chat_observer_card(uuid)',
     'public.chat_self_profile_card(uuid)',
+    'public.chat_location_card(text)',
     'public.chat_find_observations(jsonb,int)',
     'public.chat_find_species(text,int)',
     'public.chat_find_projects(text,int)',
@@ -212,6 +213,45 @@ BEGIN
   ASSERT public.chat_entity_card('observation', 'not-a-uuid') IS NULL,
     'dispatcher must return NULL on invalid_text_representation';
 END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 8b. Location card: authenticated gets it by slug or uuid, through the
+--     dispatcher too; it carries no geometry and no user column; an unknown
+--     slug and a malformed uuid are both just 'not found'.
+-- ────────────────────────────────────────────────────────────────────────────
+INSERT INTO public.places (id, slug, name, place_type, geometry, source,
+                           country_code, state_province, created_by,
+                           obs_count, species_count, observer_count)
+VALUES ('55555555-5555-5555-5555-000000000005', 'chat-test-reserva', 'Reserva Chat Test',
+        'protected_area', ST_GeogFromText('POINT(-97.4 18.4)'), 'wdpa',
+        'MX', 'Puebla', '11111111-1111-1111-1111-000000000001', 12, 7, 3)
+ON CONFLICT (id) DO NOTHING;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '22222222-2222-2222-2222-000000000002';
+DO $$
+DECLARE
+  by_slug jsonb := public.chat_location_card('chat-test-reserva');
+  by_uuid jsonb := public.chat_location_card('55555555-5555-5555-5555-000000000005');
+  via     jsonb := public.chat_entity_card('location', 'chat-test-reserva');
+BEGIN
+  ASSERT by_slug IS NOT NULL, 'chat_location_card(slug) should return the seeded place';
+  ASSERT (by_slug ->> 'kind') = 'location', 'location card.kind must be location';
+  ASSERT (by_slug ->> 'id') = 'chat-test-reserva', 'location card.id must be the slug';
+  ASSERT (by_slug -> 'fields' ->> 'obs_count')::int = 12, 'location card must carry obs_count';
+  ASSERT (by_slug -> 'related' ->> 'location_id') = '55555555-5555-5555-5555-000000000005',
+    'location card related.location_id must be the place uuid';
+  ASSERT by_uuid = by_slug, 'chat_location_card(uuid) should return the same card';
+  ASSERT via = by_slug, 'dispatcher should route location';
+  ASSERT NOT (by_slug -> 'fields') ?| ARRAY['geometry', 'h3_cells', 'created_by', 'lat', 'lng'],
+    'location card must not carry geometry or user columns';
+  ASSERT public.chat_entity_card('location', 'no-such-place') IS NULL,
+    'unknown location slug must return NULL';
+  ASSERT public.chat_entity_card('location', '55555555-5555-5555-5555-00000000000') IS NULL,
+    'malformed uuid for location must return NULL, not raise';
+END $$;
+RESET ROLE;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- 9. chat_find_observations respects owner=me filter.
