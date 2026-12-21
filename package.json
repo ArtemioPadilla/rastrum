@@ -59,7 +59,7 @@
     "@lhci/cli": "^0.18.0",
     "@playwright/test": "^1.66.1",
     "@resvg/resvg-js": "^2.6.2",
-    "@size-limit/file": "^12.1.0",
+    "@size-limit/file": "^14.3.0",
     "@tauri-apps/cli": "^2",
     "@vitest/coverage-v8": "^4.1.5",
     "happy-dom": "^21.0.4",
