@@ -14,6 +14,7 @@ import { diffFingerprints, parseFingerprints } from '../../scripts/lib/schema-dr
 
 const ROOT = join(__dirname, '../..');
 const FP = join(ROOT, 'scripts/sql/schema-fingerprint.sql');
+const ACL = join(ROOT, 'scripts/sql/schema-default-acl.sql');
 
 function pgBin(): string | null {
   const base = '/usr/lib/postgresql';
@@ -183,5 +184,37 @@ describe.skipIf(!available)('schema-fingerprint.sql', () => {
     expect(res.status).not.toBe(0);
     expect(res.stderr).toContain('transaction is not read-only');
     expect(res.stdout.trim()).toBe('');
+  });
+
+  it('turns default privileges into statements that reproduce them', () => {
+    psql(['-c', `
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO anon;
+      ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO authenticated;
+      ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+      ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO authenticated;
+    `]);
+    const out = psql(['-f', ACL]).split('\n');
+    expect(out).toEqual([
+      'ALTER DEFAULT PRIVILEGES REVOKE ALL ON FUNCTIONS FROM PUBLIC;',
+      'ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO authenticated;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT INSERT, SELECT ON TABLES TO authenticated;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO anon;',
+    ]);
+    // replayed on a fresh database, they give a new table and function the same grants
+    psql(['-c', 'CREATE DATABASE replay']);
+    const inReplay = (args: string[]) => {
+      const res = spawnSync('psql', ['-h', dir, '-p', PORT, '-U', 'postgres', '-d', 'replay', '-X', '-At', '-v', 'ON_ERROR_STOP=1', ...args], { encoding: 'utf8' });
+      if (res.status !== 0) throw new Error(res.stderr);
+      return res.stdout.trim();
+    };
+    inReplay(['-c', out.join('\n')]);
+    inReplay(['-c', 'CREATE TABLE public.t (id int); CREATE FUNCTION public.h() RETURNS int LANGUAGE sql AS $$ SELECT 1 $$;']);
+    const keys = [...parseFingerprints(inReplay(['-f', FP])).keys()].filter((k) => k.includes('public.t ') || k.includes('public.h()'));
+    expect(keys.filter((k) => k.includes('_grant')).sort()).toEqual([
+      'execute_grant public.h() to authenticated',
+      'table_grant public.t to anon: SELECT',
+      'table_grant public.t to authenticated: INSERT',
+      'table_grant public.t to authenticated: SELECT',
+    ]);
   });
 });

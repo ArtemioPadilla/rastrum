@@ -5,10 +5,10 @@
 -- not share so the two can change independently. If that step changes in
 -- a way that matters to the comparison, copy it again.
 --
--- One addition at the end: Supabase's default privileges for tables and
--- sequences, not only functions. Production grants every new table to
--- anon/authenticated through them, so without this every table grant
--- would show up as drift.
+-- One deliberate difference: no default privileges. Which ones a Supabase
+-- project has depends on its settings, so the workflow reads production's
+-- (scripts/sql/schema-default-acl.sql) and replays them after this file,
+-- before the schema applies.
 
 CREATE SCHEMA IF NOT EXISTS auth;
 
@@ -42,14 +42,9 @@ DO $$ BEGIN CREATE ROLE service_role  NOLOGIN; EXCEPTION WHEN duplicate_object T
 
 GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 
--- Supabase projects ship this default privilege, so every function
--- the schema creates gets an explicit EXECUTE grant for anon and
--- authenticated that `REVOKE ... FROM PUBLIC` does not remove.
--- Mirrored here (functions only) so lint check 4 sees function
--- EXECUTE for anon as production does. Supabase's defaults also
--- cover tables and sequences; those are not mirrored yet.
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+-- (db-validate mirrors one Supabase default privilege here. This copy
+-- does not: the workflow replays production's actual default privileges,
+-- read by scripts/sql/schema-default-acl.sql, after this file.)
 
 -- Storage stubs (Supabase manages these on real projects).
 CREATE SCHEMA IF NOT EXISTS storage;
@@ -147,9 +142,3 @@ CREATE OR REPLACE FUNCTION net.http_get(
 ) RETURNS bigint LANGUAGE sql AS $$ SELECT 0::bigint $$;
 GRANT USAGE ON SCHEMA net TO anon, authenticated, service_role;
 
-
--- Supabase's defaults also cover tables and sequences (see the header).
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT ALL ON TABLES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;

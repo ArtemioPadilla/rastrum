@@ -3,7 +3,9 @@
  * the three-way diff, allowlist matching, and what is printed.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   applyAllowlist,
@@ -156,6 +158,49 @@ describe('renderReport', () => {
   });
 });
 
+describe('schema-drift-default-acl.sh', () => {
+  const check = (text: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'acl-'));
+    try {
+      writeFileSync(join(dir, 'acl.sql'), text);
+      const r = spawnSync('bash', [join(ROOT, 'scripts/schema-drift-default-acl.sh'), join(dir, 'acl.sql')], { encoding: 'utf8' });
+      return { status: r.status, out: r.stdout + r.stderr };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('accepts the statements schema-default-acl.sql produces', () => {
+    const r = check([
+      'ALTER DEFAULT PRIVILEGES REVOKE ALL ON FUNCTIONS FROM PUBLIC;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT DELETE, INSERT, MAINTAIN, SELECT, UPDATE ON TABLES TO authenticated;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon;',
+      'ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO PUBLIC;',
+      '',
+    ].join('\n'));
+    expect(r.status).toBe(0);
+    expect(r.out).toContain('default privileges: 4 statement(s)');
+  });
+
+  it('refuses anything else, so only these statements can run on the fresh side', () => {
+    for (const bad of [
+      'DROP TABLE public.observations;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO evil;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO anon; DROP TABLE x;',
+      'ALTER DEFAULT PRIVILEGES IN SCHEMA auth GRANT SELECT ON TABLES TO anon;',
+    ]) {
+      const r = check(`ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO anon;\n${bad}\n`);
+      expect(r.status, bad).toBe(1);
+      expect(r.out).not.toContain(bad);
+    }
+  });
+
+  it('refuses an empty answer instead of guessing', () => {
+    expect(check('').status).toBe(1);
+  });
+});
+
 describe('schema-drift-report.yml', () => {
   const wf = readFileSync(join(ROOT, '.github/workflows/schema-drift-report.yml'), 'utf8');
   const alert = readFileSync(join(ROOT, '.github/workflows/ops-alert.yml'), 'utf8');
@@ -180,9 +225,16 @@ describe('schema-drift-report.yml', () => {
     expect(wf).not.toMatch(/echo[^\n]*\$\{?SUPABASE_DB_URL/);
   });
 
-  it('does not touch db-validate and builds its own fresh database', () => {
-    expect(wf).toContain('scripts/sql/schema-drift-bootstrap.sql');
+  it('does not touch db-validate and builds its own fresh database with production\'s default privileges', () => {
     expect(wf).not.toContain('db-validate.yml');
+    const boot = wf.indexOf('-f scripts/sql/schema-drift-bootstrap.sql');
+    const acl = wf.indexOf('-f "$RUNNER_TEMP/default-acl.sql"');
+    const schema = wf.indexOf('-f docs/specs/infra/supabase-schema.sql');
+    expect(wf.indexOf('bash scripts/schema-drift-default-acl.sh')).toBeLessThan(acl);
+    expect(boot).toBeGreaterThan(0);
+    expect(acl).toBeGreaterThan(boot);
+    expect(schema).toBeGreaterThan(acl);
+    expect(readFileSync(join(ROOT, 'scripts/sql/schema-drift-bootstrap.sql'), 'utf8')).not.toMatch(/^\s*ALTER DEFAULT PRIVILEGES/m);
   });
 
   it('is watched by ops-alert and may be re-run once (read-only)', () => {
