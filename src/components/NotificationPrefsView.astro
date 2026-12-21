@@ -17,7 +17,8 @@
  *       "badge_unlock": true,
  *       "comment_on_my_obs": true,
  *       "new_follower": true,
- *       "id_accepted_on_my_obs": true
+ *       "id_accepted_on_my_obs": true,
+ *       "day3_nudge": true
  *     },
  *     "email": {
  *       "weekly_digest": true,
@@ -69,6 +70,7 @@ const PUSH_TOGGLES = [
   { key: 'comment_on_my_obs',    label: p.push_comment_on_my_obs },
   { key: 'new_follower',         label: p.push_new_follower },
   { key: 'id_accepted_on_my_obs', label: p.push_id_accepted_on_my_obs },
+  { key: 'day3_nudge',           label: p.push_day3_nudge },
 ] as const;
 
 // In-app inbox notes that are not replies to something you did.
