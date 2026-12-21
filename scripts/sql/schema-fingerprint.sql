@@ -16,6 +16,9 @@
 -- (production's default also has `extensions`, a fresh psql session does
 -- not). SET is allowed in a read-only transaction. DISTINCT: aclexplode
 -- returns one row per grantor, and the same grant can come from two.
+-- Fingerprint inputs are joined with array_to_string(..., '<null>'), not
+-- concat_ws, which skips NULLs and would hash USING x / no WITH CHECK the
+-- same as no USING / WITH CHECK x.
 --
 -- Read-only by construction: everything runs in one READ ONLY transaction
 -- that is rolled back, and the guard below aborts unless Postgres agrees it
@@ -51,7 +54,8 @@ rels AS (
 ),
 procs AS (
   SELECT p.oid, p.proname, p.prokind, p.prorettype, p.prolang, p.prosecdef,
-         p.proconfig, p.prosrc, p.provolatile, p.proacl, p.proowner,
+         p.proconfig, p.prosrc, p.provolatile, p.proisstrict, p.proparallel,
+         p.proleakproof, p.procost, p.prorows, p.proacl, p.proowner,
          format('public.%I(%s)', p.proname, pg_get_function_identity_arguments(p.oid)) AS qname
     FROM pg_proc p
    WHERE p.pronamespace = (SELECT oid FROM ns)
@@ -66,14 +70,14 @@ grantees AS (
 lines(kind, name, fp) AS (
   -- tables (incl. partitioned): RLS flags and options
   SELECT 'table', format('public.%I', r.relname),
-         md5(concat_ws('|', r.relkind, r.relrowsecurity, r.relforcerowsecurity, r.reloptions::text))
+         md5(array_to_string(ARRAY[r.relkind::text, r.relrowsecurity::text, r.relforcerowsecurity::text, r.reloptions::text], '|', '<null>'))
     FROM rels r WHERE r.relkind IN ('r', 'p')
 
   UNION ALL
   -- columns of tables, views and matviews: type, not null, default, generated, identity
   SELECT 'column', format('public.%I.%I', r.relname, a.attname),
-         md5(concat_ws('|', format_type(a.atttypid, a.atttypmod), a.attnotnull,
-                       pg_get_expr(d.adbin, d.adrelid), a.attgenerated, a.attidentity))
+         md5(array_to_string(ARRAY[format_type(a.atttypid, a.atttypmod), a.attnotnull::text,
+                       pg_get_expr(d.adbin, d.adrelid), a.attgenerated::text, a.attidentity::text], '|', '<null>'))
     FROM rels r
     JOIN pg_attribute a ON a.attrelid = r.oid AND a.attnum > 0 AND NOT a.attisdropped
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
@@ -82,7 +86,7 @@ lines(kind, name, fp) AS (
   UNION ALL
   -- views and materialized views: definition and options (security_invoker)
   SELECT CASE r.relkind WHEN 'v' THEN 'view' ELSE 'matview' END, format('public.%I', r.relname),
-         md5(concat_ws('|', pg_get_viewdef(r.oid), r.reloptions::text))
+         md5(array_to_string(ARRAY[pg_get_viewdef(r.oid), r.reloptions::text], '|', '<null>'))
     FROM rels r WHERE r.relkind IN ('v', 'm')
 
   UNION ALL
@@ -107,8 +111,10 @@ lines(kind, name, fp) AS (
   -- type, language, volatility, security definer, config, body
   SELECT CASE p.prokind WHEN 'p' THEN 'procedure' WHEN 'a' THEN 'aggregate' ELSE 'function' END,
          p.qname,
-         md5(concat_ws('|', pg_get_function_arguments(p.oid), format_type(p.prorettype, NULL),
-                       l.lanname, p.provolatile, p.prosecdef, p.proconfig::text, p.prosrc))
+         md5(array_to_string(ARRAY[pg_get_function_arguments(p.oid), pg_get_function_result(p.oid),
+                       l.lanname, p.provolatile::text, p.prosecdef::text, p.proisstrict::text,
+                       p.proparallel::text, p.proleakproof::text, p.procost::text, p.prorows::text,
+                       p.proconfig::text, p.prosrc], '|', '<null>'))
     FROM procs p JOIN pg_language l ON l.oid = p.prolang
 
   UNION ALL
@@ -123,17 +129,17 @@ lines(kind, name, fp) AS (
   UNION ALL
   -- triggers (user-defined, not constraint-internal)
   SELECT 'trigger', format('public.%I.%I', r.relname, t.tgname),
-         md5(concat_ws('|', t.tgenabled, pg_get_triggerdef(t.oid)))
+         md5(array_to_string(ARRAY[t.tgenabled::text, pg_get_triggerdef(t.oid)], '|', '<null>'))
     FROM pg_trigger t JOIN rels r ON r.oid = t.tgrelid
    WHERE NOT t.tgisinternal
 
   UNION ALL
   -- RLS policies
   SELECT 'policy', format('public.%I.%I', r.relname, p.polname),
-         md5(concat_ws('|', p.polcmd, p.polpermissive,
+         md5(array_to_string(ARRAY[p.polcmd::text, p.polpermissive::text,
                        (SELECT string_agg(CASE WHEN ro = 0 THEN 'public' ELSE ro::regrole::text END, ',' ORDER BY 1)
                           FROM unnest(p.polroles) ro),
-                       pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)))
+                       pg_get_expr(p.polqual, p.polrelid), pg_get_expr(p.polwithcheck, p.polrelid)], '|', '<null>'))
     FROM pg_policy p JOIN rels r ON r.oid = p.polrelid
 
   UNION ALL

@@ -164,6 +164,30 @@ describe.skipIf(!available)('schema-fingerprint.sql', () => {
     expect(d).toEqual({ onlyProd: [], onlyFile: [], different: ['column public.obs.note', 'function public.f(p_min integer)'] });
   });
 
+  it('tells USING from WITH CHECK, and STRICT / SETOF / RETURNS TABLE apart', () => {
+    psql(['-c', `
+      CREATE TABLE public.p (o int);
+      CREATE POLICY pa ON public.p FOR ALL USING (o = 1);
+      CREATE POLICY pb ON public.p FOR ALL WITH CHECK (o = 1);
+      CREATE FUNCTION public.s1(int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$;
+      CREATE FUNCTION public.s2(int) RETURNS int LANGUAGE sql STRICT AS $$ SELECT $1 $$;
+      CREATE FUNCTION public.r1(int) RETURNS SETOF int LANGUAGE sql AS $$ SELECT $1 $$;
+      CREATE FUNCTION public.r2(int) RETURNS TABLE(x int) LANGUAGE sql AS $$ SELECT $1 $$;
+      CREATE FUNCTION public.r3(int) RETURNS TABLE(y bigint) LANGUAGE sql AS $$ SELECT $1::bigint $$;
+    `]);
+    const f = parseFingerprints(run());
+    expect(f.get('policy public.p.pa')).not.toBe(f.get('policy public.p.pb'));
+    expect(f.get('function public.s1(integer)')).not.toBe(f.get('function public.s2(integer)'));
+    // same body text and argument list: only the result shape differs
+    psql(['-c', `
+      CREATE OR REPLACE FUNCTION public.s1(int) RETURNS int LANGUAGE sql AS $$ SELECT $1 $$;
+    `]);
+    const before = f.get('function public.r2(integer)');
+    psql(['-c', `DROP FUNCTION public.r2(int); CREATE FUNCTION public.r2(int) RETURNS TABLE(x bigint) LANGUAGE sql AS $$ SELECT $1 $$;`]);
+    expect(parseFingerprints(run()).get('function public.r2(integer)')).not.toBe(before);
+    psql(['-c', 'DROP TABLE public.p; DROP FUNCTION public.s1(int), public.s2(int), public.r1(int), public.r2(int), public.r3(int);']);
+  });
+
   it('leaves out extension-owned objects', () => {
     if (!hasPgcrypto) return;
     const out = run();
