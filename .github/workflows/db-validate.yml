@@ -216,6 +216,29 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
 
+      - name: Simulate production drift (out-of-band #867 objects)
+        # Production carries objects from a hand-applied migration that the
+        # schema file never had: observations.country_code, a BEFORE trigger
+        # filling it, and badge_eligible_country_diversity(integer) with a
+        # parameter DEFAULT. CREATE OR REPLACE cannot drop that default, which
+        # broke db-apply after #1308. Recreate them here so the second pass
+        # must apply over them, as production does.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS country_code text;
+          CREATE OR REPLACE FUNCTION public.fill_observation_country_code()
+            RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp
+            AS $$ BEGIN RETURN NEW; END $$;
+          DROP TRIGGER IF EXISTS trg_fill_observation_country_code ON public.observations;
+          CREATE TRIGGER trg_fill_observation_country_code
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          DROP FUNCTION IF EXISTS public.badge_eligible_country_diversity(integer);
+          CREATE FUNCTION public.badge_eligible_country_diversity(p_min integer DEFAULT 2)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          SQL
+
       - name: Apply supabase-schema.sql (second pass — idempotency check)
         # Re-running must be a no-op. Catches non-idempotent statements
         # (CREATE TABLE without IF NOT EXISTS, CREATE POLICY without DROP POLICY
