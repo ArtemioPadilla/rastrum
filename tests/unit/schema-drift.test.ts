@@ -161,12 +161,17 @@ describe('schema-drift-report.yml', () => {
   const alert = readFileSync(join(ROOT, '.github/workflows/ops-alert.yml'), 'utf8');
   const script = readFileSync(join(ROOT, 'scripts/ops-alert.sh'), 'utf8');
 
-  it('reads production read-only, and checks that before fingerprinting', () => {
-    expect(wf).toContain('default_transaction_read_only=on');
-    const check = wf.indexOf('SHOW transaction_read_only');
-    const prodRun = wf.indexOf('psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql');
-    expect(check).toBeGreaterThan(0);
-    expect(prodRun).toBeGreaterThan(check);
+  it('reads production in a read-only transaction that the SQL itself enforces', () => {
+    const sql = readFileSync(join(ROOT, 'scripts/sql/schema-fingerprint.sql'), 'utf8');
+    const begin = sql.indexOf('BEGIN TRANSACTION READ ONLY;');
+    const guard = sql.indexOf("current_setting('transaction_read_only') <> 'on'");
+    const select = sql.indexOf('SELECT DISTINCT');
+    expect(begin).toBeGreaterThan(0);
+    expect(guard).toBeGreaterThan(begin);
+    expect(select).toBeGreaterThan(guard);
+    expect(sql.trimEnd().endsWith('ROLLBACK;')).toBe(true);
+    expect(sql).not.toMatch(/^\s*SET (?!LOCAL)/m);
+    expect(wf).toContain('psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql');
   });
 
   it('never prints a fingerprint file and uses no secret but the database URL', () => {

@@ -14,8 +14,9 @@ name: Schema drift report
 # (each with a justification) are explained; anything else fails the run,
 # and ops-alert opens an issue. Runbook: docs/runbooks/schema-drift.md.
 #
-# Production is read through SUPABASE_DB_URL with
-# default_transaction_read_only=on, checked before anything else runs.
+# Production is read through SUPABASE_DB_URL inside one READ ONLY
+# transaction that is rolled back; the SQL aborts unless Postgres confirms
+# the transaction is read-only.
 # Not a required check, so it keeps its own schedule.
 
 on:
@@ -87,22 +88,20 @@ jobs:
           echo "objects: $(wc -l < "$RUNNER_TEMP/fp-file.txt")"
 
       - name: Fingerprint production (read-only)
-        # A fork's pull request gets no secrets; say so instead of failing on
-        # a missing one. (A same-repo PR can already read secrets by editing
-        # any workflow, so this trigger adds no reach.)
+        # Skipped on a fork's pull request, which gets no secrets. (A
+        # same-repo PR can already read secrets by editing any workflow, so
+        # this trigger adds no reach.)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # Read-only is enforced inside the SQL (BEGIN TRANSACTION READ ONLY, a
+        # guard that aborts unless Postgres confirms it, ROLLBACK): the
+        # pooler drops session options, so PGOPTIONS alone is not trusted.
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=120s
+          PGOPTIONS: -c default_transaction_read_only=on
         run: |
           set -euo pipefail
           if [ -z "${SUPABASE_DB_URL:-}" ]; then
             echo "::error::SUPABASE_DB_URL secret is not set; production cannot be compared."
-            exit 1
-          fi
-          ro=$(psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -c "SHOW transaction_read_only")
-          if [ "$ro" != on ]; then
-            echo "::error::the production session is not read-only; refusing to run."
             exit 1
           fi
           psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \

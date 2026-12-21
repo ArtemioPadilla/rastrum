@@ -16,8 +16,24 @@
 -- (production's default also has `extensions`, a fresh psql session does
 -- not). SET is allowed in a read-only transaction. DISTINCT: aclexplode
 -- returns one row per grantor, and the same grant can come from two.
+--
+-- Read-only by construction: everything runs in one READ ONLY transaction
+-- that is rolled back, and the guard below aborts unless Postgres agrees it
+-- is read-only. Session options (PGOPTIONS) are not enough on their own:
+-- Supabase's connection pooler drops them. Settings are SET LOCAL for the
+-- same reason.
 \set QUIET on
-SET search_path = public, extensions, pg_temp;
+\set ON_ERROR_STOP on
+BEGIN TRANSACTION READ ONLY;
+DO $guard$
+BEGIN
+  IF current_setting('transaction_read_only') <> 'on' THEN
+    RAISE EXCEPTION 'schema-fingerprint: transaction is not read-only';
+  END IF;
+END
+$guard$;
+SET LOCAL search_path = public, extensions, pg_temp;
+SET LOCAL statement_timeout = '120s';
 WITH
 ns AS (
   SELECT oid FROM pg_namespace WHERE nspname = 'public'
@@ -138,3 +154,4 @@ lines(kind, name, fp) AS (
     JOIN grantees g ON g.oid = x.grantee
 )
 SELECT DISTINCT kind || '|' || name || '|' || fp AS line FROM lines ORDER BY line;
+ROLLBACK;

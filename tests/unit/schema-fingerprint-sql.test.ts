@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chownSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chownSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { diffFingerprints, parseFingerprints } from '../../scripts/lib/schema-drift';
@@ -169,11 +169,19 @@ describe.skipIf(!available)('schema-fingerprint.sql', () => {
     expect(out).not.toMatch(/\|public\.(gen_salt|crypt|digest)\(/);
   });
 
-  it('runs inside a read-only transaction', () => {
-    const res = spawnSync('psql', ['-h', dir, '-p', PORT, '-U', 'postgres', '-d', 'postgres', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-f', FP], {
-      encoding: 'utf8', env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' },
-    });
-    expect(res.status).toBe(0);
-    expect(res.stdout.trim().split('\n').length).toBeGreaterThan(10);
+  it('runs inside a read-only transaction that it rolls back', () => {
+    const out = run();
+    expect(out).not.toMatch(/^(BEGIN|ROLLBACK|SET|DO)$/m);
+    expect(out.split('\n').length).toBeGreaterThan(10);
+  });
+
+  it('aborts, printing nothing, when the transaction is not read-only', () => {
+    const sql = readFileSync(FP, 'utf8').replace('BEGIN TRANSACTION READ ONLY;', 'BEGIN;');
+    const mutated = join(dir, 'fp-not-read-only.sql');
+    writeFileSync(mutated, sql);
+    const res = spawnSync('psql', ['-h', dir, '-p', PORT, '-U', 'postgres', '-d', 'postgres', '-X', '-At', '-f', mutated], { encoding: 'utf8' });
+    expect(res.status).not.toBe(0);
+    expect(res.stderr).toContain('transaction is not read-only');
+    expect(res.stdout.trim()).toBe('');
   });
 });
