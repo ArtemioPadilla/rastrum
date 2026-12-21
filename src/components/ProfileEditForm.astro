@@ -197,8 +197,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   </form>
   )}
 
-  {showSecurity && (
   <!-- \u2500\u2500 Sign-in methods (issue #286) \u2500\u2500 -->
+  {showSecurity && (
   <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8" id="identity-section">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
       {tr.profile.identities_heading}
@@ -226,8 +226,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   </section>
   )}
 
-  {showAI && (
   <!-- ── Pipeline de identificación ── -->
+  {showAI && (
   <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-2">
       {pip.section_title}
@@ -324,8 +324,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     </form>
   </dialog>
 
-  {showSecurity && (
   <!-- ── Security ── -->
+  {showSecurity && (
   <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
       {tr.auth.security}

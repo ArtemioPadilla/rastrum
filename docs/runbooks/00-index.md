@@ -125,6 +125,7 @@ high-level system view.
 | [`ux-backlog.md`](ux-backlog.md) | Per-item rationale for v1.1 UX polish items. |
 | [`weekly-validator-thanks.md`](weekly-validator-thanks.md) | Weekly thank-you draw among active validators: the rule, what is written, privacy, how a user or the operator turns it off. |
 | [`gc-orphan-media-trash.md`](gc-orphan-media-trash.md) | Weekly R2 garbage collection: what moves to `trash/`, the 30-day purge, restoring an object, pausing it. |
+| [`push-consent.md`](push-consent.md) | How streak-push and kairos-fire honour Profile → Notifications: per-trigger toggles, quiet hours, fail closed (`pref_unknown`), `notification_prefs_get()`. |
 | [`cron-secret-rotation.md`](cron-secret-rotation.md) | `CRON_SECRET` rotation playbook — Vault first, then GitHub Secret, then re-run `db-apply`. |
 | [`mcp-proxy.md`](mcp-proxy.md) | `mcp.rastrum.org` Cloudflare routing for the MCP Edge Function (header + path manipulation, no Worker runtime). |
 | [`onboarding-funnel.md`](onboarding-funnel.md) | First-30-days onboarding-funnel telemetry — drop-off cliffs + retention interventions (#878). |

@@ -8,7 +8,7 @@
  * Add a new entry whenever a new ranked surface ships. The
  * `<WhyAmISeeingThis>` component reads this catalog by id.
  */
-import { routes } from '../i18n/utils';
+import { getLocalizedPath, routes } from '../i18n/utils';
 
 export type AlgorithmId =
   | 'community_observers'
@@ -37,7 +37,8 @@ export interface AlgorithmEntry {
   summary: { en: string; es: string };
   /** Per-locale templated body. */
   copy: { en: AlgorithmCopy; es: AlgorithmCopy };
-  /** Settings path the "How do I change this?" link points to. */
+  /** Settings route the "How do I change this?" link points to: a bare
+   *  route from `routes` (no locale). Build the href with settingsHref(). */
   settings_path: { en: string; es: string };
 }
 
@@ -383,4 +384,11 @@ export const ALGORITHMS: Record<AlgorithmId, AlgorithmEntry> = {
 
 export function getAlgorithm(id: AlgorithmId): AlgorithmEntry {
   return ALGORITHMS[id];
+}
+
+/** The href of an entry's settings link: settings_path is a bare route, so
+ *  the locale (and BASE_URL) is added here. Every consumer uses this; the
+ *  raw route 404s (no page lives outside src/pages/{en,es}/). */
+export function settingsHref(id: AlgorithmId, lang: 'en' | 'es'): string {
+  return getLocalizedPath(lang, `${ALGORITHMS[id].settings_path[lang]}/`);
 }

@@ -14008,3 +14008,33 @@ GRANT SELECT (
   life_stage,
   vital_status
 ) ON public.observations TO anon, authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- NOTIFICATION PREFERENCE LOOKUP (push consent, 2026-12-21)
+-- ════════════════════════════════════════════════════════════════════════
+-- streak-push and kairos-fire have called notification_prefs_get() since
+-- #870, but no commit ever created it. Every call errored, the callers
+-- treated "not false" as consent, and people who had turned a push off in
+-- Profile → Notifications still got it. The Edge Functions now also fail
+-- closed (supabase/functions/_shared/push-consent.ts).
+--
+-- Opt-out model, as the UI documents: a missing key (or a missing users
+-- row) means on. Only the Edge Functions call it (service_role): it takes
+-- any user id. SQL, so the search_path pin is belt and braces.
+CREATE OR REPLACE FUNCTION public.notification_prefs_get(p_uid uuid, p_channel text, p_trigger text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT (u.notification_prefs -> p_channel ->> p_trigger)::boolean
+       FROM public.users u WHERE u.id = p_uid),
+    true
+  );
+$$;
+
+-- After the blanket GRANT EXECUTE ON ALL FUNCTIONS ... TO authenticated
+-- (remediation block above), which would otherwise re-grant on every apply.
+REVOKE EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO service_role;
