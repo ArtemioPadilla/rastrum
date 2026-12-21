@@ -895,6 +895,102 @@ BEGIN
 END
 $narrow_users_select$;
 
+-- ════════════════════════════════════════════════════════════════════════
+-- OTHER COLUMN-GATED OBJECTS: NARROW RIGHT AFTER THE BLANKET GRANTS
+-- ════════════════════════════════════════════════════════════════════════
+-- Same reason as the users block above. db-apply runs this file statement by
+-- statement, so the blanket grants above are live until each object's own
+-- narrowing further down: for the whole apply, or until the next good one if
+-- an apply stops part-way. For these objects RLS admits the rows and the
+-- column (or object) grant is the only gate, so they are narrowed here,
+-- straight away, to exactly the grants restated further down:
+--
+--   observations  SELECT  anon, authenticated  -> columns (no precise location)
+--   users         UPDATE  authenticated        -> columns (no is_expert,
+--                                                 credentialed_researcher, ...)
+--   sponsorships  SELECT  anon, authenticated  -> columns (no credential_id)
+--   sponsor_pools UPDATE  authenticated        -> status only
+--   materialized views without RLS             -> no client privilege
+--
+-- Each list is the union of the column grants for that object further down
+-- (tests/unit/early-narrowing.test.ts keeps them equal; a new late narrowing
+-- of a blanket grant needs an entry here or a reason in that test, and no
+-- table-level grant further down may re-open what this narrows). Only
+-- columns and objects that already exist are touched: on a fresh database
+-- most are created further down, with default privileges, and stay open
+-- until their late grants; that window only exists on a first install,
+-- when those tables are still empty. Every re-apply (production) is
+-- narrowed here.
+DO $narrow_column_gated$
+DECLARE
+  v_obs_select CONSTANT text[] := ARRAY[
+    'id', 'observer_id', 'observed_at', 'location_obscured', 'location_public',
+    'accuracy_m', 'altitude_m', 'location_source', 'state_province',
+    'municipality', 'locality', 'primary_taxon_id', 'obscure_level', 'habitat',
+    'weather', 'notes', 'individual_count', 'evidence_type', 'content_sensitive',
+    'license', 'moon_phase', 'moon_illumination', 'photoperiod_hours',
+    'temp_celsius', 'precipitation_24h_mm', 'precipitation_7d_mm',
+    'days_since_rain', 'post_rain_flag', 'weather_tag', 'ndvi_value',
+    'phenological_season', 'fire_proximity_km', 'captured_at', 'device_make',
+    'device_model', 'gps_direction_deg', 'media_quality_score', 'sync_status',
+    'app_version', 'device_os', 'created_at', 'updated_at', 'review_requested',
+    'establishment_means', 'hidden', 'hidden_reason', 'hidden_at', 'hidden_by',
+    'last_material_edit_at', 'project_id', 'camera_station_id', 'place_id',
+    'identification_status', 'is_range_extension', 'life_stage', 'vital_status'];
+  v_users_update CONSTANT text[] := ARRAY[
+    'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+    'preferred_lang', 'observer_license', 'profile_public', 'gamification_opt_in',
+    'streak_digest_opt_in', 'profile_privacy', 'dismissed_privacy_intro_at',
+    'expert_taxa', 'country_code', 'country_code_source', 'hide_from_leaderboards',
+    'timezone', 'surprises_opt_in', 'birthday', 'notification_prefs',
+    'onboarding_completed_at', 'last_observation_defaults'];
+  v_sponsorships_select CONSTANT text[] := ARRAY[
+    'id', 'sponsor_id', 'beneficiary_id', 'provider', 'monthly_call_cap',
+    'priority', 'status', 'paused_reason', 'paused_at', 'beneficiary_public',
+    'sponsor_public', 'created_at', 'updated_at'];
+  v_sponsor_pools_update CONSTANT text[] := ARRAY[
+    'status'];
+  -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
+  -- percentile pair.
+  v_no_client_select CONSTANT text[] := ARRAY[
+    'mv_user_observation_counts', 'mv_recent_species'];
+  v_no_client_all CONSTANT text[] := ARRAY[
+    'user_metrics_percentile', 'user_metrics_percentile_state'];
+  r record;
+  v_all text;
+  v_keep text;
+BEGIN
+  FOR r IN
+    SELECT * FROM (VALUES
+      ('observations',  'SELECT', 'anon, authenticated', v_obs_select),
+      ('users',         'UPDATE', 'authenticated',       v_users_update),
+      ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
+      ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update)
+    ) AS t(tbl, priv, roles, cols)
+  LOOP
+    CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
+    SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum),
+           string_agg(quote_ident(attname), ', ' ORDER BY attnum) FILTER (WHERE attname = ANY (r.cols))
+      INTO v_all, v_keep
+      FROM pg_attribute
+     WHERE attrelid = ('public.' || r.tbl)::regclass AND attnum > 0 AND NOT attisdropped;
+    EXECUTE format('REVOKE %s ON public.%I FROM %s', r.priv, r.tbl, r.roles);
+    EXECUTE format('REVOKE %s (%s) ON public.%I FROM %s', r.priv, v_all, r.tbl, r.roles);
+    IF v_keep IS NOT NULL THEN
+      EXECUTE format('GRANT %s (%s) ON public.%I TO %s', r.priv, v_keep, r.tbl, r.roles);
+    END IF;
+  END LOOP;
+
+  FOR r IN SELECT c.oid::regclass AS rel,
+                  CASE WHEN c.relname = ANY (v_no_client_all) THEN 'ALL' ELSE 'SELECT' END AS priv
+             FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = 'public'::regnamespace
+              AND c.relname = ANY (v_no_client_select || v_no_client_all) LOOP
+    EXECUTE format('REVOKE %s ON %s FROM PUBLIC, anon, authenticated', r.priv, r.rel);
+  END LOOP;
+END
+$narrow_column_gated$;
+
 -- ============================================================
 -- HELPER FUNCTIONS
 -- ============================================================
@@ -7170,7 +7266,10 @@ CREATE POLICY pool_consumption_self_read ON public.pool_consumption
   FOR SELECT TO authenticated
   USING (user_id = auth.uid());
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.sponsor_pools     TO authenticated;
+-- No table-level UPDATE/DELETE for authenticated: owners may change only
+-- status (column grant further down), and a table-level grant here would
+-- re-open what the early narrowing closed for the rest of the apply.
+GRANT SELECT, INSERT                 ON public.sponsor_pools     TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sponsor_pools     TO service_role;
 GRANT SELECT                         ON public.pool_consumption  TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_consumption  TO service_role;
