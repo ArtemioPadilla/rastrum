@@ -61,7 +61,10 @@ export default defineConfig({
   webServer: REMOTE_BASE_URL
     ? undefined
     : {
-        command: `npm run preview -- --port ${PORT} --host 127.0.0.1`,
+        // --ignore-lock: Astro 7 backgrounds `astro preview` when it detects an
+        // AI agent, and the command would exit at once; this keeps a one-off
+        // foreground server (CI is unaffected either way).
+        command: `npm run preview -- --port ${PORT} --host 127.0.0.1 --ignore-lock`,
         port: PORT,
         reuseExistingServer: !process.env.CI,
         timeout: 60_000,
