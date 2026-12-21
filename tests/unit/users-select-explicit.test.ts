@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { USER_PROFILE_COLUMNS } from '../../src/lib/types';
+import { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS } from '../../src/lib/my-profile';
 
 const ROOT = join(__dirname, '../..');
 const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8');
@@ -30,8 +30,9 @@ function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
   const out: Array<{ cols: string[]; raw: string }> = [];
   for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)([\s\S]{0,200}?)\.(select|update|insert|upsert|delete)\(\s*(?:(['"`])([^'"`]*)\3|([A-Z_]+)\b)?/g)) {
     if (m[2] !== 'select') continue;
-    // A named list: only USER_PROFILE_COLUMNS is known; anything else is unreadable here.
-    const list = m[4] ?? (m[5] === 'USER_PROFILE_COLUMNS' ? USER_PROFILE_COLUMNS : '*');
+    // A named list: only the my-profile lists are known; anything else is unreadable here.
+    const named: Record<string, string> = { MY_PUBLIC_COLUMNS, MY_PRIVATE_COLUMNS };
+    const list = m[4] ?? (m[5] && named[m[5]] ? named[m[5]] : '*');
     out.push({ cols: list.split(',').map((c) => c.trim()).filter(Boolean), raw: m[0].slice(0, 80) });
   }
   // Embeds: users(...), users!fk(...), users:fk(...), alias:users!fk!inner(...)
@@ -47,9 +48,9 @@ function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
 function usersColumns(): Set<string> {
   const cols = new Set<string>();
   const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
-  for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)) cols.add(m[1]);
+  for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z0-9_]+)\s+[a-z]/gm)) cols.add(m[1]);
   for (const m of schema.matchAll(/ALTER TABLE (?:IF EXISTS )?public\.users\b([^;]*);/g)) {
-    for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_]+)/g)) cols.add(c[1]);
+    for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z0-9_]+)/g)) cols.add(c[1]);
   }
   return cols;
 }
@@ -104,7 +105,7 @@ describe('public.users reads', () => {
     const bad = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8'))
       .filter((r) => r.cols.includes('*'))
       .map((r) => `${relative(ROOT, f)}: ${r.raw}`));
-    expect(bad, 'use an explicit column list (USER_PROFILE_COLUMNS for the own row)').toEqual([]);
+    expect(bad, 'use an explicit column list (getMyProfile() for the own row)').toEqual([]);
   });
 
   it('signed-out surfaces read only columns anon is granted', () => {
@@ -125,9 +126,10 @@ describe('public.users reads', () => {
   });
 
   it('the profile forms load every users field they write back (saving must not blank one)', () => {
-    const loaded = new Set(USER_PROFILE_COLUMNS.split(',').map((c) => c.trim()));
+    const loaded = new Set([...MY_PUBLIC_COLUMNS.split(','), ...MY_PRIVATE_COLUMNS.split(',')].map((c) => c.trim()));
     for (const f of ['src/components/ProfileEditForm.astro', 'src/components/ProfileBasicForm.astro']) {
       const src = readFileSync(join(ROOT, f), 'utf8');
+      expect(src, f).toContain('getMyProfile({ fresh: true })');
       const payload = src.match(/const payload: Record<string, unknown> = \{([\s\S]*?)\n {4}\};/);
       expect(payload, f).toBeTruthy();
       const written = [...payload![1].matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1])
@@ -137,20 +139,28 @@ describe('public.users reads', () => {
     }
   });
 
-  it('USER_PROFILE_COLUMNS names real users columns', () => {
+  it('getMyProfile() covers every users column: public from the table (= the anon grant), private from get_my_profile()', () => {
     const cols = usersColumns();
     expect(cols.size).toBeGreaterThan(40);
-    const missing = USER_PROFILE_COLUMNS.split(',').map((c) => c.trim()).filter((c) => !cols.has(c));
-    expect(missing).toEqual([]);
+    const pub = MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim());
+    const priv = MY_PRIVATE_COLUMNS.split(',').map((c) => c.trim());
+    expect([...pub, ...priv].sort()).toEqual([...cols].sort());
+    expect([...pub].sort()).toEqual([...anonGrant()].sort());
+    const fn = schema.match(/CREATE OR REPLACE FUNCTION public\.get_my_profile\(\)\s*RETURNS TABLE \(([\s\S]*?)\n\)/);
+    const outs = [...(fn?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)].map((m) => m[1]).filter((c) => c !== 'id');
+    expect(outs.sort()).toEqual([...priv].sort());
   });
 
   it('every users read in src names real users columns', () => {
     const cols = usersColumns();
+    // my-profile.ts reads through its named lists; the parser must see them.
+    const mine = usersReads(readFileSync(join(ROOT, 'src/lib/my-profile.ts'), 'utf8'));
+    expect(mine.some((r) => r.cols.includes('hide_from_leaderboards')), 'my-profile.ts MY_PUBLIC_COLUMNS read').toBe(true);
     const bad = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8'))
       .flatMap((r) => r.cols
         // alias:column and column::cast forms
         .map((c) => c.split('::')[0].split(':').pop()!.trim())
-        .filter((c) => c !== '*' && /^[a-z_]+$/.test(c) && !cols.has(c))
+        .filter((c) => c !== '*' && /^[a-z0-9_]+$/.test(c) && !cols.has(c))
         .map((c) => `${relative(ROOT, f)}: ${c} (${r.raw})`)));
     expect(bad, 'PostgREST answers an unknown column with 400').toEqual([]);
   });

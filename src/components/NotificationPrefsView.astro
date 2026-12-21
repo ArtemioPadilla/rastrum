@@ -233,6 +233,7 @@ const EMAIL_TOGGLES = [
 
 <script>
 import { getCachedUser, getSupabase } from '../lib/supabase';
+import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
 
 type NotifPrefs = {
   push?: Record<string, boolean>;
@@ -298,6 +299,7 @@ async function savePrefs() {
     .from('users')
     .update({ notification_prefs: prefs })
     .eq('id', user.id);
+  invalidateMyProfile();
 
   const savedMsg   = root?.getAttribute('data-msg-saved')   ?? 'Saved.';
   const errorMsg   = root?.getAttribute('data-msg-error')   ?? 'Error saving.';
@@ -319,16 +321,11 @@ async function init() {
     }
   }
 
-  const sb = getSupabase();
   const user = await getCachedUser();
   if (!user) return;
 
-  // Load current prefs
-  const { data } = await sb
-    .from('users')
-    .select('notification_prefs')
-    .eq('id', user.id)
-    .maybeSingle();
+  // Load current prefs (not a public users column: through get_my_profile()).
+  const data = await getMyProfile({ fresh: true });
 
   if (data?.notification_prefs) {
     prefs = data.notification_prefs as NotifPrefs;

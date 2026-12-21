@@ -38,6 +38,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { PRIVACY_PRESETS } from '../lib/profile-widgets';
+  import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
 
   async function init() {
     const banner = document.getElementById('privacy-intro-banner');
@@ -46,11 +47,8 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
     try { supabase = getSupabase(); } catch { return; }
     const user = await getCachedUser();
     if (!user) return;
-    const { data } = await supabase
-      .from('users')
-      .select('dismissed_privacy_intro_at')
-      .eq('id', user.id)
-      .maybeSingle<{ dismissed_privacy_intro_at: string | null }>();
+    // Not a public users column: read through get_my_profile().
+    const data = await getMyProfile();
     if (data && data.dismissed_privacy_intro_at) return;
     banner.classList.remove('hidden');
 
@@ -61,6 +59,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
           .from('users')
           .update({ dismissed_privacy_intro_at: new Date().toISOString() })
           .eq('id', user.id);
+        invalidateMyProfile();
       } catch { /* env not configured / column missing — best-effort */ }
     });
 
@@ -74,6 +73,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
             dismissed_privacy_intro_at: new Date().toISOString(),
           })
           .eq('id', user.id);
+        invalidateMyProfile();
       } catch { /* column may not exist if v1.2.0 hasn't landed yet */ }
     });
   }

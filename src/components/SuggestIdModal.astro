@@ -110,6 +110,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { getMyProfile } from '../lib/my-profile';
   import { microcopyForVote, type Bucket } from '../lib/karma';
 
   const modal = document.getElementById('suggest-id-modal') as HTMLElement | null;
@@ -148,11 +149,8 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
         let expertiseWeight = 1.0;
         let streakMultiplier = 1.0;
         if (user) {
-          const { data: u } = await supabase
-            .from('users')
-            .select('grace_until, vote_count')
-            .eq('id', user.id).maybeSingle();
-          const gu = u as { grace_until?: string | null; vote_count?: number } | null;
+          // Not public users columns; vote_count must be current.
+          const gu = await getMyProfile({ fresh: true });
           if (gu?.grace_until && new Date(gu.grace_until) > new Date() && (gu.vote_count ?? 0) < 20) {
             inGrace = true;
             graceDaysLeft = Math.max(0, Math.ceil(

@@ -11,7 +11,8 @@
  * surprise is invisible by definition. We never block sync.
  */
 
-import {getCachedUser, getSupabase} from './supabase';
+import { getSupabase } from './supabase';
+import { getMyProfile } from './my-profile';
 import {
   pickSurprise,
   dailyCapReached,
@@ -45,17 +46,11 @@ function currentLang(prefs: UserPrefs | null): 'en' | 'es' {
 }
 
 async function fetchUserPrefs(): Promise<UserPrefs | null> {
-  const supabase = getSupabase();
   try {
-    const user = await getCachedUser();
-    if (!user) return null;
-    const { data } = await supabase
-      .from('users')
-      .select('surprises_opt_in, region_primary, country_code, preferred_lang')
-      .eq('id', user.id)
-      .maybeSingle();
+    // surprises_opt_in and preferred_lang are not public users columns.
+    const data = await getMyProfile();
     if (!data) return null;
-    const row = data as Record<string, unknown>;
+    const row = data as unknown as Record<string, unknown>;
     return {
       surprises_opt_in: row.surprises_opt_in === true,
       region_primary:   typeof row.region_primary === 'string' ? row.region_primary : null,
