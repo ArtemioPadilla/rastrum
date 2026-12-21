@@ -94,18 +94,11 @@ async function load(uid: string): Promise<MyProfile | null> {
     sb.from('users').select(MY_PUBLIC_COLUMNS).eq('id', uid).maybeSingle(),
     sb.rpc('get_my_profile').maybeSingle(),
   ]);
-  if (pub.error || !pub.data) return null;
-  let privRow = priv.data as Record<string, unknown> | null;
-  if (priv.error) {
-    // TRANSITIONAL: until get_my_profile() is applied in this environment
-    // (the site can deploy before the schema), read the same columns from
-    // the table, which authenticated can still do. Removed together with
-    // authenticated's table-level SELECT on users.
-    const fb = await sb.from('users').select(MY_PRIVATE_COLUMNS).eq('id', uid).maybeSingle();
-    if (fb.error) return null;
-    privRow = fb.data as unknown as Record<string, unknown> | null;
-  }
-  if (!privRow) return null;
+  // authenticated may not read these columns from the table: the RPC is the
+  // only path (the schema applies the column grants only after checking it
+  // works in that database).
+  if (pub.error || !pub.data || priv.error || !priv.data) return null;
+  const privRow = priv.data as Record<string, unknown>;
   return { ...(pub.data as unknown as Record<string, unknown>), ...privRow, id: uid } as unknown as MyProfile;
 }
 

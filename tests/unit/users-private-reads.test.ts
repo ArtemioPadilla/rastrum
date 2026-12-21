@@ -55,17 +55,17 @@ describe('private users columns', () => {
       const rel = relative(ROOT, f);
       for (const c of privateReads(readFileSync(f, 'utf8'), named)) {
         const key = `${rel}: ${c}`;
-        if (rel === 'src/lib/my-profile.ts' && c !== '*') continue; // the TRANSITIONAL fallback, below
         if (!(key in ALLOWED)) bad.push(key);
       }
     }
     expect(bad, 'read it with getMyProfile() from src/lib/my-profile.ts').toEqual([]);
   });
 
-  it("my-profile's table fallback is marked TRANSITIONAL (removed with the grant change)", () => {
+  it('my-profile reads private columns only through the RPC (no table fallback)', () => {
     const src = readFileSync(join(ROOT, 'src/lib/my-profile.ts'), 'utf8');
     expect(src).toContain("sb.rpc('get_my_profile')");
-    expect(src).toMatch(/TRANSITIONAL[\s\S]{0,400}select\(MY_PRIVATE_COLUMNS\)/);
+    expect(src).not.toMatch(/select\(MY_PRIVATE_COLUMNS\)/);
+    expect(src).not.toMatch(/TRANSITIONAL/);
   });
 
   it('the allowlist only holds reads that still exist', () => {

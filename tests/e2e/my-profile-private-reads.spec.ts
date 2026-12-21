@@ -2,9 +2,9 @@
  * The signed-in user's private columns load through get_my_profile():
  * Profile → Edit fills birthday / timezone / licence from the RPC, and
  * Notifications shows the stored toggles. No table read asks users for a
- * private column. If the RPC is not live yet, the transitional table
- * fallback still fills the form (so a deploy that lands before the schema
- * does not blank anyone's settings).
+ * private column, even when the RPC fails (authenticated has no table
+ * access to those columns; the schema applies that only after checking the
+ * RPC works).
  */
 import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/auth';
@@ -76,11 +76,14 @@ test('Profile → Edit loads private fields through get_my_profile()', async ({ 
   }
 });
 
-test('Profile → Edit still loads if get_my_profile() is not live yet (transitional fallback)', async ({ authedPage: page }) => {
+test('if get_my_profile() fails, nothing falls back to reading private columns from the table', async ({ authedPage: page }) => {
   const m = await mockBackend(page, { rpcLive: false });
   await page.goto('/en/profile/edit/');
-  await expect(page.locator('#edit-form input[name="birthday"]')).toHaveValue('1990-01-02');
-  expect(m.tableReads.some((s) => s.includes('birthday'))).toBe(true);
+  await expect.poll(() => m.rpcCount()).toBeGreaterThan(0);
+  await expect(page.locator('#edit-form input[name="birthday"]')).toHaveValue('');
+  for (const sel of m.tableReads) {
+    expect(sel.split(',').map((c) => c.trim()).filter((c) => PRIVATE.has(c)), sel).toEqual([]);
+  }
 });
 
 test('Notifications shows the stored toggles from get_my_profile()', async ({ authedPage: page }) => {
