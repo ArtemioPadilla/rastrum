@@ -167,3 +167,58 @@ export function renderReport(r: DriftReport, counts: { prod: number; file: numbe
   }
   return lines.join('\n');
 }
+
+// ── Explain (production-only objects) ────────────────────────────────────
+
+/** Kinds the explain query has facts for. */
+export const EXPLAINED_KINDS = ['index', 'function', 'procedure', 'aggregate', 'table'] as const;
+
+/** The production-only objects worth explaining, as the explain query's `targets`. */
+export function explainTargets(r: DriftReport): Array<{ kind: string; name: string }> {
+  return r.unexplained.onlyProd
+    .map((k) => ({ kind: k.slice(0, k.indexOf(' ')), name: k.slice(k.indexOf(' ') + 1) }))
+    .filter((t) => (EXPLAINED_KINDS as readonly string[]).includes(t.kind));
+}
+
+export type ExplainFacts = Map<string, Array<[string, string]>>;
+
+const FACT_RE = /^[a-z_]{1,32}$/;
+
+/**
+ * Parses scripts/sql/schema-drift-explain.sql output
+ * (`<kind> <name>|<fact>|<value>`). Values are names, booleans and counts;
+ * a line of any other shape is an error rather than something printed.
+ */
+export function parseExplain(text: string): ExplainFacts {
+  const out: ExplainFacts = new Map();
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.length > 0);
+  for (const [i, line] of lines.entries()) {
+    const b = line.lastIndexOf('|');
+    const a = line.lastIndexOf('|', b - 1);
+    const obj = line.slice(0, a);
+    const fact = line.slice(a + 1, b);
+    const value = line.slice(b + 1);
+    if (a <= 0 || !/^[a-z_]{1,32} \S/.test(obj) || !FACT_RE.test(fact) || value.length > 2000) {
+      throw new Error(`explain line ${i + 1} is malformed`);
+    }
+    const facts = out.get(obj) ?? [];
+    facts.push([fact, value]);
+    out.set(obj, facts);
+  }
+  return out;
+}
+
+export function renderExplain(targets: Array<{ kind: string; name: string }>, facts: ExplainFacts | null): string {
+  if (targets.length === 0) return '';
+  const lines = ['## Explain: production-only objects', ''];
+  if (facts === null) return [...lines, 'Explain query did not run.', ''].join('\n');
+  for (const t of targets) {
+    const key = keyOf(t.kind, t.name);
+    lines.push(`- \`${key}\``);
+    const f = facts.get(key);
+    if (!f || f.length === 0) lines.push('  - no facts (object not found)');
+    else for (const [fact, value] of f) lines.push(`  - ${fact}: ${value}`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}

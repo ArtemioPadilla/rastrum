@@ -31,6 +31,7 @@ on:
       - scripts/sql/schema-fingerprint.sql
       - scripts/sql/schema-drift-bootstrap.sql
       - scripts/sql/schema-default-acl.sql
+      - scripts/sql/schema-drift-explain.sql
       - scripts/schema-drift-default-acl.sh
       - infra/schema-drift-allowlist.txt
 
@@ -133,9 +134,29 @@ jobs:
             > "$RUNNER_TEMP/fp-prod.txt"
           echo "objects: $(wc -l < "$RUNNER_TEMP/fp-prod.txt")"
 
+      - name: List production-only objects to explain
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          npx --yes tsx@4.23.16 scripts/schema-drift.ts \
+            --prod "$RUNNER_TEMP/fp-prod.txt" --file "$RUNNER_TEMP/fp-file.txt" \
+            --allowlist infra/schema-drift-allowlist.txt --targets-out "$RUNNER_TEMP/targets.json"
+
+      - name: Explain them (read-only; names, booleans and counts only)
+        # Optional: if it fails, the report still runs and says so.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -v targets="$(cat "$RUNNER_TEMP/targets.json")" \
+            -f scripts/sql/schema-drift-explain.sql > "$RUNNER_TEMP/explain.partial"
+          mv "$RUNNER_TEMP/explain.partial" "$RUNNER_TEMP/explain.txt"
+          echo "facts: $(wc -l < "$RUNNER_TEMP/explain.txt")"
+
       - name: Compare (kinds and names only)
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           npx --yes tsx@4.23.16 scripts/schema-drift.ts \
             --prod "$RUNNER_TEMP/fp-prod.txt" --file "$RUNNER_TEMP/fp-file.txt" \
-            --allowlist infra/schema-drift-allowlist.txt
+            --allowlist infra/schema-drift-allowlist.txt --explain "$RUNNER_TEMP/explain.txt"

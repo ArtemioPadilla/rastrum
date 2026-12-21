@@ -22,3 +22,9 @@
 # Not listed on purpose: the #867 objects (see docs/runbooks/schema-drift.md).
 # They are being adopted into the schema file; until then the report is
 # expected to show them.
+
+# Supabase's documented helper for the ensure_rls event trigger
+# (https://supabase.com/docs/guides/database/postgres/event-triggers),
+# created by the platform, not by this repo.
+only-in-production function public.rls_auto_enable()  # justification: Supabase-managed helper for the ensure_rls event trigger; not ours to define or revoke
+only-in-production execute_grant public.rls_auto_enable() to *  # justification: grants Supabase gives its own ensure_rls helper; left as the platform sets them

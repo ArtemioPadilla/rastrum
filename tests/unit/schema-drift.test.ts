@@ -9,6 +9,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   applyAllowlist,
+  explainTargets,
+  parseExplain,
+  renderExplain,
   diffFingerprints,
   driftCount,
   parseAllowlist,
@@ -132,6 +135,20 @@ describe('allowlist', () => {
     expect(applyAllowlist(d, allow).unexplained.onlyProd).toEqual(['function public.fXintegerX']);
   });
 
+  it('the committed allowlist explains Supabase\'s rls_auto_enable helper and nothing of ours', () => {
+    const allow = parseAllowlist(readFileSync(join(ROOT, 'infra/schema-drift-allowlist.txt'), 'utf8'));
+    const d = diffFingerprints(parseFingerprints([
+      `function|public.rls_auto_enable()|${H1}`,
+      'execute_grant|public.rls_auto_enable() to anon|',
+      'execute_grant|public.rls_auto_enable() to authenticated|',
+      `function|public.jsonb_to_geography(jsonb)|${H1}`,
+      `table|public.cascade_config|${H1}`,
+    ].join('\n')), new Map());
+    const r = applyAllowlist(d, allow);
+    expect(r.explained.onlyProd).toHaveLength(3);
+    expect(r.unexplained.onlyProd).toEqual(['function public.jsonb_to_geography(jsonb)', 'table public.cascade_config']);
+  });
+
   it('the committed allowlist parses and does not hide the #867 objects', () => {
     const allow = parseAllowlist(readFileSync(join(ROOT, 'infra/schema-drift-allowlist.txt'), 'utf8'));
     const r = applyAllowlist(drift, allow);
@@ -155,6 +172,36 @@ describe('renderReport', () => {
     const md = renderReport(applyAllowlist(diffFingerprints(f, f), []), { prod: 5, file: 5 });
     expect(md).toContain('## Schema drift: none unexplained');
     expect(md).toContain('### Only in production: none');
+  });
+});
+
+describe('explain', () => {
+  const report = applyAllowlist(diffFingerprints(parseFingerprints(PROD), parseFingerprints(FILE)), []);
+
+  it('asks only about production-only indexes, functions and tables', () => {
+    expect(explainTargets(report)).toEqual([{ kind: 'function', name: 'public.fill_observation_country_code()' }]);
+  });
+
+  it('parses facts and renders them under each object', () => {
+    const facts = parseExplain([
+      'function public.fill_observation_country_code()|depended_on_by|trigger tg_fill_obs_country_code on table observations',
+      'function public.fill_observation_country_code()|security_definer|false',
+      'index public.places_geo_idx|same_definition_as|public.idx_places_geometry',
+    ].join('\n'));
+    const md = renderExplain([
+      { kind: 'function', name: 'public.fill_observation_country_code()' },
+      { kind: 'table', name: 'public.gone' },
+    ], facts);
+    expect(md).toContain('- `function public.fill_observation_country_code()`\n  - depended_on_by: trigger tg_fill_obs_country_code on table observations\n  - security_definer: false');
+    expect(md).toContain('- `table public.gone`\n  - no facts (object not found)');
+    expect(renderExplain([{ kind: 'table', name: 'public.x' }], null)).toContain('Explain query did not run.');
+    expect(renderExplain([], facts)).toBe('');
+  });
+
+  it('rejects lines that are not object|fact|value', () => {
+    expect(() => parseExplain('nonsense')).toThrow(/malformed/);
+    expect(() => parseExplain('table public.x|Rows|1')).toThrow(/malformed/);
+    expect(() => parseExplain(`table public.x|rows|${'9'.repeat(2001)}`)).toThrow(/malformed/);
   });
 });
 

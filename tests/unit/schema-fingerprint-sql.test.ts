@@ -10,11 +10,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chownSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { diffFingerprints, parseFingerprints } from '../../scripts/lib/schema-drift';
+import { diffFingerprints, parseExplain, parseFingerprints } from '../../scripts/lib/schema-drift';
 
 const ROOT = join(__dirname, '../..');
 const FP = join(ROOT, 'scripts/sql/schema-fingerprint.sql');
 const ACL = join(ROOT, 'scripts/sql/schema-default-acl.sql');
+const EXPLAIN = join(ROOT, 'scripts/sql/schema-drift-explain.sql');
 
 function pgBin(): string | null {
   const base = '/usr/lib/postgresql';
@@ -186,6 +187,47 @@ describe.skipIf(!available)('schema-fingerprint.sql', () => {
     psql(['-c', `DROP FUNCTION public.r2(int); CREATE FUNCTION public.r2(int) RETURNS TABLE(x bigint) LANGUAGE sql AS $$ SELECT $1 $$;`]);
     expect(parseFingerprints(run()).get('function public.r2(integer)')).not.toBe(before);
     psql(['-c', 'DROP TABLE public.p; DROP FUNCTION public.s1(int), public.s2(int), public.r1(int), public.r2(int), public.r3(int);']);
+  });
+
+  it('explains production-only objects with names, booleans and counts only', () => {
+    psql(['-c', `
+      CREATE TABLE public.ex_parent (id int PRIMARY KEY, slug text UNIQUE, secret text);
+      INSERT INTO public.ex_parent VALUES (1, 'a', 'SECRET_ROW'), (2, 'b', 'SECRET_ROW');
+      CREATE TABLE public.ex_child (pid int REFERENCES public.ex_parent(id));
+      CREATE INDEX ex_slug_dup ON public.ex_parent (slug);
+      CREATE INDEX ex_slug_copy ON public.ex_parent USING btree (slug);
+      CREATE VIEW public.ex_view WITH (security_invoker = true) AS SELECT id FROM public.ex_parent;
+      CREATE FUNCTION public.ex_fn() RETURNS int LANGUAGE sql SECURITY DEFINER AS $$ SELECT 'SECRET_FN'::text::int $$;
+      REVOKE EXECUTE ON FUNCTION public.ex_fn() FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION public.ex_fn() TO authenticated;
+      CREATE FUNCTION public.ex_caller() RETURNS int LANGUAGE plpgsql AS $$ BEGIN RETURN public.ex_fn() + (SELECT count(*) FROM ex_parent); END $$;
+      ALTER TABLE public.ex_child ADD COLUMN d int DEFAULT public.ex_fn();
+    `]);
+    const targets = JSON.stringify([
+      { kind: 'index', name: 'public.ex_slug_dup' },
+      { kind: 'function', name: 'public.ex_fn()' },
+      { kind: 'table', name: 'public.ex_parent' },
+    ]);
+    const out = psql(['-v', `targets=${targets}`, '-f', EXPLAIN]);
+    expect(out).not.toMatch(/SECRET_/);
+    const facts = parseExplain(out);
+    const get = (obj: string) => Object.fromEntries(facts.get(obj) ?? []);
+    expect(get('index public.ex_slug_dup')).toEqual({
+      same_definition_as: 'public.ex_slug_copy',
+      same_columns_as: 'public.ex_parent_slug_key, public.ex_slug_copy',
+    });
+    const fn = get('function public.ex_fn()');
+    expect(fn.security_definer).toBe('true');
+    expect(fn.execute_by).toBe('authenticated, postgres');
+    expect(fn.depended_on_by).toContain('default value for column d of table ex_child');
+    expect(fn.mentioned_by).toBe('public.ex_caller()');
+    expect(get('table public.ex_parent')).toEqual({
+      rows: '2',
+      inbound_fks: 'ex_child.ex_child_pid_fkey',
+      depended_on_by: 'rule _RETURN on view ex_view',
+      mentioned_by: 'public.ex_caller()',
+    });
+    psql(['-c', 'DROP VIEW public.ex_view; DROP TABLE public.ex_child, public.ex_parent; DROP FUNCTION public.ex_caller(), public.ex_fn();']);
   });
 
   it('leaves out extension-owned objects', () => {
