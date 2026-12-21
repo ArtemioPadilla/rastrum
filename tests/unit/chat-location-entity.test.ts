@@ -16,6 +16,9 @@ import { registry } from '../../src/lib/chat-entities/registry';
 import { bootstrapChatEntities } from '../../src/lib/chat-entities/index';
 import { canonicalEntityUrl } from '../../src/lib/chat-bubble-html';
 import { runTool, listTools } from '../../src/lib/chat-tools';
+import { ENTITY_KINDS } from '../../src/lib/chat-entities/types';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 beforeEach(() => {
   rpcMock.mockReset();
@@ -86,17 +89,27 @@ describe('locationSpec', () => {
 // ---------------------------------------------------------------------------
 
 describe('canonicalEntityUrl location', () => {
-  it('generates es URL with explorar/lugares slug', () => {
-    const url = canonicalEntityUrl('location', 'reserva-tehuacan', 'es');
-    expect(url).toContain('explorar');
-    expect(url).toContain('lugares');
-    expect(url).toContain('reserva-tehuacan');
+  // The place pages read ?slug= (PlaceDetailView); the card id is the slug.
+  it('points at the ES place page', () => {
+    expect(canonicalEntityUrl('location', 'reserva-tehuacan', 'es'))
+      .toBe('/es/explorar/lugares/?slug=reserva-tehuacan');
   });
 
-  it('generates en URL with explore slug', () => {
-    const url = canonicalEntityUrl('location', 'reserva-tehuacan', 'en');
-    expect(url).toContain('explore');
-    expect(url).toContain('reserva-tehuacan');
+  it('points at the EN place page', () => {
+    expect(canonicalEntityUrl('location', 'reserva-tehuacan', 'en'))
+      .toBe('/en/explore/places/?slug=reserva-tehuacan');
+  });
+});
+
+describe('every entity kind is wired end to end', () => {
+  const picker = readFileSync(resolve(__dirname, '../../src/components/ChatEntityPicker.astro'), 'utf8');
+  const schema = readFileSync(resolve(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
+  const dispatcher = schema.slice(schema.lastIndexOf('CREATE FUNCTION public.chat_entity_card('));
+
+  it.each(ENTITY_KINDS)('%s: picker tab and chat_entity_card branch', (kind) => {
+    expect(picker).toContain(`data-pkr-tab="${kind}"`);
+    expect(picker).toMatch(new RegExp(`activeTab === '${kind}'`));
+    expect(dispatcher.slice(0, dispatcher.indexOf('$$;'))).toMatch(new RegExp(`WHEN '${kind}'\\s+THEN`));
   });
 });
 

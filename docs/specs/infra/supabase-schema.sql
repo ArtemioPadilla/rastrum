@@ -11216,6 +11216,65 @@ AS $$
   FROM u;
 $$;
 
+-- Location card: built only from the public places catalogue (name, type,
+-- region, aggregate counts). No geometry and no user columns, so nothing
+-- here can place a sensitive observation. Takes the slug (what the picker,
+-- chat_find_location and ?attach=location:<slug> pass) or the uuid as text;
+-- a non-uuid string simply matches no id, so there is no cast to fail.
+DROP FUNCTION IF EXISTS public.chat_location_card(text);
+CREATE FUNCTION public.chat_location_card(p_id text)
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH l AS (
+    SELECT id, slug, name, name_local, place_type, country_code, state_province,
+           description, obs_count, species_count, observer_count,
+           first_obs_at, last_obs_at
+    FROM public.places
+    WHERE slug = p_id OR id::text = p_id
+    ORDER BY (slug = p_id) DESC
+    LIMIT 1
+  )
+  SELECT jsonb_build_object(
+    'kind',          'location',
+    'id',            l.slug,
+    'label',         l.name,
+    'summary_text',
+      'Place "' || l.name || '"'
+      || ' (' || replace(l.place_type, '_', ' ') || ')'
+      || coalesce(', ' || nullif(concat_ws(', ', l.state_province, l.country_code), ''), '')
+      || coalesce(' — ' || left(l.description, 240), '')
+      || '. ' || l.obs_count || ' observations of '
+      || l.species_count || ' species by '
+      || l.observer_count || ' observers.',
+    'fields',        jsonb_build_object(
+      'slug',           l.slug,
+      'name',           l.name,
+      'name_local',     l.name_local,
+      'place_type',     l.place_type,
+      'country_code',   l.country_code,
+      'state_province', l.state_province,
+      'obs_count',      l.obs_count,
+      'species_count',  l.species_count,
+      'observer_count', l.observer_count,
+      'first_obs_at',   l.first_obs_at,
+      'last_obs_at',    l.last_obs_at
+    ),
+    -- Answerable from the card itself: no chat tool filters observations
+    -- by place yet.
+    'suggested_questions', jsonb_build_array(
+      'How many species have been recorded here, and by how many observers?',
+      'When were the first and the latest observations here?',
+      'What kind of place is this, and where is it?'
+    ),
+    'related',       jsonb_build_object(
+      'location_id', l.id::text
+    )
+  )
+  FROM l;
+$$;
+
 -- Dispatcher: routes by kind. Returns NULL for unknown kinds so callers
 -- can treat that as 'entity not found'.
 DROP FUNCTION IF EXISTS public.chat_entity_card(text, text);
@@ -11242,6 +11301,7 @@ BEGIN
     WHEN 'camera_station' THEN public.chat_camera_station_card(v_uuid)
     WHEN 'observer'       THEN public.chat_observer_card(v_uuid)
     WHEN 'self_profile'   THEN public.chat_self_profile_card(v_uuid)
+    WHEN 'location'       THEN public.chat_location_card(p_id)
     ELSE NULL
   END;
 END;
@@ -11257,6 +11317,7 @@ REVOKE EXECUTE ON FUNCTION public.chat_project_card(text)        FROM PUBLIC, an
 REVOKE EXECUTE ON FUNCTION public.chat_camera_station_card(uuid) FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.chat_observer_card(uuid)       FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.chat_self_profile_card(uuid)   FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_location_card(text)       FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.chat_entity_card(text, text)   FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.chat_obs_card(uuid)             TO authenticated;
@@ -11265,6 +11326,7 @@ GRANT EXECUTE ON FUNCTION public.chat_project_card(text)         TO authenticate
 GRANT EXECUTE ON FUNCTION public.chat_camera_station_card(uuid)  TO authenticated;
 GRANT EXECUTE ON FUNCTION public.chat_observer_card(uuid)        TO authenticated;
 GRANT EXECUTE ON FUNCTION public.chat_self_profile_card(uuid)    TO authenticated;
+GRANT EXECUTE ON FUNCTION public.chat_location_card(text)        TO authenticated;
 GRANT EXECUTE ON FUNCTION public.chat_entity_card(text, text)    TO authenticated;
 
 -- ── Chat tools — read-only search/list functions (M01 chat improvements) ──
