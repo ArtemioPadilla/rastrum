@@ -44,7 +44,7 @@ const block = (tr as unknown as {
   type Row = {
     blocked_id: string;
     created_at: string;
-    users: { handle: string | null; display_name: string | null } | null;
+    users: { username: string | null; display_name: string | null } | null;
   };
 
   async function render(root: HTMLElement) {
@@ -72,7 +72,7 @@ const block = (tr as unknown as {
 
     const { data, error } = await supabase
       .from('blocks')
-      .select('blocked_id, created_at, users:blocked_id(handle, display_name)')
+      .select('blocked_id, created_at, users:blocked_id(username, display_name)')
       .eq('blocker_id', user.id)
       .order('created_at', { ascending: false });
 
@@ -91,7 +91,7 @@ const block = (tr as unknown as {
       li.className = 'flex items-center justify-between py-2';
       li.dataset.blockedId = row.blocked_id;
 
-      const handle = row.users?.handle ? `@${row.users.handle}` : row.blocked_id;
+      const handle = row.users?.username ? `@${row.users.username}` : row.blocked_id;
       const label = document.createElement('span');
       label.className = 'text-sm text-zinc-800 dark:text-zinc-200';
       label.textContent = handle;

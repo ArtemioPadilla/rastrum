@@ -44,6 +44,16 @@ function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
   return out;
 }
 
+function usersColumns(): Set<string> {
+  const cols = new Set<string>();
+  const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
+  for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)) cols.add(m[1]);
+  for (const m of schema.matchAll(/ALTER TABLE (?:IF EXISTS )?public\.users\b([^;]*);/g)) {
+    for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_]+)/g)) cols.add(c[1]);
+  }
+  return cols;
+}
+
 function anonGrant(): string[] {
   const block = schema.split('-- ANON: USERS COLUMN-LEVEL SELECT')[1] ?? '';
   const m = block.match(/GRANT SELECT \(([^)]*)\) ON public\.users TO anon;/);
@@ -128,14 +138,20 @@ describe('public.users reads', () => {
   });
 
   it('USER_PROFILE_COLUMNS names real users columns', () => {
-    const cols = new Set<string>();
-    const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
-    for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)) cols.add(m[1]);
-    for (const m of schema.matchAll(/ALTER TABLE (?:IF EXISTS )?public\.users\b([^;]*);/g)) {
-      for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_]+)/g)) cols.add(c[1]);
-    }
+    const cols = usersColumns();
     expect(cols.size).toBeGreaterThan(40);
     const missing = USER_PROFILE_COLUMNS.split(',').map((c) => c.trim()).filter((c) => !cols.has(c));
     expect(missing).toEqual([]);
+  });
+
+  it('every users read in src names real users columns', () => {
+    const cols = usersColumns();
+    const bad = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8'))
+      .flatMap((r) => r.cols
+        // alias:column and column::cast forms
+        .map((c) => c.split('::')[0].split(':').pop()!.trim())
+        .filter((c) => c !== '*' && /^[a-z_]+$/.test(c) && !cols.has(c))
+        .map((c) => `${relative(ROOT, f)}: ${c} (${r.raw})`)));
+    expect(bad, 'PostgREST answers an unknown column with 400').toEqual([]);
   });
 });
