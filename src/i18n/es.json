@@ -1653,7 +1653,9 @@
       "blocked_users": "Usuarios bloqueados",
       "empty": "No has bloqueado a nadie.",
       "blocked_toast": "Usuario bloqueado.",
-      "block_error": "No se pudo bloquear."
+      "block_error": "No se pudo bloquear.",
+      "load_error": "No se pudo cargar tu lista de usuarios bloqueados.",
+      "retry": "Reintentar"
     },
     "list": {
       "followers": "Seguidores",
