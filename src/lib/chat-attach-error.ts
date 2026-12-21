@@ -5,6 +5,8 @@
  * URL (and its ?attach=) as ?next=; any other failure gets the generic text.
  * Database error text is never shown.
  */
+import { safeReturnPath } from './safe-return-path';
+
 export interface AttachErrorStrings {
   signIn: string;
   signInLink: string;
@@ -21,24 +23,10 @@ export interface AttachErrorView {
 
 const CHAT_PATH = /^\/(en|es)\/chat\/(?:[?#]|$)/;
 
-/**
- * A return path is only kept if it is a same-origin relative path to the
- * chat page (/en/chat/ or /es/chat/, with any query): never another site
- * (//host, scheme:, backslash tricks) or another page. Returns the
- * normalised path + query, or null.
- */
+/** safeReturnPath() narrowed to the chat page (/en/chat/ or /es/chat/). */
 export function safeChatReturnPath(path: string | null | undefined): string | null {
-  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null;
-  if (/[\\\s\u0000-\u001f]/.test(path)) return null;
-  let url: URL;
-  try {
-    url = new URL(path, 'https://rastrum.invalid');
-  } catch {
-    return null;
-  }
-  if (url.origin !== 'https://rastrum.invalid') return null;
-  const out = url.pathname + url.search;
-  return CHAT_PATH.test(out) ? out : null;
+  const out = safeReturnPath(path);
+  return out && CHAT_PATH.test(out) ? out : null;
 }
 
 /** The sign-in URL, with ?next= when the return path is a safe chat path. */

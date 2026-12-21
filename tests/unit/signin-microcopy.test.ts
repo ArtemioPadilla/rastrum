@@ -123,7 +123,7 @@ describe('PBI 4.2 — signin confirmation microcopy', () => {
     it('wires the resend handler to re-fire requestEmailOtp', () => {
       // The resend click must reuse the existing requestEmailOtp() helper.
       expect(componentSrc).toMatch(/resendBtn\?\.addEventListener\('click'/);
-      expect(componentSrc).toMatch(/requestEmailOtp\(pendingEmail\)/);
+      expect(componentSrc).toMatch(/requestEmailOtp\(pendingEmail[,)]/);
     });
 
     it('only shows the confirmation when the OTP request succeeds', () => {
