@@ -1,9 +1,21 @@
 /**
  * weekly-expert-lottery — Principle of Reciprocity (Fogg ch. 5, p. 108).
  *
- * Weekly (not scheduled yet: see the PR that added this header). Picks one
- * random active validator and awards them an expert_id_lottery_win karma
- * event plus a notification.
+ * Weekly thank-you draw (cron 'weekly-validator-thanks', Mondays). Picks one
+ * random active validator and records it: a ledger row, a delta-0
+ * expert_id_lottery_win karma event and an inbox notification that thanks
+ * them. Recognition only: there is no prize and nothing to claim
+ * (weekly_validator_rewards.claimed_at stays unused). The copy says how the
+ * draw works and among how many people, and promises nothing.
+ *
+ *   - Notification preference: users.notification_prefs.inbox.validator_thanks
+ *     = false turns the inbox note off (Profile → Notifications); the ledger
+ *     and the karma event are still written. If the preference cannot be
+ *     read, no note is sent.
+ *   - No public list of winners: RLS lets each person read only their own
+ *     ledger and karma rows, and the response carries no user id.
+ *   - Off switch: Edge Function secret WEEKLY_THANKS_DISABLED=true.
+ *     Runbook: docs/runbooks/weekly-validator-thanks.md.
  *
  *   - Active validator: ≥3 consensus_win karma events in the last 7 days.
  *     recompute_consensus writes one for every voter who agreed when an
@@ -55,19 +67,25 @@ export function eligibleValidators(rows: Array<{ validated_by: string | null }>,
   return [...counts].filter(([, c]) => c >= min).map(([uid]) => uid).sort();
 }
 
-/** Pick a winner, skipping last week's winners unless nobody else is left. */
-/** Uniform in [0, 1) from the platform CSPRNG: a draw with a prize should
- *  not be predictable from Math.random's state. */
+/** Uniform in [0, 1) from the platform CSPRNG, so the draw is not
+ *  predictable from Math.random's state. */
 export function secureRandom(): number {
   const buf = new Uint32Array(1);
   crypto.getRandomValues(buf);
   return buf[0] / 2 ** 32;
 }
 
+/** Pick a winner, skipping last week's winners unless nobody else is left. */
+/** Who is in this week's draw: the eligible minus last week's winners,
+ *  unless that leaves nobody. */
+export function drawPool(eligible: string[], lastWeek: string[]): string[] {
+  const fresh = eligible.filter((u) => !lastWeek.includes(u));
+  return fresh.length > 0 ? fresh : eligible;
+}
+
 export function chooseWinner(eligible: string[], lastWeek: string[], rand: () => number = secureRandom): string | null {
   if (eligible.length === 0) return null;
-  const fresh = eligible.filter((u) => !lastWeek.includes(u));
-  const pool = fresh.length > 0 ? fresh : eligible;
+  const pool = drawPool(eligible, lastWeek);
   return pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))];
 }
 
@@ -88,25 +106,41 @@ export function isoWeekStart(d: Date): Date {
 }
 
 
-/** Where the notification sends the winner: their observations, in their language. */
+/** Where the note links: the validator's own profile, in their language. */
 export function ctaFor(lang: string | null | undefined): string {
-  return lang === 'en' ? '/en/profile/observations/' : '/es/perfil/observaciones/';
+  return lang === 'en' ? '/en/profile/' : '/es/perfil/';
 }
 
+/** The note's text. Thanks, explains the draw, promises nothing.
+ *  `pool` is how many validators were in this week's draw, when known. */
+export function thanksCopy(pool: number | null): { title_en: string; title_es: string; body_en: string; body_es: string } {
+  const n = pool !== null && pool > 0 ? pool : null;
+  return {
+    title_en: 'Thank you for your validations',
+    title_es: 'Gracias por tus validaciones',
+    body_en: 'Each week we draw one validator at random among those with '
+      + `${MIN_VALIDATIONS} or more accepted IDs in the last 7 days, to say thank you. `
+      + (n ? `This week you were drawn among ${n}. ` : 'This week it was you. ')
+      + 'No action needed.',
+    body_es: 'Cada semana sorteamos a una persona al azar entre quienes tuvieron '
+      + `${MIN_VALIDATIONS} o más identificaciones aceptadas en los últimos 7 días, para darle las gracias. `
+      + (n ? `Esta semana saliste entre ${n}. ` : 'Esta semana te tocó a ti. ')
+      + 'No tienes que hacer nada.',
+  };
+}
 
-const NOTIFICATION = {
-  title_es: '¡Ganaste un ID experto gratis! 🎉',
-  title_en: 'You won a free expert ID! 🎉',
-  body_es:  'Como agradecimiento por tu labor de validación esta semana, te regalamos un ID experto gratuito. Elige una observación tuya para que sea identificada por un experto.',
-  body_en:  'As a thank-you for your validation work this week, you have received one free expert ID. Choose one of your observations to have it identified by an expert.',
-};
+/** Did the user turn this note off? Missing keys mean on (opt-out model). */
+export function thanksAllowed(prefs: unknown): boolean {
+  const inbox = (prefs as { inbox?: Record<string, unknown> } | null | undefined)?.inbox;
+  return !(inbox && inbox.validator_thanks === false);
+}
 
 // deno-lint-ignore no-explicit-any
 type Db = any;
 
 /** Write whatever part of the award for `winner` this week is missing
  *  (karma event, notification). Returns an error code or null. */
-async function completeAward(db: Db, winner: string, weekStart: Date): Promise<{ error: string | null; wrote: string[] }> {
+async function completeAward(db: Db, winner: string, weekStart: Date, pool: number | null): Promise<{ error: string | null; wrote: string[] }> {
   const wrote: string[] = [];
   const since = weekStart.toISOString();
 
@@ -126,15 +160,23 @@ async function completeAward(db: Db, winner: string, weekStart: Date): Promise<{
     .eq('user_id', winner).eq('kind', 'expert_id_lottery_win').gte('created_at', since);
   if (notifReadErr || typeof notifCount !== 'number') return { error: 'notification_read_failed', wrote };
   if (notifCount === 0) {
-    const { data: u, error: langErr } = await db.from('users').select('preferred_lang').eq('id', winner).maybeSingle();
-    if (langErr) {
-      // Not worth failing the award over: fall back to Spanish, but say so.
-      await recordFunctionError(FN, 'language_read_failed', { severity: 'warn' });
+    const { data: u, error: userErr } = await db.from('users')
+      .select('preferred_lang, notification_prefs').eq('id', winner).maybeSingle();
+    if (userErr) {
+      // Without the preference we cannot know the note is wanted: skip it
+      // (the award itself stands) and say so.
+      await recordFunctionError(FN, 'prefs_read_failed', { severity: 'warn' });
+      wrote.push('notification_skipped');
+      return { error: null, wrote };
+    }
+    if (!thanksAllowed(u?.notification_prefs)) {
+      wrote.push('notification_off');
+      return { error: null, wrote };
     }
     const { error } = await db.from('notifications').insert({
       user_id: winner,
       kind: 'expert_id_lottery_win',
-      payload: { ...NOTIFICATION, cta_url: ctaFor(u?.preferred_lang) },
+      payload: { ...thanksCopy(pool), pool: pool ?? null, cta_url: ctaFor(u?.preferred_lang) },
     });
     if (error) return { error: 'notification_insert_failed', wrote };
     wrote.push('notification');
@@ -145,6 +187,9 @@ async function completeAward(db: Db, winner: string, weekStart: Date): Promise<{
 export async function handler(req: Request, now: () => Date = () => new Date()): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
+  // Operator off switch (Edge Function secret): db-apply would re-create an
+  // unscheduled cron job, a secret survives it.
+  if (Deno.env.get('WEEKLY_THANKS_DISABLED') === 'true') return json({ awarded: false, reason: 'disabled' });
 
   const url  = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -162,7 +207,7 @@ export async function handler(req: Request, now: () => Date = () => new Date()):
     .order('awarded_at', { ascending: true }).order('user_id', { ascending: true });
   if (existingErr) return fail('ledger_read_failed', existingErr);
   if ((existing ?? []).length > 0) {
-    const done = await completeAward(db, existing[0].user_id, weekStart);
+    const done = await completeAward(db, existing[0].user_id, weekStart, null);
     if (done.error) return fail(done.error);
     return json({ awarded: false, reason: 'already_awarded', week, completed: done.wrote });
   }
@@ -232,10 +277,13 @@ export async function handler(req: Request, now: () => Date = () => new Date()):
   }
 
   // 6. Karma event and notification (a rerun completes them if this fails).
-  const done = await completeAward(db, winner, weekStart);
+  // The people actually in the draw: chooseWinner skips last week's winner
+  // unless nobody else is eligible.
+  const pool = drawPool(eligible, lastWeek).length;
+  const done = await completeAward(db, winner, weekStart, pool);
   if (done.error) return fail(done.error);
 
-  return json({ awarded: true, week, eligible: eligible.length, excluded_last_week: lastWeek.length });
+  return json({ awarded: true, week, eligible: eligible.length, pool, excluded_last_week: lastWeek.length, completed: done.wrote });
 }
 
 serve(withErrorReporting('weekly-expert-lottery', (req) => handler(req)));
