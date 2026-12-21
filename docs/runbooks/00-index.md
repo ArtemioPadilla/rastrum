@@ -123,6 +123,7 @@ high-level system view.
 | [`stripe-pro-tier.md`](stripe-pro-tier.md) | (Future) Stripe pro tier — design notes, deferred to v2.0. |
 | [`tauri-android.md`](tauri-android.md) | Tauri v2 Android wrapper — local toolchain prereqs, dev/build workflow, signing keystore, Play Store internal-track upload. |
 | [`ux-backlog.md`](ux-backlog.md) | Per-item rationale for v1.1 UX polish items. |
+| [`weekly-validator-thanks.md`](weekly-validator-thanks.md) | Weekly thank-you draw among active validators: the rule, what is written, privacy, how a user or the operator turns it off. |
 | [`gc-orphan-media-trash.md`](gc-orphan-media-trash.md) | Weekly R2 garbage collection: what moves to `trash/`, the 30-day purge, restoring an object, pausing it. |
 | [`cron-secret-rotation.md`](cron-secret-rotation.md) | `CRON_SECRET` rotation playbook — Vault first, then GitHub Secret, then re-run `db-apply`. |
 | [`mcp-proxy.md`](mcp-proxy.md) | `mcp.rastrum.org` Cloudflare routing for the MCP Edge Function (header + path manipulation, no Worker runtime). |

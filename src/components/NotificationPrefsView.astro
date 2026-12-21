@@ -24,6 +24,9 @@
  *       "badge_unlock": true,
  *       "new_follower": true
  *     },
+ *     "inbox": {
+ *       "validator_thanks": true
+ *     },
  *     "quiet_hours": {
  *       "start": 22,
  *       "end": 7
@@ -66,6 +69,11 @@ const PUSH_TOGGLES = [
   { key: 'comment_on_my_obs',    label: p.push_comment_on_my_obs },
   { key: 'new_follower',         label: p.push_new_follower },
   { key: 'id_accepted_on_my_obs', label: p.push_id_accepted_on_my_obs },
+] as const;
+
+// In-app inbox notes that are not replies to something you did.
+const INBOX_TOGGLES = [
+  { key: 'validator_thanks', label: p.inbox_validator_thanks },
 ] as const;
 
 const EMAIL_TOGGLES = [
@@ -149,6 +157,34 @@ const EMAIL_TOGGLES = [
     </ul>
   </section>
 
+  <!-- ── Inbox section ─────────────────────────────────────────────── -->
+  <section aria-labelledby="inbox-section-heading">
+    <h2 id="inbox-section-heading"
+        class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
+      {p.inbox_section}
+    </h2>
+    <ul class="space-y-3">
+      {INBOX_TOGGLES.map(toggle => (
+        <li class="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 px-4 py-3">
+          <span class="text-sm text-zinc-800 dark:text-zinc-200">{toggle.label}</span>
+          <button
+            type="button"
+            role="switch"
+            data-channel="inbox"
+            data-trigger={toggle.key}
+            aria-checked="true"
+            class="notif-toggle relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 bg-emerald-500"
+          >
+            <span class="sr-only">{toggle.label}</span>
+            <span aria-hidden="true"
+              class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform translate-x-5"
+            ></span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  </section>
+
   <!-- ── Quiet hours section ───────────────────────────────────────── -->
   <section aria-labelledby="quiet-hours-heading">
     <h2 id="quiet-hours-heading"
@@ -199,6 +235,7 @@ import { getCachedUser, getSupabase } from '../lib/supabase';
 type NotifPrefs = {
   push?: Record<string, boolean>;
   email?: Record<string, boolean>;
+  inbox?: Record<string, boolean>;
   quiet_hours?: { start?: number; end?: number };
 };
 

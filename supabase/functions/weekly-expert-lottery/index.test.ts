@@ -1,5 +1,5 @@
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { chooseWinner, ctaFor, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek, secureRandom } from './index.ts';
+import { chooseWinner, ctaFor, drawPool, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek, secureRandom, thanksAllowed, thanksCopy } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 
 const NOW = new Date('2026-12-20T17:47:00Z'); // Sunday of 2026-W51
@@ -44,9 +44,9 @@ Deno.test('secureRandom stays in [0, 1)', () => {
 
 Deno.test('isoWeekStart and ctaFor', () => {
   assertEquals(isoWeekStart(NOW).toISOString(), '2026-12-14T00:00:00.000Z');
-  assertEquals(ctaFor('en'), '/en/profile/observations/');
-  assertEquals(ctaFor('es'), '/es/perfil/observaciones/');
-  assertEquals(ctaFor(null), '/es/perfil/observaciones/');
+  assertEquals(ctaFor('en'), '/en/profile/');
+  assertEquals(ctaFor('es'), '/es/perfil/');
+  assertEquals(ctaFor(null), '/es/perfil/');
 });
 
 // ── handler against a stateful fake PostgREST ──────────────────────
@@ -63,6 +63,9 @@ interface World {
   karma?: string[];          // users with a karma row this week
   notified?: string[];       // users with a notification this week
   lang?: Record<string, string>;
+  /** users.notification_prefs per user */
+  prefs?: Record<string, unknown>;
+  failUserRead?: boolean;
   fail?: 'karma_events' | 'notifications' | 'weekly_validator_rewards';
   failCode?: string;
   failDelete?: boolean;
@@ -125,8 +128,10 @@ async function run(w: World) {
       return ok(inList(q('id')).filter((id) => !(w.deleted ?? []).includes(id)).map((id) => ({ id })));
     }
     if (table === 'users') {
-      assertEquals(q('select'), 'preferred_lang');
-      return ok(w.lang?.[q('id')!.slice(3)] ? [{ preferred_lang: w.lang[q('id')!.slice(3)] }] : []);
+      assertEquals(q('select'), 'preferred_lang,notification_prefs');
+      if (w.failUserRead) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      const id = q('id')!.slice(3);
+      return ok([{ preferred_lang: w.lang?.[id] ?? null, notification_prefs: w.prefs?.[id] ?? {} }]);
     }
     if (table === 'user_bans') {
       return ok([
@@ -153,7 +158,7 @@ const tables = (r: { inserts: Array<{ table: string }> }) => r.inserts.map((i) =
 Deno.test('lottery: ledger, karma (expert_id_lottery_win), notification, in that order', async () => {
   const r = await run({ votes: { a: 3 } });
   assertEquals(r.status, 200);
-  assertEquals(r.body, { awarded: true, week: '2026-W51', eligible: 1, excluded_last_week: 0 });
+  assertEquals(r.body, { awarded: true, week: '2026-W51', eligible: 1, pool: 1, excluded_last_week: 0, completed: ['karma', 'notification'] });
   assertEquals(tables(r), ['weekly_validator_rewards', 'karma_events', 'notifications']);
   assertEquals(r.inserts[1].row.reason, 'expert_id_lottery_win');
   assertEquals(r.inserts[2].row.kind, 'expert_id_lottery_win');
@@ -192,7 +197,11 @@ Deno.test('lottery: a rerun the same week awards nobody new and completes a part
   assertEquals(partial.body.completed, ['notification']);
   assertEquals(tables(partial), ['notifications']);
   assertEquals(partial.inserts[0].row.user_id, 'a');
-  assertEquals((partial.inserts[0].row.payload as Record<string, unknown>).cta_url, '/en/profile/observations/');
+  const payload = partial.inserts[0].row.payload as Record<string, unknown>;
+  assertEquals(payload.cta_url, '/en/profile/');
+  // A rerun does not know how many were in the draw: no number is made up.
+  assertEquals(payload.pool, null);
+  assert(!/among \d/.test(String(payload.body_en)), String(payload.body_en));
 });
 
 Deno.test('lottery: two overlapping runs resolve to one winner (the later row removes itself)', async () => {
@@ -234,5 +243,65 @@ Deno.test('lottery: no X-Cron-Secret → 403', async () => {
     await res.body?.cancel();
   } finally {
     if (saved === undefined) Deno.env.delete('CRON_SECRET'); else Deno.env.set('CRON_SECRET', saved);
+  }
+});
+
+// ── recognition only: honest copy, a lever to turn it off ───────────
+
+Deno.test('the note says how many were in the draw (last week excluded)', async () => {
+  const r = await run({ ledger: [{ week_iso: '2026-W50', user_id: 'a', awarded_at: '2026-12-13T17:47:00Z' }], votes: { a: 3, b: 3, c: 4 } });
+  assertEquals(r.body.pool, 2);
+  const payload = r.inserts[2].row.payload as Record<string, unknown>;
+  assertEquals(payload.pool, 2);
+  assert(String(payload.body_en).includes('drawn among 2'), String(payload.body_en));
+  assert(String(payload.body_es).includes('saliste entre 2'), String(payload.body_es));
+  assertEquals(drawPool(['a', 'b'], ['a', 'b']), ['a', 'b']);
+});
+
+Deno.test('notification_prefs.inbox.validator_thanks = false: ledger and karma only, no note', async () => {
+  const r = await run({ votes: { a: 3 }, prefs: { a: { inbox: { validator_thanks: false } } } });
+  assertEquals(r.status, 200);
+  assertEquals(tables(r), ['weekly_validator_rewards', 'karma_events']);
+  assertEquals(r.body.completed, ['karma', 'notification_off']);
+  // Other preferences do not turn it off.
+  const other = await run({ votes: { a: 3 }, prefs: { a: { push: { validator_thanks: false }, inbox: { other: false } } } });
+  assertEquals(tables(other), ['weekly_validator_rewards', 'karma_events', 'notifications']);
+});
+
+Deno.test('a preference that cannot be read sends no note, and says so', async () => {
+  const r = await run({ votes: { a: 3 }, failUserRead: true });
+  assertEquals(r.status, 200);
+  assertEquals(tables(r), ['weekly_validator_rewards', 'karma_events']);
+  assertEquals(r.errors.map((e) => e.code), ['prefs_read_failed']);
+});
+
+Deno.test('thanksAllowed: opt-out model', () => {
+  assertEquals(thanksAllowed(null), true);
+  assertEquals(thanksAllowed({}), true);
+  assertEquals(thanksAllowed({ inbox: { validator_thanks: true } }), true);
+  assertEquals(thanksAllowed({ inbox: { validator_thanks: false } }), false);
+});
+
+// Recognition only. The copy must never promise or imply a reward, a claim
+// or urgency (docs/algorithms "no engagement bait").
+export const BANNED_WORDING = /\b(won|win|winner|prize|reward|free|claim|gift|redeem|congrat\w*|hurry|now|today only|don'?t miss|last chance|ganaste|ganador\w*|premio|recompensa|gratis|regal\w*|reclam\w*|canjea\w*|felicidades|apresúrate|no te lo pierdas|última oportunidad)\b|!|🎉/i;
+
+Deno.test('the copy promises nothing: no prize, claim or urgency wording, in either language', () => {
+  for (const pool of [null, 1, 37]) {
+    const c = thanksCopy(pool);
+    for (const [k, v] of Object.entries(c)) assert(!BANNED_WORDING.test(v), `${k}: ${v}`);
+  }
+  assert(BANNED_WORDING.test('You won a free expert ID! 🎉'));
+  assert(BANNED_WORDING.test('¡Ganaste un ID experto gratis!'));
+});
+
+Deno.test('WEEKLY_THANKS_DISABLED=true: nothing is read or written', async () => {
+  Deno.env.set('WEEKLY_THANKS_DISABLED', 'true');
+  try {
+    const r = await run({ votes: { a: 3 } });
+    assertEquals(r.body, { awarded: false, reason: 'disabled' });
+    assertEquals([r.inserts, r.seen], [[], []]);
+  } finally {
+    Deno.env.delete('WEEKLY_THANKS_DISABLED');
   }
 });
