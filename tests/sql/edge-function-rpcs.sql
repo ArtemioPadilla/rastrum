@@ -314,6 +314,53 @@ BEGIN
     'user place relabelled as an imported GT area is still ignored';
 END $$;
 
+DO $$
+BEGIN
+  ASSERT NOT has_function_privilege('anon', 'public.country_code_at(geography)', 'EXECUTE'),
+    'anon cannot call country_code_at';
+  ASSERT has_function_privilege('authenticated', 'public.country_code_at(geography)', 'EXECUTE'),
+    'authenticated (whose inserts fire the trigger) can';
+END $$;
+
+-- The badge predicate applies the rule as a set-based join; it must agree
+-- with country_code_at() (the trigger's rule) on every threshold.
+DO $$
+DECLARE
+  k int;
+BEGIN
+  FOR k IN 1..3 LOOP
+    ASSERT (SELECT coalesce(array_agg(u ORDER BY u), '{}') FROM public.badge_eligible_country_diversity(k) u)
+         = (SELECT coalesce(array_agg(observer_id ORDER BY observer_id), '{}') FROM (
+              SELECT o.observer_id
+                FROM public.observations o
+               WHERE o.sync_status = 'synced' AND public.country_code_at(o.location) IS NOT NULL
+               GROUP BY o.observer_id
+              HAVING count(DISTINCT public.country_code_at(o.location)) >= k) t),
+      format('badge predicate and country_code_at disagree at threshold %s', k);
+  END LOOP;
+END $$;
+
+-- observations_country_code_check: a value that bypasses the trigger must
+-- still be two upper-case letters (or NULL).
+ALTER TABLE public.observations DISABLE TRIGGER fill_observation_country_code_trigger;
+DO $$
+DECLARE
+  bad text;
+  caught text;
+BEGIN
+  FOREACH bad IN ARRAY ARRAY['mx', 'GTM', 'M1', ''] LOOP
+    caught := NULL;
+    BEGIN
+      UPDATE public.observations SET country_code = bad
+       WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000002';
+    EXCEPTION WHEN check_violation THEN
+      caught := SQLSTATE;
+    END;
+    ASSERT caught = '23514', format('CHECK rejects %L', bad);
+  END LOOP;
+END $$;
+ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
+
 ROLLBACK;
 
 \echo 'edge-function-rpcs.sql: all assertions passed'
