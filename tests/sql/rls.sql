@@ -2224,3 +2224,81 @@ END $$;
 RESET ROLE;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- notification_prefs_get(): the push-consent lookup. On by default (opt-out),
+-- false once the person turns the trigger off, and only service_role may call
+-- it (it answers for any user id).
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  u_pref CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000a1';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u_pref, 'prefs@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (u_pref, 'rls_prefs', 'Prefs') ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET notification_prefs = '{}'::jsonb WHERE id = u_pref;
+END $$;
+
+-- Test notification-prefs-1: missing key → true; missing user → true.
+DO $$
+BEGIN
+  IF public.notification_prefs_get('cf000000-0000-0000-0000-0000000000a1', 'push', 'streak_reminder') IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-1]: a missing key is not on';
+  END IF;
+  IF public.notification_prefs_get(gen_random_uuid(), 'push', 'streak_reminder') IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-1]: a missing user is not on';
+  END IF;
+END $$;
+
+-- Test notification-prefs-2: a toggle turned off reads false, and only for
+-- that channel and trigger.
+UPDATE public.users
+   SET notification_prefs = '{"push":{"streak_reminder":false,"after_rain":true}}'::jsonb
+ WHERE id = 'cf000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  IF public.notification_prefs_get('cf000000-0000-0000-0000-0000000000a1', 'push', 'streak_reminder') IS NOT FALSE THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-2]: a turned-off trigger is not false';
+  END IF;
+  IF public.notification_prefs_get('cf000000-0000-0000-0000-0000000000a1', 'push', 'after_rain') IS NOT TRUE
+     OR public.notification_prefs_get('cf000000-0000-0000-0000-0000000000a1', 'email', 'streak_reminder') IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-2]: another trigger or channel was affected';
+  END IF;
+END $$;
+
+-- Test notification-prefs-3: grants, search_path, invoker.
+DO $$
+BEGIN
+  IF has_function_privilege('anon', 'public.notification_prefs_get(uuid,text,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.notification_prefs_get(uuid,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-3]: anon or authenticated holds EXECUTE on notification_prefs_get()';
+  END IF;
+  IF NOT has_function_privilege('service_role', 'public.notification_prefs_get(uuid,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-3]: service_role cannot EXECUTE notification_prefs_get()';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_proc
+     WHERE oid = 'public.notification_prefs_get(uuid,text,text)'::regprocedure
+       AND NOT prosecdef
+       AND 'search_path=public, extensions, pg_temp' = ANY (proconfig)
+  ) THEN
+    RAISE EXCEPTION 'FAIL [notification-prefs-3]: not SECURITY INVOKER with a pinned search_path';
+  END IF;
+END $$;
+
+-- Test notification-prefs-4: authenticated really cannot call it.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.notification_prefs_get('cf000000-0000-0000-0000-0000000000a1', 'push', 'streak_reminder');
+    RAISE EXCEPTION 'FAIL [notification-prefs-4]: authenticated executed notification_prefs_get()';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
