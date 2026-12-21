@@ -1,7 +1,8 @@
 /**
- * The two secret-free ops-heartbeat checks, each proven to fail on a bad
+ * The secret-free ops-heartbeat checks, each proven to fail on a bad
  * input: scripts/check-ef-serving.sh (S12, every Edge Function answers
- * OPTIONS) against a fake `curl`, and scripts/check-domain-expiry.sh (S15,
+ * OPTIONS) and scripts/check-plantnet-route.sh (PlantNet's quota route
+ * exists) against a fake `curl`, and scripts/check-domain-expiry.sh (S15,
  * rastrum.org not expiring within 60 days) against an RDAP fixture.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -13,6 +14,7 @@ import { join } from 'node:path';
 const ROOT = join(__dirname, '../..');
 const EF = join(ROOT, 'scripts/check-ef-serving.sh');
 const DOMAIN = join(ROOT, 'scripts/check-domain-expiry.sh');
+const PLANTNET = join(ROOT, 'scripts/check-plantnet-route.sh');
 const RDAP = join(ROOT, 'tests/fixtures/rdap/rastrum.org.json');
 
 const hasJq = (() => {
@@ -127,10 +129,62 @@ describe.skipIf(!hasJq)('check-domain-expiry.sh', () => {
   });
 });
 
+// Answers every request with $FAKE/code (an empty file = no answer, "000")
+// and logs the URL it was asked for.
+const FAKE_CURL_FIXED = `#!/usr/bin/env bash
+url="\${!#}"
+echo "$url" >> "$FAKE/calls.log"
+printf '%s' "$(cat "$FAKE/code")"
+`;
+
+describe('check-plantnet-route.sh', () => {
+  function runPn(code: string) {
+    writeFileSync(join(fake, 'curl'), FAKE_CURL_FIXED, { mode: 0o755 });
+    writeFileSync(join(fake, 'code'), code);
+    const res = spawnSync('bash', [PLANTNET], {
+      encoding: 'utf8',
+      env: { PATH: `${fake}:${process.env.PATH}`, FAKE: fake, GITHUB_STEP_SUMMARY: '/dev/null' },
+    });
+    const calls = readFileSync(join(fake, 'calls.log'), 'utf8').trim().split('\n');
+    return { status: res.status, out: res.stdout + res.stderr, calls };
+  }
+
+  it('asks the route plantnet-monitor reads, with a dummy key', () => {
+    const r = runPn('401');
+    expect(r.calls).toHaveLength(1);
+    const u = new URL(r.calls[0]);
+    expect(u.hostname).toBe('my-api.plantnet.org');
+    expect(u.pathname).toBe('/v2/quota/daily');
+    expect(u.searchParams.get('api-key')).toMatch(/dummy/);
+  });
+
+  it('passes when the route rejects the dummy key', () => {
+    for (const code of ['401', '403', '429']) expect(runPn(code).status).toBe(0);
+  });
+
+  it('fails on 404 (route gone or renamed) and says so', () => {
+    const r = runPn('404');
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('answered 404');
+  });
+
+  it('fails on a 5xx, on no answer, and on a 2xx for a key that cannot be valid', () => {
+    for (const code of ['500', '503', '000', '', '200']) expect(runPn(code).status).toBe(1);
+  });
+
+  it('prints the status only, never the URL or the key', () => {
+    for (const code of ['401', '404', '500']) {
+      const out = runPn(code).out;
+      expect(out).not.toMatch(/api-key|rastrum-heartbeat-dummy-key|https?:/);
+    }
+  });
+});
+
 describe('ops-heartbeat.yml wiring', () => {
   const wf = readFileSync(join(ROOT, '.github/workflows/ops-heartbeat.yml'), 'utf8');
   it('runs both checks, the EF check without a hardcoded list', () => {
     expect(wf).toMatch(/scripts\/check-ef-serving\.sh "\$FUNCTIONS_URL"\s*$/m);
     expect(wf).toMatch(/scripts\/check-domain-expiry\.sh rastrum\.org 60/);
+    expect(wf).toMatch(/run: scripts\/check-plantnet-route\.sh\s*$/m);
   });
 });
