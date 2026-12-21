@@ -397,32 +397,29 @@ if (anyOk) {
     const lunarSub = userSubs.find(s => s.kind === 'lunar_event');
     const goldenHourSub = userSubs.find(s => s.kind === 'golden_hour');
 
-    let shouldFire = false;
+    // Highest-priority kind whose conditions hold AND whose toggle is on: a
+    // kind turned off in Profile → Notifications falls through to the next.
+    // Quiet hours and an unreadable preference stop the user's push.
+    const order: Array<[string, KairosRow | undefined, () => Promise<boolean> | boolean]> = [
+      ['after_rain', afterRainSub, () => pickAfterRain({ db, lat, lng, tz, lastSentAt, now })],
+      ['lunar_event', lunarSub, () => pickLunarEvent({ tz, lastSentAt, now }) !== null],
+      ['golden_hour', goldenHourSub, () => pickGoldenHour({ lat, lng, tz, lastSentAt, now })],
+    ];
     let firedKind: string | null = null;
-
-    if (afterRainSub) {
-      shouldFire = await pickAfterRain({ db, lat, lng, tz, lastSentAt, now });
-      if (shouldFire) firedKind = 'after_rain';
+    let due = false;
+    for (const [kind, sub, pick] of order) {
+      if (!sub || !(await pick())) continue;
+      due = true;
+      // The raw device tz: pushVerdict falls back to users.timezone itself.
+      const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[kind], consentByUser.get(userId), userPushes[0].tz, now);
+      if (verdict === 'send') { firedKind = kind; break; }
+      countVerdict(consent, verdict);
+      if (verdict !== 'off') break;
     }
-    if (!shouldFire && lunarSub) {
-      const lunarKind = pickLunarEvent({ tz, lastSentAt, now });
-      if (lunarKind !== null) { shouldFire = true; firedKind = 'lunar_event'; }
-    }
-    if (!shouldFire && goldenHourSub) {
-      shouldFire = pickGoldenHour({ lat, lng, tz, lastSentAt, now });
-      if (shouldFire) firedKind = 'golden_hour';
-    }
-
-    if (!shouldFire || !firedKind) continue;
-    candidates++;
+    if (due) candidates++;
+    if (!firedKind) continue;
 
     let anySuccess = false;
-
-    // Profile → Notifications (#870): this kind's toggle and quiet hours;
-    // fail closed when the preference cannot be read.
-    const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[firedKind], consentByUser.get(userId), tz, now);
-    countVerdict(consent, verdict);
-    if (verdict !== 'send') continue;
 
     // Determine the push payload to send for this trigger.
     const kairosPayload = firedKind === 'golden_hour'

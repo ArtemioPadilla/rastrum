@@ -24,6 +24,15 @@ question: may we send this person this push now?
 | Lunar event | kairos-fire | `lunar_event` |
 | Day-3 nudge | kairos-fire | `day3_nudge` (no toggle on the page yet: on unless set to false) |
 
+## Streak reminders and timezones
+
+streak-push handles a push subscription only in a run where the
+subscription's local time is 19:xx. With the cron hourly at :55, every
+timezone gets one reminder at 19:55 local, outside the default quiet
+hours. Until the cron moves from 01:55 UTC to hourly (a follow-up shipped
+after this version is deployed), only UTC-6 subscriptions (19:55 local at
+01:55 UTC, the original audience) are reminded.
+
 ## Fail closed
 
 If the preference cannot be read (the RPC errors or returns anything but

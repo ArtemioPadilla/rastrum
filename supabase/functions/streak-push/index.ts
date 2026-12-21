@@ -3,9 +3,12 @@
  *
  * Spec: docs/runbooks/ux-backlog.md → ux-streak-push.
  *
- * Fires once at 19:55 local time per timezone (cron triggers at 01:55 UTC,
- * which is 19:55 America/Mexico_City UTC-6 — v1.0.x scope is single-tz).
- * For every push subscription whose owner has streak_digest_opt_in = true
+ * Each push subscription is handled only in a run where its own local time
+ * (push_subscriptions.tz) is 19:xx, so with an hourly cron at :55 every
+ * timezone gets one reminder at 19:55 local, outside the default 22–07
+ * quiet hours. (The cron moves from 01:55 UTC to hourly in a follow-up,
+ * after this version is deployed: an hourly cron calling the old version
+ * would remind everyone every hour.) For every push subscription whose owner has streak_digest_opt_in = true
  * and whose `user_streaks.last_qualifying_day` is exactly *yesterday*
  * (== streak alive but at risk of breaking tomorrow), send one Web Push
  * via the VAPID-authenticated transport.
@@ -22,7 +25,7 @@
  * yet. The cron continues to fire nightly; nothing breaks.
  *
  * Schedule via pg_cron — see docs/specs/infra/cron-schedules.sql
- * (`streak-push-nightly` job, 01:55 UTC).
+ * (`streak-push-nightly` job).
  *
  * Consent (_shared/push-consent.ts): the push.streak_reminder toggle and
  * quiet hours from Profile → Notifications. A preference that cannot be
@@ -32,7 +35,10 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
-import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
+import { countVerdict, localHour, newConsentCounts, pushVerdict, resolveTz, type ConsentRow } from '../_shared/push-consent.ts';
+
+/** Local hour (in the subscription's timezone) the reminder goes out. */
+export const STREAK_LOCAL_HOUR = 19;
 
 interface PushSub {
   id: string;
@@ -202,11 +208,19 @@ export async function handler(
   // Filter by user opt-in + at-risk streak. We pull the join in two
   // batched queries to keep this in service-role land.
   const userIds = Array.from(new Set(subs.map(s => s.user_id)));
-  const { data: users } = await db
+  const { data: users, error: usersErr } = await db
     .from('users')
     .select('id, streak_digest_opt_in, notification_prefs, timezone')
     .in('id', userIds)
     .returns<Array<{ id: string; streak_digest_opt_in: boolean | null } & ConsentRow>>();
+  if (usersErr) {
+    // Without opt-ins and preferences nobody can be reminded: say so
+    // instead of answering 200 with sent 0.
+    await recordFunctionError('streak-push', 'users_read_failed', { severity: 'error' });
+    return new Response(JSON.stringify({ error: 'users_read_failed', sent: 0 }), {
+      status: 500, headers: { 'content-type': 'application/json' },
+    });
+  }
   const optedIn = new Set((users ?? []).filter(u => u.streak_digest_opt_in).map(u => u.id));
   const consentRow = new Map<string, ConsentRow>((users ?? []).map(u => [u.id, u]));
   const consent = newConsentCounts();
@@ -226,6 +240,7 @@ export async function handler(
   let errored = 0;
 
   for (const sub of subs) {
+    if (localHour(resolveTz(sub.tz), now) !== STREAK_LOCAL_HOUR) continue;
     if (!optedIn.has(sub.user_id)) continue;
     const streak = streakByUser.get(sub.user_id);
     if (!streak || streak.days < 1) continue;

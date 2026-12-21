@@ -23,12 +23,15 @@ const NOW = new Date('2026-12-21T01:55:00Z');
 const YESTERDAY_MX = '2026-12-19';
 
 interface World {
+  tz?: string;
+  /** last_qualifying_day */
+  last?: string;
   prefs?: Record<string, unknown>;
   rpc?: boolean | 'error';
   failUsers?: boolean;
 }
 
-async function run(w: World) {
+async function run(w: World, now = NOW) {
   const keys = await vapidKeys();
   const sent: string[] = [];
   const rpcCalls: Array<Record<string, unknown>> = [];
@@ -49,17 +52,17 @@ async function run(w: World) {
       if (w.rpc === 'error') return new Response(JSON.stringify({ code: 'PGRST202', message: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
       return ok(w.rpc ?? true);
     }
-    if (table === 'push_subscriptions') return ok([{ id: 'p1', user_id: 'u1', endpoint: 'https://push.test/u1', p256dh: 'k', auth: 'a', tz: 'America/Mexico_City' }]);
+    if (table === 'push_subscriptions') return ok([{ id: 'p1', user_id: 'u1', endpoint: 'https://push.test/u1', p256dh: 'k', auth: 'a', tz: w.tz ?? 'America/Mexico_City' }]);
     if (table === 'users') {
       if (w.failUsers) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
       return ok([{ id: 'u1', streak_digest_opt_in: true, notification_prefs: w.prefs ?? {}, timezone: null }]);
     }
-    if (table === 'user_streaks') return ok([{ user_id: 'u1', last_qualifying_day: YESTERDAY_MX, current_days: 4 }]);
+    if (table === 'user_streaks') return ok([{ user_id: 'u1', last_qualifying_day: w.last ?? YESTERDAY_MX, current_days: 4 }]);
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
   try {
     const send = (endpoint: string) => { sent.push(endpoint); return Promise.resolve({ ok: true, status: 201 }); };
-    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }), { send, now: () => NOW });
+    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }), { send, now: () => now });
     return { status: res.status, body: await res.json(), sent, rpcCalls, errors };
   } finally {
     globalThis.fetch = original;
@@ -88,9 +91,20 @@ Deno.test('streak-push: an unreadable preference (RPC error) → no push, one fu
   assertEquals(JSON.stringify(r.errors).includes('u1'), false);
 });
 
-Deno.test('streak-push: the users read failing sends nothing', async () => {
+Deno.test('streak-push: the users read failing is a 500 and a function_errors row, not a quiet 200', async () => {
   const r = await run({ failUsers: true });
-  assertEquals(r.sent, []);
+  assertEquals([r.status, r.sent], [500, []]);
+  assertEquals(r.errors.map((e) => e.code), ['users_read_failed']);
+});
+
+Deno.test('streak-push: each timezone is reminded at 19:xx local, once a day', async () => {
+  // 22:55 in Mexico City: not this run (it went out at 19:55).
+  const late = await run({ rpc: true }, new Date('2026-12-21T04:55:00Z'));
+  assertEquals([late.sent, late.body.candidates], [[], 0]);
+  // São Paulo (UTC-3) is reminded at 22:55 UTC = 19:55 local, outside the
+  // default quiet hours (the old fixed 01:55 UTC run was 22:55 there).
+  const sp = await run({ rpc: true, tz: 'America/Sao_Paulo', last: '2026-12-19' }, new Date('2026-12-20T22:55:00Z'));
+  assertEquals(sp.sent, ['https://push.test/u1']);
 });
 
 Deno.test('streak-push: quiet hours hold the push', async () => {

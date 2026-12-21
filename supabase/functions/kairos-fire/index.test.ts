@@ -79,6 +79,9 @@ interface KWorld {
   failUsers?: boolean;
   /** mm of rain in the last 12 h at the user's location */
   rain?: number;
+  rpcByTrigger?: Record<string, boolean>;
+  deviceTz?: string;
+  profileTz?: string;
 }
 
 const UID = 'u1';
@@ -97,7 +100,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
   const saved = Object.keys(env).map((k) => [k, Deno.env.get(k)] as const);
   for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
   const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
-  const push = (user_id: string) => ({ id: `p-${user_id}`, user_id, endpoint: `https://push.test/${user_id}`, p256dh: 'k', auth: 'a', tz: 'America/Mexico_City' });
+  const push = (user_id: string) => ({ id: `p-${user_id}`, user_id, endpoint: `https://push.test/${user_id}`, p256dh: 'k', auth: 'a', tz: w.deviceTz ?? 'America/Mexico_City' });
   const original = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(String(input), init);
@@ -105,7 +108,9 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     const table = u.pathname.replace('/rest/v1/', '');
     const sel = u.searchParams.get('select') ?? '';
     if (table === 'rpc/notification_prefs_get') {
-      rpcCalls.push(await req.json());
+      const args = await req.json();
+      rpcCalls.push(args);
+      if (w.rpcByTrigger) return ok(w.rpcByTrigger[args.p_trigger] ?? true);
       if (w.rpc === 'error') return new Response(JSON.stringify({ code: 'PGRST202', message: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
       return ok(w.rpc ?? true);
     }
@@ -115,7 +120,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     if (table === 'users') {
       if (w.failUsers) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
       const ids = (u.searchParams.get('id') ?? '').replace(/^in\.\(|\)$/g, '').split(',').map((x) => x.replace(/"/g, ''));
-      return ok(ids.map((id) => ({ id, notification_prefs: w.prefs?.[id] ?? {}, timezone: null })));
+      return ok(ids.map((id) => ({ id, notification_prefs: w.prefs?.[id] ?? {}, timezone: w.profileTz ?? null })));
     }
     if (table === 'kairos_subscriptions' && req.method === 'GET') {
       return ok(u.searchParams.get('kind') === 'eq.day3_nudge' ? [] : (w.subs ?? []));
@@ -186,6 +191,28 @@ Deno.test('kairos-fire: after rain checks the after_rain toggle, not golden hour
   const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 12, rpc: true }, new Date('2026-12-21T16:00:00Z'));
   assertEquals(r.sent, [`https://push.test/${UID}`]);
   assertEquals(r.rpcCalls, [{ p_uid: UID, p_channel: 'push', p_trigger: 'after_rain' }]);
+});
+
+Deno.test('kairos-fire: a kind turned off falls through to the next allowed kind', async () => {
+  const subs = [
+    { user_id: UID, kind: 'after_rain', last_sent_at: null },
+    { user_id: UID, kind: 'golden_hour', last_sent_at: null },
+  ];
+  const prefs = { [UID]: { push: { after_rain: false } } };
+  // The fake RPC answers for every trigger, so route per trigger here.
+  const r = await runKairos({ subs, prefs, rain: 12, rpcByTrigger: { after_rain: false, kairos_golden_hour: true } });
+  assertEquals(r.sent, [`https://push.test/${UID}`]);
+  assertEquals(r.rpcCalls.map((c) => c.p_trigger), ['after_rain', 'kairos_golden_hour']);
+  assertEquals(r.body.pref_off, 1);
+});
+
+Deno.test('kairos-fire: quiet hours use the profile timezone when the device has none', async () => {
+  // 21:00 UTC = 22:00 in Madrid (quiet), 15:00 in Mexico City (not).
+  const r = await runKairos({
+    subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 12, rpc: true,
+    deviceTz: '', profileTz: 'Europe/Madrid',
+  }, new Date('2026-12-21T21:00:00Z'));
+  assertEquals([r.sent, r.body.quiet_hours], [[], 1]);
 });
 
 Deno.test('kairos-fire: every kind maps to its Profile → Notifications toggle', () => {
