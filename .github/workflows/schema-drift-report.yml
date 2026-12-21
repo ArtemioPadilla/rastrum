@@ -1,0 +1,182 @@
+name: Schema drift report
+
+# Read-only comparison of production's schema with a fresh apply of
+# docs/specs/infra/supabase-schema.sql (+ cron-schedules.sql). db-validate
+# applies the file to an empty database, so it cannot see objects that
+# exist only in production (hand-applied migrations such as #867, which
+# broke db-apply after #1308). This report can.
+#
+# Both databases are fingerprinted by scripts/sql/schema-fingerprint.sql:
+# one line per object in schema public with an md5 of its definition. The
+# diff prints kinds and names only (never a definition, a body or row
+# data: Actions logs are public), in three lists: only in production, only
+# in the schema file, different. Entries in infra/schema-drift-allowlist.txt
+# (each with a justification) are explained; anything else fails the run,
+# and ops-alert opens an issue. Runbook: docs/runbooks/schema-drift.md.
+#
+# Production is read through SUPABASE_DB_URL inside one READ ONLY
+# transaction that is rolled back; the SQL aborts unless Postgres confirms
+# the transaction is read-only.
+# Not a required check, so it keeps its own schedule.
+
+on:
+  schedule:
+    - cron: '47 8 * * 1'   # Monday, before the weekly maintainer digest
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - .github/workflows/schema-drift-report.yml
+      - scripts/schema-drift.ts
+      - scripts/lib/schema-drift.ts
+      - scripts/sql/schema-fingerprint.sql
+      - scripts/sql/schema-drift-bootstrap.sql
+      - scripts/sql/schema-default-acl.sql
+      - scripts/sql/schema-drift-explain.sql
+      - scripts/sql/schema-usage-check.sql
+      - scripts/schema-drift-default-acl.sh
+      - infra/schema-drift-allowlist.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schema-drift-report-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        # Same image as db-validate: Postgres 17 + PostGIS 3.4, as production.
+        image: postgis/postgis:17-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rastrum_fresh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      FRESH_URL: postgres://postgres:postgres@localhost:5432/rastrum_fresh
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Read production's default privileges (read-only)
+        # Skipped on a fork's pull request, which gets no secrets. (A
+        # same-repo PR can already read secrets by editing any workflow, so
+        # this trigger adds no reach.) Read-only is enforced inside the SQL
+        # (BEGIN TRANSACTION READ ONLY, a guard that aborts unless Postgres
+        # confirms it, ROLLBACK): the pooler drops session options, so
+        # PGOPTIONS alone is not trusted.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGOPTIONS: -c default_transaction_read_only=on
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL secret is not set; production cannot be compared."
+            exit 1
+          fi
+          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-default-acl.sql \
+            > "$RUNNER_TEMP/default-acl.sql"
+          bash scripts/schema-drift-default-acl.sh "$RUNNER_TEMP/default-acl.sql"
+
+      - name: Build a fresh database from the schema file
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f scripts/sql/schema-drift-bootstrap.sql
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/default-acl.sql"
+          # Twice: production is the fixed point of many applies. Statements
+          # that act on "ALL TABLES" (e.g. the anon REVOKE near the top of the
+          # file) reach tables created further down only on the next pass,
+          # so one pass would show those grants as drift.
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+          grep -vE 'CREATE EXTENSION IF NOT EXISTS pg_(cron|net);' docs/specs/infra/cron-schedules.sql \
+            | psql "$FRESH_URL" -q -v ON_ERROR_STOP=1
+          echo "fresh database built"
+
+      - name: Fingerprint the fresh database
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          set -euo pipefail
+          psql "$FRESH_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \
+            > "$RUNNER_TEMP/fp-file.txt"
+          echo "objects: $(wc -l < "$RUNNER_TEMP/fp-file.txt")"
+
+      - name: Fingerprint production (read-only)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGOPTIONS: -c default_transaction_read_only=on
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL secret is not set; production cannot be compared."
+            exit 1
+          fi
+          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \
+            > "$RUNNER_TEMP/fp-prod.txt"
+          echo "objects: $(wc -l < "$RUNNER_TEMP/fp-prod.txt")"
+
+      - name: List production-only objects to explain
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          npx --yes tsx@4.23.16 scripts/schema-drift.ts \
+            --prod "$RUNNER_TEMP/fp-prod.txt" --file "$RUNNER_TEMP/fp-file.txt" \
+            --allowlist infra/schema-drift-allowlist.txt --targets-out "$RUNNER_TEMP/targets.json"
+
+      - name: Explain them (read-only; names, booleans and counts only)
+        # Optional: if it fails, the report still runs and says so.
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -v targets="$(cat "$RUNNER_TEMP/targets.json")" \
+            -f scripts/sql/schema-drift-explain.sql > "$RUNNER_TEMP/explain.partial"
+          mv "$RUNNER_TEMP/explain.partial" "$RUNNER_TEMP/explain.txt"
+          echo "facts: $(wc -l < "$RUNNER_TEMP/explain.txt")"
+
+      - name: Compare (kinds and names only)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          npx --yes tsx@4.23.16 scripts/schema-drift.ts \
+            --prod "$RUNNER_TEMP/fp-prod.txt" --file "$RUNNER_TEMP/fp-file.txt" \
+            --allowlist infra/schema-drift-allowlist.txt --explain "$RUNNER_TEMP/explain.txt"
+
+      - name: No private schema is open to anon or authenticated (read-only)
+        # Fails loudly: a schema other than public, extensions and Supabase's
+        # own (e.g. `archive`) that grants USAGE to an API role. Prints schema
+        # and role names only.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          open=$(psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-usage-check.sql)
+          if [ -n "$open" ]; then
+            echo "::error::schemas open to anon/authenticated that should be private:"
+            printf '%s\n' "$open" | sed 's/^/::error::  /'
+            { echo "### ❌ Private schemas open to API roles"; echo '```'; echo "$open"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "### ✅ No private schema grants USAGE to anon or authenticated" >> "$GITHUB_STEP_SUMMARY"
+          echo "private schemas: closed"

@@ -81,6 +81,11 @@ export interface RunCounts {
   other: number;
 }
 
+export interface LatestRun {
+  conclusion: string;
+  date: string;
+}
+
 export interface PrRef {
   number: number;
   title: string;
@@ -97,6 +102,8 @@ export interface DigestInput {
   ops_alerts: { opened: number; closed: number; open_now: number } | null;
   failed_runs: Array<{ workflow: string; n: number }> | null;
   heartbeat: RunCounts | null;
+  /** Latest non-PR run of the schema drift report; 'none' when it never ran. */
+  schema_drift: LatestRun | 'none' | null;
   gc: GcReport | null;
   pages_deploys: RunCounts | null;
   owner_prs: PrRef[] | null;
@@ -215,6 +222,23 @@ export function cleanPrTitle(v: unknown): string | null {
   if (findPii(v).some((k) => k !== 'mention')) return null;
   const t = v.replace(/[\r\n\t]+/g, ' ').replace(/[`<>|\\[\]]/g, '').replace(/@/g, '').trim().slice(0, 120);
   return t.length > 0 && findPii(t).length === 0 ? t : null;
+}
+
+const CONCLUSIONS = ['success', 'failure', 'timed_out', 'cancelled', 'skipped', 'neutral', 'action_required', 'stale', 'startup_failure'];
+
+/**
+ * The newest completed run that was not triggered by a pull request
+ * (scheduled or dispatched: the ones that read production), or 'none'.
+ */
+export function latestRun(runs: Array<{ event?: unknown; status?: unknown; conclusion?: unknown; updated_at?: unknown }>): LatestRun | 'none' {
+  const done = runs
+    .filter((r) => r.event !== 'pull_request' && r.status === 'completed' && typeof r.updated_at === 'string')
+    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+  const r = done[0];
+  if (!r) return 'none';
+  const date = cleanIsoDate(String(r.updated_at).slice(0, 10)) ?? NO_DATA;
+  const conclusion = typeof r.conclusion === 'string' && CONCLUSIONS.includes(r.conclusion) ? r.conclusion : 'other';
+  return { conclusion, date };
 }
 
 export function countRuns(runs: Array<{ conclusion?: unknown }>): RunCounts {
@@ -445,6 +469,11 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
       : `- ops-alert issues: ${fmtInt(alerts.opened)} opened, ${fmtInt(alerts.closed)} closed this week; ${fmtInt(alerts.open_now)} open now`,
     ...failed,
     `- Ops heartbeat runs: ${fmtRuns(input.heartbeat)}`,
+    input.schema_drift === null
+      ? `- Schema drift: ${NO_DATA}`
+      : input.schema_drift === 'none'
+        ? '- Schema drift: no report yet'
+        : `- Schema drift: last report ${input.schema_drift.conclusion}, ${input.schema_drift.date}`,
     gcLine,
     '',
     '## Reach',
