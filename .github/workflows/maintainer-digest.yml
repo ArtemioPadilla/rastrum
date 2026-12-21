@@ -1,0 +1,78 @@
+name: Weekly maintainer digest
+
+# Weekly maintainer digest (audit 3.4): opens or updates ONE issue
+# "Weekly digest <ISO week>" labelled weekly-digest for the last complete
+# ISO week (Monday to Sunday, UTC) and closes the previous one. GitHub
+# notifies the owner of the new issue: no email, no new secrets.
+#
+# Aggregates only, the same kind of data /metrics/ publishes; never an
+# email, a user name, a coordinate or an id. A number that cannot be read
+# renders "no data", never 0, and the run then fails after publishing, so
+# ops-alert opens an issue. Logic and its tests:
+# scripts/maintainer-digest.ts, scripts/lib/maintainer-digest.ts,
+# tests/unit/maintainer-digest*.test.ts.
+#
+# Actions logs of this repo are public: the SQL output goes to a temp file
+# that is never printed, and the script logs issue numbers and section
+# names only. Not a required check, so it may keep its own schedule.
+
+on:
+  schedule:
+    - cron: '17 10 * * 1'  # Monday, after the ai-accuracy-weekly snapshot (09:30 UTC)
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: maintainer-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+
+      - name: Read database aggregates (counts only, never printed)
+        id: db
+        continue-on-error: true
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/mdigest-db.json"
+          : > "$RUNNER_TEMP/mdigest-gc.json"
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL secret is not set; database sections will show no data."
+            exit 1
+          fi
+          # Monday of the last complete ISO week, UTC.
+          week_start=$(date -u -d "$(date -u +%F) -$(( $(date -u +%u) - 1 + 7 )) days" +%F)
+          export PGOPTIONS='-c statement_timeout=60s -c TimeZone=UTC'
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At -v week_start="$week_start" \
+            -f scripts/sql/maintainer-digest.sql > "$RUNNER_TEMP/mdigest-db.json"
+          # Optional section: a failure here only blanks the gc line.
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At \
+            -f scripts/sql/maintainer-digest-gc.sql > "$RUNNER_TEMP/mdigest-gc.json" \
+            || { echo "::warning::gc-orphan-media report could not be read"; : > "$RUNNER_TEMP/mdigest-gc.json"; }
+          echo "database sections read"
+
+      - name: Open or update the digest issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          npx --yes tsx@4.23.16 scripts/maintainer-digest.ts \
+            --db "$RUNNER_TEMP/mdigest-db.json" --gc "$RUNNER_TEMP/mdigest-gc.json"

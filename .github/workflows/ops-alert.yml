@@ -33,6 +33,7 @@ on:
       - Keepalive (re-enable scheduled workflows)
       - Ops heartbeat
       - Triage issue
+      - Weekly maintainer digest
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'

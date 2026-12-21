@@ -27,6 +27,9 @@
 - name: ops-alert
   color: b60205
   description: Opened/closed automatically by ops-alert.yml when an unattended job fails/recovers
+- name: weekly-digest
+  color: 0e8a16
+  description: Weekly maintainer digest issue, opened and closed by maintainer-digest.yml
 - name: dependencies
   color: 0366d6
   description: Dependency update (Dependabot)
