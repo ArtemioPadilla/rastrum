@@ -24,9 +24,6 @@ const SQL_FILES = [
 const ALLOWLIST: Record<string, string> = {
   'enrich-taxon':
     'Batch mode is fired by .github/workflows/enrich-taxa.yml; single mode by identify.',
-  'weekly-expert-lottery':
-    'Approved to schedule, held until the expert-ID claim flow and the inbox '
-    + 'template for expert_id_lottery_win exist.',
   'enrich-environment':
     'User-facing (JWT); its X-Cron-Secret path is for Edge Function callers, not a schedule.',
 };

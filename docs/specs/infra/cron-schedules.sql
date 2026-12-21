@@ -50,6 +50,10 @@
 --                     ~30 GBIF requests 200 ms apart (~10 s), upserts on
 --                     (region_code, kingdom). 05:10 sits between the 03:xx /
 --                     04:30 maintenance jobs and the 06:00 enrich-taxa GBIF run.
+--   v14 (2026-12-21): added 'weekly-validator-thanks' (Mondays 06:17 UTC):
+--                     the weekly-expert-lottery EF draws one active validator
+--                     and sends a thank-you note. Recognition only, no prize.
+--                     Runbook: docs/runbooks/weekly-validator-thanks.md.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -272,6 +276,22 @@ BEGIN
     $$ SELECT public.snapshot_ai_accuracy(); $$
   );
 
+  -- 16. weekly-validator-thanks — Mondays 06:17 UTC
+  --     weekly-expert-lottery: one random validator among those with ≥3
+  --     accepted IDs in the 7 days before the run gets a thank-you note
+  --     (recognition only). One per ISO week (unique index), so a re-run
+  --     the same week awards nobody new. Low-traffic slot, off the hour.
+  PERFORM cron.unschedule('weekly-validator-thanks')
+    FROM cron.job WHERE jobname = 'weekly-validator-thanks';
+  PERFORM cron.schedule('weekly-validator-thanks', '17 6 * * 1', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/weekly-expert-lottery'));
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -288,7 +308,8 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'refresh-taxon-ranges-weekly',
                   'recompute-taxa-cache-nightly',
                   'ai-accuracy-weekly',
-                  'sync-gbif-regional-baseline-nightly')
+                  'sync-gbif-regional-baseline-nightly',
+                  'weekly-validator-thanks')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
