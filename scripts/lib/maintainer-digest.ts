@@ -100,6 +100,8 @@ export interface DigestInput {
   gc: GcReport | null;
   pages_deploys: RunCounts | null;
   owner_prs: PrRef[] | null;
+  /** The owner's PRs opened from a claude/ branch (lane work awaiting review). */
+  claude_prs: PrRef[] | null;
   stale_dependabot: PrRef[] | null;
 }
 
@@ -267,23 +269,46 @@ function ageDays(createdAt: unknown, now: Date): number | null {
   return Number.isFinite(t) ? Math.floor((now.getTime() - t) / DAY_MS) : null;
 }
 
-interface RawPr { number?: unknown; title?: unknown; created_at?: unknown; draft?: unknown; user?: { login?: unknown } | null }
+interface RawPr {
+  number?: unknown;
+  title?: unknown;
+  created_at?: unknown;
+  draft?: unknown;
+  user?: { login?: unknown } | null;
+  head?: { ref?: unknown; repo?: { full_name?: unknown } | null } | null;
+}
 
-/** Splits open PRs into the owner's and stale Dependabot ones. Logins are compared, never printed. */
-export function needsYou(prs: RawPr[], owner: string, now: Date): { owner_prs: PrRef[]; stale_dependabot: PrRef[] } {
+export const CLAUDE_BRANCH_PREFIX = 'claude/';
+
+/**
+ * Splits open PRs into agent work awaiting review (a claude/ branch of
+ * this repository, whoever opened it; a fork's branch name proves
+ * nothing), the owner's other PRs, and stale Dependabot ones. Logins and
+ * branch names are compared, never printed.
+ */
+export function needsYou(
+  prs: RawPr[],
+  repo: string,
+  now: Date,
+): { owner_prs: PrRef[]; claude_prs: PrRef[]; stale_dependabot: PrRef[] } {
+  const owner = repo.split('/')[0].toLowerCase();
   const ownerPrs: PrRef[] = [];
+  const claudePrs: PrRef[] = [];
   const stale: PrRef[] = [];
   for (const p of prs) {
     if (typeof p.number !== 'number' || !Number.isSafeInteger(p.number) || p.number <= 0) continue;
     const age = ageDays(p.created_at, now);
     if (age === null) continue;
     const login = typeof p.user?.login === 'string' ? p.user.login.toLowerCase() : '';
+    const headRef = typeof p.head?.ref === 'string' ? p.head.ref : '';
+    const headRepo = typeof p.head?.repo?.full_name === 'string' ? p.head.repo.full_name.toLowerCase() : '';
     const ref: PrRef = { number: p.number, title: cleanPrTitle(p.title) ?? '', age_days: age };
-    if (login === owner.toLowerCase()) ownerPrs.push(ref);
+    if (headRef.startsWith(CLAUDE_BRANCH_PREFIX) && headRepo === repo.toLowerCase()) claudePrs.push(ref);
+    else if (login === owner) ownerPrs.push(ref);
     else if (login === 'dependabot[bot]' && age > DEPENDABOT_STALE_DAYS) stale.push(ref);
   }
   const byAge = (a: PrRef, b: PrRef) => b.age_days - a.age_days || a.number - b.number;
-  return { owner_prs: ownerPrs.sort(byAge), stale_dependabot: stale.sort(byAge) };
+  return { owner_prs: ownerPrs.sort(byAge), claude_prs: claudePrs.sort(byAge), stale_dependabot: stale.sort(byAge) };
 }
 
 // ── PII ratchet ──────────────────────────────────────────────────────────
@@ -389,7 +414,10 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
   const gc = input.gc;
   const gcLine = gc === null
     ? `- gc-orphan-media, last report: ${NO_DATA}`
-    : `- gc-orphan-media, last report (${gc.run_date}, ${gc.mode === 'dry_run' ? 'dry run' : gc.mode}): ${fmtInt(gc.moved)} moved to trash, ${fmtInt(gc.purged)} purged, ${fmtInt(gc.errors)} errors`;
+    : gc.mode === 'dry_run'
+      // A dry run changes nothing: its counts are what a delete run would do.
+      ? `- gc-orphan-media, last report (${gc.run_date}, dry run): would move ${fmtInt(gc.moved)} to trash, would purge ${fmtInt(gc.purged)}, ${fmtInt(gc.errors)} errors`
+      : `- gc-orphan-media, last report (${gc.run_date}, ${gc.mode}): ${fmtInt(gc.moved)} moved to trash, ${fmtInt(gc.purged)} purged, ${fmtInt(gc.errors)} errors`;
   const failed = input.failed_runs === null
     ? [`- Failed workflow runs on main: ${NO_DATA}`]
     : input.failed_runs.length === 0
@@ -426,6 +454,7 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
     '## Needs you',
     '',
     ...prLines("Owner's open PRs", input.owner_prs),
+    ...prLines('Claude PRs awaiting review', input.claude_prs),
     ...prLines(`Dependabot PRs older than ${DEPENDABOT_STALE_DAYS} days`, input.stale_dependabot),
     '',
     '---',

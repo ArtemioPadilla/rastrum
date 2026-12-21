@@ -55,6 +55,7 @@ const FULL: DigestInput = {
   gc: { run_date: '2026-12-20', mode: 'delete', moved: 4, purged: 2, errors: 0 },
   pages_deploys: { success: 5, failure: 0, other: 1 },
   owner_prs: [{ number: 1280, title: 'feat: something', age_days: 3 }],
+  claude_prs: [{ number: 1296, title: 'fix(ops): lane work', age_days: 1 }],
   stale_dependabot: [{ number: 1100, title: 'build(deps): bump types/node from 22 to 24', age_days: 30 }],
 };
 
@@ -70,6 +71,7 @@ const NONE: DigestInput = {
   gc: null,
   pages_deploys: null,
   owner_prs: null,
+  claude_prs: null,
   stale_dependabot: null,
 };
 
@@ -102,7 +104,8 @@ describe('renderDigest', () => {
     expect(body).toContain('Ops heartbeat runs: 27 succeeded, 1 failed, 0 other');
     expect(body).toContain('(2026-12-20, delete): 4 moved to trash, 2 purged, 0 errors');
     expect(body).toContain('GitHub Pages deploys: 5 succeeded, 0 failed, 1 other');
-    expect(body).toContain('  - #1280 feat: something (3 d)');
+    expect(body).toContain("- Owner's open PRs (1):\n  - #1280 feat: something (3 d)");
+    expect(body).toContain('- Claude PRs awaiting review (1):\n  - #1296 fix(ops): lane work (1 d)');
     expect(body).toContain('  - #1100 build(deps): bump types/node from 22 to 24 (30 d)');
     expect(body).not.toContain(NO_DATA + ' ');
   });
@@ -121,6 +124,7 @@ describe('renderDigest', () => {
     expect(body).toContain(`- gc-orphan-media, last report: ${NO_DATA}`);
     expect(body).toContain(`- GitHub Pages deploys: ${NO_DATA}`);
     expect(body).toContain(`- Owner's open PRs: ${NO_DATA}`);
+    expect(body).toContain(`- Claude PRs awaiting review: ${NO_DATA}`);
     expect(body).toMatch(/Dependabot PRs older than 14 days: no data/);
     // No digit in the data rows at all: nothing defaulted to 0.
     const data = body.split('\n').filter((l) => /^(\| (?!Metric|---)|- )/.test(l));
@@ -135,6 +139,7 @@ describe('renderDigest', () => {
       ai_accuracy: [],
       failed_runs: [],
       owner_prs: [],
+      claude_prs: [],
       stale_dependabot: [],
     };
     const { body } = renderDigest(zero);
@@ -150,9 +155,15 @@ describe('renderDigest', () => {
     expect(renderDigest(partial).body).toContain(`| New observations | 120 | 100 | +20 | ${NO_DATA} |`);
   });
 
-  it('labels a dry-run gc report as such', () => {
-    const { body } = renderDigest({ ...FULL, gc: { ...FULL.gc!, mode: 'dry_run', purged: null } });
-    expect(body).toContain(`(2026-12-20, dry run): 4 moved to trash, ${NO_DATA} purged`);
+  it('words a dry-run gc report as what would happen, and a delete run as what did', () => {
+    const dry = renderDigest({ ...FULL, gc: { ...FULL.gc!, mode: 'dry_run' } }).body;
+    expect(dry).toContain('- gc-orphan-media, last report (2026-12-20, dry run): would move 4 to trash, would purge 2, 0 errors');
+    expect(dry).not.toMatch(/moved to trash|\d purged/);
+    const unknownPurge = renderDigest({ ...FULL, gc: { ...FULL.gc!, mode: 'dry_run', purged: null } }).body;
+    expect(unknownPurge).toContain(`would purge ${NO_DATA}`);
+    const live = renderDigest(FULL).body;
+    expect(live).toContain('- gc-orphan-media, last report (2026-12-20, delete): 4 moved to trash, 2 purged, 0 errors');
+    expect(live).not.toContain('would');
   });
 });
 
@@ -224,17 +235,32 @@ describe('parsers keep only aggregates', () => {
     ], [{}, {}, { pull_request: {} }], from, to)).toEqual({ opened: 1, closed: 1, open_now: 2 });
   });
 
-  it('splits open PRs into the owner\'s and stale Dependabot ones without printing logins', () => {
+  it('splits open PRs into the owner\'s, Claude branches and stale Dependabot ones without printing logins', () => {
     const now = new Date('2026-12-21T10:00:00Z');
     const r = needsYou([
-      { number: 5, title: 'Mine', created_at: '2026-12-20T10:00:00Z', user: { login: 'OwnerName' } },
-      { number: 6, title: 'Bump x', created_at: '2026-12-01T10:00:00Z', user: { login: 'dependabot[bot]' } },
+      { number: 5, title: 'Mine', created_at: '2026-12-20T10:00:00Z', user: { login: 'OwnerName' }, head: { ref: 'feature/x', repo: { full_name: 'OwnerName/rastrum' } } },
+      { number: 6, title: 'Bump x', created_at: '2026-12-01T10:00:00Z', user: { login: 'dependabot[bot]' }, head: { ref: 'dependabot/npm/x' } },
       { number: 7, title: 'Bump y', created_at: '2026-12-10T10:00:00Z', user: { login: 'dependabot[bot]' } },
-      { number: 8, title: 'Someone else', created_at: '2026-11-01T10:00:00Z', user: { login: 'other' } },
+      { number: 8, title: 'Fork named claude/', created_at: '2026-11-01T10:00:00Z', user: { login: 'other' }, head: { ref: 'claude/theirs', repo: { full_name: 'other/rastrum' } } },
+      { number: 13, title: 'Bot lane PR', created_at: '2026-12-17T10:00:00Z', user: { login: 'claude[bot]' }, head: { ref: 'claude/wave3-l3-z', repo: { full_name: 'ownername/rastrum' } } },
       { number: 9, title: 'Leaks mail a@b.co', created_at: '2026-12-19T10:00:00Z', user: { login: 'ownername' } },
-    ], 'ownername', now);
-    expect(r.owner_prs).toEqual([{ number: 9, title: '', age_days: 2 }, { number: 5, title: 'Mine', age_days: 1 }]);
+      { number: 10, title: 'Lane PR', created_at: '2026-12-18T10:00:00Z', user: { login: 'ownername' }, head: { ref: 'claude/wave3-l1-x', repo: { full_name: 'OwnerName/rastrum' } } },
+      { number: 11, title: 'Lane PR 2', created_at: '2026-12-21T09:00:00Z', user: { login: 'ownername' }, head: { ref: 'claude/wave3-l2-y', repo: { full_name: 'OwnerName/rastrum' } } },
+      { number: 12, title: 'Not a lane', created_at: '2026-12-21T09:00:00Z', user: { login: 'ownername' }, head: { ref: 'claudette/x', repo: { full_name: 'OwnerName/rastrum' } } },
+    ], 'OwnerName/rastrum', now);
+    expect(r.owner_prs).toEqual([
+      { number: 9, title: '', age_days: 2 },
+      { number: 5, title: 'Mine', age_days: 1 },
+      { number: 12, title: 'Not a lane', age_days: 0 },
+    ]);
+    expect(r.claude_prs).toEqual([
+      { number: 13, title: 'Bot lane PR', age_days: 4 },
+      { number: 10, title: 'Lane PR', age_days: 3 },
+      { number: 11, title: 'Lane PR 2', age_days: 0 },
+    ]);
     expect(r.stale_dependabot).toEqual([{ number: 6, title: 'Bump x', age_days: 20 }]);
+    const body = renderDigest({ ...FULL, ...r }).body;
+    expect(body).not.toMatch(/ownername|claude\/wave3|dependabot\[bot\]/i);
   });
 
   it('cleans PR titles to one plain line', () => {
@@ -268,7 +294,7 @@ describe('PII ratchet', () => {
         ai_accuracy_week: h,
         ai_accuracy: [{ source: h, n: 60, n_exact: 1, exact_rate: 0.1 }],
       });
-      const prs = needsYou([{ number: 1, title: h, created_at: '2026-12-01T00:00:00Z', user: { login: 'o' } }], 'o', new Date('2026-12-21T00:00:00Z'));
+      const prs = needsYou([{ number: 1, title: h, created_at: '2026-12-01T00:00:00Z', user: { login: 'o' } }], 'o/r', new Date('2026-12-21T00:00:00Z'));
       const input: DigestInput = {
         ...FULL,
         ...db,
