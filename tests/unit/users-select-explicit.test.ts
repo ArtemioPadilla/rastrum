@@ -114,6 +114,19 @@ describe('public.users reads', () => {
     expect(granted.filter((c) => PRIVATE.includes(c))).toEqual([]);
   });
 
+  it('the profile forms load every users field they write back (saving must not blank one)', () => {
+    const loaded = new Set(USER_PROFILE_COLUMNS.split(',').map((c) => c.trim()));
+    for (const f of ['src/components/ProfileEditForm.astro', 'src/components/ProfileBasicForm.astro']) {
+      const src = readFileSync(join(ROOT, f), 'utf8');
+      const payload = src.match(/const payload: Record<string, unknown> = \{([\s\S]*?)\n {4}\};/);
+      expect(payload, f).toBeTruthy();
+      const written = [...payload![1].matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1])
+        .filter((k) => k !== 'country_code' && k !== 'community_visible'); // via buildCommunityDiscoveryPayload
+      expect(written.length, f).toBeGreaterThan(8);
+      expect(written.filter((k) => !loaded.has(k)), f).toEqual([]);
+    }
+  });
+
   it('USER_PROFILE_COLUMNS names real users columns', () => {
     const cols = new Set<string>();
     const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
