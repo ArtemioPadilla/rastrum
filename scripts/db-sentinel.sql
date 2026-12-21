@@ -170,8 +170,15 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
               WHERE tg.tgrelid = 'public.observations'::regclass AND NOT tg.tgisinternal
                 AND tg.tgname <> 'fill_observation_country_code_trigger'
-                AND p.prosrc ~* '(NEW\.country_code\s*:?=|INTO\s+NEW\.country_code)')
+                AND p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)')
     THEN missing := array_append(missing, 'no other observations trigger setting country_code (see docs/runbooks/schema-drift.md)'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.observations'::regclass
+                  AND conname = 'observations_country_code_check'
+                  AND pg_get_constraintdef(oid) = 'CHECK ((country_code ~ ''^[A-Z]{2}$''::text))')
+    THEN missing := array_append(missing, 'public.observations constraint observations_country_code_check (schema definition)'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_obs_country_code'
+                  AND indexdef = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)')
+    THEN missing := array_append(missing, 'public.idx_obs_country_code (schema definition)'); END IF;
 
   -- Module 28 — Community discovery (Nearby RPCs, both centroid- and GPS-based)
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby')    THEN missing := array_append(missing, 'public.community_observers_nearby()'); END IF;
