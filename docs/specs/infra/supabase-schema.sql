@@ -13406,9 +13406,13 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS public.mv_recent_species AS
 CREATE UNIQUE INDEX IF NOT EXISTS mv_recent_species_idx
   ON public.mv_recent_species(taxon_id);
 
--- Access grants (read-only for all authenticated + anon users)
-GRANT SELECT ON public.mv_user_observation_counts TO authenticated, anon;
-GRANT SELECT ON public.mv_recent_species TO authenticated, anon;
+-- No client access. Materialized views have no RLS: these aggregate every
+-- synced observation regardless of profile privacy, leaderboard opt-out or
+-- obscure_level, and nothing in the app reads them. Expose them only through
+-- a view or RPC that applies those gates. (Granted to anon/authenticated
+-- until refresh_materialized_view_safely started keeping them current.)
+REVOKE SELECT ON public.mv_user_observation_counts FROM PUBLIC, anon, authenticated;
+REVOKE SELECT ON public.mv_recent_species FROM PUBLIC, anon, authenticated;
 
 COMMENT ON MATERIALIZED VIEW public.mv_user_observation_counts IS
   '#713 Perf: refreshed by recompute-user-stats EF. Replaces live COUNT() on profile pages.';
