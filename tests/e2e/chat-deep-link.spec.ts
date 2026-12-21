@@ -116,6 +116,20 @@ test.describe('chat deep-link (EN)', () => {
   });
 });
 
+test.describe('chat deep-link (location)', () => {
+  // ?attach=location:<slug> used to be dropped by parseAttachQuerystring.
+  test('a place slug attaches as a location', async ({ authedPage: page }) => {
+    await mockChatModelCached(page);
+    await mockEntityResolution(page);
+    await page.goto('/en/chat/?attach=location:reserva-e2e');
+
+    const chip = page.locator('#e2e-entity-chip');
+    await expect(chip).toBeVisible({ timeout: 10_000 });
+    await expect(chip).toHaveAttribute('data-kind', 'location');
+    await expect(chip).toHaveAttribute('data-id', 'reserva-e2e');
+  });
+});
+
 test.describe('chat deep-link (ES)', () => {
   test('entity chip renders for ES locale deep-link', async ({ authedPage: page }) => {
     await mockChatModelCached(page);
