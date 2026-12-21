@@ -1,0 +1,24 @@
+# infra/schema-drift-allowlist.txt
+#
+# Known, explained differences between production and a fresh apply of
+# docs/specs/infra/supabase-schema.sql, read by scripts/schema-drift.ts
+# (.github/workflows/schema-drift-report.yml). Anything not listed here
+# fails the report.
+#
+# Format: one entry per line.
+#   <list> <kind> <name pattern>  # justification: <why>
+# <list>: only-in-production | only-in-schema | different | any
+# <kind>: as printed by the report (table, column, function, execute_grant,
+#         trigger, policy, view, matview, index, constraint, sequence,
+#         table_grant, column_grant)
+# In the name pattern, * matches any run of characters.
+#
+# The justification is required. Prefer fixing drift (commit the object to
+# the schema file, or drop it from production) over listing it here; an
+# entry is for differences that are correct as they are, e.g. something
+# Supabase manages. The report lists entries that no longer match anything,
+# so remove those.
+#
+# Not listed on purpose: the #867 objects (see docs/runbooks/schema-drift.md).
+# They are being adopted into the schema file; until then the report is
+# expected to show them.

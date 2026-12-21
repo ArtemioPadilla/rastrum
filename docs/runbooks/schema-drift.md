@@ -38,6 +38,16 @@ against production (2026-12-21) confirm the first two:
   parameter default), so a db-apply that stops partway fails its sentinel
   step instead of looking applied.
 
+## Finding drift automatically
+
+`schema-drift-report.yml` runs every Monday at 08:47 UTC, and can be run by hand
+(`gh workflow run schema-drift-report.yml`). It fingerprints production
+(read-only) and a fresh apply of the schema file with
+`scripts/sql/schema-fingerprint.sql`, and lists kinds and names in three
+groups: only in production, only in the schema file, different. Drift not
+explained in `infra/schema-drift-allowlist.txt` fails the run, which opens
+an ops-alert issue. The weekly maintainer digest shows the last result.
+
 ## Finding drift
 
 Compare production's catalog with a fresh apply of the file:

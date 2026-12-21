@@ -1,0 +1,179 @@
+/**
+ * scripts/sql/schema-fingerprint.sql against a throwaway Postgres cluster
+ * (skipped where no Postgres binaries are installed; GitHub's ubuntu
+ * runners have them): every kind is fingerprinted, a change to a
+ * definition changes only that object's md5, extension-owned objects are
+ * left out, and no definition, body or row data is ever in the output.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { chownSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { diffFingerprints, parseFingerprints } from '../../scripts/lib/schema-drift';
+
+const ROOT = join(__dirname, '../..');
+const FP = join(ROOT, 'scripts/sql/schema-fingerprint.sql');
+
+function pgBin(): string | null {
+  const base = '/usr/lib/postgresql';
+  if (!existsSync(base)) return null;
+  const versions = readdirSync(base).sort((a, b) => Number(b) - Number(a));
+  for (const v of versions) {
+    const bin = join(base, v, 'bin');
+    if (existsSync(join(bin, 'initdb')) && existsSync(join(bin, 'pg_ctl'))) return bin;
+  }
+  return null;
+}
+
+const bin = pgBin();
+const isRoot = process.getuid?.() === 0;
+const asPostgres = (() => {
+  if (!isRoot) return false;
+  try {
+    execFileSync('id', ['postgres'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+const available = !!bin && (!isRoot || asPostgres);
+
+let dir = '';
+const PORT = String(54000 + Math.floor(Math.random() * 900));
+
+// beforeAll starts a whole cluster. It takes ~0.6 s on an idle machine, but
+// it once ran past vitest's default 10 s hook timeout on a loaded CI runner
+// (the suite runs twice there, the second time under coverage). Phases are
+// timed to stderr so a slow run shows where the time went.
+const STARTUP_TIMEOUT_MS = 60_000;
+const timings: string[] = [];
+function timed<T>(label: string, fn: () => T): T {
+  const t0 = Date.now();
+  try {
+    return fn();
+  } finally {
+    timings.push(`${label} ${Date.now() - t0} ms`);
+  }
+}
+
+function server(cmd: string, args: string[]) {
+  const full = join(bin!, cmd);
+  const res = asPostgres
+    ? spawnSync('runuser', ['-u', 'postgres', '--', full, ...args], { encoding: 'utf8' })
+    : spawnSync(full, args, { encoding: 'utf8' });
+  if (res.status !== 0) throw new Error(`${cmd} failed: ${res.stderr}`);
+}
+
+function psql(args: string[]): string {
+  const res = spawnSync('psql', ['-h', dir, '-p', PORT, '-U', 'postgres', '-d', 'postgres', '-X', '-At', '-v', 'ON_ERROR_STOP=1', ...args], {
+    encoding: 'utf8',
+  });
+  if (res.status !== 0) throw new Error(`psql failed: ${res.stderr}`);
+  return res.stdout.trim();
+}
+
+let hasPgcrypto = false;
+
+describe.skipIf(!available)('schema-fingerprint.sql', () => {
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'fp-pg-'));
+    if (asPostgres) {
+      const pw = execFileSync('id', ['-u', 'postgres'], { encoding: 'utf8' }).trim();
+      const gid = execFileSync('id', ['-g', 'postgres'], { encoding: 'utf8' }).trim();
+      chownSync(dir, Number(pw), Number(gid));
+    }
+    timed('initdb', () => server('initdb', ['-N', '--no-instructions', '-D', join(dir, 'data'), '-U', 'postgres', '-A', 'trust']));
+    timed('pg_ctl start', () =>
+      server('pg_ctl', [
+        '-D', join(dir, 'data'), '-l', join(dir, 'server.log'),
+        '-o', `-k ${dir} -p ${PORT} -c listen_addresses='' -c fsync=off -c synchronous_commit=off -c full_page_writes=off`,
+        '-w', '-t', '50', 'start',
+      ]),
+    );
+    timed('fixtures', () => psql(['-c', `
+      CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN;
+      CREATE TABLE public.obs (id int PRIMARY KEY, note text NOT NULL DEFAULT 'SECRET_DEFAULT', score int CHECK (score > 0));
+      ALTER TABLE public.obs ENABLE ROW LEVEL SECURITY;
+      CREATE INDEX obs_note_idx ON public.obs (note);
+      INSERT INTO public.obs VALUES (1, 'SECRET_ROW_DATA', 5);
+      CREATE FUNCTION public.f(p_min integer DEFAULT 2) RETURNS int LANGUAGE sql AS $$ SELECT 'SECRET_BODY'::text::int $$;
+      REVOKE EXECUTE ON FUNCTION public.f(integer) FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION public.f(integer) TO authenticated;
+      CREATE FUNCTION public.g() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN RETURN NEW; END $$;
+      CREATE TRIGGER obs_g BEFORE INSERT ON public.obs FOR EACH ROW EXECUTE FUNCTION public.g();
+      CREATE POLICY obs_read ON public.obs FOR SELECT TO anon USING (note <> 'SECRET_QUAL');
+      CREATE VIEW public.v WITH (security_invoker = true) AS SELECT id FROM public.obs WHERE note <> 'SECRET_VIEW';
+      GRANT SELECT ON public.obs TO anon;
+      GRANT UPDATE (note) ON public.obs TO authenticated;
+    `]));
+    try {
+      psql(['-c', 'CREATE EXTENSION pgcrypto SCHEMA public']);
+      hasPgcrypto = true;
+    } catch {
+      hasPgcrypto = false;
+    }
+  }, STARTUP_TIMEOUT_MS);
+
+  afterAll(() => {
+    if (!dir) return;
+    try { server('pg_ctl', ['-D', join(dir, 'data'), '-m', 'immediate', 'stop']); } catch { /* already down */ }
+    rmSync(dir, { recursive: true, force: true });
+    if (timings.length) process.stderr.write(`schema-fingerprint: ${timings.join(', ')}\n`);
+  });
+
+  const run = () => psql(['-f', FP]);
+
+  it('fingerprints every kind the report compares', () => {
+    const keys = [...parseFingerprints(run()).keys()];
+    for (const k of [
+      'table public.obs',
+      'column public.obs.note',
+      'constraint public.obs.obs_pkey',
+      'constraint public.obs.obs_score_check',
+      'index public.obs_note_idx',
+      'function public.f(p_min integer)',
+      'function public.g()',
+      'execute_grant public.f(p_min integer) to authenticated',
+      'execute_grant public.g() to PUBLIC',
+      'trigger public.obs.obs_g',
+      'policy public.obs.obs_read',
+      'view public.v',
+      'column public.v.id',
+      'table_grant public.obs to anon: SELECT',
+      'column_grant public.obs.note to authenticated: UPDATE',
+    ]) expect(keys).toContain(k);
+    expect(keys).not.toContain('execute_grant public.f(p_min integer) to PUBLIC');
+  });
+
+  it('prints no definition, body, default, qual or row data', () => {
+    expect(run()).not.toMatch(/SECRET_/);
+  });
+
+  it('changes exactly the md5 of the object that changed', () => {
+    const before = parseFingerprints(run());
+    psql(['-c', `
+      DROP FUNCTION public.f(integer);
+      CREATE FUNCTION public.f(p_min integer) RETURNS int LANGUAGE sql AS $$ SELECT 'SECRET_BODY'::text::int $$;
+      REVOKE EXECUTE ON FUNCTION public.f(integer) FROM PUBLIC;
+      GRANT EXECUTE ON FUNCTION public.f(integer) TO authenticated;
+      ALTER TABLE public.obs ALTER COLUMN note SET DEFAULT 'SECRET_OTHER';
+    `]);
+    const d = diffFingerprints(parseFingerprints(run()), before);
+    expect(d).toEqual({ onlyProd: [], onlyFile: [], different: ['column public.obs.note', 'function public.f(p_min integer)'] });
+  });
+
+  it('leaves out extension-owned objects', () => {
+    if (!hasPgcrypto) return;
+    const out = run();
+    expect(out).not.toMatch(/\|public\.(gen_salt|crypt|digest)\(/);
+  });
+
+  it('runs inside a read-only transaction', () => {
+    const res = spawnSync('psql', ['-h', dir, '-p', PORT, '-U', 'postgres', '-d', 'postgres', '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-f', FP], {
+      encoding: 'utf8', env: { ...process.env, PGOPTIONS: '-c default_transaction_read_only=on' },
+    });
+    expect(res.status).toBe(0);
+    expect(res.stdout.trim().split('\n').length).toBeGreaterThan(10);
+  });
+});

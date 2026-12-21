@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   cleanPrTitle,
+  latestRun,
   countRuns,
   digestTitle,
   failedRunsByWorkflow,
@@ -52,6 +53,7 @@ const FULL: DigestInput = {
   ops_alerts: { opened: 2, closed: 1, open_now: 1 },
   failed_runs: [{ workflow: 'Nightly Smoke Test', n: 3 }],
   heartbeat: { success: 27, failure: 1, other: 0 },
+  schema_drift: { conclusion: 'failure', date: '2026-12-21' },
   gc: { run_date: '2026-12-20', mode: 'delete', moved: 4, purged: 2, errors: 0 },
   pages_deploys: { success: 5, failure: 0, other: 1 },
   owner_prs: [{ number: 1280, title: 'feat: something', age_days: 3 }],
@@ -68,6 +70,7 @@ const NONE: DigestInput = {
   ops_alerts: null,
   failed_runs: null,
   heartbeat: null,
+  schema_drift: null,
   gc: null,
   pages_deploys: null,
   owner_prs: null,
@@ -102,6 +105,7 @@ describe('renderDigest', () => {
     expect(body).toContain('2 opened, 1 closed this week; 1 open now');
     expect(body).toContain('  - Nightly Smoke Test: 3');
     expect(body).toContain('Ops heartbeat runs: 27 succeeded, 1 failed, 0 other');
+    expect(body).toContain('- Schema drift: last report failure, 2026-12-21');
     expect(body).toContain('(2026-12-20, delete): 4 moved to trash, 2 purged, 0 errors');
     expect(body).toContain('GitHub Pages deploys: 5 succeeded, 0 failed, 1 other');
     expect(body).toContain("- Owner's open PRs (1):\n  - #1280 feat: something (3 d)");
@@ -121,6 +125,7 @@ describe('renderDigest', () => {
     expect(body).toContain(`- ops-alert issues: ${NO_DATA}`);
     expect(body).toContain(`- Failed workflow runs on main: ${NO_DATA}`);
     expect(body).toContain(`- Ops heartbeat runs: ${NO_DATA}`);
+    expect(body).toContain(`- Schema drift: ${NO_DATA}`);
     expect(body).toContain(`- gc-orphan-media, last report: ${NO_DATA}`);
     expect(body).toContain(`- GitHub Pages deploys: ${NO_DATA}`);
     expect(body).toContain(`- Owner's open PRs: ${NO_DATA}`);
@@ -222,6 +227,20 @@ describe('parsers keep only aggregates', () => {
       { name: 'Deploy for a@b.co', conclusion: 'failure' },
       { name: 'CodeQL', conclusion: 'success' },
     ])).toEqual([{ workflow: 'Ops heartbeat', n: 2 }, { workflow: 'CodeQL', n: 1 }, { workflow: 'other', n: 1 }]);
+  });
+
+  it('takes the newest non-PR schema drift run, or says there is none', () => {
+    expect(latestRun([])).toBe('none');
+    expect(latestRun([{ event: 'pull_request', status: 'completed', conclusion: 'success', updated_at: '2026-12-21T06:00:00Z' }])).toBe('none');
+    expect(latestRun([
+      { event: 'schedule', status: 'completed', conclusion: 'success', updated_at: '2026-12-14T08:50:00Z' },
+      { event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', updated_at: '2026-12-21T06:00:00Z' },
+      { event: 'pull_request', status: 'completed', conclusion: 'success', updated_at: '2026-12-21T07:00:00Z' },
+      { event: 'schedule', status: 'in_progress', conclusion: null, updated_at: '2026-12-21T08:00:00Z' },
+    ])).toEqual({ conclusion: 'failure', date: '2026-12-21' });
+    expect(latestRun([{ event: 'schedule', status: 'completed', conclusion: 'a@b.co', updated_at: '2026-12-21T00:00:00Z' }]))
+      .toEqual({ conclusion: 'other', date: '2026-12-21' });
+    expect(renderDigest({ ...FULL, schema_drift: 'none' }).body).toContain('- Schema drift: no report yet');
   });
 
   it('counts ops-alert issues opened and closed inside the week only', () => {

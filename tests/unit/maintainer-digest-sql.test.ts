@@ -169,7 +169,7 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     const db = parseDbSection(run());
     expect(db.weeks).not.toBeNull();
     const { body } = renderDigest({
-      week_start: '2026-12-14', ...db, ops_alerts: null, failed_runs: null, heartbeat: null,
+      week_start: '2026-12-14', ...db, ops_alerts: null, failed_runs: null, heartbeat: null, schema_drift: null,
       gc: null, pages_deploys: null, owner_prs: null, claude_prs: null, stale_dependabot: null,
     });
     expect(body).toContain('| New observations | 3 | 0 | +3 | 0.5 |');

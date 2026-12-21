@@ -34,6 +34,7 @@ on:
       - Ops heartbeat
       - Triage issue
       - Weekly maintainer digest
+      - Schema drift report
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'

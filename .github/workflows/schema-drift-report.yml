@@ -1,0 +1,117 @@
+name: Schema drift report
+
+# Read-only comparison of production's schema with a fresh apply of
+# docs/specs/infra/supabase-schema.sql (+ cron-schedules.sql). db-validate
+# applies the file to an empty database, so it cannot see objects that
+# exist only in production (hand-applied migrations such as #867, which
+# broke db-apply after #1308). This report can.
+#
+# Both databases are fingerprinted by scripts/sql/schema-fingerprint.sql:
+# one line per object in schema public with an md5 of its definition. The
+# diff prints kinds and names only (never a definition, a body or row
+# data: Actions logs are public), in three lists: only in production, only
+# in the schema file, different. Entries in infra/schema-drift-allowlist.txt
+# (each with a justification) are explained; anything else fails the run,
+# and ops-alert opens an issue. Runbook: docs/runbooks/schema-drift.md.
+#
+# Production is read through SUPABASE_DB_URL with
+# default_transaction_read_only=on, checked before anything else runs.
+# Not a required check, so it keeps its own schedule.
+
+on:
+  schedule:
+    - cron: '47 8 * * 1'   # Monday, before the weekly maintainer digest
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - .github/workflows/schema-drift-report.yml
+      - scripts/schema-drift.ts
+      - scripts/lib/schema-drift.ts
+      - scripts/sql/schema-fingerprint.sql
+      - scripts/sql/schema-drift-bootstrap.sql
+      - infra/schema-drift-allowlist.txt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schema-drift-report-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        # Same image as db-validate: Postgres 17 + PostGIS 3.4, as production.
+        image: postgis/postgis:17-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rastrum_fresh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      FRESH_URL: postgres://postgres:postgres@localhost:5432/rastrum_fresh
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Build a fresh database from the schema file
+        run: |
+          set -euo pipefail
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f scripts/sql/schema-drift-bootstrap.sql
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+          grep -vE 'CREATE EXTENSION IF NOT EXISTS pg_(cron|net);' docs/specs/infra/cron-schedules.sql \
+            | psql "$FRESH_URL" -q -v ON_ERROR_STOP=1
+          echo "fresh database built"
+
+      - name: Fingerprint the fresh database
+        run: |
+          set -euo pipefail
+          psql "$FRESH_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \
+            > "$RUNNER_TEMP/fp-file.txt"
+          echo "objects: $(wc -l < "$RUNNER_TEMP/fp-file.txt")"
+
+      - name: Fingerprint production (read-only)
+        # A fork's pull request gets no secrets; say so instead of failing on
+        # a missing one. (A same-repo PR can already read secrets by editing
+        # any workflow, so this trigger adds no reach.)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGOPTIONS: -c default_transaction_read_only=on -c statement_timeout=120s
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL secret is not set; production cannot be compared."
+            exit 1
+          fi
+          ro=$(psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -c "SHOW transaction_read_only")
+          if [ "$ro" != on ]; then
+            echo "::error::the production session is not read-only; refusing to run."
+            exit 1
+          fi
+          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \
+            > "$RUNNER_TEMP/fp-prod.txt"
+          echo "objects: $(wc -l < "$RUNNER_TEMP/fp-prod.txt")"
+
+      - name: Compare (kinds and names only)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          npx --yes tsx@4.23.16 scripts/schema-drift.ts \
+            --prod "$RUNNER_TEMP/fp-prod.txt" --file "$RUNNER_TEMP/fp-file.txt" \
+            --allowlist infra/schema-drift-allowlist.txt
