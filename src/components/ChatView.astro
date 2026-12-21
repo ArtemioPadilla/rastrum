@@ -1545,19 +1545,21 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       if (!persist) attachErrTimer = setTimeout(() => errEl.classList.add('hidden'), 4000);
     }
 
-    async function isSignedIn(): Promise<boolean> {
+    /** 'unknown' when the check itself failed (offline, chunk gone): never
+     *  treated as signed out, so a signed-in user isn't told to sign in. */
+    async function sessionState(): Promise<'in' | 'out' | 'unknown'> {
       try {
         const { getCachedSession } = await import('../lib/supabase');
-        return (await getCachedSession()) !== null;
+        return (await getCachedSession()) !== null ? 'in' : 'out';
       } catch {
-        return false;
+        return 'unknown';
       }
     }
 
     // Chat cards are for signed-in users only; signed out, the button would
     // only lead to the sign-in message, so it is not offered.
-    void isSignedIn().then((signedIn) => {
-      if (!signedIn) document.getElementById('chat-attach-entity-btn')?.classList.add('hidden');
+    void sessionState().then((state) => {
+      if (state === 'out') document.getElementById('chat-attach-entity-btn')?.classList.add('hidden');
     });
 
     document.addEventListener('rastrum:chat-attach-entity', async (ev) => {
@@ -1583,7 +1585,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         const failed = errEl?.dataset.failed ?? (isEs ? 'Error al cargar contexto.' : 'Failed to load context.');
         try {
           const { attachErrorView } = await import('../lib/chat-attach-error');
-          const view = attachErrorView(await isSignedIn(), attachErrorStrings(failed), returnPathFor(detail));
+          const view = attachErrorView((await sessionState()) !== 'out', attachErrorStrings(failed), returnPathFor(detail));
           showAttachError(view.text, view.link, view.persist);
         } catch {
           // Offline, or the chunk was replaced by a deploy: still say something.
@@ -1623,7 +1625,17 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     const { parseAttachQuerystring } = await import('../lib/parse-attach-querystring');
     const params = new URLSearchParams(location.search);
     const parsed = parseAttachQuerystring(params.get('attach'));
-    if (parsed && !(await isSignedIn())) {
+    function attachFromDeepLink(target: { kind: EntityKindLite; id: string }): void {
+      document.dispatchEvent(new CustomEvent('rastrum:chat-attach-entity', {
+        detail: { ...target, source: 'deep-link' },
+      }));
+      const rest = new URLSearchParams(location.search);
+      rest.delete('attach');
+      const qs = rest.toString();
+      history.replaceState(null, '', `${location.pathname}${qs ? '?' + qs : ''}`);
+    }
+
+    if (parsed && (await sessionState()) === 'out') {
       // Signed out the database refuses chat cards, so don't ask it: say
       // "sign in" straight away. ?attach= stays in the URL (and in the
       // sign-in link's ?next=), so the target survives until the composer
@@ -1634,13 +1646,20 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         const view = attachErrorView(false, attachErrorStrings(failed), returnPathFor(parsed));
         showAttachError(view.text, view.link, view.persist);
       } catch { /* chunk unavailable offline: the button is hidden anyway */ }
+      // Signed in later without a reload (another tab, a dialog): attach the
+      // pending target then, and offer the Context button again.
+      try {
+        const { onAuthChange } = await import('../lib/supabase');
+        const off = onAuthChange((_event, session) => {
+          if (!session) return;
+          off();
+          document.getElementById('chat-attach-error')?.classList.add('hidden');
+          document.getElementById('chat-attach-entity-btn')?.classList.remove('hidden');
+          attachFromDeepLink(parsed);
+        });
+      } catch { /* offline: a reload after sign-in still attaches */ }
     } else if (parsed) {
-      document.dispatchEvent(new CustomEvent('rastrum:chat-attach-entity', {
-        detail: { ...parsed, source: 'deep-link' },
-      }));
-      params.delete('attach');
-      const qs = params.toString();
-      history.replaceState(null, '', `${location.pathname}${qs ? '?' + qs : ''}`);
+      attachFromDeepLink(parsed);
     }
 
     // Expose for the form-submit hook below.

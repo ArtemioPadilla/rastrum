@@ -66,10 +66,14 @@ describe('ChatView attach handler', () => {
     expect(body).not.toMatch(/e\.message|\.message\b/);
   });
 
+  it('a failed session check is not treated as signed out', () => {
+    expect(src).not.toMatch(/catch \{\s*return 'out'/);
+  });
+
   it('checks the session before dispatching a deep-link attach', () => {
     const deep = src.slice(src.indexOf('Handle ?attach= deep-link'));
-    const check = deep.indexOf('isSignedIn()');
-    const dispatch = deep.indexOf("new CustomEvent('rastrum:chat-attach-entity'");
+    const check = deep.indexOf("(await sessionState()) === 'out'");
+    const dispatch = deep.indexOf('attachFromDeepLink(parsed)');
     expect(check).toBeGreaterThan(0);
     expect(check).toBeLessThan(dispatch);
   });
