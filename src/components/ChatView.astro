@@ -1525,13 +1525,37 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       ta.placeholder = card.suggested_questions[0];
     }
 
-    function showAttachError(msg: string): void {
+    let attachErrTimer: ReturnType<typeof setTimeout> | undefined;
+    function showAttachError(msg: string, link?: { label: string; href: string }, persist = false): void {
       const errEl = document.getElementById('chat-attach-error');
       if (!errEl) return;
+      clearTimeout(attachErrTimer);
       errEl.textContent = msg;
+      if (link) {
+        const a = document.createElement('a');
+        a.href = link.href;
+        a.textContent = link.label;
+        a.className = 'ml-1 font-medium underline';
+        errEl.append(a);
+      }
       errEl.classList.remove('hidden');
-      setTimeout(() => errEl.classList.add('hidden'), 4000);
+      if (!persist) attachErrTimer = setTimeout(() => errEl.classList.add('hidden'), 4000);
     }
+
+    async function isSignedIn(): Promise<boolean> {
+      try {
+        const { getCachedSession } = await import('../lib/supabase');
+        return (await getCachedSession()) !== null;
+      } catch {
+        return false;
+      }
+    }
+
+    // Chat cards are for signed-in users only; signed out, the button would
+    // only lead to the sign-in message, so it is not offered.
+    void isSignedIn().then((signedIn) => {
+      if (!signedIn) document.getElementById('chat-attach-entity-btn')?.classList.add('hidden');
+    });
 
     document.addEventListener('rastrum:chat-attach-entity', async (ev) => {
       const detail = (ev as CustomEvent<{ kind: EntityKindLite; id: string; source?: string }>).detail;
@@ -1549,8 +1573,24 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         window.dispatchEvent(new CustomEvent('rastrum:onboarding-event', {
           detail: { type: 'chat.entity.attached', kind: card.kind, source: detail.source ?? 'deep-link' },
         }));
-      } catch (e) {
-        showAttachError(e instanceof Error ? e.message : (isEs ? 'Error al cargar contexto.' : 'Failed to load context.'));
+      } catch {
+        // Never show the database's error text. Signed out, the cards are
+        // refused by design: say so and link to sign in.
+        const errEl = document.getElementById('chat-attach-error');
+        const failed = errEl?.dataset.failed ?? (isEs ? 'Error al cargar contexto.' : 'Failed to load context.');
+        try {
+          const { attachErrorView } = await import('../lib/chat-attach-error');
+          const view = attachErrorView(await isSignedIn(), {
+            signIn: errEl?.dataset.signIn ?? '',
+            signInLink: errEl?.dataset.signInLink ?? '',
+            signInHref: errEl?.dataset.signInHref ?? '/',
+            failed,
+          });
+          showAttachError(view.text, view.link, view.persist);
+        } catch {
+          // Offline, or the chunk was replaced by a deploy: still say something.
+          showAttachError(failed);
+        }
       }
     });
 

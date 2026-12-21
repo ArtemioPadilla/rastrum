@@ -103,28 +103,50 @@ END $$;
 RESET ROLE;
 
 -- ────────────────────────────────────────────────────────────────────────────
--- 3b. A signed-out caller gets the public card (obscured coords), not a
---     "permission denied" from the owner-only coords helper, and anon is
---     still not granted that helper.
+-- 3b. Chat cards and tools are signed-in only: anon cannot execute them
+--     (production has granted them to authenticated only since #908), nor
+--     the owner-only coords helper. A fresh build must match production
+--     whatever the default ACL, which here grants anon EXECUTE on every new
+--     function.
 -- ────────────────────────────────────────────────────────────────────────────
 DO $$
+DECLARE
+  fn text;
 BEGIN
-  ASSERT NOT has_function_privilege('anon', 'public.get_own_observation_locations(uuid[])', 'EXECUTE'),
-    'anon must not execute get_own_observation_locations';
+  FOREACH fn IN ARRAY ARRAY[
+    'public.chat_entity_card(text,text)',
+    'public.chat_obs_card(uuid)',
+    'public.chat_species_card(text)',
+    'public.chat_project_card(text)',
+    'public.chat_camera_station_card(uuid)',
+    'public.chat_observer_card(uuid)',
+    'public.chat_self_profile_card(uuid)',
+    'public.chat_find_observations(jsonb,int)',
+    'public.chat_find_species(text,int)',
+    'public.chat_find_projects(text,int)',
+    'public.chat_find_camera_stations(uuid,int)',
+    'public.chat_find_observers(text,int)',
+    'public.get_own_observation_locations(uuid[])'
+  ] LOOP
+    ASSERT NOT has_function_privilege('anon', fn, 'EXECUTE'), 'anon must not execute ' || fn;
+    ASSERT has_function_privilege('authenticated', fn, 'EXECUTE'), 'authenticated must execute ' || fn;
+  END LOOP;
 END $$;
-SET LOCAL ROLE anon;
-DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
-SET LOCAL "request.jwt.claim.sub" = '';
+
+-- 3c. Through the dispatcher, an authenticated non-owner still gets the
+--     obscured card.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '22222222-2222-2222-2222-000000000002';
 DO $$
 DECLARE
   card jsonb := public.chat_entity_card('observation', '44444444-4444-4444-4444-000000000004');
 BEGIN
-  ASSERT card IS NOT NULL, 'anon should get the public observation card';
-  ASSERT (card ->> 'kind') = 'observation', 'anon card.kind must be observation';
+  ASSERT (card ->> 'kind') = 'observation', 'non-owner card.kind must be observation';
   ASSERT (card -> 'fields' ->> 'coords_obscured')::boolean = true,
-    'anon should see coords_obscured=true';
+    'non-owner should see coords_obscured=true';
   ASSERT abs((card -> 'fields' ->> 'lat')::numeric - 19.40) < 0.01,
-    'anon should see obscured lat ~19.40, got '
+    'non-owner should see obscured lat ~19.40, got '
       || coalesce((card -> 'fields' ->> 'lat'), 'NULL');
 END $$;
 RESET ROLE;
