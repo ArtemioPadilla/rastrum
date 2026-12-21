@@ -9,7 +9,7 @@
  * - The weekly cron calls the function with X-Cron-Secret and body '{}'.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import en from '../../src/i18n/en.json';
 import es from '../../src/i18n/es.json';
@@ -67,7 +67,10 @@ describe('weekly validator thank-you', () => {
 
   it('is disclosed in the algorithms catalog, pointing at the notification settings', () => {
     const entry = ALGORITHMS.validator_thanks_draw;
-    expect(entry.settings_path.en).toBe('/profile/notifications');
+    // A real page: the dialog uses the href as is.
+    expect(entry.settings_path).toEqual({ en: '/en/profile/notifications', es: '/es/perfil/notificaciones' });
+    expect(existsSync(join(ROOT, 'src/pages/en/profile/notifications.astro'))).toBe(true);
+    expect(existsSync(join(ROOT, 'src/pages/es/perfil/notificaciones.astro'))).toBe(true);
     for (const lang of ['en', 'es'] as const) {
       for (const text of [entry.headline[lang], entry.summary[lang], ...entry.copy[lang].inputs]) {
         expect(BANNED.test(text), text).toBe(false);
