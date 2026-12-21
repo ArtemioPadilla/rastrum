@@ -32,6 +32,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
     import { exchangeCode } from '../../lib/auth';
     import { getSupabase, getCachedUser } from '../../lib/supabase';
     import { getMyProfile } from '../../lib/my-profile';
+    import { safeReturnPath } from '../../lib/safe-return-path';
 
     function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
       return new Promise<T>((resolve) => {
@@ -54,6 +55,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
     // Guard: prevent run() from executing more than once (SW cache + network
     // race, or detectSessionInUrl triggering a re-render).
     let hasRun = false;
+    let nextPath: string | null = null;
 
     async function run() {
       if (hasRun) return;
@@ -67,6 +69,9 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
       const errorCode        = query.get('error')             || hash.get('error');
       const errorDescription = query.get('error_description') || hash.get('error_description');
       const code             = query.get('code');
+      // Where sign-in started from (SignInForm put it on this URL); checked
+      // again here because anyone can craft a callback link.
+      nextPath               = safeReturnPath(query.get('next'));
       const accessToken      = hash.get('access_token');
       const refreshToken     = hash.get('refresh_token');
 
@@ -157,7 +162,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
       } catch {
         // Profile fetch failures are non-fatal — just redirect to default.
       }
-      window.location.replace(`/${lang}/`);
+      window.location.replace(nextPath ?? `/${lang}/`);
     }
 
     // Timeout: if the callback hasn't resolved in 8 seconds, show an

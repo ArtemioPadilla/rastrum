@@ -5,6 +5,7 @@
  * <script> blocks; calling these during SSG would crash the build.
  */
 import { getSupabase } from './supabase';
+import { safeReturnPath } from './safe-return-path';
 import type { Provider } from '@supabase/supabase-js';
 
 // ─────────────────────────── Storage key constants ───────────────────────────
@@ -14,8 +15,16 @@ export { SUPABASE_AUTH_STORAGE_KEY } from './auth-storage-key';
 export const HEADER_AVATAR_CACHE_KEY   = 'rastrum.headerAvatar';
 export const HEADER_AVATAR_NAME_KEY    = 'rastrum.headerName';
 
-const callbackUrl = () =>
-  (typeof window !== 'undefined' ? window.location.origin : '') + '/auth/callback/';
+/**
+ * The allow-listed /auth/callback/ URL; only its query changes. A valid
+ * return path rides along as ?next= (Supabase accepts any path and query on
+ * the Site URL's own host), and the callback validates it again.
+ */
+export function callbackUrl(next?: string | null): string {
+  const base = (typeof window !== 'undefined' ? window.location.origin : '') + '/auth/callback/';
+  const safe = safeReturnPath(next);
+  return safe ? `${base}?next=${encodeURIComponent(safe)}` : base;
+}
 
 // ───────────────────── Magic link (legacy / fallback) ─────────────────────
 /** Request a magic link. Kept for backwards compat — prefer requestEmailOtp. */
@@ -35,11 +44,11 @@ export async function sendMagicLink(email: string, redirectTo?: string) {
  * link. The user can either click the link or paste the code. The code path
  * has higher mobile completion (no app→browser handoff).
  */
-export async function requestEmailOtp(email: string) {
+export async function requestEmailOtp(email: string, next?: string | null) {
   return getSupabase().auth.signInWithOtp({
     email,
     options: {
-      emailRedirectTo: callbackUrl(),
+      emailRedirectTo: callbackUrl(next),
       shouldCreateUser: true,
     },
   });
@@ -56,11 +65,11 @@ export async function exchangeCode(code: string) {
 }
 
 // ───────────────────── OAuth ─────────────────────
-async function signInWithProvider(provider: Provider, scopes?: string) {
+async function signInWithProvider(provider: Provider, scopes?: string, next?: string | null) {
   return getSupabase().auth.signInWithOAuth({
     provider,
     options: {
-      redirectTo: callbackUrl(),
+      redirectTo: callbackUrl(next),
       // Force Supabase to land us on /auth/callback/ instead of the dashboard
       // default. The Site URL allow-list already covers this origin.
       ...(scopes ? { scopes } : {}),
@@ -68,11 +77,11 @@ async function signInWithProvider(provider: Provider, scopes?: string) {
   });
 }
 
-export const signInWithGoogle = () => signInWithProvider('google');
+export const signInWithGoogle = (next?: string | null) => signInWithProvider('google', undefined, next);
 // `user:email` forces GitHub to return private emails too, so we never need
 // the "Allow users without an email" toggle. Keeping that toggle OFF means
 // magic-link recovery + Darwin Core attribution always have a contact email.
-export const signInWithGitHub = () => signInWithProvider('github', 'read:user user:email');
+export const signInWithGitHub = (next?: string | null) => signInWithProvider('github', 'read:user user:email', next);
 
 // ───────────────────── Passkey / WebAuthn ─────────────────────
 /**
