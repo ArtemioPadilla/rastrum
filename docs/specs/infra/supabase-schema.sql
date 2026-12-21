@@ -10631,16 +10631,31 @@ GRANT EXECUTE ON FUNCTION public.refresh_taxon_ranges() TO service_role;
 DROP FUNCTION IF EXISTS public.chat_obs_card(uuid);
 CREATE FUNCTION public.chat_obs_card(p_id uuid)
 RETURNS jsonb
-LANGUAGE sql STABLE SECURITY INVOKER
+LANGUAGE plpgsql STABLE SECURITY INVOKER
 SET search_path = public, extensions, pg_temp
 AS $$
+DECLARE
+  v_own_lat double precision;
+  v_own_lng double precision;
+  v_card    jsonb;
+BEGIN
+  -- Owner-precise coords come from a SECURITY DEFINER helper that only
+  -- signed-in roles may execute. A signed-out caller is never the owner, so
+  -- it gets the public card. plpgsql plans the call only on this branch; in
+  -- a plain SQL function the executor checks EXECUTE even when the join is
+  -- never reached, and anon's card failed with "permission denied".
+  IF has_function_privilege('public.get_own_observation_locations(uuid[])', 'EXECUTE') THEN
+    SELECT own.lat, own.lng INTO v_own_lat, v_own_lng
+    FROM public.get_own_observation_locations(ARRAY[p_id]) own;
+  END IF;
+
   WITH o AS (
     SELECT
       o.id, o.observer_id, o.observed_at,
       o.primary_taxon_id, o.obscure_level,
       -- 2026-06 audit F1: SECURITY INVOKER + column-level grants — the
       -- precise `location` column is no longer readable here. Owner-precise
-      -- coords come from the SECURITY DEFINER helper in the outer query.
+      -- coords come from the SECURITY DEFINER helper above.
       o.location_public,
       o.state_province, o.notes,
       COALESCE(i.is_research_grade, false) AS is_research_grade,
@@ -10674,8 +10689,8 @@ AS $$
       'state_province',  o.state_province,
       'is_research_grade', o.is_research_grade,
       'obscure_level',   o.obscure_level,
-      'lat', COALESCE(own.lat, ST_Y(o.location_public::geometry)),
-      'lng', COALESCE(own.lng, ST_X(o.location_public::geometry)),
+      'lat', COALESCE(v_own_lat, ST_Y(o.location_public::geometry)),
+      'lng', COALESCE(v_own_lng, ST_X(o.location_public::geometry)),
       'coords_obscured', (auth.uid() IS DISTINCT FROM o.observer_id AND o.obscure_level <> 'none')
     ),
     'suggested_questions', jsonb_build_array(
@@ -10688,10 +10703,10 @@ AS $$
       'observer_id',      o.observer_id::text
     )
   ) END
-  FROM o
-  -- SECURITY DEFINER helper: returns a row only when the caller owns the
-  -- observation, so owners still see their precise coords in the chat card.
-  LEFT JOIN LATERAL public.get_own_observation_locations(ARRAY[o.id]) own ON true;
+  INTO v_card
+  FROM o;
+  RETURN v_card;
+END;
 $$;
 
 DROP FUNCTION IF EXISTS public.chat_species_card(text);

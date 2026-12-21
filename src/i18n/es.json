@@ -738,11 +738,8 @@
     "sync_pill_aria": "Sincronizar observaciones pendientes",
     "public_profile_title": "Perfil del observador",
     "public_profile_not_found": "Observador no encontrado.",
-    "public_profile_private": "Este perfil es privado.",
     "public_profile_recent": "Observaciones recientes",
-    "public_profile_no_username": "Sin nombre de usuario en la URL.",
     "public_profile_loading": "Cargando perfil…",
-    "public_profile_no_observations": "Aún no hay observaciones públicas.",
     "public_profile_member_since": "Miembro desde",
     "public_profile_page_title": "{name} — Rastrum",
     "settings_link": "Ajustes",
@@ -1656,7 +1653,9 @@
       "blocked_users": "Usuarios bloqueados",
       "empty": "No has bloqueado a nadie.",
       "blocked_toast": "Usuario bloqueado.",
-      "block_error": "No se pudo bloquear."
+      "block_error": "No se pudo bloquear.",
+      "load_error": "No se pudo cargar tu lista de usuarios bloqueados.",
+      "retry": "Reintentar"
     },
     "list": {
       "followers": "Seguidores",

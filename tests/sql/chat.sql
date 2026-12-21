@@ -103,6 +103,33 @@ END $$;
 RESET ROLE;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- 3b. A signed-out caller gets the public card (obscured coords), not a
+--     "permission denied" from the owner-only coords helper, and anon is
+--     still not granted that helper.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+BEGIN
+  ASSERT NOT has_function_privilege('anon', 'public.get_own_observation_locations(uuid[])', 'EXECUTE'),
+    'anon must not execute get_own_observation_locations';
+END $$;
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  card jsonb := public.chat_entity_card('observation', '44444444-4444-4444-4444-000000000004');
+BEGIN
+  ASSERT card IS NOT NULL, 'anon should get the public observation card';
+  ASSERT (card ->> 'kind') = 'observation', 'anon card.kind must be observation';
+  ASSERT (card -> 'fields' ->> 'coords_obscured')::boolean = true,
+    'anon should see coords_obscured=true';
+  ASSERT abs((card -> 'fields' ->> 'lat')::numeric - 19.40) < 0.01,
+    'anon should see obscured lat ~19.40, got '
+      || coalesce((card -> 'fields' ->> 'lat'), 'NULL');
+END $$;
+RESET ROLE;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- 4. chat_self_profile_card refuses other-user lookup.
 -- ────────────────────────────────────────────────────────────────────────────
 SET LOCAL ROLE authenticated;

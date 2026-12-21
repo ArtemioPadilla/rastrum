@@ -45,6 +45,16 @@ function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
   return out;
 }
 
+function usersColumns(): Set<string> {
+  const cols = new Set<string>();
+  const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
+  for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z0-9_]+)\s+[a-z]/gm)) cols.add(m[1]);
+  for (const m of schema.matchAll(/ALTER TABLE (?:IF EXISTS )?public\.users\b([^;]*);/g)) {
+    for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z0-9_]+)/g)) cols.add(c[1]);
+  }
+  return cols;
+}
+
 function anonGrant(): string[] {
   const block = schema.split('-- ANON: USERS COLUMN-LEVEL SELECT')[1] ?? '';
   const m = block.match(/GRANT SELECT \(([^)]*)\) ON public\.users TO anon;/);
@@ -130,12 +140,7 @@ describe('public.users reads', () => {
   });
 
   it('getMyProfile() covers every users column: public from the table (= the anon grant), private from get_my_profile()', () => {
-    const cols = new Set<string>();
-    const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
-    for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z0-9_]+)\s+[a-z]/gm)) cols.add(m[1]);
-    for (const m of schema.matchAll(/ALTER TABLE (?:IF EXISTS )?public\.users\b([^;]*);/g)) {
-      for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z0-9_]+)/g)) cols.add(c[1]);
-    }
+    const cols = usersColumns();
     expect(cols.size).toBeGreaterThan(40);
     const pub = MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim());
     const priv = MY_PRIVATE_COLUMNS.split(',').map((c) => c.trim());
@@ -144,5 +149,19 @@ describe('public.users reads', () => {
     const fn = schema.match(/CREATE OR REPLACE FUNCTION public\.get_my_profile\(\)\s*RETURNS TABLE \(([\s\S]*?)\n\)/);
     const outs = [...(fn?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)].map((m) => m[1]).filter((c) => c !== 'id');
     expect(outs.sort()).toEqual([...priv].sort());
+  });
+
+  it('every users read in src names real users columns', () => {
+    const cols = usersColumns();
+    // my-profile.ts reads through its named lists; the parser must see them.
+    const mine = usersReads(readFileSync(join(ROOT, 'src/lib/my-profile.ts'), 'utf8'));
+    expect(mine.some((r) => r.cols.includes('hide_from_leaderboards')), 'my-profile.ts MY_PUBLIC_COLUMNS read').toBe(true);
+    const bad = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8'))
+      .flatMap((r) => r.cols
+        // alias:column and column::cast forms
+        .map((c) => c.split('::')[0].split(':').pop()!.trim())
+        .filter((c) => c !== '*' && /^[a-z0-9_]+$/.test(c) && !cols.has(c))
+        .map((c) => `${relative(ROOT, f)}: ${c} (${r.raw})`)));
+    expect(bad, 'PostgREST answers an unknown column with 400').toEqual([]);
   });
 });

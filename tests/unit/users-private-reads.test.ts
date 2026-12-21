@@ -20,7 +20,6 @@ const PRIVATE = new Set(MY_PRIVATE_COLUMNS.split(',').map((c) => c.trim()));
 const ALLOWED: Record<string, string> = {
   'src/components/ConsoleObservationsView.astro: observer_license':
     'moderators filter and show other observers\' default license; to stay readable by authenticated (licences of published observations are public)',
-  'src/components/PublicProfileView.astro: stats_json': 'dead code (no importer); removal is a separate change',
 };
 
 function files(dir: string): string[] {
