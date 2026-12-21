@@ -11155,8 +11155,9 @@ AS $$
   ) sub;
 $$;
 
--- Signed-in only, like the cards above (chat_find_location below is the
--- deliberate anon exception).
+-- Signed-in only, like the cards above. chat_find_location below is the
+-- deliberate anon exception; a location *card* still goes through
+-- chat_entity_card and is signed-in only.
 REVOKE EXECUTE ON FUNCTION public.chat_find_observations(jsonb, int)        FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.chat_find_species(text, int)              FROM PUBLIC, anon;
 REVOKE EXECUTE ON FUNCTION public.chat_find_projects(text, int)             FROM PUBLIC, anon;

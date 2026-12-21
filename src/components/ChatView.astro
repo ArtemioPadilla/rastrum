@@ -1577,14 +1577,20 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         // Never show the database's error text. Signed out, the cards are
         // refused by design: say so and link to sign in.
         const errEl = document.getElementById('chat-attach-error');
-        const { attachErrorView } = await import('../lib/chat-attach-error');
-        const view = attachErrorView(await isSignedIn(), {
-          signIn: errEl?.dataset.signIn ?? '',
-          signInLink: errEl?.dataset.signInLink ?? '',
-          signInHref: errEl?.dataset.signInHref ?? '/',
-          failed: errEl?.dataset.failed ?? (isEs ? 'Error al cargar contexto.' : 'Failed to load context.'),
-        });
-        showAttachError(view.text, view.link, view.persist);
+        const failed = errEl?.dataset.failed ?? (isEs ? 'Error al cargar contexto.' : 'Failed to load context.');
+        try {
+          const { attachErrorView } = await import('../lib/chat-attach-error');
+          const view = attachErrorView(await isSignedIn(), {
+            signIn: errEl?.dataset.signIn ?? '',
+            signInLink: errEl?.dataset.signInLink ?? '',
+            signInHref: errEl?.dataset.signInHref ?? '/',
+            failed,
+          });
+          showAttachError(view.text, view.link, view.persist);
+        } catch {
+          // Offline, or the chunk was replaced by a deploy: still say something.
+          showAttachError(failed);
+        }
       }
     });
 
