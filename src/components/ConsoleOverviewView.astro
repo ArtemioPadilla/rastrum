@@ -179,7 +179,7 @@ const tr = t(lang);
       quotaRow,
     ] = await Promise.all([
       supabase.from('users').select('id', { count: 'exact', head: true }),
-      supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', sevenDaysAgo),
+      supabase.from('users').select('id', { count: 'exact', head: true }).gte('joined_at', sevenDaysAgo),
       supabase.from('observations').select('id', { count: 'exact', head: true }),
       // Research-grade count: identifications that are primary + research_grade
       supabase.from('identifications').select('id', { count: 'exact', head: true }).eq('is_primary', true).eq('is_research_grade', true),

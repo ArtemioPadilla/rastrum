@@ -743,6 +743,158 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM anon;
 REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 
+-- ════════════════════════════════════════════════════════════════════════
+-- USERS: NARROW SELECT RIGHT AFTER THE BLANKET GRANTS (guarded)
+-- ════════════════════════════════════════════════════════════════════════
+-- The blanket grants above give anon and authenticated table-level SELECT on
+-- public.users. RLS (users_public_read) admits every row, so columns are the
+-- only gate: narrow it here, straight away, so a full read never survives
+-- the rest of the apply (or an apply that stops part-way). The column lists
+-- are restated at the end of this file ("ANON: USERS COLUMN-LEVEL SELECT"
+-- and "AUTHENTICATED: USERS COLUMN-LEVEL SELECT"), where the reasons live;
+-- keep all three lists and MY_PUBLIC_COLUMNS (src/lib/my-profile.ts) in step
+-- (tests/unit/users-select-explicit.test.ts checks).
+--
+-- Only columns that already exist are granted (on a fresh database most are
+-- added further down; the end-of-file grants cover them).
+--
+-- Guarded, all or nothing, for authenticated: a signed-in user's own private
+-- columns come only from get_my_profile() (defined near the users table, so
+-- already current here). When an existing user is found and every column
+-- get_my_profile() returns exists, the block first proves, as authenticated
+-- for that user, that get_my_profile() returns the row and that the table
+-- read the client makes succeeds; then revokes and grants; then checks
+-- again under the new grants (get_my_profile(), the client's read, birthday
+-- denied, and an UPDATE filtered on id, rolled back, still works without
+-- SELECT on the other columns). Any failure raises, the whole block rolls
+-- back, and with ON_ERROR_STOP the apply stops before anything else runs,
+-- leaving authenticated's access as it was. anon is narrowed first, in its
+-- own block. Table-level UPDATE is narrowed further down (column UPDATE
+-- grants), so scripts/db-sentinel.sql repeats the live checks, including the
+-- notification_prefs UPDATE, against the final grants after the apply.
+-- anon first, in its own block, so a guard failure below cannot leave anon
+-- with the blanket full read.
+DO $narrow_users_select_anon$
+DECLARE
+  v_public CONSTANT text[] := ARRAY[
+    'id', 'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+    'country_code', 'joined_at', 'is_expert', 'expert_taxa', 'credentialed_researcher',
+    'karma_total', 'karma_updated_at', 'observation_count', 'species_count',
+    'obs_count_7d', 'obs_count_30d', 'last_observation_at', 'follower_count',
+    'following_count', 'profile_public', 'profile_privacy', 'gamification_opt_in',
+    'hide_from_leaderboards'];
+  v_all       text;
+  v_anon_cols text;
+BEGIN
+  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum),
+         string_agg(quote_ident(attname), ', ' ORDER BY attnum) FILTER (WHERE attname = ANY (v_public))
+    INTO v_all, v_anon_cols
+    FROM pg_attribute
+   WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped;
+  REVOKE SELECT ON public.users FROM anon;
+  EXECUTE format('REVOKE SELECT (%s) ON public.users FROM anon', v_all);
+  IF v_anon_cols IS NOT NULL THEN
+    EXECUTE format('GRANT SELECT (%s) ON public.users TO anon', v_anon_cols);
+  END IF;
+END
+$narrow_users_select_anon$;
+
+DO $narrow_users_select$
+DECLARE
+  v_public CONSTANT text[] := ARRAY[
+    'id', 'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+    'country_code', 'joined_at', 'is_expert', 'expert_taxa', 'credentialed_researcher',
+    'karma_total', 'karma_updated_at', 'observation_count', 'species_count',
+    'obs_count_7d', 'obs_count_30d', 'last_observation_at', 'follower_count',
+    'following_count', 'profile_public', 'profile_privacy', 'gamification_opt_in',
+    'hide_from_leaderboards'];
+  v_auth_extra CONSTANT text[] := ARRAY['centroid_geog', 'observer_license'];
+  v_all        text;
+  v_auth_cols  text;
+  v_read_cols  text;
+  v_uid        uuid;
+  v_check      boolean;
+  n            int;
+  denied       boolean;
+BEGIN
+  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum),
+         string_agg(quote_ident(attname), ', ' ORDER BY attnum) FILTER (WHERE attname = ANY (v_public || v_auth_extra))
+    INTO v_all, v_auth_cols
+    FROM pg_attribute
+   WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped;
+
+  SELECT id INTO v_uid FROM public.users ORDER BY created_at LIMIT 1;
+
+  -- Checks run when there is a user and every column the client reads and
+  -- get_my_profile() returns exists (always, on a deployed database).
+  SELECT bool_and(a.attname IS NOT NULL) INTO v_check
+    FROM (SELECT x.name
+            FROM pg_proc p, unnest(p.proargnames, p.proargmodes) AS x(name, mode)
+           WHERE p.oid = 'public.get_my_profile()'::regprocedure AND x.mode = 't'
+          UNION
+          SELECT unnest(v_public || ARRAY['birthday', 'notification_prefs'])) c
+    LEFT JOIN pg_attribute a
+      ON a.attrelid = 'public.users'::regclass AND a.attname = c.name
+     AND a.attnum > 0 AND NOT a.attisdropped;
+  v_check := v_uid IS NOT NULL AND coalesce(v_check, false);
+  v_read_cols := array_to_string(v_public, ', ');
+
+  -- 1. Before: the replacement path works for an existing user.
+  IF v_check THEN
+    PERFORM set_config('request.jwt.claim.sub', v_uid::text, true);
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO n FROM public.get_my_profile();
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: get_my_profile() returned % rows for an existing user before the revoke', n;
+    END IF;
+    EXECUTE format('SELECT count(*) FROM (SELECT %s FROM public.users WHERE id = $1) s', v_read_cols) INTO n USING v_uid;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: the client table read failed before the revoke';
+    END IF;
+    EXECUTE 'RESET ROLE';
+  END IF;
+
+  -- 2. Revoke table-level and every column, then grant the list.
+  REVOKE SELECT ON public.users FROM authenticated;
+  EXECUTE format('REVOKE SELECT (%s) ON public.users FROM authenticated', v_all);
+  IF v_auth_cols IS NOT NULL THEN
+    EXECUTE format('GRANT SELECT (%s) ON public.users TO authenticated', v_auth_cols);
+  END IF;
+
+  -- 3. After: same checks under the new grants, plus a denial and a write.
+  IF v_check THEN
+    EXECUTE 'SET LOCAL ROLE authenticated';
+    SELECT count(*) INTO n FROM public.get_my_profile() WHERE birthday IS NOT DISTINCT FROM birthday;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: get_my_profile() failed after the revoke';
+    END IF;
+    EXECUTE format('SELECT count(*) FROM (SELECT %s FROM public.users WHERE id = $1) s', v_read_cols) INTO n USING v_uid;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'guard: the client table read failed after the revoke';
+    END IF;
+    denied := false;
+    BEGIN
+      PERFORM birthday FROM public.users WHERE id = v_uid;
+    EXCEPTION WHEN insufficient_privilege THEN denied := true;
+    END;
+    IF NOT denied THEN
+      RAISE EXCEPTION 'guard: authenticated can still read users.birthday';
+    END IF;
+    BEGIN
+      -- As the client does: a literal value (rolled back right after).
+      UPDATE public.users SET notification_prefs = '{"guard":true}'::jsonb WHERE id = v_uid;
+      RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'guard-rollback';
+    EXCEPTION WHEN raise_exception THEN
+      IF SQLERRM <> 'guard-rollback' THEN RAISE; END IF;
+    END;
+    EXECUTE 'RESET ROLE';
+    PERFORM set_config('request.jwt.claim.sub', '', true);
+    PERFORM set_config('request.jwt.claims', '', true);
+  END IF;
+END
+$narrow_users_select$;
+
 -- ============================================================
 -- HELPER FUNCTIONS
 -- ============================================================
@@ -14801,26 +14953,16 @@ REVOKE SELECT ON public.moderator_trust_scores FROM anon;
 --    activity timestamps, credential bookkeeping, and so on.
 --
 -- ⚠ MAINTENANCE: a new users column is private to anon unless added here.
--- Add it only if a signed-out surface needs it; client code must use
+-- Add it here and to the early block's v_public only if a signed-out
+-- surface needs it; client code must use
 -- explicit column lists on users (select('*') would fail for anon).
 -- Guarded by tests/sql/rls.sql (anon-users-*) and
 -- tests/unit/users-select-explicit.test.ts.
 --
--- Column-level REVOKE does not subtract from a table-level GRANT, and a
--- column dropped from the list below would keep an earlier column grant,
--- so: revoke table-level SELECT, revoke column SELECT on every column,
--- then grant the list.
-REVOKE SELECT ON public.users FROM anon;
-DO $revoke_anon_users_columns$
-DECLARE
-  v_cols text;
-BEGIN
-  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) INTO v_cols
-    FROM pg_attribute
-   WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped;
-  EXECUTE format('REVOKE SELECT (%s) ON public.users FROM anon', v_cols);
-END
-$revoke_anon_users_columns$;
+-- The table-level revoke and the per-column revokes happen right after the
+-- blanket grants ("USERS: NARROW SELECT RIGHT AFTER THE BLANKET GRANTS"),
+-- so a column dropped from this list loses its grant on the next apply.
+-- This grant covers columns added after that point.
 GRANT SELECT (
   id,
   username,
@@ -14853,3 +14995,70 @@ GRANT SELECT (
 -- grant here, after the definition; authenticated keeps EXECUTE.
 REVOKE EXECUTE ON FUNCTION public.get_my_profile() FROM PUBLIC, anon;
 GRANT  EXECUTE ON FUNCTION public.get_my_profile() TO authenticated, service_role;
+
+-- Settings the client writes to the user's own row that had no column-level
+-- UPDATE grant, so every save failed with "permission denied" (the callers
+-- swallow the error): Profile → Notifications (notification_prefs), the
+-- onboarding tour (onboarding_completed_at) and the observation form's
+-- remembered defaults (last_observation_defaults). RLS users_self_update
+-- still limits the row to the caller's own. Asserted in tests/sql/rls.sql
+-- (auth-users-3) and scripts/db-sentinel.sql.
+GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defaults)
+  ON public.users TO authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- AUTHENTICATED: USERS COLUMN-LEVEL SELECT (2026-12-21)
+-- ════════════════════════════════════════════════════════════════════════
+-- A signed-in user reads other users' public columns through the table and
+-- their own private ones only through get_my_profile() (src/lib/my-profile.ts
+-- getMyProfile()). So authenticated gets the anon list plus what signed-in
+-- surfaces need about other users:
+--   centroid_geog     community_observers_with_centroid (M28 Nearby, signed-in
+--                     only by design) and community_observers_nearby()
+--   observer_license  the moderation console filters and shows observers'
+--                     default licence (licences of published observations are
+--                     public anyway)
+-- Nothing that runs as the caller reads any other users column: no INVOKER
+-- trigger reads users; RLS policy subqueries read id, profile_public,
+-- gamification_opt_in, credentialed_researcher; INVOKER views and functions
+-- read public columns (chat_self_profile_card and community_observers_nearby
+-- read the caller's private ones through get_my_profile()). Writes keep
+-- working: UPDATE needs SELECT only on the columns it filters on (id).
+-- Asserted in tests/sql/rls.sql (auth-users-*) and scripts/db-sentinel.sql.
+--
+-- ⚠ MAINTENANCE: a new users column is private to authenticated unless added
+-- here and to the early block's lists (and to anon's, if signed-out surfaces
+-- need it). Keep MY_PUBLIC_COLUMNS in src/lib/my-profile.ts in step.
+--
+-- The revoke is guarded and happens right after the blanket grants ("USERS:
+-- NARROW SELECT RIGHT AFTER THE BLANKET GRANTS"), so authenticated never
+-- holds full read access during an apply. This grant covers columns added
+-- after that point; it is idempotent and revokes nothing.
+GRANT SELECT (
+  id,
+  username,
+  display_name,
+  bio,
+  avatar_url,
+  region_primary,
+  country_code,
+  joined_at,
+  is_expert,
+  expert_taxa,
+  credentialed_researcher,
+  karma_total,
+  karma_updated_at,
+  observation_count,
+  species_count,
+  obs_count_7d,
+  obs_count_30d,
+  last_observation_at,
+  follower_count,
+  following_count,
+  profile_public,
+  profile_privacy,
+  gamification_opt_in,
+  hide_from_leaderboards,
+  centroid_geog,
+  observer_license
+) ON public.users TO authenticated;

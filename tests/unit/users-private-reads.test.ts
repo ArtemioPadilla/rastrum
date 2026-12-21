@@ -54,17 +54,42 @@ describe('private users columns', () => {
       const rel = relative(ROOT, f);
       for (const c of privateReads(readFileSync(f, 'utf8'), named)) {
         const key = `${rel}: ${c}`;
-        if (rel === 'src/lib/my-profile.ts' && c !== '*') continue; // the TRANSITIONAL fallback, below
         if (!(key in ALLOWED)) bad.push(key);
       }
     }
     expect(bad, 'read it with getMyProfile() from src/lib/my-profile.ts').toEqual([]);
   });
 
-  it("my-profile's table fallback is marked TRANSITIONAL (removed with the grant change)", () => {
+  it('are not filtered or sorted on in a users table query (needs SELECT too)', () => {
+    // A filter or order on a column needs SELECT on it: once authenticated
+    // reads only public columns, .gte('created_at', …) on users fails, and a
+    // head-only count then silently shows 0.
+    const bad: string[] = [];
+    for (const f of files(join(ROOT, 'src'))) {
+      const rel = relative(ROOT, f);
+      const src = readFileSync(f, 'utf8');
+      for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)/g)) {
+        const rest = src.slice(m.index! + m[0].length);
+        const end = rest.search(/;|\.from\(|\n\s*\n|\),\s*\n/);
+        const chain = end < 0 ? rest : rest.slice(0, end);
+        for (const c of chain.matchAll(/\.(?:eq|neq|gt|gte|lt|lte|is|in|like|ilike|contains|containedBy|not|filter|order|match)\(\s*['"`]([a-z0-9_]+)['"`]/g)) {
+          if (PRIVATE.has(c[1]) && !(`${rel}: ${c[1]}` in ALLOWED)) bad.push(`${rel}: ${c[1]}`);
+        }
+        for (const c of chain.matchAll(/\.or\(\s*['"`]([^'"`]*)['"`]/g)) {
+          for (const col of c[1].matchAll(/(?:^|,|\()([a-z0-9_]+)\./g)) {
+            if (PRIVATE.has(col[1]) && !(`${rel}: ${col[1]}` in ALLOWED)) bad.push(`${rel}: ${col[1]}`);
+          }
+        }
+      }
+    }
+    expect(bad, 'filter on a public column (e.g. joined_at), or use an RPC').toEqual([]);
+  });
+
+  it('my-profile reads private columns only through the RPC (no table fallback)', () => {
     const src = readFileSync(join(ROOT, 'src/lib/my-profile.ts'), 'utf8');
     expect(src).toContain("sb.rpc('get_my_profile')");
-    expect(src).toMatch(/TRANSITIONAL[\s\S]{0,400}select\(MY_PRIVATE_COLUMNS\)/);
+    expect(src).not.toMatch(/select\(MY_PRIVATE_COLUMNS\)/);
+    expect(src).not.toMatch(/TRANSITIONAL/);
   });
 
   it('the allowlist only holds reads that still exist', () => {

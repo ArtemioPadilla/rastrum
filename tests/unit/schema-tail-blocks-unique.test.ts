@@ -19,6 +19,8 @@ const SINGLETON_HEADERS = [
   '-- OBSERVATIONS COLUMN-LEVEL SELECT',
   '-- SERVICE_ROLE-ONLY DEFINER FUNCTIONS',
   '-- ANON: USERS COLUMN-LEVEL SELECT + AUTHENTICATED-ONLY VIEWS',
+  '-- AUTHENTICATED: USERS COLUMN-LEVEL SELECT',
+  '-- USERS: NARROW SELECT RIGHT AFTER THE BLANKET GRANTS',
 ];
 
 const SINGLETON_STATEMENTS = [
@@ -26,6 +28,7 @@ const SINGLETON_STATEMENTS = [
   'REVOKE SELECT ON public.observations FROM anon, authenticated;',
   'REVOKE UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;',
   'REVOKE SELECT ON public.users FROM anon;',
+  'REVOKE SELECT ON public.users FROM authenticated;',
 ];
 
 const count = (needle: string) => schema.split(needle).length - 1;

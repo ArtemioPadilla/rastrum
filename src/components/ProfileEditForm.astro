@@ -401,6 +401,18 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   const btnLabel = saveBtn?.querySelector('[data-label]') as HTMLElement | null;
   const status = document.getElementById('save-status');
   const err = document.getElementById('form-error') as HTMLParagraphElement | null;
+  // Saving sends every field, so never save a form that was not filled from
+  // the stored profile: blank fields would overwrite it.
+  let hydrated = false;
+  function blockSave() {
+    if (saveBtn) saveBtn.disabled = true;
+    if (err) {
+      err.textContent = document.documentElement.lang === 'es'
+        ? 'No se pudo cargar tu perfil. Recarga la página antes de guardar.'
+        : "Couldn't load your profile. Reload the page before saving.";
+      err.classList.remove('hidden');
+    }
+  }
 
   const ORIGINAL = btnLabel?.textContent ?? 'Save';
   const SAVING = btnLabel?.textContent?.trim() === 'Guardar' ? 'Guardando…' : 'Saving…';
@@ -464,7 +476,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     // Own row, public and private columns (get_my_profile()).
     const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
-    if (!profile) return;
+    if (!profile) { blockSave(); return; }
 
     (form.elements.namedItem('username') as HTMLInputElement).value = profile.username ?? '';
     (form.elements.namedItem('display_name') as HTMLInputElement).value = profile.display_name ?? '';
@@ -482,6 +494,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     const bdayInput = form.elements.namedItem('birthday') as HTMLInputElement | null;
     if (bdayInput) bdayInput.value = (profile as unknown as Record<string,string>).birthday ?? '';
 
+    hydrated = true;
     await populateCountryOptions(supabase, profile.country_code ?? null);
 
     const inferredBadge = document.getElementById('country-inferred-badge');
@@ -505,6 +518,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form || !saveBtn || !btnLabel) return;
+    if (!hydrated) { blockSave(); return; }
 
     err?.classList.add('hidden');
     status?.classList.add('hidden');

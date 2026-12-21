@@ -1041,10 +1041,10 @@ DO $$
 DECLARE
   self_prefs jsonb;
 BEGIN
-  -- Own row must be readable.
+  -- Own row must be readable: private columns through get_my_profile()
+  -- (authenticated holds SELECT only on users' public columns).
   SELECT notification_prefs INTO self_prefs
-    FROM public.users
-   WHERE id = '00000000-0000-0000-0000-000000000003'::uuid;
+    FROM public.get_my_profile();
   IF self_prefs IS NULL AND NOT EXISTS (
     SELECT 1 FROM public.users WHERE id = '00000000-0000-0000-0000-000000000003'
   ) THEN
@@ -2349,9 +2349,9 @@ BEGIN
      OR has_column_privilege('anon', 'public.users', 'surprises_opt_in', 'SELECT') THEN
     RAISE EXCEPTION 'FAIL [anon-users-1]: anon can read a private users column';
   END IF;
-  -- authenticated is unchanged in this step (own-row read path pending).
-  IF NOT has_table_privilege('authenticated', 'public.users', 'SELECT') THEN
-    RAISE EXCEPTION 'FAIL [anon-users-1]: authenticated lost SELECT on users';
+  -- authenticated is column-gated too (auth-users-* below).
+  IF has_table_privilege('authenticated', 'public.users', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [anon-users-1]: authenticated holds table-level SELECT on users';
   END IF;
 END $$;
 
@@ -2552,6 +2552,143 @@ BEGIN
     RAISE EXCEPTION 'FAIL [my-profile-4]: anon executed get_my_profile()';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- authenticated and public.users: other users' public columns through the
+-- table, one's own private ones through get_my_profile(). Writes to one's
+-- own settings keep working (schema block "AUTHENTICATED: USERS
+-- COLUMN-LEVEL SELECT").
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  u_a CONSTANT uuid := 'a2000000-0000-0000-0000-0000000000a1';
+  u_b CONSTANT uuid := 'a2000000-0000-0000-0000-0000000000b2';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u_a, 'au-a@test.rastrum'), (u_b, 'au-b@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (u_a, 'rls_au_a', 'AU A'), (u_b, 'rls_au_b', 'AU B')
+    ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET birthday = '1985-05-06', timezone = 'Europe/Madrid',
+         notification_prefs = '{"push":{"after_rain":false}}', last_observation_defaults = '{"habitat":"x"}'
+   WHERE id = u_b;
+END $$;
+
+-- Test auth-users-1: exact column privileges: the anon list plus
+-- centroid_geog and observer_license, and no table-level SELECT.
+DO $$
+DECLARE
+  granted CONSTANT text[] := ARRAY[
+    'id','username','display_name','bio','avatar_url','region_primary','country_code',
+    'joined_at','is_expert','expert_taxa','credentialed_researcher','karma_total',
+    'karma_updated_at','observation_count','species_count','obs_count_7d','obs_count_30d',
+    'last_observation_at','follower_count','following_count','profile_public',
+    'profile_privacy','gamification_opt_in','hide_from_leaderboards',
+    'centroid_geog','observer_license'];
+  r record;
+BEGIN
+  IF has_table_privilege('authenticated', 'public.users', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [auth-users-1]: authenticated holds table-level SELECT on users';
+  END IF;
+  FOR r IN SELECT attname FROM pg_attribute
+            WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped LOOP
+    IF has_column_privilege('authenticated', 'public.users', r.attname, 'SELECT') <> (r.attname = ANY (granted)) THEN
+      RAISE EXCEPTION 'FAIL [auth-users-1]: authenticated SELECT on users.% is %, expected %',
+        r.attname, has_column_privilege('authenticated', 'public.users', r.attname, 'SELECT'), r.attname = ANY (granted);
+    END IF;
+  END LOOP;
+  IF NOT has_table_privilege('service_role', 'public.users', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [auth-users-1]: service_role lost SELECT on users';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a2000000-0000-0000-0000-0000000000a1';
+
+-- Test auth-users-2: A cannot read B's private columns, by name or with *.
+DO $$
+DECLARE c text;
+BEGIN
+  FOREACH c IN ARRAY ARRAY['birthday', 'timezone', 'notification_prefs', 'last_observation_defaults'] LOOP
+    BEGIN
+      EXECUTE format('SELECT %I FROM public.users WHERE id = %L', c, 'a2000000-0000-0000-0000-0000000000b2');
+      RAISE EXCEPTION 'FAIL [auth-users-2]: authenticated read another user''s %', c;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  BEGIN
+    PERFORM * FROM public.users LIMIT 1;
+    RAISE EXCEPTION 'FAIL [auth-users-2]: authenticated read users with select *';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Other users' public columns still read; own private ones via the RPC.
+  PERFORM id, username, display_name, centroid_geog, observer_license
+     FROM public.users WHERE id = 'a2000000-0000-0000-0000-0000000000b2';
+  IF NOT EXISTS (SELECT 1 FROM public.get_my_profile() WHERE id = 'a2000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [auth-users-2]: get_my_profile() lost the caller''s row';
+  END IF;
+END $$;
+
+-- Test auth-users-3: writes keep working. Each settings UPDATE the client
+-- sends (literal values, filtered on id, no RETURNING) updates exactly the
+-- caller's row; another user's row stays untouched.
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.users SET notification_prefs = '{"push":{"streak_reminder":false}}' WHERE id = 'a2000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT; IF n <> 1 THEN RAISE EXCEPTION 'FAIL [auth-users-3]: notification_prefs update hit % rows', n; END IF;
+  UPDATE public.users SET onboarding_completed_at = now() WHERE id = 'a2000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT; IF n <> 1 THEN RAISE EXCEPTION 'FAIL [auth-users-3]: onboarding_completed_at update hit % rows', n; END IF;
+  UPDATE public.users SET last_observation_defaults = '{"habitat":"forest"}' WHERE id = 'a2000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT; IF n <> 1 THEN RAISE EXCEPTION 'FAIL [auth-users-3]: last_observation_defaults update hit % rows', n; END IF;
+  UPDATE public.users
+     SET display_name = 'AU A2', bio = 'b', region_primary = 'r', preferred_lang = 'en',
+         observer_license = 'CC0', timezone = 'America/Mexico_City', birthday = '1990-01-02',
+         gamification_opt_in = true, streak_digest_opt_in = false, surprises_opt_in = true,
+         profile_privacy = '{"profile":"public"}', profile_public = true,
+         dismissed_privacy_intro_at = now(), country_code = 'MX', hide_from_leaderboards = false
+   WHERE id = 'a2000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT; IF n <> 1 THEN RAISE EXCEPTION 'FAIL [auth-users-3]: profile update hit % rows', n; END IF;
+  UPDATE public.users SET notification_prefs = '{}' WHERE id = 'a2000000-0000-0000-0000-0000000000b2';
+  GET DIAGNOSTICS n = ROW_COUNT; IF n <> 0 THEN RAISE EXCEPTION 'FAIL [auth-users-3]: updated another user''s row'; END IF;
+  IF (SELECT timezone FROM public.get_my_profile()) IS DISTINCT FROM 'America/Mexico_City'
+     OR (SELECT notification_prefs #>> '{push,streak_reminder}' FROM public.get_my_profile()) IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'FAIL [auth-users-3]: the writes did not land';
+  END IF;
+END $$;
+
+-- Test auth-users-4: everything authenticated may read still reads in full
+-- (views over users, RLS policies with users subqueries), and the INVOKER
+-- helpers signed-in pages call still run.
+DO $$
+DECLARE r record; bad text[] := '{}';
+BEGIN
+  FOR r IN
+    SELECT c.oid::regclass AS rel
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'p')
+       AND has_table_privilege('authenticated', c.oid, 'SELECT')
+  LOOP
+    BEGIN
+      EXECUTE format('SELECT * FROM %s LIMIT 1', r.rel);
+    EXCEPTION WHEN insufficient_privilege THEN
+      bad := bad || r.rel::text;
+    END;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'FAIL [auth-users-4]: authenticated is denied while reading %', bad;
+  END IF;
+  PERFORM * FROM public.community_observers_nearby(200000, 20, 0, NULL, NULL, false);
+  PERFORM public.chat_self_profile_card('a2000000-0000-0000-0000-0000000000a1');
+  PERFORM public.can_see_facet('a2000000-0000-0000-0000-0000000000b2', 'profile', 'a2000000-0000-0000-0000-0000000000a1');
+  PERFORM public.pending_validation_count();
+  PERFORM public.falta_dex_summary();
 END $$;
 RESET ROLE;
 
