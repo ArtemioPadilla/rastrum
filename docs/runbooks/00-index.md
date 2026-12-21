@@ -124,6 +124,7 @@ high-level system view.
 | [`tauri-android.md`](tauri-android.md) | Tauri v2 Android wrapper — local toolchain prereqs, dev/build workflow, signing keystore, Play Store internal-track upload. |
 | [`ux-backlog.md`](ux-backlog.md) | Per-item rationale for v1.1 UX polish items. |
 | [`gc-orphan-media-trash.md`](gc-orphan-media-trash.md) | Weekly R2 garbage collection: what moves to `trash/`, the 30-day purge, restoring an object, pausing it. |
+| [`push-consent.md`](push-consent.md) | How streak-push and kairos-fire honour Profile → Notifications: per-trigger toggles, quiet hours, fail closed (`pref_unknown`), `notification_prefs_get()`. |
 | [`cron-secret-rotation.md`](cron-secret-rotation.md) | `CRON_SECRET` rotation playbook — Vault first, then GitHub Secret, then re-run `db-apply`. |
 | [`mcp-proxy.md`](mcp-proxy.md) | `mcp.rastrum.org` Cloudflare routing for the MCP Edge Function (header + path manipulation, no Worker runtime). |
 | [`onboarding-funnel.md`](onboarding-funnel.md) | First-30-days onboarding-funnel telemetry — drop-off cliffs + retention interventions (#878). |
