@@ -152,12 +152,15 @@ jobs:
           echo "### ✅ $msg" >> "$GITHUB_STEP_SUMMARY"
 
   public-endpoints:
-    # Two outward checks that need no secret, each a script proven to fail on
-    # a bad input (tests/unit/ops-heartbeat-checks.test.ts):
+    # Three outward checks that need no secret, each a script proven to fail
+    # on a bad input (tests/unit/ops-heartbeat-checks.test.ts):
     #   - S12: every Edge Function under supabase/functions/ answers OPTIONS
     #     (a 404 or 5xx means Supabase stopped serving it, even if the
     #     dashboard says ACTIVE). The list comes from the checkout, not here.
     #   - S15: rastrum.org does not expire within 60 days (RDAP).
+    #   - PlantNet's /v2/quota/daily, which plantnet-monitor reads, still
+    #     exists: a dummy key must get 401, and a 404 fails (ops-alert issue
+    #     1293 was a route that never existed).
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -175,3 +178,7 @@ jobs:
       - name: rastrum.org registration is not about to expire
         if: ${{ !cancelled() }}
         run: scripts/check-domain-expiry.sh rastrum.org 60
+
+      - name: PlantNet quota route still exists
+        if: ${{ !cancelled() }}
+        run: scripts/check-plantnet-route.sh
