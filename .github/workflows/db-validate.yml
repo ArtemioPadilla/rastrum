@@ -216,23 +216,63 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
 
-      - name: Simulate production drift (out-of-band #867 objects)
-        # Production carries objects from a hand-applied migration that the
-        # schema file never had: observations.country_code, a BEFORE trigger
-        # filling it, and badge_eligible_country_diversity(integer) with a
-        # parameter DEFAULT. CREATE OR REPLACE cannot drop that default, which
-        # broke db-apply after #1308. Recreate them here so the second pass
-        # must apply over them, as production does.
+      - name: "Simulate production drift (out-of-band #867 objects)"
+        # Production carries objects from the hand-applied #867 migration:
+        # observations.country_code with its own CHECK constraint and index
+        # (production's names, definitions differing from the schema's), a
+        # trigger filling it (production's tg_fill_obs_country_code plus the
+        # two names guessed before the drift report, all running the
+        # #867-proposed body, which reads places columns that do not exist),
+        # and
+        # badge_eligible_country_diversity(integer) with a parameter DEFAULT
+        # (CREATE OR REPLACE cannot drop it; that broke db-apply after
+        # #1308). The second pass must apply over all of it, as production
+        # does, and converge it (checked after that pass).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- A real row, coded by the first pass's trigger, so the second
+          -- pass converges data, not just catalog objects. Its code is
+          -- then corrupted the way an earlier rule might have left it.
+          INSERT INTO auth.users (id, email) VALUES ('d1f7d1f7-0000-0000-0000-000000000001', 'drift@test.rastrum')
+            ON CONFLICT (id) DO NOTHING;
+          INSERT INTO public.users (id, username, display_name) VALUES ('d1f7d1f7-0000-0000-0000-000000000001', 'drift_sim', 'Drift')
+            ON CONFLICT (id) DO NOTHING;
+          INSERT INTO public.places (slug, name, place_type, geometry, source, country_code) VALUES
+            ('drift-mx', 'Drift MX', 'protected_area',
+             ST_GeogFromText('POLYGON((-106.01 23.99,-105.99 23.99,-105.99 24.01,-106.01 24.01,-106.01 23.99))'), 'wdpa', 'MX');
+          INSERT INTO public.observations (observer_id, observed_at, location, sync_status)
+            VALUES ('d1f7d1f7-0000-0000-0000-000000000001', now(), ST_SetSRID(ST_MakePoint(-106.0, 24.0), 4326), 'synced');
           ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS country_code text;
           CREATE OR REPLACE FUNCTION public.fill_observation_country_code()
             RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp
-            AS $$ BEGIN RETURN NEW; END $$;
+            AS $$
+            BEGIN
+              SELECT p.iso_a2 INTO NEW.country_code
+                FROM public.places p
+               WHERE p.admin_level = 0 AND ST_Contains(p.geom, NEW.location::geometry)
+               LIMIT 1;
+              RETURN NEW;
+            END $$;
+          DROP TRIGGER IF EXISTS fill_observation_country_code_trigger ON public.observations;
+          CREATE TRIGGER fill_observation_country_code_trigger
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
           DROP TRIGGER IF EXISTS trg_fill_observation_country_code ON public.observations;
           CREATE TRIGGER trg_fill_observation_country_code
             BEFORE INSERT OR UPDATE ON public.observations
             FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          DROP TRIGGER IF EXISTS tg_fill_obs_country_code ON public.observations;
+          CREATE TRIGGER tg_fill_obs_country_code
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_country_code_check;
+          ALTER TABLE public.observations
+            ADD CONSTRAINT observations_country_code_check CHECK (char_length(country_code) BETWEEN 2 AND 3);
+          DROP INDEX IF EXISTS public.idx_obs_country_code;
+          CREATE INDEX idx_obs_country_code ON public.observations (lower(country_code));
+          ALTER TABLE public.observations DISABLE TRIGGER USER;
+          UPDATE public.observations SET country_code = 'mex' WHERE observer_id = 'd1f7d1f7-0000-0000-0000-000000000001';
+          ALTER TABLE public.observations ENABLE TRIGGER USER;
           DROP FUNCTION IF EXISTS public.badge_eligible_country_diversity(integer);
           CREATE FUNCTION public.badge_eligible_country_diversity(p_min integer DEFAULT 2)
             RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = public, pg_temp
@@ -245,6 +285,77 @@ jobs:
         # IF EXISTS, INSERT without ON CONFLICT, etc.).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: Drift converged (#867 adopted)
+        # After the second pass, the hand-made #867 objects must have been
+        # replaced by the schema's: exactly one trigger sets country_code (the
+        # canonical one, on INSERT / UPDATE OF location, country_code), its
+        # function body is the schema's, and the CHECK constraint and index
+        # on country_code have the schema's definitions.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            names text[];
+          BEGIN
+            SELECT array_agg(tg.tgname::text ORDER BY tg.tgname) INTO names
+              FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+             WHERE tg.tgrelid = 'public.observations'::regclass
+               AND NOT tg.tgisinternal
+               AND (tg.tgfoid = 'public.fill_observation_country_code()'::regprocedure
+                    OR p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)');
+            ASSERT names = ARRAY['fill_observation_country_code_trigger'],
+              format('expected only the canonical trigger to set country_code, got %s', names);
+            ASSERT (SELECT pg_get_triggerdef(tg.oid) FROM pg_trigger tg
+                     WHERE tg.tgrelid = 'public.observations'::regclass
+                       AND tg.tgname = 'fill_observation_country_code_trigger')
+                   LIKE '%BEFORE INSERT OR UPDATE OF location, country_code ON public.observations%',
+              'canonical trigger has the schema definition';
+            ASSERT (SELECT prosrc FROM pg_proc
+                     WHERE oid = 'public.fill_observation_country_code()'::regprocedure)
+                   LIKE '%country_code_at(NEW.location)%',
+              'fill_observation_country_code() has the schema body';
+            ASSERT (SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                     WHERE conrelid = 'public.observations'::regclass
+                       AND conname = 'observations_country_code_check')
+                   = 'CHECK ((country_code ~ ''^[A-Z]{2}$''::text))',
+              'observations_country_code_check has the schema definition';
+            ASSERT (SELECT indexdef FROM pg_indexes
+                     WHERE schemaname = 'public' AND indexname = 'idx_obs_country_code')
+                   = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)',
+              'idx_obs_country_code has the schema definition';
+            ASSERT (SELECT country_code FROM public.observations
+                     WHERE observer_id = 'd1f7d1f7-0000-0000-0000-000000000001') = 'MX',
+              'the seeded row was converged by the backfill';
+          END $$;
+          SQL
+
+      - name: A foreign country_code trigger is reported, not run over
+        # A trigger on another function that also sets country_code is kept
+        # (it may do more), so the apply must warn and skip the backfill and
+        # CHECK instead of firing it on every row; the sentinel must fail.
+        # Undone afterwards, with one more pass to restore the converged state.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE FUNCTION public.drift_sim_set_country() RETURNS trigger LANGUAGE plpgsql
+            SET search_path = public, pg_temp
+            AS $$ BEGIN SELECT p.iso_a2 INTO NEW.country_code FROM public.places p LIMIT 1; RETURN NEW; END $$;
+          CREATE TRIGGER drift_sim_set_country BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.drift_sim_set_country();
+          ALTER TABLE public.observations DROP CONSTRAINT observations_country_code_check;
+          DROP TRIGGER fill_observation_country_code_trigger ON public.observations;
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  observations trigger drift_sim_set_country' "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  country_code backfill and CHECK skipped' "$RUNNER_TEMP/apply.err"
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/db-sentinel.sql > /dev/null 2>&1; then
+            echo "sentinel passed with a foreign country_code trigger in place" >&2; exit 1
+          fi
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DROP TRIGGER drift_sim_set_country ON public.observations;
+          DROP FUNCTION public.drift_sim_set_country();
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
 
       - name: Apply cron-schedules.sql (parse + replay-safe)
         # cron + net schemas + functions are already stubbed in the
