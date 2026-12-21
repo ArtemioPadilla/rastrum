@@ -92,7 +92,7 @@ const KEY = ENV.PLANTNET_API_KEY;
 function assertNoKey(r: { body: string; rows: unknown[]; logs: string }) {
   for (const s of [r.body, JSON.stringify(r.rows), r.logs]) {
     assertEquals(s.includes(KEY), false);
-    assertEquals(s.includes('my-api.plantnet.org'), false);
+    assertEquals(s.includes('api-key='), false);
   }
 }
 
