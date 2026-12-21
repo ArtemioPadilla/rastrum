@@ -369,11 +369,9 @@ export const ALGORITHMS: Record<AlgorithmId, AlgorithmEntry> = {
         settings_label: 'Ajustes de notificaciones (desactiva esta nota)',
       },
     },
-    // Locale-prefixed: the dialog uses this href as is, and the unprefixed
-    // route 404s.
     settings_path: {
-      en: `/en${routes.profileNotifications.en}`,
-      es: `/es${routes.profileNotifications.es}`,
+      en: routes.profileNotifications.en,
+      es: routes.profileNotifications.es,
     },
   },
 };

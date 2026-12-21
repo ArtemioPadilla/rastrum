@@ -67,8 +67,8 @@ describe('weekly validator thank-you', () => {
 
   it('is disclosed in the algorithms catalog, pointing at the notification settings', () => {
     const entry = ALGORITHMS.validator_thanks_draw;
-    // A real page: the dialog uses the href as is.
-    expect(entry.settings_path).toEqual({ en: '/en/profile/notifications', es: '/es/perfil/notificaciones' });
+    // A bare route like every other entry: the consumers add the locale.
+    expect(entry.settings_path).toEqual({ en: '/profile/notifications', es: '/perfil/notificaciones' });
     expect(existsSync(join(ROOT, 'src/pages/en/profile/notifications.astro'))).toBe(true);
     expect(existsSync(join(ROOT, 'src/pages/es/perfil/notificaciones.astro'))).toBe(true);
     for (const lang of ['en', 'es'] as const) {
