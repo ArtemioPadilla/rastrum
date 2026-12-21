@@ -146,6 +146,17 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'dispatch_admin_webhooks')     THEN missing := array_append(missing, 'public.dispatch_admin_webhooks()'); END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'compute_moderator_trust_score') THEN missing := array_append(missing, 'public.compute_moderator_trust_score()'); END IF;
 
+  -- Edge Function RPCs created at the end of the schema file: a partial apply
+  -- stops before them. The badge predicate also exists out of band in
+  -- production (#867, with a parameter DEFAULT); only ours has none.
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                  WHERE n.nspname = 'public' AND p.proname = 'refresh_materialized_view_safely')
+    THEN missing := array_append(missing, 'public.refresh_materialized_view_safely()'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                  WHERE n.nspname = 'public' AND p.proname = 'badge_eligible_country_diversity'
+                    AND p.pronargdefaults = 0)
+    THEN missing := array_append(missing, 'public.badge_eligible_country_diversity() (schema version, no parameter default)'); END IF;
+
   -- Module 28 — Community discovery (Nearby RPCs, both centroid- and GPS-based)
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby')    THEN missing := array_append(missing, 'public.community_observers_nearby()'); END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby_at') THEN missing := array_append(missing, 'public.community_observers_nearby_at()'); END IF;
