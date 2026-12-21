@@ -15,7 +15,10 @@ const BLOCKED = [
 ];
 
 export function safeReturnPath(path: string | null | undefined): string | null {
-  if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) return null;
+  if (typeof path !== 'string' || !path.startsWith('/')) return null;
+  // Repeated slashes anywhere: //host, and /en//console/ slipping past the
+  // blocked prefixes (hosts that collapse slashes would serve the console).
+  if (path.split(/[?#]/)[0].includes('//')) return null;
   if (/[\\\s\u0000-\u001f\u007f]/.test(path)) return null;
   // Encoded dot, slash or backslash: no legitimate page needs them.
   if (/%(?:2e|2f|5c)/i.test(path)) return null;

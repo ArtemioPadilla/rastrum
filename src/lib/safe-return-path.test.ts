@@ -11,6 +11,7 @@ describe('safeReturnPath', () => {
     ['/es/perfil/u/?username=ana', '/es/perfil/u/?username=ana'],
     ['/share/obs/?id=4f1c', '/share/obs/?id=4f1c'],
     ['/en/chat/#top', '/en/chat/'],
+    ['/en/chat/?next=//x', '/en/chat/?next=//x'],
   ])('keeps %s', (input, out) => {
     expect(safeReturnPath(input)).toBe(out);
   });
@@ -29,6 +30,8 @@ describe('safeReturnPath', () => {
     // auth pages, console, sign-in (no loops)
     '/auth/callback/', '/auth/callback/?next=/en/', '/en/console/', '/en/console/users/',
     '/es/consola/', '/es/consola/errores/', '/en/sign-in/', '/en/sign-in/?next=/en/', '/es/ingresar/',
+    // doubled slashes slipping past the blocked prefixes
+    '/en//console/', '/es//consola/', '/es//ingresar/', '/en/chat//', '//en/',
   ])('rejects %j', (input) => {
     expect(safeReturnPath(input as string | null | undefined)).toBeNull();
   });
