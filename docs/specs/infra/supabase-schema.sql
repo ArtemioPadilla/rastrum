@@ -14211,6 +14211,10 @@ BEGIN
 END
 $$;
 
+-- PUBLIC gets EXECUTE by default; production has no PUBLIC grant (drift
+-- report, 2026-12-21). It only runs as a trigger, which needs no EXECUTE.
+REVOKE EXECUTE ON FUNCTION public.fill_observation_country_code() FROM PUBLIC;
+
 -- Converge the trigger: production's hand-made trigger is
 -- tg_fill_obs_country_code (drift report, 2026-12-21; #867 had proposed
 -- fill_observation_country_code_trigger), so every

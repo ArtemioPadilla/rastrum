@@ -246,6 +246,14 @@ jobs:
                WHERE p.oid = 'public.station_trap_nights(uuid,date,date)'::regprocedure
                  AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'),
               'station_trap_nights has no PUBLIC EXECUTE grant';
+            SELECT array_agg(p.oid::regprocedure::text ORDER BY 1) INTO bad
+              FROM pg_proc p, aclexplode(p.proacl) a
+             WHERE p.oid IN ('public.fill_observation_country_code()'::regprocedure,
+                             'public.country_code_at(geography)'::regprocedure)
+               AND a.grantee = 0 AND a.privilege_type = 'EXECUTE';
+            ASSERT bad IS NULL, format('PUBLIC EXECUTE on: %s', bad);
+            ASSERT NOT has_function_privilege('anon', 'public.country_code_at(geography)', 'EXECUTE'),
+              'anon cannot execute country_code_at';
             SELECT array_agg(c.relname::text || ':' || priv ORDER BY 1) INTO bad
               FROM pg_class c, unnest(ARRAY['USAGE', 'UPDATE']) priv
              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S'
