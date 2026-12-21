@@ -1,8 +1,9 @@
 /**
- * One Node version everywhere: every setup-node step uses the major in
- * .nvmrc, and the root package.json requires at least that major. Node 22
- * reaches end of life on 2027-04-30; mixing versions across workflows would
- * let one job keep testing on an EOL runtime unnoticed.
+ * One Node version in CI: every setup-node step uses the major in .nvmrc.
+ * Node 22 reaches end of life on 2027-04-30; mixing versions across
+ * workflows would let one job keep testing on an EOL runtime unnoticed.
+ * package.json engines stays a minimum that the CI version satisfies, so
+ * contributors on Node 22 are not locked out while 22 is supported.
  */
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -34,9 +35,11 @@ describe('Node version', () => {
     expect(bad).toEqual([]);
   });
 
-  it('the root package requires at least the .nvmrc major', () => {
+  it('the root engines minimum is satisfied by the CI major', () => {
     const engines = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).engines.node as string;
-    expect(engines).toMatch(new RegExp(`^>=${NVMRC}(\\.|$)`));
+    const m = engines.match(/^>=(\d+)\.\d+\.\d+$/);
+    expect(m, `engines.node should be a plain minimum, got ${engines}`).not.toBeNull();
+    expect(Number(m![1])).toBeLessThanOrEqual(Number(NVMRC));
   });
 
   it('the detector reads quoted, bare and inline versions and skips comments', () => {
