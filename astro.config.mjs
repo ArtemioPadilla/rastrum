@@ -1,6 +1,5 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
-import tailwind from '@astrojs/tailwind';
 import sitemap from '@astrojs/sitemap';
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -31,13 +30,37 @@ const SPECIES_NOINDEX = noindexSpeciesPaths(SPECIES);
 const SPECIES_PAIRS = speciesPairs(SPECIES);
 const SITE_ORIGIN = 'https://rastrum.org';
 
+// Tailwind 3 via PostCSS (postcss.config.mjs). @astrojs/tailwind injected its
+// base stylesheet into every page with injectScript('page-ssr'); this does the
+// same with our own entry, so every page (including the ones that render their
+// own <html> without BaseLayout) keeps exactly the same CSS.
+/** @type {import('astro').AstroIntegration} */
+const tailwindCss = {
+  name: 'tailwind-css',
+  hooks: {
+    'astro:config:setup': ({ injectScript }) => {
+      injectScript('page-ssr', "import '/src/styles/tailwind.css';");
+    },
+  },
+};
+
 // https://astro.build/config
 export default defineConfig({
   site: 'https://rastrum.org',
   base: '/',
   output: 'static',
+  // Astro 7 defaults to JSX whitespace rules ('jsx'), which drop the space
+  // between inline elements on separate lines. Keep Astro 5/6 behaviour.
+  compressHTML: true,
+  vite: {
+    build: {
+      // Astro 7 / Vite 8 minify CSS with Lightning CSS, which keeps vendor
+      // prefixes only for this target (Vite's default browser targets).
+      cssTarget: ['chrome111', 'edge111', 'firefox114', 'safari16.4', 'ios16.4'],
+    },
+  },
   integrations: [
-    tailwind(),
+    tailwindCss,
     sitemap({
       i18n: {
         defaultLocale: 'en',
