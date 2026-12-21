@@ -303,6 +303,13 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/consensus.sql
 
+      - name: Run Edge Function RPC regression suite
+        # RPCs award-badges and recompute-user-stats call that once did not
+        # exist: country-diversity eligibility, the fixed-list MV refresh
+        # (rejects any other name), and service_role-only EXECUTE. Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/edge-function-rpcs.sql
+
       - name: Schema security invariants
         # Three load-bearing rules enforced post-apply:
         #   1. Every public-schema view is security_invoker (no SECURITY

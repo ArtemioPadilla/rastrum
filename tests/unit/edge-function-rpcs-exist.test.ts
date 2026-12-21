@@ -19,14 +19,7 @@ const FN_DIR = join(ROOT, 'supabase/functions');
 const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8')
   .replace(/--.*$/gm, '');
 
-const ALLOWLIST: Record<string, string> = {
-  badge_eligible_country_diversity:
-    'award-badges "country_diversity" (Globetrotter, #867): the SQL predicate was never written, '
-    + 'so the badge is never awarded. Schema work for lane L1.',
-  refresh_materialized_view_safely:
-    'recompute-user-stats refreshes mv_user_observation_counts and mv_recent_species through it; '
-    + 'every call errors and is logged per view. Schema work for lane L1.',
-};
+const ALLOWLIST: Record<string, string> = {};
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

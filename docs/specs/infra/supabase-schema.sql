@@ -13406,9 +13406,13 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS public.mv_recent_species AS
 CREATE UNIQUE INDEX IF NOT EXISTS mv_recent_species_idx
   ON public.mv_recent_species(taxon_id);
 
--- Access grants (read-only for all authenticated + anon users)
-GRANT SELECT ON public.mv_user_observation_counts TO authenticated, anon;
-GRANT SELECT ON public.mv_recent_species TO authenticated, anon;
+-- No client access. Materialized views have no RLS: these aggregate every
+-- synced observation regardless of profile privacy, leaderboard opt-out or
+-- obscure_level, and nothing in the app reads them. Expose them only through
+-- a view or RPC that applies those gates. (Granted to anon/authenticated
+-- until refresh_materialized_view_safely started keeping them current.)
+REVOKE SELECT ON public.mv_user_observation_counts FROM PUBLIC, anon, authenticated;
+REVOKE SELECT ON public.mv_recent_species FROM PUBLIC, anon, authenticated;
 
 COMMENT ON MATERIALIZED VIEW public.mv_user_observation_counts IS
   '#713 Perf: refreshed by recompute-user-stats EF. Replaces live COUNT() on profile pages.';
@@ -14038,3 +14042,104 @@ $$;
 -- (remediation block above), which would otherwise re-grant on every apply.
 REVOKE EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO service_role;
+
+-- ============================================================
+-- Edge Function RPCs that were called but never defined
+-- ============================================================
+-- Found by tests/unit/edge-function-rpcs-exist.test.ts. Both are service_role
+-- only, revoked here, after the blanket GRANT ... TO authenticated above,
+-- which would otherwise re-grant them on every apply.
+
+-- award-badges "country_diversity" (Globetrotter, #867): observers with synced
+-- observations in at least p_min distinct countries (none when p_min is NULL).
+-- observations has no country column and the schema has no country
+-- boundaries, so an observation's country is that of any system-imported
+-- place covering its location (not only its assigned, smallest place, which
+-- is often a country-less custom or community place). Only places with
+-- created_by IS NULL count: users may insert and edit their own places with
+-- any geometry, type, source and country_code, but cannot clear created_by,
+-- so a user-drawn place could otherwise mint countries. The code must look
+-- like ISO 3166-1 alpha-2; it is not checked against iso_countries, whose
+-- seed (the country pickers) lacks codes the WDPA importer writes (BZ).
+-- Limitation: observations outside every such place (today, places with a
+-- country are mostly Mexican protected areas) count for no country; full
+-- coverage needs a country-boundary dataset.
+-- INVOKER: the only caller is service_role, which bypasses RLS.
+CREATE OR REPLACE FUNCTION public.badge_eligible_country_diversity(p_min integer)
+RETURNS SETOF uuid
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  -- One country per observation (its smallest covering coded place; planar
+  -- area, as in assign_observation_place(), only orders), so a
+  -- sighting where neighbouring countries' places touch or overlap counts once.
+  SELECT oc.observer_id
+    FROM (
+      SELECT DISTINCT ON (o.id) o.observer_id, upper(btrim(pl.country_code)) AS code
+        FROM public.observations o
+        JOIN public.places pl
+          ON pl.created_by IS NULL
+         AND pl.place_type <> 'h3_cell'
+         AND upper(btrim(pl.country_code)) ~ '^[A-Z]{2}$'
+         AND ST_Covers(pl.geometry, o.location)
+       WHERE o.sync_status = 'synced'
+         AND o.location IS NOT NULL
+       ORDER BY o.id, ST_Area(pl.geometry::geometry) ASC
+    ) oc
+   WHERE p_min IS NOT NULL
+   GROUP BY oc.observer_id
+  HAVING count(DISTINCT oc.code) >= GREATEST(p_min, 1);
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) TO service_role;
+
+-- recompute-user-stats (#713) refreshes its materialized views through this.
+-- REFRESH needs the view's owner, which service_role is not, hence DEFINER.
+-- Only the views named below can be refreshed: the argument is compared
+-- against a fixed list and each branch runs a static statement, so no
+-- caller-supplied identifier ever reaches SQL. CONCURRENTLY (readers are not
+-- blocked; both views have the unique index it needs) once the view is
+-- populated, a plain REFRESH before that.
+CREATE OR REPLACE FUNCTION public.refresh_materialized_view_safely(view_name text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_populated boolean;
+BEGIN
+  IF view_name IS NULL OR view_name NOT IN ('mv_user_observation_counts', 'mv_recent_species') THEN
+    RAISE EXCEPTION 'refresh_materialized_view_safely: "%" is not a refreshable view', view_name
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  SELECT m.ispopulated INTO v_populated
+    FROM pg_catalog.pg_matviews m
+   WHERE m.schemaname = 'public' AND m.matviewname = view_name;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'refresh_materialized_view_safely: public.% does not exist', view_name
+      USING ERRCODE = 'undefined_table';
+  END IF;
+
+  IF view_name = 'mv_user_observation_counts' THEN
+    IF v_populated THEN
+      REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_user_observation_counts;
+    ELSE
+      REFRESH MATERIALIZED VIEW public.mv_user_observation_counts;
+    END IF;
+  ELSE
+    IF v_populated THEN
+      REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_recent_species;
+    ELSE
+      REFRESH MATERIALIZED VIEW public.mv_recent_species;
+    END IF;
+  END IF;
+END
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) TO service_role;

@@ -235,8 +235,9 @@ plugin (if installed) emits `stats.html`. To interpret results:
 
 ### Known issues / follow-ups
 
-- `refresh_materialized_view_safely` RPC is referenced but not yet created in schema.
-  As a temporary fallback, the EF logs a warning and skips MV refresh.
-  Follow-up: add the helper RPC to supabase-schema.sql in v1.2.
-- `mv_recent_species` must be updated to use `REFRESH ... CONCURRENTLY`
-  which requires the unique index on `taxon_id` (present in this PR).
+- `refresh_materialized_view_safely(view_name)` now exists (service_role
+  only, SECURITY DEFINER because REFRESH needs the view's owner). It refreshes
+  only `mv_user_observation_counts` and `mv_recent_species`, `CONCURRENTLY`
+  once populated (both have the unique index it needs), and refuses any other
+  name with SQLSTATE 42501. Adding an MV to the nightly refresh means adding
+  it to that function's list and to `refreshMaterializedViews()` in the EF.
