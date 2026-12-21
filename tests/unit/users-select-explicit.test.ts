@@ -130,13 +130,37 @@ describe('public.users reads', () => {
   });
 
   it("authenticated's column grant is MY_PUBLIC_COLUMNS plus centroid_geog and observer_license", () => {
+    const pub = MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim());
     const block = schema.split('-- AUTHENTICATED: USERS COLUMN-LEVEL SELECT')[1] ?? '';
-    const m = block.match(/v_public CONSTANT text := ((?:'[^']*'\s*)+);/);
-    expect(m, 'v_public in the authenticated block').toBeTruthy();
-    const list = [...m![1].matchAll(/'([^']*)'/g)].map((x) => x[1]).join('');
-    const cols = list.split(',').map((c) => c.trim()).filter(Boolean);
-    expect(cols).toEqual(MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim()));
-    expect(block).toContain("GRANT SELECT (%s, centroid_geog, observer_license) ON public.users TO authenticated");
+    const m = block.match(/GRANT SELECT \(([^)]*)\) ON public\.users TO authenticated;/);
+    expect(m, 'end-of-file grant to authenticated').toBeTruthy();
+    expect(m![1].split(',').map((c) => c.trim()).filter(Boolean)).toEqual([...pub, 'centroid_geog', 'observer_license']);
+    expect(anonGrant()).toEqual(pub);
+  });
+
+  it('the early narrowing block grants the same lists and runs right after the blanket grants', () => {
+    const pub = MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim());
+    const header = '-- USERS: NARROW SELECT RIGHT AFTER THE BLANKET GRANTS';
+    const at = schema.indexOf(header);
+    expect(at).toBeGreaterThan(schema.indexOf('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES    IN SCHEMA public TO authenticated;'));
+    // Nothing between the blanket grants and the block (it is the next section).
+    expect(schema.indexOf('-- HELPER FUNCTIONS')).toBeGreaterThan(at);
+    const block = schema.slice(at, schema.indexOf('$narrow_users_select$;', at));
+    const arrs = (name: string) =>
+      [...block.matchAll(new RegExp(`${name} CONSTANT text\\[\\] := ARRAY\\[([^\\]]*)\\]`, 'g'))]
+        .map((m) => [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]));
+    expect(arrs('v_public')).toEqual([pub, pub]); // the anon block and the guarded one
+    expect(arrs('v_auth_extra')).toEqual([['centroid_geog', 'observer_license']]);
+    // anon is narrowed first, outside the guarded block, so a guard failure
+    // cannot leave anon with the blanket full read.
+    const anonRevoke = block.indexOf('REVOKE SELECT ON public.users FROM anon;');
+    const guard = block.indexOf('DO $narrow_users_select$');
+    expect(anonRevoke).toBeGreaterThan(-1);
+    expect(anonRevoke).toBeLessThan(guard);
+    // The guard's checks come before authenticated's revoke.
+    const authRevoke = block.indexOf('REVOKE SELECT ON public.users FROM authenticated;');
+    expect(block.indexOf('get_my_profile() returned')).toBeGreaterThan(guard);
+    expect(block.indexOf('get_my_profile() returned')).toBeLessThan(authRevoke);
   });
 
   it('getMyProfile() covers every users column: public from the table (= the anon grant), private from get_my_profile()', () => {

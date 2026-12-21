@@ -111,14 +111,31 @@ DEFINER, returns the caller's row; client: `getMyProfile()` in
 | `centroid_geog` | `community_observers_with_centroid` (M28 Nearby, signed-in only) and `community_observers_nearby()` |
 | `observer_license` | Moderation console: filter / show observers' default licence |
 
-The grant is applied by a guarded block (`AUTHENTICATED: USERS COLUMN-LEVEL
-SELECT`, end of `supabase-schema.sql`): it first checks, as authenticated for
-an existing user, that `get_my_profile()` and the client's table read work,
-then revokes and grants, then checks again (own private columns, client read,
-`birthday` denied, a `notification_prefs` update allowed). Any failure rolls
-the whole block back. `scripts/db-sentinel.sql` repeats the live check after
-every apply; `tests/sql/rls.sql` (`auth-users-*`) asserts the exact grant,
+The narrowing runs right after the blanket `GRANT … ON ALL TABLES` near the
+top of `supabase-schema.sql` (`USERS: NARROW SELECT RIGHT AFTER THE BLANKET
+GRANTS`), so neither role holds full read access during an apply or after an
+apply that stops part-way:
+
+1. anon, in its own block: revoke table-level and every column, grant the
+   anon list (existing columns only).
+2. authenticated, guarded: it first checks, as authenticated for an existing
+   user, that `get_my_profile()` and the client's table read work; then
+   revokes and grants; then checks again (own private columns, client read,
+   `birthday` denied, an UPDATE filtered on `id`). Any failure rolls the whole
+   block back and stops the apply with authenticated's access unchanged.
+
+The end-of-file blocks (`ANON: …`, `AUTHENTICATED: USERS COLUMN-LEVEL
+SELECT`) restate the lists as plain grants for columns added later in the
+file. `tests/unit/users-select-explicit.test.ts` keeps all lists equal to
+`MY_PUBLIC_COLUMNS`. `scripts/db-sentinel.sql` repeats the live check against
+the final grants after every apply (including the `notification_prefs`
+update); `tests/sql/rls.sql` (`auth-users-*`) asserts the exact grant,
 cross-user denials and every settings write.
+
+Filters and sorts need SELECT too: a client query on `users` must not
+filter or order by a private column (`.gte('created_at', …)` would fail for
+authenticated; use `joined_at`). Guarded by
+`tests/unit/users-private-reads.test.ts`.
 
 ## Pattern checklist for new triggers / functions
 
