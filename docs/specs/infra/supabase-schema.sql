@@ -950,8 +950,11 @@ DECLARE
     'sponsor_public', 'created_at', 'updated_at'];
   v_sponsor_pools_update CONSTANT text[] := ARRAY[
     'status'];
-  v_no_client CONSTANT text[] := ARRAY[
-    'mv_user_observation_counts', 'mv_recent_species',
+  -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
+  -- percentile pair.
+  v_no_client_select CONSTANT text[] := ARRAY[
+    'mv_user_observation_counts', 'mv_recent_species'];
+  v_no_client_all CONSTANT text[] := ARRAY[
     'user_metrics_percentile', 'user_metrics_percentile_state'];
   r record;
   v_all text;
@@ -978,9 +981,12 @@ BEGIN
     END IF;
   END LOOP;
 
-  FOR r IN SELECT c.oid::regclass AS rel FROM pg_catalog.pg_class c
-            WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY (v_no_client) LOOP
-    EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', r.rel);
+  FOR r IN SELECT c.oid::regclass AS rel,
+                  CASE WHEN c.relname = ANY (v_no_client_all) THEN 'ALL' ELSE 'SELECT' END AS priv
+             FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = 'public'::regnamespace
+              AND c.relname = ANY (v_no_client_select || v_no_client_all) LOOP
+    EXECUTE format('REVOKE %s ON %s FROM PUBLIC, anon, authenticated', r.priv, r.rel);
   END LOOP;
 END
 $narrow_column_gated$;

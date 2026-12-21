@@ -101,11 +101,19 @@ describe('early narrowing lists equal the late grants', () => {
       .toEqual(sorted(union(lateColumnGrants('UPDATE', 'sponsor_pools', 'authenticated'))));
   });
 
-  it('materialized views without RLS get no client privilege early', () => {
-    const late = [...sql.slice(EARLY_END).matchAll(
-      /REVOKE\s+(?:ALL|SELECT)\s+ON\s+public\.([a-z0-9_]+)\s+FROM\s+[^;]*\b(?:anon|authenticated)\b[^;]*;/g)]
+  it('objects without RLS: early revokes exactly the privilege the late block revokes', () => {
+    const lateRevokes = (priv: string) => [...sql.slice(EARLY_END).matchAll(new RegExp(
+      `REVOKE\\s+${priv}\\s+ON\\s+public\\.([a-z0-9_]+)\\s+FROM\\s+[^;]*\\b(?:anon|authenticated)\\b[^;]*;`, 'g'))]
       .map((m) => m[1]);
-    for (const mv of earlyArray('v_no_client')) expect(late).toContain(mv);
+    const lateSelect = lateRevokes('SELECT');
+    const lateAll = lateRevokes('ALL');
+    expect(earlyArray('v_no_client_select').length).toBeGreaterThan(0);
+    for (const obj of earlyArray('v_no_client_select')) {
+      expect(lateSelect).toContain(obj);
+      // A wider early revoke would drop privileges the late block keeps.
+      expect(lateAll).not.toContain(obj);
+    }
+    for (const obj of earlyArray('v_no_client_all')) expect(lateAll).toContain(obj);
   });
 });
 
@@ -123,7 +131,7 @@ const RLS_GATED: Record<string, string> = {
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
   const earlyObjects = new Set([
     'observations', 'users', 'sponsorships', 'sponsor_pools',
-    ...earlyArray('v_no_client'),
+    ...earlyArray('v_no_client_select'), ...earlyArray('v_no_client_all'),
   ]);
 
   const lateNarrowings = [...sql.slice(EARLY_END).matchAll(
@@ -147,8 +155,10 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
       ['users', ['UPDATE'], ['authenticated']],
       ['sponsorships', ['SELECT'], ['anon', 'authenticated']],
       ['sponsor_pools', ['UPDATE'], ['authenticated']],
-      ...earlyArray('v_no_client').map((mv): [string, string[], string[]] =>
-        [mv, ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], ['anon', 'authenticated']]),
+      ...earlyArray('v_no_client_select').map((o): [string, string[], string[]] =>
+        [o, ['SELECT'], ['anon', 'authenticated']]),
+      ...earlyArray('v_no_client_all').map((o): [string, string[], string[]] =>
+        [o, ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], ['anon', 'authenticated']]),
     ];
     const late = sql.slice(EARLY_END);
     const reopened: string[] = [];
