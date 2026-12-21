@@ -16,6 +16,7 @@ const ROOT = join(__dirname, '../..');
 const FP = join(ROOT, 'scripts/sql/schema-fingerprint.sql');
 const ACL = join(ROOT, 'scripts/sql/schema-default-acl.sql');
 const EXPLAIN = join(ROOT, 'scripts/sql/schema-drift-explain.sql');
+const USAGE = join(ROOT, 'scripts/sql/schema-usage-check.sql');
 
 function pgBin(): string | null {
   const base = '/usr/lib/postgresql';
@@ -228,6 +229,30 @@ describe.skipIf(!available)('schema-fingerprint.sql', () => {
       mentioned_by: 'public.ex_caller()',
     });
     psql(['-c', 'DROP VIEW public.ex_view; DROP TABLE public.ex_child, public.ex_parent; DROP FUNCTION public.ex_caller(), public.ex_fn();']);
+  });
+
+  it('fingerprints only public: an object moved to archive leaves the report', () => {
+    psql(['-c', 'CREATE TABLE public.arch_me (id int); CREATE SCHEMA IF NOT EXISTS archive;']);
+    expect([...parseFingerprints(run()).keys()]).toContain('table public.arch_me');
+    psql(['-c', 'ALTER TABLE public.arch_me SET SCHEMA archive;']);
+    const keys = [...parseFingerprints(run()).keys()];
+    expect(keys.some((k) => k.includes('arch_me'))).toBe(false);
+    expect(keys.some((k) => k.includes('archive.'))).toBe(false);
+    psql(['-c', 'DROP TABLE archive.arch_me;']);
+  });
+
+  it('flags a private schema that grants USAGE to anon or authenticated, and nothing else', () => {
+    psql(['-c', `
+      CREATE SCHEMA IF NOT EXISTS archive; CREATE SCHEMA IF NOT EXISTS extensions; CREATE SCHEMA IF NOT EXISTS auth;
+      GRANT USAGE ON SCHEMA extensions, auth TO anon, authenticated;
+    `]);
+    expect(psql(['-f', USAGE])).toBe('');
+    psql(['-c', 'GRANT USAGE ON SCHEMA archive TO authenticated;']);
+    expect(psql(['-f', USAGE])).toBe('archive|authenticated');
+    psql(['-c', 'REVOKE USAGE ON SCHEMA archive FROM authenticated; GRANT USAGE ON SCHEMA archive TO PUBLIC;']);
+    expect(psql(['-f', USAGE]).split('\n')).toEqual(['archive|anon', 'archive|authenticated']);
+    psql(['-c', 'REVOKE USAGE ON SCHEMA archive FROM PUBLIC;']);
+    expect(psql(['-f', USAGE])).toBe('');
   });
 
   it('leaves out extension-owned objects', () => {

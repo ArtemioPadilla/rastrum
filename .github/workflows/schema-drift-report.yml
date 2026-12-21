@@ -32,6 +32,7 @@ on:
       - scripts/sql/schema-drift-bootstrap.sql
       - scripts/sql/schema-default-acl.sql
       - scripts/sql/schema-drift-explain.sql
+      - scripts/sql/schema-usage-check.sql
       - scripts/schema-drift-default-acl.sh
       - infra/schema-drift-allowlist.txt
 
@@ -160,3 +161,22 @@ jobs:
           npx --yes tsx@4.23.16 scripts/schema-drift.ts \
             --prod "$RUNNER_TEMP/fp-prod.txt" --file "$RUNNER_TEMP/fp-file.txt" \
             --allowlist infra/schema-drift-allowlist.txt --explain "$RUNNER_TEMP/explain.txt"
+
+      - name: No private schema is open to anon or authenticated (read-only)
+        # Fails loudly: a schema other than public, extensions and Supabase's
+        # own (e.g. `archive`) that grants USAGE to an API role. Prints schema
+        # and role names only.
+        if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          open=$(psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-usage-check.sql)
+          if [ -n "$open" ]; then
+            echo "::error::schemas open to anon/authenticated that should be private:"
+            printf '%s\n' "$open" | sed 's/^/::error::  /'
+            { echo "### ❌ Private schemas open to API roles"; echo '```'; echo "$open"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "### ✅ No private schema grants USAGE to anon or authenticated" >> "$GITHUB_STEP_SUMMARY"
+          echo "private schemas: closed"

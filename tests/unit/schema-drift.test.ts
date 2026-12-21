@@ -286,6 +286,21 @@ describe('schema-drift-report.yml', () => {
     expect(readFileSync(join(ROOT, 'scripts/sql/schema-drift-bootstrap.sql'), 'utf8')).not.toMatch(/^\s*ALTER DEFAULT PRIVILEGES/m);
   });
 
+  it('fingerprints and explains schema public only', () => {
+    for (const f of ['schema-fingerprint.sql', 'schema-drift-explain.sql']) {
+      const sql = readFileSync(join(ROOT, 'scripts/sql', f), 'utf8');
+      expect(sql, f).not.toMatch(/archive/);
+      expect(sql, f).toMatch(/nspname = 'public'|'public'::regnamespace/);
+    }
+  });
+
+  it('checks private schemas even when the drift comparison fails', () => {
+    const step = wf.slice(wf.indexOf('- name: No private schema is open'));
+    expect(step).toMatch(/if: \$\{\{ !cancelled\(\)/);
+    expect(step).toContain('-f scripts/sql/schema-usage-check.sql');
+    expect(readFileSync(join(ROOT, 'scripts/sql/schema-usage-check.sql'), 'utf8')).not.toMatch(/'archive'/);
+  });
+
   it('is watched by ops-alert and may be re-run once (read-only)', () => {
     expect(wf).toMatch(/^name: Schema drift report$/m);
     expect(alert).toMatch(/^ {6}- Schema drift report$/m);
