@@ -74,6 +74,34 @@ from `authenticated` is denied.
 > used only by Edge Functions and server-side jobs, never the browser-facing
 > `authenticated` role.
 
+## Readable by `anon` (column-level SELECT)
+
+RLS `users_public_read` admits every row, so for signed-out readers the
+column grant is the only gate. The authoritative list is the
+`ANON: USERS COLUMN-LEVEL SELECT` block at the end of
+`supabase-schema.sql` (it must stay after the blanket
+`GRANT SELECT ON ALL TABLES … TO anon`, which re-grants on every apply).
+**A new column is private to anon unless added there.**
+
+| Column(s) | Needed by (signed out) |
+|---|---|
+| `id`, `username`, `display_name`, `avatar_url` | Every surface that names an observer: profile, explore, discover, share/obs, comments, followers/following, og-card |
+| `bio`, `region_primary`, `joined_at`, `credentialed_researcher`, `follower_count`, `following_count` | Public profile header |
+| `karma_total`, `karma_updated_at` | Profile karma, comments, explore, `profile_karma` view |
+| `country_code`, `expert_taxa`, `is_expert`, `observation_count`, `species_count`, `obs_count_7d`, `obs_count_30d`, `last_observation_at`, `hide_from_leaderboards` | `community_observers` view, home recent strip, active-observers / region-pool RPCs |
+| `profile_public`, `profile_privacy` | Real-name gating in explore / share / og-card; `can_see_facet()` (SECURITY INVOKER) reads `profile_privacy` |
+| `gamification_opt_in` | Subqueries in the `user_badges` / `user_streaks` public-read RLS policies and the `user_expertise_regional` view: a visibility switch whose effect is public |
+
+Everything else (birthday, centroid, timezone, notification and opt-in
+preferences, activity timestamps, credential bookkeeping, …) is not
+readable by anon. Client code reads `users` with explicit column lists
+(`USER_PROFILE_COLUMNS` for the signed-in user's own row); guarded by
+`tests/unit/users-select-explicit.test.ts` and `tests/sql/rls.sql`
+(`anon-users-*`).
+
+`authenticated` still holds table-level SELECT on `users` (an own-row read
+path is a separate change).
+
 ## Pattern checklist for new triggers / functions
 
 When adding code that writes to `users`, work through this:

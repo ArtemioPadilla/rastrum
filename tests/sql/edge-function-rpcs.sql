@@ -4,6 +4,8 @@
 -- (tests/unit/edge-function-rpcs-exist.test.ts):
 --   badge_eligible_country_diversity  (award-badges, Globetrotter #867)
 --   refresh_materialized_view_safely  (recompute-user-stats, #713)
+-- and for observations.country_code (#867, adopted): country_code_at() and
+-- the fill_observation_country_code trigger.
 --
 -- Run in db-validate.yml after schema apply. Plain DO blocks with ASSERT,
 -- inside one transaction that is rolled back.
@@ -204,6 +206,160 @@ BEGIN
     END LOOP;
   END LOOP;
 END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 4. observations.country_code: country_code_at() + fill trigger
+--    Uses the section-0 places: efr-mx-a (system MX) at -100,21, overlapped
+--    there by efr-bad (system "GTM") and efr-forged (a user's own "GT"
+--    labelled wdpa, the smallest); efr-gt (system GT) at -91,15; efr-nested
+--    (country-less community place) inside efr-mx-big (system MX) at -103,20;
+--    the MX/GT overlap at -92,17; nothing at -60,-30.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u   CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000001';
+  mx  CONSTANT geography := ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326)::geography;
+  gt  CONSTANT geography := ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326)::geography;
+  sea CONSTANT geography := ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326)::geography;
+  obs_id uuid;
+  edited timestamptz;
+  cc  text;
+BEGIN
+  ASSERT public.country_code_at(mx) = 'MX', 'MX point: system MX wins over the user''s GT and the malformed GTM';
+  ASSERT public.country_code_at(gt) = 'GT', 'GT point';
+  ASSERT public.country_code_at(sea) IS NULL, 'point in no coded system place';
+  ASSERT public.country_code_at(NULL) IS NULL, 'NULL location';
+  ASSERT public.country_code_at(ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326)::geography) = 'MX',
+    'nested in a country-less place, inside a system MX place';
+  ASSERT public.country_code_at(ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326)::geography) IN ('MX', 'GT')
+     AND public.country_code_at(ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326)::geography)
+       = public.country_code_at(ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326)::geography),
+    'overlap: one deterministic country';
+
+  -- INSERT fills it, and a client-supplied value is not kept.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, country_code)
+  VALUES (u, now(), mx, 'synced', 'ZZ') RETURNING id INTO obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc = 'MX', format('insert inside MX stores MX (client sent ZZ), got %s', cc);
+
+  -- Moving the location recomputes it, including to NULL.
+  UPDATE public.observations SET location = gt WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc = 'GT', format('moved into GT, got %s', cc);
+  UPDATE public.observations SET location = sea WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc IS NULL, format('moved outside every coded place, got %s', cc);
+  UPDATE public.observations SET location = NULL WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc IS NULL, 'location cleared';
+
+  -- Writing country_code alone is recomputed from the location.
+  UPDATE public.observations SET location = mx WHERE id = obs_id;
+  UPDATE public.observations SET country_code = 'GT' WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc = 'MX', format('a direct country_code write is overridden, got %s', cc);
+
+  -- Unrelated updates leave it (and last_material_edit_at) alone.
+  SELECT last_material_edit_at INTO edited FROM public.observations WHERE id = obs_id;
+  UPDATE public.observations SET notes = 'unrelated' WHERE id = obs_id;
+  ASSERT (SELECT country_code = 'MX' AND last_material_edit_at IS NOT DISTINCT FROM edited
+            FROM public.observations WHERE id = obs_id),
+    'an unrelated update changes neither country_code nor last_material_edit_at';
+
+  -- Every section-0 fixture row agrees with the rule.
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM public.observations o
+     WHERE o.observer_id::text LIKE 'ed9e0001-%'
+       AND o.country_code IS DISTINCT FROM public.country_code_at(o.location)),
+    'stored country_code = country_code_at(location) for every fixture row';
+END $$;
+
+-- The schema's backfill converges stored values: rows that predate the
+-- trigger, rows coded by another rule, and codes whose place is gone.
+-- (Trigger disabled to fake those rows.)
+ALTER TABLE public.observations DISABLE TRIGGER fill_observation_country_code_trigger;
+UPDATE public.observations SET country_code = NULL WHERE observer_id::text LIKE 'ed9e0001-%';
+UPDATE public.observations SET country_code = 'GT'
+ WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000002';            -- old rule: wrong
+UPDATE public.observations SET country_code = 'MX'
+ WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000003';            -- coded, but no place
+ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
+UPDATE public.observations o
+   SET country_code = c.code
+  FROM (
+    SELECT x.id, public.country_code_at(x.location) AS code
+      FROM public.observations x
+     WHERE x.location IS NOT NULL OR x.country_code IS NOT NULL
+  ) c
+ WHERE o.id = c.id
+   AND o.country_code IS DISTINCT FROM c.code;
+DO $$
+BEGIN
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM public.observations o
+     WHERE o.observer_id::text LIKE 'ed9e0001-%'
+       AND o.country_code IS DISTINCT FROM public.country_code_at(o.location)),
+    'backfill converges every fixture row to the rule (NULL, wrong and orphaned codes)';
+  ASSERT (SELECT count(*) FROM public.observations o
+           WHERE o.observer_id::text LIKE 'ed9e0001-%' AND o.country_code IS NULL AND o.location IS NOT NULL) > 0,
+    'rows in no coded place end NULL';
+END $$;
+
+-- A user-created place never counts, even after its owner relabels it.
+DO $$
+BEGIN
+  UPDATE public.places SET place_type = 'protected_area', source = 'wdpa', country_code = 'GT'
+   WHERE slug = 'efr-forged';
+  ASSERT public.country_code_at(ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326)::geography) = 'MX',
+    'user place relabelled as an imported GT area is still ignored';
+END $$;
+
+DO $$
+BEGIN
+  ASSERT NOT has_function_privilege('anon', 'public.country_code_at(geography)', 'EXECUTE'),
+    'anon cannot call country_code_at';
+  ASSERT has_function_privilege('authenticated', 'public.country_code_at(geography)', 'EXECUTE'),
+    'authenticated (whose inserts fire the trigger) can';
+END $$;
+
+-- The badge predicate applies the rule as a set-based join; it must agree
+-- with country_code_at() (the trigger's rule) on every threshold.
+DO $$
+DECLARE
+  k int;
+BEGIN
+  FOR k IN 1..3 LOOP
+    ASSERT (SELECT coalesce(array_agg(u ORDER BY u), '{}') FROM public.badge_eligible_country_diversity(k) u)
+         = (SELECT coalesce(array_agg(observer_id ORDER BY observer_id), '{}') FROM (
+              SELECT o.observer_id
+                FROM public.observations o
+               WHERE o.sync_status = 'synced' AND public.country_code_at(o.location) IS NOT NULL
+               GROUP BY o.observer_id
+              HAVING count(DISTINCT public.country_code_at(o.location)) >= k) t),
+      format('badge predicate and country_code_at disagree at threshold %s', k);
+  END LOOP;
+END $$;
+
+-- observations_country_code_check: a value that bypasses the trigger must
+-- still be two upper-case letters (or NULL).
+ALTER TABLE public.observations DISABLE TRIGGER fill_observation_country_code_trigger;
+DO $$
+DECLARE
+  bad text;
+  caught text;
+BEGIN
+  FOREACH bad IN ARRAY ARRAY['mx', 'GTM', 'M1', ''] LOOP
+    caught := NULL;
+    BEGIN
+      UPDATE public.observations SET country_code = bad
+       WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000002';
+    EXCEPTION WHEN check_violation THEN
+      caught := SQLSTATE;
+    END;
+    ASSERT caught = '23514', format('CHECK rejects %L', bad);
+  END LOOP;
+END $$;
+ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
 
 ROLLBACK;
 

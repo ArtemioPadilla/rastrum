@@ -173,6 +173,21 @@ export interface UserProfile {
   updated_at: string;
 }
 
+/** Columns for the signed-in user's own profile row (UserProfile plus the
+ *  counters ProfileView shows and birthday, which Profile → Edit loads and
+ *  writes back: a field the form saves must be loaded, or saving blanks it). Reads of public.users use explicit column
+ *  lists: anon may read only the public columns, so select('*') fails for
+ *  it (tests/unit/users-select-explicit.test.ts). */
+export const USER_PROFILE_COLUMNS = [
+  'id', 'username', 'display_name', 'bio', 'avatar_url', 'preferred_lang',
+  'is_expert', 'expert_taxa', 'observer_license', 'observation_count',
+  'species_count', 'karma_total', 'profile_public', 'profile_privacy',
+  'dismissed_privacy_intro_at', 'gamification_opt_in', 'streak_digest_opt_in',
+  'region_primary', 'country_code', 'country_code_source', 'hide_from_leaderboards',
+  'timezone', 'birthday', 'joined_at', 'last_observation_at', 'stats_cached_at',
+  'stats_json', 'created_at', 'updated_at',
+].join(', ');
+
 /** Stats roll-up stored in public.users.stats_json. Refreshed by Edge Function. */
 export interface UserStats {
   total_observations: number;
