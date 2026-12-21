@@ -18,6 +18,12 @@
  *   VAPID_PRIVATE_KEY             Base64-URL EC private key (P-256)
  *   VAPID_SUBJECT                 mailto:owner@rastrum.org or https://rastrum.org
  *   CRON_SECRET                   Header-based gating (X-Cron-Secret)
+ *
+ * Consent (_shared/push-consent.ts): each push checks its own toggle in
+ * Profile → Notifications (after_rain, kairos_golden_hour, lunar_event;
+ * the day-3 nudge has key day3_nudge, on unless set false) and quiet
+ * hours. A preference that cannot be read means no push (pref_unknown,
+ * one function_errors row per run).
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
@@ -27,7 +33,8 @@ import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '.
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { getRecentRainfallMm } from '../_shared/weather.ts';
 import { captureServerEvent } from '../_shared/analytics.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
 
 // Ngeohash-compatible 5-char encode (pure, no deps).
 function encodeGeohash5(lat: number, lng: number): string {
@@ -62,11 +69,20 @@ interface KairosRow {
   last_sent_at: string | null;
 }
 
-interface Day3NudgeUser {
+interface Day3NudgeUser extends ConsentRow {
   id: string;
   created_at: string;
   observation_count: number;
 }
+
+/** The Profile → Notifications push toggle for each kairos kind. */
+export const KAIROS_TRIGGER: Record<string, string> = {
+  golden_hour: 'kairos_golden_hour',
+  after_rain: 'after_rain',
+  lunar_event: 'lunar_event',
+};
+
+type PayloadSender = typeof sendPushWithPayload;
 
 interface PushSub {
   id: string;
@@ -158,27 +174,11 @@ function pickLunarEvent(params: {
 }
 
 
-/**
- * Granular push preference (#870). notification_prefs_get returns true by
- * default (opt-out), so this is false only when the user disabled it.
- *
- * Used to read `sub.user_id` with no `sub` in scope: a ReferenceError the
- * first time any user qualified for a kairos push, which failed the whole
- * cron run before a single push went out.
- */
-export async function kairosPushAllowed(
-  db: { rpc(fn: string, args: Record<string, unknown>): PromiseLike<{ data: unknown }> },
-  userId: string,
-): Promise<boolean> {
-  const { data } = await db.rpc('notification_prefs_get', {
-    p_uid: userId,
-    p_channel: 'push',
-    p_trigger: 'kairos_golden_hour',
-  });
-  return data !== false;
-}
-
-export async function handler(req: Request): Promise<Response> {
+export async function handler(
+  req: Request,
+  deps: { send?: PayloadSender; now?: () => Date } = {},
+): Promise<Response> {
+  const sendWithPayload = deps.send ?? sendPushWithPayload;
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -196,8 +196,9 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
-  const db = createClient(url, role);
-  const now = new Date();
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
+  const now = (deps.now ?? (() => new Date()))();
+  const consent = newConsentCounts();
 
   // ── Day-3 nudge: fire for users who signed up 3 days ago with 0 observations ──
   let day3Sent = 0;
@@ -208,7 +209,7 @@ export async function handler(req: Request): Promise<Response> {
 
     const { data: day3Users } = await db
       .from('users')
-      .select('id, created_at, observation_count')
+      .select('id, created_at, observation_count, notification_prefs, timezone')
       .gte('created_at', since4d)
       .lte('created_at', since3d)
       .eq('observation_count', 0)
@@ -255,6 +256,10 @@ export async function handler(req: Request): Promise<Response> {
 
         day3Candidates++;
 
+        const day3Verdict = await pushVerdict(db, user.id, 'day3_nudge', user, pushes[0].tz, now);
+        countVerdict(consent, day3Verdict);
+        if (day3Verdict !== 'send') continue;
+
         // Enrich with golden-hour / weather context if available.
         const tz = pushes[0].tz || FALLBACK_TZ;
         let weatherContext: string | null = null;
@@ -271,7 +276,7 @@ export async function handler(req: Request): Promise<Response> {
         let anyOk = false;
         for (const p of pushes) {
           try {
-            const r = await sendPushWithPayload(
+            const r = await sendWithPayload(
               p.endpoint, privateKey, vapidPub, vapidSubject,
               p.p256dh, p.auth, { title: payload.title, body: payload.body },
             );
@@ -297,6 +302,12 @@ if (anyOk) {
     }
   }
 
+  async function reportUnknown() {
+    if (consent.pref_unknown > 0) {
+      await recordFunctionError('kairos-fire', 'pref_unknown', { severity: 'warn', context: { count: consent.pref_unknown } });
+    }
+  }
+
   const { data: subs, error: subsErr } = await db
     .from('kairos_subscriptions')
     .select('user_id, kind, last_sent_at')
@@ -304,17 +315,28 @@ if (anyOk) {
     .eq('opt_in', true)
     .returns<KairosRow[]>();
   if (subsErr) {
+    await reportUnknown();
     return new Response(JSON.stringify({ error: subsErr.message }), {
       status: 500, headers: { 'content-type': 'application/json' },
     });
   }
   if (!subs?.length) {
-    return new Response(JSON.stringify({ sent: 0, candidates: 0 }), {
+    await reportUnknown();
+    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, ...consent }), {
       headers: { 'content-type': 'application/json' },
     });
   }
 
   const userIds = [...new Set(subs.map(s => s.user_id))];
+
+  // Preferences for the consent check. A failed read leaves rows missing,
+  // which pushVerdict treats as unknown: no push.
+  const { data: consentRows } = await db
+    .from('users')
+    .select('id, notification_prefs, timezone')
+    .in('id', userIds)
+    .returns<Array<{ id: string } & ConsentRow>>();
+  const consentByUser = new Map<string, ConsentRow>((consentRows ?? []).map(u => [u.id, u]));
 
   const { data: pushes } = await db
     .from('push_subscriptions')
@@ -396,10 +418,11 @@ if (anyOk) {
 
     let anySuccess = false;
 
-    // Check granular notification preference (#870).
-    // notification_prefs_get returns true by default (opt-out model),
-    // so this only skips when the user explicitly disabled it.
-    if (!(await kairosPushAllowed(db, userId))) continue;
+    // Profile → Notifications (#870): this kind's toggle and quiet hours;
+    // fail closed when the preference cannot be read.
+    const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[firedKind], consentByUser.get(userId), tz, now);
+    countVerdict(consent, verdict);
+    if (verdict !== 'send') continue;
 
     // Determine the push payload to send for this trigger.
     const kairosPayload = firedKind === 'golden_hour'
@@ -416,7 +439,7 @@ if (anyOk) {
 
     for (const p of userPushes) {
       try {
-        const r = await sendPushWithPayload(
+        const r = await sendWithPayload(
           p.endpoint, privateKey, vapidPub, vapidSubject,
           p.p256dh, p.auth, kairosPayload,
         );
@@ -443,7 +466,9 @@ if (anyOk) {
     }
   }
 
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates }), {
+  await reportUnknown();
+
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, ...consent }), {
     headers: { 'content-type': 'application/json' },
   });
 }

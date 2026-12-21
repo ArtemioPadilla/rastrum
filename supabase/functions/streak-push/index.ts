@@ -23,11 +23,16 @@
  *
  * Schedule via pg_cron — see docs/specs/infra/cron-schedules.sql
  * (`streak-push-nightly` job, 01:55 UTC).
+ *
+ * Consent (_shared/push-consent.ts): the push.streak_reminder toggle and
+ * quiet hours from Profile → Notifications. A preference that cannot be
+ * read means no push (pref_unknown, one function_errors row per run).
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
 
 interface PushSub {
   id: string;
@@ -153,7 +158,14 @@ function tzYesterday(tz: string, when = new Date()): string {
 
 // ─────────────── HTTP handler ───────────────
 
-serve(withErrorReporting('streak-push', async (req) => {
+type Sender = (endpoint: string, key: CryptoKey, vapidPub: string, subject: string) => Promise<{ ok: boolean; status: number }>;
+
+export async function handler(
+  req: Request,
+  deps: { send?: Sender; now?: () => Date } = {},
+): Promise<Response> {
+  const send = deps.send ?? sendPushNoPayload;
+  const now = (deps.now ?? (() => new Date()))();
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -171,7 +183,7 @@ serve(withErrorReporting('streak-push', async (req) => {
     });
   }
 
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: subs, error } = await db
     .from('push_subscriptions')
     .select('id, user_id, endpoint, p256dh, auth, tz')
@@ -192,10 +204,12 @@ serve(withErrorReporting('streak-push', async (req) => {
   const userIds = Array.from(new Set(subs.map(s => s.user_id)));
   const { data: users } = await db
     .from('users')
-    .select('id, streak_digest_opt_in')
+    .select('id, streak_digest_opt_in, notification_prefs, timezone')
     .in('id', userIds)
-    .returns<{ id: string; streak_digest_opt_in: boolean | null }[]>();
+    .returns<Array<{ id: string; streak_digest_opt_in: boolean | null } & ConsentRow>>();
   const optedIn = new Set((users ?? []).filter(u => u.streak_digest_opt_in).map(u => u.id));
+  const consentRow = new Map<string, ConsentRow>((users ?? []).map(u => [u.id, u]));
+  const consent = newConsentCounts();
 
   const { data: streaks } = await db
     .from('user_streaks')
@@ -216,19 +230,16 @@ serve(withErrorReporting('streak-push', async (req) => {
     const streak = streakByUser.get(sub.user_id);
     if (!streak || streak.days < 1) continue;
     // "1 day from breaking" == last qualifying day was yesterday in their tz.
-    if (streak.last !== tzYesterday(sub.tz)) continue;
+    if (streak.last !== tzYesterday(sub.tz, now)) continue;
     candidates++;
 
-    // Check granular notification preference (#870).
-    const { data: prefAllowed } = await db.rpc('notification_prefs_get', {
-      p_uid: sub.user_id,
-      p_channel: 'push',
-      p_trigger: 'streak_reminder',
-    });
-    if (prefAllowed === false) continue;
+    // Profile → Notifications (#870): toggle and quiet hours; fail closed.
+    const verdict = await pushVerdict(db, sub.user_id, 'streak_reminder', consentRow.get(sub.user_id), sub.tz, now);
+    countVerdict(consent, verdict);
+    if (verdict !== 'send') continue;
 
     try {
-      const r = await sendPushNoPayload(sub.endpoint, privateKey, vapidPub, vapidSubject);
+      const r = await send(sub.endpoint, privateKey, vapidPub, vapidSubject);
       if (r.ok) sent++;
       else if (r.status === 404 || r.status === 410) {
         // Subscription is gone — clean it up so we don't keep retrying.
@@ -241,7 +252,13 @@ serve(withErrorReporting('streak-push', async (req) => {
     }
   }
 
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length }), {
+  if (consent.pref_unknown > 0) {
+    await recordFunctionError('streak-push', 'pref_unknown', { severity: 'warn', context: { count: consent.pref_unknown } });
+  }
+
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, ...consent }), {
     headers: { 'content-type': 'application/json' },
   });
-}));
+}
+
+serve(withErrorReporting('streak-push', (req) => handler(req)));
