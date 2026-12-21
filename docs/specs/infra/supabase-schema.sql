@@ -14089,6 +14089,35 @@ AS $$
    LIMIT 1;
 $$;
 
+-- Only writers need it (the trigger runs as the inserting role; anon cannot
+-- insert observations): no anonymous RPC calls doing geography work.
+REVOKE EXECUTE ON FUNCTION public.country_code_at(geography) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.country_code_at(geography) TO authenticated, service_role;
+
+-- If the schema's trigger and function are not both in place yet (first
+-- apply over production's #867 objects, or later drift), stored codes may
+-- come from another rule: drop the schema's CHECK so the backfill below,
+-- which runs whenever that CHECK is absent, reconverges every row before it
+-- is recreated. Recorded in the catalog, not session state, so it holds
+-- however the file is run.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+       SELECT 1 FROM pg_catalog.pg_trigger tg JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid
+        WHERE tg.tgrelid = 'public.observations'::regclass
+          AND tg.tgname = 'fill_observation_country_code_trigger' AND NOT tg.tgisinternal
+          AND pg_get_triggerdef(tg.oid) LIKE '%BEFORE INSERT OR UPDATE OF location, country_code%'
+          AND p.prosrc LIKE '%country_code_at(NEW.location)%')
+     OR EXISTS (
+       SELECT 1 FROM pg_catalog.pg_trigger tg
+        WHERE tg.tgrelid = 'public.observations'::regclass AND NOT tg.tgisinternal
+          AND tg.tgname <> 'fill_observation_country_code_trigger'
+          AND tg.tgfoid = to_regprocedure('public.fill_observation_country_code()')) THEN
+    ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_country_code_check;
+  END IF;
+END
+$$;
+
 -- Keeps country_code derived: computed on every INSERT, and on every UPDATE
 -- that touches location or country_code itself (so a client cannot store
 -- its own value through the table-level INSERT/UPDATE grants). NULL when no
@@ -14110,8 +14139,9 @@ BEGIN
 END
 $$;
 
--- Converge the trigger: production's hand-made trigger may be called
--- anything (#867 proposed fill_observation_country_code_trigger), so every
+-- Converge the trigger: production's hand-made trigger is
+-- tg_fill_obs_country_code (drift report, 2026-12-21; #867 had proposed
+-- fill_observation_country_code_trigger), so every
 -- other user trigger on observations that runs this function is dropped,
 -- then the canonical one is (re)created. A trigger running another function
 -- that also assigns NEW.country_code may do more than that, so it is not
@@ -14139,7 +14169,7 @@ BEGIN
      WHERE tg.tgrelid = 'public.observations'::regclass
        AND NOT tg.tgisinternal
        AND tg.tgfoid <> 'public.fill_observation_country_code()'::regprocedure
-       AND p.prosrc ~* '(NEW\.country_code\s*:?=|INTO\s+NEW\.country_code)'
+       AND p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)'
   LOOP
     RAISE WARNING 'observations trigger % (%) also sets country_code; review and drop it (db-sentinel fails until then)',
       t.tgname, t.fn;
@@ -14147,36 +14177,121 @@ BEGIN
 END
 $$;
 
-DROP TRIGGER IF EXISTS fill_observation_country_code_trigger ON public.observations;
-CREATE TRIGGER fill_observation_country_code_trigger
+-- CREATE OR REPLACE (PG14+), not DROP + CREATE: no moment without the trigger
+-- in which a write could store a client's code unchecked.
+CREATE OR REPLACE TRIGGER fill_observation_country_code_trigger
   BEFORE INSERT OR UPDATE OF location, country_code ON public.observations
   FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
 
--- Converge stored values to the rule: rows with no code yet, codes from
--- production's earlier trigger, and codes gone stale because a place was
--- imported, recoded or removed since. Idempotent and bounded: a row is
--- written only when its stored value differs from the rule (computed once per
--- row), so a rerun updates nothing. Side effects checked against every
--- UPDATE trigger on observations defined in this file: only
+-- #867 also left a CHECK constraint and an index on country_code in
+-- production (observations_country_code_check, idx_obs_country_code), with
+-- definitions not known here. They are converged by what they cover, not by
+-- name: every CHECK constraint and index on observations that involves
+-- country_code alone (or, for the index, bears its name) and is not exactly
+-- the schema's is dropped here, before
+-- the backfill (so a stricter or different check cannot reject the rule's
+-- values); whatever is missing is created after it.
+DO $$
+DECLARE
+  att smallint;
+  r record;
+BEGIN
+  SELECT a.attnum INTO att FROM pg_catalog.pg_attribute a
+   WHERE a.attrelid = 'public.observations'::regclass AND a.attname = 'country_code' AND NOT a.attisdropped;
+
+  FOR r IN
+    SELECT c.conname FROM pg_catalog.pg_constraint c
+     WHERE c.conrelid = 'public.observations'::regclass
+       AND c.contype = 'c'
+       AND c.conkey = ARRAY[att]
+       AND NOT (c.conname = 'observations_country_code_check'
+                AND pg_get_constraintdef(c.oid) = 'CHECK ((country_code ~ ''^[A-Z]{2}$''::text))')
+  LOOP
+    EXECUTE format('ALTER TABLE public.observations DROP CONSTRAINT %I', r.conname);
+  END LOOP;
+
+  FOR r IN
+    SELECT ic.relname FROM pg_catalog.pg_index i
+      JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+     WHERE i.indrelid = 'public.observations'::regclass
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.conindid = i.indexrelid)
+       AND (ic.relname = 'idx_obs_country_code'
+            OR ARRAY(SELECT DISTINCT d.refobjsubid FROM pg_catalog.pg_depend d
+                      WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = i.indexrelid
+                        AND d.refobjid = 'public.observations'::regclass AND d.refobjsubid > 0) = ARRAY[att::int])
+       AND NOT (ic.relname = 'idx_obs_country_code'
+                AND pg_get_indexdef(i.indexrelid) = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)')
+  LOOP
+    EXECUTE format('DROP INDEX public.%I', r.relname);
+  END LOOP;
+END
+$$;
+
+-- Converge stored values to the rule whenever the schema's CHECK is absent:
+-- a fresh install, the first apply over production's #867 objects, or a
+-- drifted constraint just dropped above. That is exactly when stored values
+-- may not satisfy it; once the CHECK exists, the trigger keeps every write
+-- on the rule, so a routine apply does no per-row work. Decided from the
+-- catalog, not session state, so it holds however the file is run. Covers
+-- rows with no code yet, codes from production's earlier trigger, and stale
+-- ones; a row is written only when its stored value differs from the rule
+-- (computed once per row). To reconverge after importing places, drop the
+-- constraint and apply (docs/runbooks/schema-drift.md). Skipped, with the CHECK below, while another trigger still sets
+-- country_code (it would run on every row written; see the warning above).
+-- Side effects checked against every UPDATE trigger on observations defined
+-- in this file, and production has no other (drift report, 2026-12-21): only
 -- observations_material_edit_check_trg fires (BEFORE UPDATE, any column),
 -- and it acts only when location, observed_at or primary_taxon_id change;
 -- fill_observation_country_code_trigger recomputes the same value; the
 -- others fire on INSERT, UPDATE OF sync_status or UPDATE OF location.
 -- observations is not in the supabase_realtime publication.
-UPDATE public.observations o
-   SET country_code = c.code
-  FROM (
-    SELECT x.id, public.country_code_at(x.location) AS code
-      FROM public.observations x
-     WHERE x.location IS NOT NULL OR x.country_code IS NOT NULL
-  ) c
- WHERE o.id = c.id
-   AND o.country_code IS DISTINCT FROM c.code;
+DO $$
+BEGIN
+  IF EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger tg JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid
+       WHERE tg.tgrelid = 'public.observations'::regclass AND NOT tg.tgisinternal
+         AND tg.tgname <> 'fill_observation_country_code_trigger'
+         AND p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)') THEN
+    RAISE WARNING 'country_code backfill and CHECK skipped: another observations trigger sets country_code';
+  ELSIF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+                     WHERE conrelid = 'public.observations'::regclass
+                       AND conname = 'observations_country_code_check') THEN
+    UPDATE public.observations o
+       SET country_code = c.code
+      FROM (
+        SELECT x.id, public.country_code_at(x.location) AS code
+          FROM public.observations x
+         WHERE x.location IS NOT NULL OR x.country_code IS NOT NULL
+      ) c
+     WHERE o.id = c.id
+       AND o.country_code IS DISTINCT FROM c.code;
+  END IF;
+END
+$$;
+
+-- The rule only ever yields NULL or two upper-case letters, so this
+-- validates against every row the backfill has converged.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint
+                  WHERE conrelid = 'public.observations'::regclass
+                    AND conname = 'observations_country_code_check')
+     AND NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger tg JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid
+       WHERE tg.tgrelid = 'public.observations'::regclass AND NOT tg.tgisinternal
+         AND tg.tgname <> 'fill_observation_country_code_trigger'
+         AND p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)') THEN
+    ALTER TABLE public.observations
+      ADD CONSTRAINT observations_country_code_check CHECK (country_code ~ '^[A-Z]{2}$');
+  END IF;
+END
+$$;
+CREATE INDEX IF NOT EXISTS idx_obs_country_code ON public.observations USING btree (country_code);
 
 -- award-badges "country_diversity" (Globetrotter, #867): observers with synced
 -- observations in at least p_min distinct countries (none when p_min is NULL),
--- each observation's country being country_code_at(location), evaluated live
--- so a newly imported place counts at once. Limitation: observations outside
+-- each observation's country being country_code_at(location), evaluated
+-- live. Limitation: observations outside
 -- every coded system place (today mostly Mexican protected areas) count for
 -- no country; full coverage needs a country-boundary dataset.
 -- INVOKER: the only caller is service_role, which bypasses RLS.
@@ -14211,17 +14326,29 @@ STABLE
 SECURITY INVOKER
 SET search_path = public, extensions, pg_temp
 AS $$
+  -- country_code_at(location) for every observation, as one set-based join
+  -- rather than a call per row (it cannot be inlined), evaluated live so a
+  -- place imported or corrected later counts at once and a badge is never
+  -- awarded from a stale stored code. Must stay the same rule as
+  -- country_code_at(); tests/sql/edge-function-rpcs.sql asserts they agree.
   -- One country per observation, so a sighting where neighbouring
-  -- countries' places touch or overlap counts once.
-  SELECT o.observer_id
-    FROM public.observations o
-    CROSS JOIN LATERAL (SELECT public.country_code_at(o.location) AS code) c
-   WHERE o.sync_status = 'synced'
-     AND o.location IS NOT NULL
-     AND c.code IS NOT NULL
-     AND p_min IS NOT NULL
-   GROUP BY o.observer_id
-  HAVING count(DISTINCT c.code) >= GREATEST(p_min, 1);
+  -- countries' places overlap counts once.
+  SELECT oc.observer_id
+    FROM (
+      SELECT DISTINCT ON (o.id) o.observer_id, upper(btrim(pl.country_code)) AS code
+        FROM public.observations o
+        JOIN public.places pl
+          ON pl.created_by IS NULL
+         AND pl.place_type <> 'h3_cell'
+         AND upper(btrim(pl.country_code)) ~ '^[A-Z]{2}$'
+         AND ST_Covers(pl.geometry, o.location)
+       WHERE o.sync_status = 'synced'
+         AND o.location IS NOT NULL
+       ORDER BY o.id, ST_Area(pl.geometry::geometry) ASC, pl.id
+    ) oc
+   WHERE p_min IS NOT NULL
+   GROUP BY oc.observer_id
+  HAVING count(DISTINCT oc.code) >= GREATEST(p_min, 1);
 $$;
 
 REVOKE EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) FROM PUBLIC, anon, authenticated;
