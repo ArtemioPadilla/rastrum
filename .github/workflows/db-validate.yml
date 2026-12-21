@@ -109,11 +109,17 @@ jobs:
           -- Supabase projects ship this default privilege, so every function
           -- the schema creates gets an explicit EXECUTE grant for anon and
           -- authenticated that `REVOKE ... FROM PUBLIC` does not remove.
-          -- Mirrored here (functions only) so lint check 4 sees function
-          -- EXECUTE for anon as production does. Supabase's defaults also
-          -- cover tables and sequences; those are not mirrored yet.
+          -- Mirrored here so lint check 4 sees function EXECUTE for anon as
+          -- production does, and so table grants match a fresh install.
           ALTER DEFAULT PRIVILEGES IN SCHEMA public
             GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
+          -- Tables and sequences too, as on a real project: every table the
+          -- schema creates starts with ALL granted to anon, which the
+          -- schema's revokes must then remove in a single apply.
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT ALL ON TABLES TO anon, authenticated, service_role;
+          ALTER DEFAULT PRIVILEGES IN SCHEMA public
+            GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
 
           -- Storage stubs (Supabase manages these on real projects).
           CREATE SCHEMA IF NOT EXISTS storage;
@@ -215,6 +221,31 @@ jobs:
       - name: Apply supabase-schema.sql (first pass)
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: anon privileges after a single apply
+        # A fresh install gets one apply. With Supabase's default privileges
+        # every table starts with ALL for anon, so the schema's own revokes
+        # must leave anon read-only after that one pass, and no function the
+        # schema revokes from PUBLIC may still carry a PUBLIC grant.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            bad text[];
+          BEGIN
+            SELECT array_agg(DISTINCT table_name || ':' || privilege_type ORDER BY table_name || ':' || privilege_type)
+              INTO bad
+              FROM information_schema.role_table_grants
+             WHERE grantee = 'anon' AND table_schema = 'public'
+               AND privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER', 'INSERT', 'UPDATE', 'DELETE');
+            ASSERT bad IS NULL, format('anon holds write/DDL-ish privileges after one apply: %s', bad);
+            ASSERT NOT EXISTS (
+              SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a
+               WHERE p.oid = 'public.station_trap_nights(uuid,date,date)'::regprocedure
+                 AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'),
+              'station_trap_nights has no PUBLIC EXECUTE grant';
+          END $$;
+          SQL
 
       - name: Simulate production drift (out-of-band #867 objects)
         # Production carries objects from a hand-applied migration that the
