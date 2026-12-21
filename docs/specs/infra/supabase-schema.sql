@@ -14050,6 +14050,52 @@ GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO ser
 -- only, revoked here, after the blanket GRANT ... TO authenticated above,
 -- which would otherwise re-grant them on every apply.
 
+-- award-badges "country_diversity" (Globetrotter, #867): observers with synced
+-- observations in at least p_min distinct countries (none when p_min is NULL).
+-- observations has no country column and the schema has no country
+-- boundaries, so an observation's country is that of any system-imported
+-- place covering its location (not only its assigned, smallest place, which
+-- is often a country-less custom or community place). Only places with
+-- created_by IS NULL count: users may insert and edit their own places with
+-- any geometry, type, source and country_code, but cannot clear created_by,
+-- so a user-drawn place could otherwise mint countries. The code must look
+-- like ISO 3166-1 alpha-2; it is not checked against iso_countries, whose
+-- seed (the country pickers) lacks codes the WDPA importer writes (BZ).
+-- Limitation: observations outside every such place (today, places with a
+-- country are mostly Mexican protected areas) count for no country; full
+-- coverage needs a country-boundary dataset.
+-- INVOKER: the only caller is service_role, which bypasses RLS.
+CREATE OR REPLACE FUNCTION public.badge_eligible_country_diversity(p_min integer)
+RETURNS SETOF uuid
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  -- One country per observation (its smallest covering coded place; planar
+  -- area, as in assign_observation_place(), only orders), so a
+  -- sighting where neighbouring countries' places touch or overlap counts once.
+  SELECT oc.observer_id
+    FROM (
+      SELECT DISTINCT ON (o.id) o.observer_id, upper(btrim(pl.country_code)) AS code
+        FROM public.observations o
+        JOIN public.places pl
+          ON pl.created_by IS NULL
+         AND pl.place_type <> 'h3_cell'
+         AND upper(btrim(pl.country_code)) ~ '^[A-Z]{2}$'
+         AND ST_Covers(pl.geometry, o.location)
+       WHERE o.sync_status = 'synced'
+         AND o.location IS NOT NULL
+       ORDER BY o.id, ST_Area(pl.geometry::geometry) ASC
+    ) oc
+   WHERE p_min IS NOT NULL
+   GROUP BY oc.observer_id
+  HAVING count(DISTINCT oc.code) >= GREATEST(p_min, 1);
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) TO service_role;
+
 -- recompute-user-stats (#713) refreshes its materialized views through this.
 -- REFRESH needs the view's owner, which service_role is not, hence DEFINER.
 -- Only the views named below can be refreshed: the argument is compared
