@@ -86,7 +86,7 @@ BEGIN
   $body$, v_base || '/award-badges'));
 
   -- 3. plantnet-quota-daily — 23:55 UTC
-  --    Probes PlantNet's /v2/usage endpoint and upserts api_usage. Optional
+  --    Reads PlantNet's /v2/quota/daily (identify) and upserts api_usage. Optional
   --    Slack/Discord webhook fires inside the function when usage > 80%.
   PERFORM cron.unschedule('plantnet-quota-daily') FROM cron.job WHERE jobname = 'plantnet-quota-daily';
   PERFORM cron.schedule('plantnet-quota-daily', '55 23 * * *', format($body$
