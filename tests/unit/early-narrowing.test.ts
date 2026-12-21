@@ -66,9 +66,30 @@ describe('early narrowing lists equal the late grants', () => {
     const late = lateColumnGrants('UPDATE', 'users', 'authenticated');
     expect(late.length).toBeGreaterThan(1);
     expect(sorted(earlyArray('v_users_update'))).toEqual(sorted(union(late)));
-    for (const guarded of ['is_expert', 'credentialed_researcher', 'karma_total']) {
-      expect(earlyArray('v_users_update')).not.toContain(guarded);
+  });
+
+  // Trust, reputation and server-maintained counters: never writable by a
+  // signed-in user, early or late.
+  const USERS_GUARDED = [
+    'id', 'is_expert', 'credentialed_researcher', 'credentialed_at', 'credentialed_by',
+    'karma_total', 'karma_updated_at', 'vote_count', 'grace_until',
+    'observation_count', 'species_count', 'obs_count_7d', 'obs_count_30d',
+    'follower_count', 'following_count', 'last_observation_at', 'last_active_at',
+    'stats_json', 'stats_cached_at', 'centroid_geog', 'joined_at', 'created_at', 'updated_at',
+  ];
+
+  it('no authenticated UPDATE grant on users includes a guarded column', () => {
+    const lists = [earlyArray('v_users_update'), ...lateColumnGrants('UPDATE', 'users', 'authenticated')];
+    for (const list of lists) {
+      expect(list.filter((c) => USERS_GUARDED.includes(c))).toEqual([]);
     }
+    // ...nor a table-level UPDATE on users to authenticated anywhere after the blanket grants.
+    expect(sql.slice(BLANKET + 1)).not.toMatch(
+      /GRANT\s+[^;(]*\bUPDATE\b[^;(]*\s+ON\s+(?:TABLE\s+)?public\.users\s+TO\s+[^;]*\bauthenticated\b/);
+  });
+
+  it('the early block prints nothing (no row data or ids)', () => {
+    expect(early).not.toMatch(/\bRAISE\b|\bNOTICE\b|\bSELECT\b[^;]*\bFROM\s+public\.(?!pg_)/i);
   });
 
   it('sponsorships SELECT and sponsor_pools UPDATE', () => {
