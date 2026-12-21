@@ -83,8 +83,8 @@ const tr = t(lang);
 
 <script>
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
+  import { getMyProfile } from '../lib/my-profile';
   import { toDwCRecord, toCSV, toCsvSnib, toCsvConanp, downloadCSV, type DwCInput } from '../lib/darwin-core';
-  import type { UserProfile } from '../lib/types';
 
   const btn      = document.getElementById('download-btn') as HTMLButtonElement | null;
   const btnLabel = btn?.querySelector('[data-label]') as HTMLElement | null;
@@ -122,11 +122,8 @@ const tr = t(lang);
       const user = await getCachedUser();
       if (!user) throw new Error('Not signed in');
 
-      const { data: profile } = await supabase
-        .from('users')
-        .select('display_name,username,observer_license')
-        .eq('id', user.id)
-        .maybeSingle<Pick<UserProfile,'display_name'|'username'|'observer_license'>>();
+      // observer_license is not a public users column.
+      const profile = await getMyProfile();
 
       const { data: obs, error: obsErr } = await supabase
         .from('observations')

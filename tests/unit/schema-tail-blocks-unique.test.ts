@@ -18,12 +18,14 @@ const SINGLETON_HEADERS = [
   '-- SPONSORSHIPS COLUMN-LEVEL SELECT',
   '-- OBSERVATIONS COLUMN-LEVEL SELECT',
   '-- SERVICE_ROLE-ONLY DEFINER FUNCTIONS',
+  '-- ANON: USERS COLUMN-LEVEL SELECT + AUTHENTICATED-ONLY VIEWS',
 ];
 
 const SINGLETON_STATEMENTS = [
   'REVOKE SELECT ON public.sponsorships FROM anon, authenticated;',
   'REVOKE SELECT ON public.observations FROM anon, authenticated;',
   'REVOKE UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;',
+  'REVOKE SELECT ON public.users FROM anon;',
 ];
 
 const count = (needle: string) => schema.split(needle).length - 1;

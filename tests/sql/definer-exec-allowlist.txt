@@ -20,8 +20,8 @@ public.compute_user_impact(uuid)  # grandfathered 2026-12-20, review
 public.daily_challenge_for_user(uuid)  # grandfathered 2026-12-20, review
 public.get_my_percentiles()  # grandfathered 2026-12-20, review
 public.get_my_percentiles(text)  # grandfathered 2026-12-20, review
+public.get_my_profile()  # 2026-12-21: returns only the caller's own users row (auth.uid(); none without a session); the read path for one's own non-public columns. Offset by retiring get_species_stats(uuid).
 public.get_own_observation_locations(uuid[])  # grandfathered 2026-12-20, review
-public.get_species_stats(uuid)  # grandfathered 2026-12-20, review
 public.has_active_sponsorship(public.ai_provider)  # grandfathered 2026-12-20, review
 public.has_karma_privilege(uuid,text)  # grandfathered 2026-12-20, review
 public.has_role(uuid,public.user_role)  # grandfathered 2026-12-20, review

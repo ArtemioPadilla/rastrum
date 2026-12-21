@@ -135,6 +135,7 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
+  import { getMyProfile } from '../lib/my-profile';
   import { buildGreeting } from '../lib/home-greeting';
   import { loadStreak } from '../lib/home-loaders';
   import { startOfLocalDayUTC } from '../lib/home-hero';
@@ -543,11 +544,8 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
       const observeBase = root.dataset.observeHref ?? (lang === 'es' ? '/es/observar/' : '/en/observe/');
       const ctaHref = `${observeBase}?taxon_id=${encodeURIComponent(ch.taxon_id)}`;
 
-      const { data: tzRow } = await supabase
-        .from('users')
-        .select('timezone')
-        .eq('id', userId)
-        .maybeSingle<{ timezone: string | null }>();
+      // The signed-in user's own timezone (not a public users column).
+      const tzRow = await getMyProfile();
       const todayStart = startOfLocalDayUTC(new Date(), tzRow?.timezone ?? 'UTC');
 
       const { data: doneRows } = await supabase
