@@ -98,16 +98,20 @@ BEGIN
     );
   $body$, v_base || '/plantnet-monitor'));
 
-  -- 4. streak-push-nightly — 01:55 UTC (≈ 19:55 America/Mexico_City UTC-6)
-  --    v1.0.x scope: single timezone fixed to America/Mexico_City. When
-  --    we add a per-user `tz` column the EF will branch off it instead;
-  --    keep the cron at 01:55 UTC so it fires once before the 8 PM bell.
+  -- 4. streak-push-nightly — hourly at :55; the EF sends to each push
+  --    subscription in the run where its own local time is 19:55
+  --    (push_subscriptions.tz), so every timezone gets the reminder once,
+  --    before the 8 PM bell and outside the default 22–07 quiet hours.
+  --    Body {"mode":"hourly"} selects that per-timezone filter (without it
+  --    the EF sends to every subscription, the old once-a-day behaviour).
+  --    (2026-12-21: was 01:55 UTC, i.e. 22:55 in UTC-3, inside quiet hours.)
+  --    The name stays for run history; the heartbeat matches by URL.
   PERFORM cron.unschedule('streak-push-nightly') FROM cron.job WHERE jobname = 'streak-push-nightly';
-  PERFORM cron.schedule('streak-push-nightly', '55 1 * * *', format($body$
+  PERFORM cron.schedule('streak-push-nightly', '55 * * * *', format($body$
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb,
+      body    := '{"mode":"hourly"}'::jsonb,
       timeout_milliseconds := 120000
     );
   $body$, v_base || '/streak-push'));

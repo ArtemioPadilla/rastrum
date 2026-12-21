@@ -101,7 +101,6 @@ async function section<T>(name: string, failed: string[], fn: () => Promise<T>):
 export async function collectGitHub(gh: GitHub, from: Date, to: Date, now: Date, failed: string[]) {
   const r = `/repos/${gh.repo}`;
   const created = `${from.toISOString().slice(0, 19)}Z..${new Date(to.getTime() - 1000).toISOString().slice(0, 19)}Z`;
-  const owner = gh.repo.split('/')[0];
 
   const [alerts, failedRuns, heartbeat, deploys, prs] = await Promise.all([
     section('ops-alert issues', failed, async () =>
@@ -119,7 +118,7 @@ export async function collectGitHub(gh: GitHub, from: Date, to: Date, now: Date,
       countRuns(await gh.list(`${r}/actions/workflows/ops-heartbeat.yml/runs?branch=main&status=completed&created=${created}`, 'workflow_runs'))),
     section('Pages deploys', failed, async () =>
       countRuns(await gh.list(`${r}/actions/workflows/deploy.yml/runs?branch=main&status=completed&created=${created}`, 'workflow_runs'))),
-    section('open PRs', failed, async () => needsYou(await gh.list(`${r}/pulls?state=open`), owner, now)),
+    section('open PRs', failed, async () => needsYou(await gh.list(`${r}/pulls?state=open`), gh.repo, now)),
   ]);
   return { alerts, failedRuns, heartbeat, deploys, prs };
 }
@@ -187,6 +186,7 @@ async function main(): Promise<number> {
     gc,
     pages_deploys: g.deploys,
     owner_prs: g.prs?.owner_prs ?? null,
+    claude_prs: g.prs?.claude_prs ?? null,
     stale_dependabot: g.prs?.stale_dependabot ?? null,
   };
   const { title, body } = renderDigest(input);
