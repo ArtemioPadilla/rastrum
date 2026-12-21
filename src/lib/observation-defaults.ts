@@ -92,7 +92,9 @@ export async function setObservationDefaults(
     // For simplicity and safety we do a read-merge-write cycle, which
     // is acceptable given this runs only after a save (not in a hot path).
     const existing = await getMyProfile({ fresh: true });
-    const current = existing?.last_observation_defaults ?? {};
+    // Without the stored defaults the merge would drop them: skip the write.
+    if (!existing) return;
+    const current = existing.last_observation_defaults ?? {};
     const merged: Record<string, string> = {};
 
     // Carry forward existing keys.

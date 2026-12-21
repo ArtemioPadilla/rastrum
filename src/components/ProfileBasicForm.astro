@@ -165,6 +165,18 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
   const btnLabel = saveBtn?.querySelector('[data-label]') as HTMLElement | null;
   const status = document.getElementById('save-status');
   const err = document.getElementById('form-error') as HTMLParagraphElement | null;
+  // Saving sends every field, so never save a form that was not filled from
+  // the stored profile: blank fields would overwrite it.
+  let hydrated = false;
+  function blockSave() {
+    if (saveBtn) saveBtn.disabled = true;
+    if (err) {
+      err.textContent = document.documentElement.lang === 'es'
+        ? 'No se pudo cargar tu perfil. Recarga la página antes de guardar.'
+        : "Couldn't load your profile. Reload the page before saving.";
+      err.classList.remove('hidden');
+    }
+  }
 
   const ORIGINAL = btnLabel?.textContent ?? 'Save';
   const SAVING = btnLabel?.textContent?.trim() === 'Guardar' ? 'Guardando…' : 'Saving…';
@@ -226,7 +238,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     // Own row, public and private columns (get_my_profile()).
     const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
-    if (!profile) return;
+    if (!profile) { blockSave(); return; }
 
     (form.elements.namedItem('username') as HTMLInputElement).value = profile.username ?? '';
     (form.elements.namedItem('display_name') as HTMLInputElement).value = profile.display_name ?? '';
@@ -241,6 +253,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     (form.elements.namedItem('streak_digest_opt_in') as HTMLInputElement).checked = profile.streak_digest_opt_in;
     (form.elements.namedItem('community_visible') as HTMLInputElement).checked = !profile.hide_from_leaderboards;
 
+    hydrated = true;
     await populateCountryOptions(supabase, profile.country_code ?? null);
 
     const inferredBadge = document.getElementById('country-inferred-badge');
@@ -260,6 +273,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form || !saveBtn || !btnLabel) return;
+    if (!hydrated) { blockSave(); return; }
 
     err?.classList.add('hidden');
     status?.classList.add('hidden');

@@ -327,7 +327,19 @@ async function init() {
   // Load current prefs (not a public users column: through get_my_profile()).
   const data = await getMyProfile({ fresh: true });
 
-  if (data?.notification_prefs) {
+  // Unloaded prefs would read as all-on, and the next toggle would save that
+  // over the stored ones: keep the controls disabled instead.
+  if (!data) {
+    document.querySelectorAll<HTMLButtonElement>('.notif-toggle').forEach((btn) => { btn.disabled = true; });
+    if (quietStart) quietStart.disabled = true;
+    if (quietEnd) quietEnd.disabled = true;
+    showToast(document.documentElement.lang === 'es'
+      ? 'No se pudieron cargar tus preferencias. Recarga la página.'
+      : "Couldn't load your preferences. Reload the page.", true);
+    return;
+  }
+
+  if (data.notification_prefs) {
     prefs = data.notification_prefs as NotifPrefs;
   }
 

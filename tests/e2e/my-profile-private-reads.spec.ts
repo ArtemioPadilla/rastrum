@@ -36,6 +36,7 @@ const PRIVATE_ROW = {
 
 async function mockBackend(page: Page, opts: { rpcLive: boolean }) {
   const tableReads: string[] = [];
+  const writes: string[] = [];
   let rpcCalls = 0;
   await page.route('**/auth/v1/user*', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -49,7 +50,10 @@ async function mockBackend(page: Page, opts: { rpcLive: boolean }) {
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PRIVATE_ROW) });
   });
   await page.route('**/rest/v1/users?*', (route) => {
-    if (route.request().method() !== 'GET') return route.fulfill({ status: 204, body: '' });
+    if (route.request().method() !== 'GET') {
+      writes.push(route.request().postData() ?? '');
+      return route.fulfill({ status: 204, body: '' });
+    }
     const select = new URL(route.request().url()).searchParams.get('select') ?? '';
     tableReads.push(select);
     const cols = select.split(',').map((c) => c.trim());
@@ -59,7 +63,7 @@ async function mockBackend(page: Page, opts: { rpcLive: boolean }) {
       body: JSON.stringify(isFallback ? PRIVATE_ROW : PUBLIC_ROW),
     });
   });
-  return { tableReads, rpcCount: () => rpcCalls };
+  return { tableReads, writes, rpcCount: () => rpcCalls };
 }
 
 test('Profile → Edit loads private fields through get_my_profile()', async ({ authedPage: page }) => {
@@ -84,6 +88,22 @@ test('if get_my_profile() fails, nothing falls back to reading private columns f
   for (const sel of m.tableReads) {
     expect(sel.split(',').map((c) => c.trim()).filter((c) => PRIVATE.has(c)), sel).toEqual([]);
   }
+  // The unfilled form cannot be saved over the stored profile.
+  await expect(page.locator('#save-btn')).toBeDisabled();
+  await expect(page.locator('#form-error')).toBeVisible();
+  await page.locator('#edit-form').evaluate((f) => f.dispatchEvent(new Event('submit', { cancelable: true })));
+  await page.waitForTimeout(300);
+  expect(m.writes).toEqual([]);
+});
+
+test('if get_my_profile() fails, Notifications cannot save over the stored toggles', async ({ authedPage: page }) => {
+  const m = await mockBackend(page, { rpcLive: false });
+  await page.goto('/en/profile/notifications/');
+  const toggle = page.locator('button.notif-toggle[data-channel="push"][data-trigger="streak_reminder"]');
+  await expect(toggle).toBeDisabled();
+  await toggle.click({ force: true });
+  await page.waitForTimeout(800); // past the 500 ms save debounce
+  expect(m.writes).toEqual([]);
 });
 
 test('Notifications shows the stored toggles from get_my_profile()', async ({ authedPage: page }) => {
