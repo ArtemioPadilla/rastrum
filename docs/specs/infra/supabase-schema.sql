@@ -14211,6 +14211,10 @@ BEGIN
 END
 $$;
 
+-- PUBLIC gets EXECUTE by default; production has no PUBLIC grant (drift
+-- report, 2026-12-21). It only runs as a trigger, which needs no EXECUTE.
+REVOKE EXECUTE ON FUNCTION public.fill_observation_country_code() FROM PUBLIC;
+
 -- Converge the trigger: production's hand-made trigger is
 -- tg_fill_obs_country_code (drift report, 2026-12-21; #867 had proposed
 -- fill_observation_country_code_trigger), so every
@@ -14486,23 +14490,273 @@ GRANT  EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) TO serv
 REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM anon;
 REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 
--- Orphan of #766: nearby_similar_species(uuid, numeric, integer, integer)
--- was removed from this file but never dropped, so it may still exist
--- (production has it). It is SECURITY DEFINER and nothing calls it; until
--- the owner decides on the drop, no client role may execute it, whatever
--- overloads exist. After the blanket GRANT EXECUTE ... TO authenticated
--- above, which would otherwise re-grant it on every apply. db-sentinel.sql
--- fails if any overload is executable by anon or authenticated again.
+-- ════════════════════════════════════════════════════════════════════════
+-- AUTHENTICATED / ANON GRANT HARDENING (end of file)
+-- ════════════════════════════════════════════════════════════════════════
+-- Supabase's default privileges give authenticated ALL on every table and
+-- anon ALL on every sequence. TRUNCATE ignores RLS, and REFERENCES/TRIGGER
+-- are DDL-only; no function or client path uses them. anon inserts nothing,
+-- so it needs no sequence USAGE (nextval) or UPDATE (setval); it keeps
+-- SELECT. authenticated's sequence privileges are untouched.
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES    IN SCHEMA public FROM authenticated;
+REVOKE USAGE, UPDATE                 ON ALL SEQUENCES IN SCHEMA public FROM anon;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- ARCHIVED LEFTOVERS (#766 and other out-of-band objects)
+-- ════════════════════════════════════════════════════════════════════════
+-- Production kept objects this file no longer (or never) defines: the
+-- tables cascade_config and taxon_pair_disambiguations and the functions
+-- nearby_similar_species (an orphan of #766, SECURITY DEFINER) and
+-- jsonb_to_geography. Nothing references them. The owner approved removing
+-- them (2026-12-21) with recovery kept, so they are moved to a private
+-- `archive` schema rather than dropped, with every client privilege revoked.
+-- Droppable after 2027-03-31. Restore one with ALTER ... SET SCHEMA public
+-- (docs/runbooks/schema-drift.md).
+--
+-- The move aborts, changing nothing, if anything outside the leftovers
+-- still references them (a view, a public function body, a cron command, a
+-- trigger, column default, policy, constraint, foreign key, or a use of a
+-- leftover table's row type). It is skipped with a warning, changing
+-- nothing, if the applying role does not own every leftover or if any of
+-- their names is already taken in archive. Only public's function bodies are
+-- scanned (Supabase-managed schemas never name these), and on pg_cron with
+-- row-level security only the applying role's jobs are visible (warned).
+-- db-sentinel.sql fails while any of them is in public.
+CREATE SCHEMA IF NOT EXISTS archive;
+REVOKE ALL ON SCHEMA archive FROM PUBLIC, anon, authenticated;
+COMMENT ON SCHEMA archive IS
+  'Objects removed from the schema but kept for recovery. Not exposed by PostgREST; no client privileges.';
+
+-- A leftover still in public (not yet archived, the archive name taken, or
+-- recreated by hand) gets no client privileges, which the blanket grants
+-- above would otherwise re-open. Runs before the archive step so an abort
+-- there cannot leave one callable.
 DO $$
 DECLARE
-  f regprocedure;
+  o record;
 BEGIN
-  FOR f IN
-    SELECT p.oid::regprocedure FROM pg_catalog.pg_proc p
-     WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'nearby_similar_species'
-  LOOP
-    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
+  FOR o IN SELECT c.oid::regclass AS rel, pg_has_role(current_user, c.relowner, 'USAGE') AS owned
+             FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+              AND c.relname IN ('cascade_config', 'taxon_pair_disambiguations') LOOP
+    IF o.owned THEN
+      EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', o.rel);
+    ELSE
+      RAISE WARNING '% not locked down: % does not own it', o.rel, current_user;
+    END IF;
   END LOOP;
+  FOR o IN SELECT p.oid::regprocedure AS fn, pg_has_role(current_user, p.proowner, 'USAGE') AS owned
+             FROM pg_catalog.pg_proc p
+            WHERE p.pronamespace = 'public'::regnamespace
+              AND p.proname IN ('nearby_similar_species', 'jsonb_to_geography') LOOP
+    IF o.owned THEN
+      EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', o.fn);
+    ELSE
+      RAISE WARNING '% not locked down: % does not own it', o.fn, current_user;
+    END IF;
+  END LOOP;
+END
+$$;
+
+DO $$
+DECLARE
+  leftover_tables constant text[] := ARRAY['cascade_config', 'taxon_pair_disambiguations'];
+  leftover_funcs  constant text[] := ARRAY['nearby_similar_species', 'jsonb_to_geography'];
+  tbls oid[];
+  fns  oid[];
+  typs oid[];
+  seqs oid[];
+  refs text[];
+  jobs text[];
+  t text;
+  sig text;
+BEGIN
+  SELECT coalesce(array_agg(c.oid), '{}') INTO tbls
+    FROM pg_catalog.pg_class c
+   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+     AND c.relname = ANY (leftover_tables);
+  SELECT coalesce(array_agg(p.oid), '{}') INTO fns
+    FROM pg_catalog.pg_proc p
+   WHERE p.pronamespace = 'public'::regnamespace AND p.proname = ANY (leftover_funcs);
+
+  IF cardinality(tbls) + cardinality(fns) = 0 THEN
+    RETURN;
+  END IF;
+
+  -- Catalog dependencies on the leftovers from anything that is not part
+  -- of a leftover table itself (its own indexes, constraints, defaults,
+  -- triggers, policies and rules move with it).
+  -- Row types too: a column or function argument of a leftover table's type
+  -- depends on the type, not the table.
+  SELECT coalesce(array_agg(t.oid), '{}') INTO typs
+    FROM pg_catalog.pg_type t
+   WHERE t.oid IN (SELECT c.reltype FROM pg_catalog.pg_class c WHERE c.oid = ANY (tbls))
+      OR t.typelem IN (SELECT c.reltype FROM pg_catalog.pg_class c WHERE c.oid = ANY (tbls));
+
+  -- Sequences a leftover table owns move with it, so whatever else uses
+  -- them (another table's DEFAULT nextval) is a reference too.
+  SELECT coalesce(array_agg(d.objid), '{}') INTO seqs
+    FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_class s ON s.oid = d.objid
+   WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.refobjid = ANY (tbls)
+     AND d.deptype = 'a' AND s.relkind = 'S';
+
+  SELECT coalesce(array_agg(DISTINCT pg_describe_object(d.classid, d.objid, d.objsubid)), '{}') INTO refs
+    FROM pg_catalog.pg_depend d
+   WHERE ((d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid = ANY (tbls || seqs))
+       OR (d.refclassid = 'pg_catalog.pg_proc'::regclass  AND d.refobjid = ANY (fns))
+       OR (d.refclassid = 'pg_catalog.pg_type'::regclass  AND d.refobjid = ANY (typs)))
+     AND d.deptype IN ('n', 'a')
+     AND NOT (d.classid = 'pg_catalog.pg_class'::regclass
+              AND (d.objid = ANY (tbls)
+                   OR EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indexrelid = d.objid AND i.indrelid = ANY (tbls))
+                   OR d.objid = ANY (seqs)))
+     AND NOT (d.classid = 'pg_catalog.pg_constraint'::regclass
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_constraint c WHERE c.oid = d.objid AND c.conrelid = ANY (tbls)))
+     AND NOT (d.classid = 'pg_catalog.pg_attrdef'::regclass
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_attrdef a WHERE a.oid = d.objid AND a.adrelid = ANY (tbls)))
+     AND NOT (d.classid = 'pg_catalog.pg_trigger'::regclass
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_trigger g WHERE g.oid = d.objid AND g.tgrelid = ANY (tbls)))
+     AND NOT (d.classid = 'pg_catalog.pg_policy'::regclass
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_policy pl WHERE pl.oid = d.objid AND pl.polrelid = ANY (tbls)))
+     AND NOT (d.classid = 'pg_catalog.pg_rewrite'::regclass
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_rewrite r WHERE r.oid = d.objid AND r.ev_class = ANY (tbls)))
+     AND NOT (d.classid = 'pg_catalog.pg_type'::regclass AND d.objid = ANY (typs))
+     -- One leftover depending on another (a SQL-standard function body
+     -- reading a leftover table) is not an outside reference.
+     AND NOT (d.classid = 'pg_catalog.pg_proc'::regclass AND d.objid = ANY (fns))
+     -- Publication membership and extended statistics move with the table.
+     AND d.classid NOT IN ('pg_catalog.pg_publication_rel'::regclass, 'pg_catalog.pg_statistic_ext'::regclass);
+
+  -- Function bodies and pg_cron commands are not tracked as dependencies:
+  -- scan public's functions (the schema's own code; Supabase-managed
+  -- schemas never name these) and cron commands by name.
+  refs := refs || ARRAY(
+    SELECT 'function ' || p.oid::regprocedure::text
+      FROM pg_catalog.pg_proc p
+     WHERE p.pronamespace = 'public'::regnamespace
+       AND p.oid <> ALL (fns)
+       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend e
+                        WHERE e.classid = 'pg_catalog.pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
+       AND p.prosrc ~* '\m(cascade_config|taxon_pair_disambiguations|nearby_similar_species|jsonb_to_geography)\M');
+  IF to_regclass('cron.job') IS NOT NULL THEN
+    IF (SELECT c.relrowsecurity FROM pg_catalog.pg_class c WHERE c.oid = to_regclass('cron.job'))
+       AND NOT (SELECT r.rolsuper OR r.rolbypassrls FROM pg_catalog.pg_roles r WHERE r.rolname = current_user) THEN
+      RAISE WARNING 'cron.job has row-level security: only % jobs were checked for references to the leftovers', current_user;
+    END IF;
+    EXECUTE $q$SELECT coalesce(array_agg('cron job ' || coalesce(jobname, jobid::text)), '{}') FROM cron.job
+               WHERE command ~* '\m(cascade_config|taxon_pair_disambiguations|nearby_similar_species|jsonb_to_geography)\M'$q$
+      INTO STRICT jobs;
+    refs := refs || jobs;
+  END IF;
+
+  IF cardinality(refs) > 0 THEN
+    RAISE EXCEPTION 'archiving the #766 leftovers aborted, nothing changed: still referenced by %', refs;
+  END IF;
+
+  -- SET SCHEMA needs the owner. Out-of-band objects may belong to another
+  -- role (e.g. one the dashboard used); then move nothing, warn, and leave it
+  -- to the sentinel rather than stop the apply halfway.
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid = ANY (tbls)
+              AND NOT pg_has_role(current_user, c.relowner, 'USAGE'))
+     OR EXISTS (SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = ANY (fns)
+              AND NOT pg_has_role(current_user, p.proowner, 'USAGE')) THEN
+    RAISE WARNING 'archiving the #766 leftovers skipped, nothing changed: % does not own all of them', current_user;
+    RETURN;
+  END IF;
+
+  -- All or nothing: if any archive name is taken, move none of them.
+  refs := ARRAY(
+    SELECT 'table ' || c.relname FROM pg_catalog.pg_class c
+     WHERE c.oid = ANY (tbls) AND to_regclass('archive.' || quote_ident(c.relname)) IS NOT NULL
+    UNION ALL
+    SELECT 'function ' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')' FROM pg_catalog.pg_proc p
+     WHERE p.oid = ANY (fns)
+       AND to_regprocedure('archive.' || quote_ident(p.proname) || '(' || oidvectortypes(p.proargtypes) || ')') IS NOT NULL);
+  IF cardinality(refs) > 0 THEN
+    RAISE WARNING 'archiving the #766 leftovers skipped, nothing changed: archive already has %', refs;
+    RETURN;
+  END IF;
+
+  FOREACH t IN ARRAY leftover_tables LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE public.%I SET SCHEMA archive', t);
+    END IF;
+  END LOOP;
+
+  FOR sig IN
+    SELECT quote_ident(p.proname) || '(' || oidvectortypes(p.proargtypes) || ')'
+      FROM pg_catalog.pg_proc p WHERE p.oid = ANY (fns)
+  LOOP
+    EXECUTE format('ALTER FUNCTION public.%s SET SCHEMA archive', sig);
+  END LOOP;
+END
+$$;
+
+-- No client privileges on anything archived, on every apply, and archived
+-- tables are dropped from any publication (realtime included), so nothing in
+-- archive is exposed or streamed.
+DO $$
+DECLARE
+  o record;
+BEGIN
+  FOR o IN SELECT c.oid::regclass AS rel FROM pg_catalog.pg_class c
+            WHERE c.relnamespace = 'archive'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'S') LOOP
+    EXECUTE format('REVOKE ALL ON %s FROM PUBLIC, anon, authenticated', o.rel);
+  END LOOP;
+  FOR o IN SELECT p.oid::regprocedure AS fn FROM pg_catalog.pg_proc p
+            WHERE p.pronamespace = 'archive'::regnamespace LOOP
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', o.fn);
+  END LOOP;
+  FOR o IN SELECT pub.pubname, pr.prrelid::regclass AS rel
+             FROM pg_catalog.pg_publication_rel pr
+             JOIN pg_catalog.pg_publication pub ON pub.oid = pr.oid
+             JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid
+            WHERE c.relnamespace = 'archive'::regnamespace LOOP
+    EXECUTE format('ALTER PUBLICATION %I DROP TABLE %s', o.pubname, o.rel);
+  END LOOP;
+END
+$$;
+
+-- Duplicate places indexes left in production: dropped only when provably
+-- a duplicate of the schema's own index (same definition; for slug, a plain
+-- btree with the unique key's opclass and collation), otherwise kept with a
+-- warning. db-sentinel.sql applies the same test.
+DO $$
+DECLARE
+  att smallint;
+BEGIN
+  IF to_regclass('public.places_geo_idx') IS NOT NULL THEN
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_index g
+                WHERE g.indexrelid = to_regclass('public.idx_places_geometry') AND g.indisvalid)
+       AND replace(pg_get_indexdef('public.places_geo_idx'::regclass), 'places_geo_idx', 'idx_places_geometry')
+         = pg_get_indexdef('public.idx_places_geometry'::regclass) THEN
+      DROP INDEX public.places_geo_idx;
+    ELSE
+      RAISE WARNING 'public.places_geo_idx kept: not identical to idx_places_geometry';
+    END IF;
+  END IF;
+
+  IF to_regclass('public.places_slug_idx') IS NOT NULL THEN
+    SELECT a.attnum INTO att FROM pg_catalog.pg_attribute a
+     WHERE a.attrelid = 'public.places'::regclass AND a.attname = 'slug';
+    IF EXISTS (SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+                JOIN pg_catalog.pg_am am ON am.oid = ic.relam
+               WHERE i.indexrelid = 'public.places_slug_idx'::regclass
+                 AND i.indrelid = 'public.places'::regclass
+                 AND NOT i.indisunique AND am.amname = 'btree'
+                 AND i.indnatts = 1 AND i.indkey[0] = att
+                 AND i.indexprs IS NULL AND i.indpred IS NULL)
+       AND EXISTS (SELECT 1 FROM pg_catalog.pg_index u, pg_catalog.pg_index i
+                    WHERE i.indexrelid = 'public.places_slug_idx'::regclass
+                      AND u.indrelid = 'public.places'::regclass AND u.indisunique AND u.indisvalid
+                      AND u.indnatts = 1 AND u.indkey[0] = att
+                      AND u.indexprs IS NULL AND u.indpred IS NULL
+                      AND u.indclass = i.indclass AND u.indcollation = i.indcollation) THEN
+      DROP INDEX public.places_slug_idx;
+    ELSE
+      RAISE WARNING 'public.places_slug_idx kept: not a plain duplicate of a unique index on places(slug)';
+    END IF;
+  END IF;
 END
 $$;
 

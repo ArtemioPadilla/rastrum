@@ -180,13 +180,32 @@ BEGIN
                   AND indexdef = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)')
     THEN missing := array_append(missing, 'public.idx_obs_country_code (schema definition)'); END IF;
 
-  -- Orphaned SECURITY DEFINER function from #766 (drop pending): if it
-  -- exists, no client role may execute it.
-  IF EXISTS (SELECT 1 FROM pg_proc p
-              WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'nearby_similar_species'
-                AND (has_function_privilege('anon', p.oid, 'EXECUTE')
-                     OR has_function_privilege('authenticated', p.oid, 'EXECUTE')))
-    THEN missing := array_append(missing, 'public.nearby_similar_species() not executable by anon/authenticated'); END IF;
+  -- #766 and out-of-band leftovers live in the private archive schema
+  -- (owner decision 2026-12-21); none of them may be back in public.
+  IF to_regclass('public.cascade_config') IS NOT NULL
+    THEN missing := array_append(missing, 'public.cascade_config archived'); END IF;
+  IF to_regclass('public.taxon_pair_disambiguations') IS NOT NULL
+    THEN missing := array_append(missing, 'public.taxon_pair_disambiguations archived'); END IF;
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'nearby_similar_species')
+    THEN missing := array_append(missing, 'public.nearby_similar_species() archived'); END IF;
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'jsonb_to_geography')
+    THEN missing := array_append(missing, 'public.jsonb_to_geography() archived'); END IF;
+  -- Duplicate places indexes: only a provable duplicate (the schema's own
+  -- test) counts; one the schema kept on purpose, with a warning, does not.
+  IF to_regclass('public.places_geo_idx') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_index g WHERE g.indexrelid = to_regclass('public.idx_places_geometry') AND g.indisvalid)
+     AND replace(pg_get_indexdef(to_regclass('public.places_geo_idx')), 'places_geo_idx', 'idx_places_geometry')
+       = pg_get_indexdef(to_regclass('public.idx_places_geometry'))
+    THEN missing := array_append(missing, 'public.places_geo_idx dropped (duplicate of idx_places_geometry)'); END IF;
+  IF to_regclass('public.places_slug_idx') IS NOT NULL AND EXISTS (
+       SELECT 1 FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam,
+                     pg_index u
+        WHERE i.indexrelid = to_regclass('public.places_slug_idx') AND NOT i.indisunique AND am.amname = 'btree'
+          AND i.indnatts = 1 AND i.indexprs IS NULL AND i.indpred IS NULL
+          AND u.indrelid = i.indrelid AND u.indisunique AND u.indisvalid AND u.indnatts = 1 AND u.indkey[0] = i.indkey[0]
+          AND u.indexprs IS NULL AND u.indpred IS NULL
+          AND u.indclass = i.indclass AND u.indcollation = i.indcollation)
+    THEN missing := array_append(missing, 'public.places_slug_idx dropped (duplicate of the places slug key)'); END IF;
 
   -- Module 28 — Community discovery (Nearby RPCs, both centroid- and GPS-based)
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby')    THEN missing := array_append(missing, 'public.community_observers_nearby()'); END IF;
