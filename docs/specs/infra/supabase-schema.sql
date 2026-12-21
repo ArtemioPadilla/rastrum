@@ -678,7 +678,9 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public
 
 -- Defensive: revoke privileges that Supabase's legacy project init may have
 -- granted to anon. None are reachable via PostgREST today, but minimal
--- privilege is a basic hygiene principle.
+-- privilege is a basic hygiene principle. Repeated at the end of this file:
+-- here, most tables do not exist yet, and Supabase's default privileges
+-- grant ALL on each table created later.
 REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM anon;
 REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 
@@ -7258,6 +7260,9 @@ AS $$
   WHERE station_id = p_station_id;
 $$;
 
+-- PUBLIC gets EXECUTE by default; production has no PUBLIC grant (drift
+-- report, 2026-12-21), so revoke it before granting the roles that need it.
+REVOKE EXECUTE ON FUNCTION public.station_trap_nights(uuid, date, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.station_trap_nights(uuid, date, date) TO anon, authenticated, service_role;
 
 -- ── MCP platform metrics ─────────────────────────────────────────────
@@ -14168,3 +14173,15 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) TO service_role;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- ANON TABLE PRIVILEGES (end of file)
+-- ════════════════════════════════════════════════════════════════════════
+-- The same revokes as near the top, now that every table exists. On a
+-- Supabase project every table is created with ALL granted to anon (default
+-- privileges), so a fresh install kept these on the ~100 tables created
+-- after the early revoke until a second apply. anon writes nothing directly;
+-- RLS stays the gate for reads. db-validate asserts the result after one
+-- apply.
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM anon;
+REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
