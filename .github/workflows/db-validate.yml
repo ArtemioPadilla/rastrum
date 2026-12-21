@@ -252,8 +252,10 @@ jobs:
         # schema file never had: observations.country_code, a BEFORE trigger
         # filling it, and badge_eligible_country_diversity(integer) with a
         # parameter DEFAULT. CREATE OR REPLACE cannot drop that default, which
-        # broke db-apply after #1308. Recreate them here so the second pass
-        # must apply over them, as production does.
+        # broke db-apply after #1308. Also the #766 orphan
+        # nearby_similar_species(), a definer function granted to anon.
+        # Recreate them here so the second pass must apply over them, as
+        # production does.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS country_code text;
@@ -264,6 +266,21 @@ jobs:
           CREATE TRIGGER trg_fill_observation_country_code
             BEFORE INSERT OR UPDATE ON public.observations
             FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          -- #766 orphan: a definer function the schema no longer defines,
+          -- granted to anon as production has it.
+          CREATE OR REPLACE FUNCTION public.nearby_similar_species(
+              p_obs_id uuid, p_radius_m numeric, p_window_days integer, p_limit integer)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer)
+            TO PUBLIC, anon, authenticated;
+          CREATE OR REPLACE FUNCTION public.nearby_similar_species(p_obs_id uuid, p_radius_m double precision)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, double precision)
+            TO PUBLIC, anon, authenticated;
           DROP FUNCTION IF EXISTS public.badge_eligible_country_diversity(integer);
           CREATE FUNCTION public.badge_eligible_country_diversity(p_min integer DEFAULT 2)
             RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = public, pg_temp
@@ -276,6 +293,27 @@ jobs:
         # IF EXISTS, INSERT without ON CONFLICT, etc.).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: Orphaned definer function revoked
+        # Every overload of the #766 orphan created by the drift step must
+        # end with no EXECUTE for PUBLIC, anon or authenticated after the
+        # second pass.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            ASSERT (SELECT count(*) FROM pg_proc
+                     WHERE pronamespace = 'public'::regnamespace AND proname = 'nearby_similar_species') = 2,
+              'drift step created both orphan overloads';
+            ASSERT NOT EXISTS (
+              SELECT 1 FROM pg_proc p
+               WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'nearby_similar_species'
+                 AND (has_function_privilege('anon', p.oid, 'EXECUTE')
+                      OR has_function_privilege('authenticated', p.oid, 'EXECUTE')
+                      OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0))),
+              'no orphan overload is executable by PUBLIC, anon or authenticated';
+          END $$;
+          SQL
 
       - name: Apply cron-schedules.sql (parse + replay-safe)
         # cron + net schemas + functions are already stubbed in the
