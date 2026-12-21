@@ -234,6 +234,8 @@ describe('schema-drift-report.yml', () => {
     expect(boot).toBeGreaterThan(0);
     expect(acl).toBeGreaterThan(boot);
     expect(schema).toBeGreaterThan(acl);
+    // two passes, as production is the result of many applies
+    expect(wf.split('-f docs/specs/infra/supabase-schema.sql').length - 1).toBe(2);
     expect(readFileSync(join(ROOT, 'scripts/sql/schema-drift-bootstrap.sql'), 'utf8')).not.toMatch(/^\s*ALTER DEFAULT PRIVILEGES/m);
   });
 

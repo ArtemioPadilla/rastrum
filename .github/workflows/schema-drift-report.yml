@@ -100,6 +100,11 @@ jobs:
           set -euo pipefail
           psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f scripts/sql/schema-drift-bootstrap.sql
           psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/default-acl.sql"
+          # Twice: production is the fixed point of many applies. Statements
+          # that act on "ALL TABLES" (e.g. the anon REVOKE near the top of the
+          # file) reach tables created further down only on the next pass,
+          # so one pass would show those grants as drift.
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
           psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
           grep -vE 'CREATE EXTENSION IF NOT EXISTS pg_(cron|net);' docs/specs/infra/cron-schedules.sql \
             | psql "$FRESH_URL" -q -v ON_ERROR_STOP=1
