@@ -216,19 +216,32 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
 
-      - name: Simulate production drift (out-of-band #867 objects)
-        # Production carries objects from a hand-applied migration that the
-        # schema file never had: observations.country_code, a BEFORE trigger
-        # filling it, and badge_eligible_country_diversity(integer) with a
-        # parameter DEFAULT. CREATE OR REPLACE cannot drop that default, which
-        # broke db-apply after #1308. Recreate them here so the second pass
-        # must apply over them, as production does.
+      - name: "Simulate production drift (out-of-band #867 objects)"
+        # Production carries objects from the hand-applied #867 migration:
+        # observations.country_code, a trigger filling it (name unknown, so
+        # both candidate names run the #867-proposed body, which reads
+        # places columns that do not exist), and
+        # badge_eligible_country_diversity(integer) with a parameter DEFAULT
+        # (CREATE OR REPLACE cannot drop it; that broke db-apply after
+        # #1308). The second pass must apply over all of it, as production
+        # does, and converge it (checked after that pass).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
           ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS country_code text;
           CREATE OR REPLACE FUNCTION public.fill_observation_country_code()
             RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp
-            AS $$ BEGIN RETURN NEW; END $$;
+            AS $$
+            BEGIN
+              SELECT p.iso_a2 INTO NEW.country_code
+                FROM public.places p
+               WHERE p.admin_level = 0 AND ST_Contains(p.geom, NEW.location::geometry)
+               LIMIT 1;
+              RETURN NEW;
+            END $$;
+          DROP TRIGGER IF EXISTS fill_observation_country_code_trigger ON public.observations;
+          CREATE TRIGGER fill_observation_country_code_trigger
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
           DROP TRIGGER IF EXISTS trg_fill_observation_country_code ON public.observations;
           CREATE TRIGGER trg_fill_observation_country_code
             BEFORE INSERT OR UPDATE ON public.observations
@@ -245,6 +258,37 @@ jobs:
         # IF EXISTS, INSERT without ON CONFLICT, etc.).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: Drift converged (#867 adopted)
+        # After the second pass, the hand-made #867 objects must have been
+        # replaced by the schema's: exactly one trigger sets country_code (the
+        # canonical one, on INSERT / UPDATE OF location, country_code), and
+        # its function body is the schema's.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            names text[];
+          BEGIN
+            SELECT array_agg(tg.tgname::text ORDER BY tg.tgname) INTO names
+              FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+             WHERE tg.tgrelid = 'public.observations'::regclass
+               AND NOT tg.tgisinternal
+               AND (tg.tgfoid = 'public.fill_observation_country_code()'::regprocedure
+                    OR p.prosrc ~* '(NEW\.country_code\s*:?=|INTO\s+NEW\.country_code)');
+            ASSERT names = ARRAY['fill_observation_country_code_trigger'],
+              format('expected only the canonical trigger to set country_code, got %s', names);
+            ASSERT (SELECT pg_get_triggerdef(tg.oid) FROM pg_trigger tg
+                     WHERE tg.tgrelid = 'public.observations'::regclass
+                       AND tg.tgname = 'fill_observation_country_code_trigger')
+                   LIKE '%BEFORE INSERT OR UPDATE OF location, country_code ON public.observations%',
+              'canonical trigger has the schema definition';
+            ASSERT (SELECT prosrc FROM pg_proc
+                     WHERE oid = 'public.fill_observation_country_code()'::regprocedure)
+                   LIKE '%country_code_at(NEW.location)%',
+              'fill_observation_country_code() has the schema body';
+          END $$;
+          SQL
 
       - name: Apply cron-schedules.sql (parse + replay-safe)
         # cron + net schemas + functions are already stubbed in the

@@ -156,6 +156,22 @@ BEGIN
                   WHERE n.nspname = 'public' AND p.proname = 'badge_eligible_country_diversity'
                     AND p.pronargdefaults = 0)
     THEN missing := array_append(missing, 'public.badge_eligible_country_diversity() (schema version, no parameter default)'); END IF;
+  -- #867 adopted: observations.country_code is kept by the schema's trigger.
+  -- Checked by definition, not name: production's hand-made trigger may carry
+  -- the same name with another body.
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+                  WHERE tg.tgrelid = 'public.observations'::regclass
+                    AND tg.tgname = 'fill_observation_country_code_trigger' AND NOT tg.tgisinternal
+                    AND pg_get_triggerdef(tg.oid) LIKE '%BEFORE INSERT OR UPDATE OF location, country_code%'
+                    AND p.prosrc LIKE '%country_code_at(NEW.location)%')
+    THEN missing := array_append(missing, 'public.observations trigger fill_observation_country_code_trigger (schema definition)'); END IF;
+  -- ...and no other trigger writes the column behind its back (the schema
+  -- warns about such a trigger but does not drop it: it may do more).
+  IF EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+              WHERE tg.tgrelid = 'public.observations'::regclass AND NOT tg.tgisinternal
+                AND tg.tgname <> 'fill_observation_country_code_trigger'
+                AND p.prosrc ~* '(NEW\.country_code\s*:?=|INTO\s+NEW\.country_code)')
+    THEN missing := array_append(missing, 'no other observations trigger setting country_code (see docs/runbooks/schema-drift.md)'); END IF;
 
   -- Module 28 — Community discovery (Nearby RPCs, both centroid- and GPS-based)
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby')    THEN missing := array_append(missing, 'public.community_observers_nearby()'); END IF;
