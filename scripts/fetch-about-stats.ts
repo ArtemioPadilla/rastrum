@@ -7,7 +7,7 @@
  * (Astro frontmatter runs in Node during static build).
  *
  * Stats produced:
- *   - total_observations : non-deleted observation rows visible to anon
+ *   - total_observations : observation rows visible to anon (RLS)
  *   - total_observers    : rows in community_observers (public profiles)
  *   - total_species      : distinct primary_taxon_id over public obs
  *   - generated_at       : ISO timestamp of this run
@@ -119,8 +119,8 @@ async function main() {
   }
 
   const [obsCount, observerCount, speciesCount] = await Promise.all([
-    exactCount(url, key, 'observations?select=id&deleted_at=is.null'),
-    exactCount(url, key, 'community_observers?select=user_id'),
+    exactCount(url, key, 'observations?select=id'),
+    exactCount(url, key, 'community_observers?select=id'),
     distinctSpeciesCount(url, key),
   ]);
 
