@@ -23,9 +23,6 @@ const ALLOWLIST: Record<string, string> = {
   badge_eligible_country_diversity:
     'award-badges "country_diversity" (Globetrotter, #867): the SQL predicate was never written, '
     + 'so the badge is never awarded. Schema work for lane L1.',
-  refresh_materialized_view_safely:
-    'recompute-user-stats refreshes mv_user_observation_counts and mv_recent_species through it; '
-    + 'every call errors and is logged per view. Schema work for lane L1.',
 };
 
 function sourceFiles(dir: string): string[] {

@@ -14038,3 +14038,58 @@ $$;
 -- (remediation block above), which would otherwise re-grant on every apply.
 REVOKE EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO service_role;
+
+-- ============================================================
+-- Edge Function RPCs that were called but never defined
+-- ============================================================
+-- Found by tests/unit/edge-function-rpcs-exist.test.ts. Both are service_role
+-- only, revoked here, after the blanket GRANT ... TO authenticated above,
+-- which would otherwise re-grant them on every apply.
+
+-- recompute-user-stats (#713) refreshes its materialized views through this.
+-- REFRESH needs the view's owner, which service_role is not, hence DEFINER.
+-- Only the views named below can be refreshed: the argument is compared
+-- against a fixed list and each branch runs a static statement, so no
+-- caller-supplied identifier ever reaches SQL. CONCURRENTLY (readers are not
+-- blocked; both views have the unique index it needs) once the view is
+-- populated, a plain REFRESH before that.
+CREATE OR REPLACE FUNCTION public.refresh_materialized_view_safely(view_name text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_populated boolean;
+BEGIN
+  IF view_name IS NULL OR view_name NOT IN ('mv_user_observation_counts', 'mv_recent_species') THEN
+    RAISE EXCEPTION 'refresh_materialized_view_safely: "%" is not a refreshable view', view_name
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  SELECT m.ispopulated INTO v_populated
+    FROM pg_catalog.pg_matviews m
+   WHERE m.schemaname = 'public' AND m.matviewname = view_name;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'refresh_materialized_view_safely: public.% does not exist', view_name
+      USING ERRCODE = 'undefined_table';
+  END IF;
+
+  IF view_name = 'mv_user_observation_counts' THEN
+    IF v_populated THEN
+      REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_user_observation_counts;
+    ELSE
+      REFRESH MATERIALIZED VIEW public.mv_user_observation_counts;
+    END IF;
+  ELSE
+    IF v_populated THEN
+      REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_recent_species;
+    ELSE
+      REFRESH MATERIALIZED VIEW public.mv_recent_species;
+    END IF;
+  END IF;
+END
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.refresh_materialized_view_safely(text) TO service_role;
