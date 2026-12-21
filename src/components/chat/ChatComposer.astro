@@ -153,7 +153,15 @@ const tr = t(lang);
         <span data-csl>{tr.chat.send}</span>
       </button>
     </div>
-    <p id="chat-attach-error" class="hidden text-xs text-red-600 dark:text-red-400"></p>
+    <p
+      id="chat-attach-error"
+      class="hidden text-xs text-red-600 dark:text-red-400"
+      role="status"
+      data-sign-in={tr.chat.attach_sign_in}
+      data-sign-in-link={tr.chat.attach_sign_in_link}
+      data-sign-in-href={getLocalizedPath(lang, routes.signIn[lang] + '/')}
+      data-failed={tr.chat.attach_failed}
+    ></p>
   </div>
 </form>
 
