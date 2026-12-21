@@ -254,6 +254,30 @@ jobs:
             ASSERT bad IS NULL, format('PUBLIC EXECUTE on: %s', bad);
             ASSERT NOT has_function_privilege('anon', 'public.country_code_at(geography)', 'EXECUTE'),
               'anon cannot execute country_code_at';
+            -- Column-gated objects: no table-level privilege survives the
+            -- apply (they are narrowed right after the blanket grants).
+            ASSERT NOT has_table_privilege('anon', 'public.observations', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.observations', 'SELECT'),
+              'no table-level SELECT on observations for anon/authenticated';
+            ASSERT NOT has_column_privilege('anon', 'public.observations', 'location', 'SELECT')
+               AND NOT has_column_privilege('authenticated', 'public.observations', 'location', 'SELECT'),
+              'observations.location not readable by anon/authenticated';
+            ASSERT NOT has_table_privilege('authenticated', 'public.users', 'UPDATE'),
+              'no table-level UPDATE on users for authenticated';
+            ASSERT NOT has_column_privilege('authenticated', 'public.users', 'is_expert', 'UPDATE')
+               AND NOT has_column_privilege('authenticated', 'public.users', 'credentialed_researcher', 'UPDATE'),
+              'authenticated cannot update is_expert / credentialed_researcher';
+            ASSERT NOT has_table_privilege('anon', 'public.sponsorships', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.sponsorships', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE'),
+              'sponsorships SELECT / sponsor_pools UPDATE are column-level only';
+            SELECT array_agg(c.relname::text ORDER BY 1) INTO bad
+              FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r
+             WHERE c.relnamespace = 'public'::regnamespace
+               AND c.relname IN ('mv_user_observation_counts', 'mv_recent_species',
+                                 'user_metrics_percentile', 'user_metrics_percentile_state')
+               AND has_table_privilege(r, c.oid, 'SELECT');
+            ASSERT bad IS NULL, format('client SELECT on materialized views: %s', bad);
             SELECT array_agg(c.relname::text || ':' || priv ORDER BY 1) INTO bad
               FROM pg_class c, unnest(ARRAY['USAGE', 'UPDATE']) priv
              WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S'
@@ -377,6 +401,61 @@ jobs:
         # IF EXISTS, INSERT without ON CONFLICT, etc.).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: Column-gated objects are narrowed right after the blanket grants
+        # db-apply runs the file statement by statement. Replay it on this
+        # (already applied) database only up to the end of the early
+        # narrowing blocks, as an apply that stops there would, and check no
+        # client holds the blanket privileges on column-gated objects; then
+        # up to just before their late blocks, to check nothing in between
+        # re-opens them.
+        run: |
+          sed -n '1,/^\$narrow_column_gated\$;$/p' docs/specs/infra/supabase-schema.sql > "$RUNNER_TEMP/head.sql"
+          grep -q '^\$narrow_column_gated\$;$' "$RUNNER_TEMP/head.sql"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/head.sql" > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            bad text[];
+          BEGIN
+            SELECT array_agg(o) INTO bad FROM (VALUES
+              ('anon SELECT observations',          has_table_privilege('anon', 'public.observations', 'SELECT')),
+              ('authenticated SELECT observations', has_table_privilege('authenticated', 'public.observations', 'SELECT')),
+              ('anon SELECT observations.location', has_column_privilege('anon', 'public.observations', 'location', 'SELECT')),
+              ('authenticated UPDATE users',        has_table_privilege('authenticated', 'public.users', 'UPDATE')),
+              ('authenticated UPDATE users.is_expert', has_column_privilege('authenticated', 'public.users', 'is_expert', 'UPDATE')),
+              ('authenticated UPDATE users.credentialed_researcher',
+                 has_column_privilege('authenticated', 'public.users', 'credentialed_researcher', 'UPDATE')),
+              ('anon SELECT users',                 has_table_privilege('anon', 'public.users', 'SELECT')),
+              ('anon SELECT sponsorships',          has_table_privilege('anon', 'public.sponsorships', 'SELECT')),
+              ('authenticated UPDATE sponsor_pools', has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE')),
+              ('anon SELECT mv_user_observation_counts', has_table_privilege('anon', 'public.mv_user_observation_counts', 'SELECT')),
+              ('authenticated SELECT user_metrics_percentile',
+                 has_table_privilege('authenticated', 'public.user_metrics_percentile', 'SELECT'))
+            ) AS t(o, held) WHERE held;
+            ASSERT bad IS NULL, format('still open right after the blanket grants: %s', bad);
+            ASSERT has_column_privilege('anon', 'public.observations', 'location_public', 'SELECT')
+               AND has_column_privilege('authenticated', 'public.users', 'display_name', 'UPDATE'),
+              'the granted columns are usable';
+          END $$;
+          SQL
+          # And nothing in between re-opens them: for each object, replay up to
+          # just before its own late narrowing and check that object there.
+          check() { # <stop-before line regex> <role> <privilege> <object>
+            sed -n "/$1/q;p" docs/specs/infra/supabase-schema.sql > "$RUNNER_TEMP/part.sql"
+            test "$(wc -l < "$RUNNER_TEMP/part.sql")" -gt 2000
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/part.sql" > /dev/null
+            held=$(psql "$DATABASE_URL" -At -c "SELECT has_table_privilege('$2', 'public.$4', '$3')")
+            if [ "$held" != "f" ]; then echo "$2 holds table-level $3 on $4 before its late narrowing" >&2; exit 1; fi
+          }
+          check '^REVOKE UPDATE ON public\.users FROM authenticated;$' authenticated UPDATE users
+          check '^REVOKE SELECT ON public\.sponsorships FROM anon, authenticated;$' anon SELECT sponsorships
+          check '^REVOKE UPDATE, DELETE ON public\.sponsor_pools FROM anon, authenticated;$' authenticated UPDATE sponsor_pools
+          check '^REVOKE SELECT ON public\.observations FROM anon, authenticated;$' authenticated SELECT observations
+          check '^REVOKE SELECT ON public\.mv_user_observation_counts FROM PUBLIC, anon, authenticated;$' anon SELECT mv_user_observation_counts
+          check '^REVOKE ALL    ON public\.user_metrics_percentile FROM anon;$' anon SELECT user_metrics_percentile
+          # Restore the full state for the steps after this one.
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
 
       - name: Drift converged (#867 adopted)
         # After the second pass, the hand-made #867 objects must have been
