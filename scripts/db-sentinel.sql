@@ -180,6 +180,14 @@ BEGIN
                   AND indexdef = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)')
     THEN missing := array_append(missing, 'public.idx_obs_country_code (schema definition)'); END IF;
 
+  -- Orphaned SECURITY DEFINER function from #766 (drop pending): if it
+  -- exists, no client role may execute it.
+  IF EXISTS (SELECT 1 FROM pg_proc p
+              WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'nearby_similar_species'
+                AND (has_function_privilege('anon', p.oid, 'EXECUTE')
+                     OR has_function_privilege('authenticated', p.oid, 'EXECUTE')))
+    THEN missing := array_append(missing, 'public.nearby_similar_species() not executable by anon/authenticated'); END IF;
+
   -- Module 28 — Community discovery (Nearby RPCs, both centroid- and GPS-based)
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby')    THEN missing := array_append(missing, 'public.community_observers_nearby()'); END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby_at') THEN missing := array_append(missing, 'public.community_observers_nearby_at()'); END IF;
