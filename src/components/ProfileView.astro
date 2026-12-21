@@ -367,7 +367,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { escAttr } from '../lib/karma';
   import { tierForKarma } from '../lib/karma-frame';
-  import type { UserProfile } from '../lib/types';
+  import { USER_PROFILE_COLUMNS, type UserProfile } from '../lib/types';
   import { listCredentials } from '../lib/sponsorships';
 
   const signedOut    = document.getElementById('signed-out') as HTMLDivElement | null;
@@ -406,7 +406,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
     const { data: profile } = await supabase
       .from('users')
-      .select('*')
+      .select(USER_PROFILE_COLUMNS)
       .eq('id', user.id)
       .maybeSingle<UserProfile>();
 

@@ -1,0 +1,141 @@
+/**
+ * public.users reads use explicit column lists, and signed-out surfaces read
+ * only the columns anon is granted.
+ *
+ * RLS admits every users row (users_public_read), so column grants are the
+ * only gate. anon gets the column list in the "ANON: USERS COLUMN-LEVEL
+ * SELECT" block at the end of supabase-schema.sql; PostgREST answers
+ * select=* (or a column outside the list) with "permission denied", so a
+ * signed-out page that asks for one breaks outright. Same rule as the
+ * observations column block.
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { USER_PROFILE_COLUMNS } from '../../src/lib/types';
+
+const ROOT = join(__dirname, '../..');
+const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8');
+
+function files(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return files(p);
+    return e.isFile() && /\.(astro|ts)$/.test(e.name) && !/\.test\.ts$/.test(e.name) ? [p] : [];
+  });
+}
+
+/** Columns selected from users in a source file: direct reads and embeds. */
+function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
+  const out: Array<{ cols: string[]; raw: string }> = [];
+  for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)([\s\S]{0,200}?)\.(select|update|insert|upsert|delete)\(\s*(?:(['"`])([^'"`]*)\3|([A-Z_]+)\b)?/g)) {
+    if (m[2] !== 'select') continue;
+    // A named list: only USER_PROFILE_COLUMNS is known; anything else is unreadable here.
+    const list = m[4] ?? (m[5] === 'USER_PROFILE_COLUMNS' ? USER_PROFILE_COLUMNS : '*');
+    out.push({ cols: list.split(',').map((c) => c.trim()).filter(Boolean), raw: m[0].slice(0, 80) });
+  }
+  // Embeds: users(...), users!fk(...), users:fk(...), alias:users!fk!inner(...)
+  for (const m of src.matchAll(/\busers(?:\s*![\w!]+|\s*:\s*\w+(?:![\w!]+)?)?\s*\(([^()]*)\)/g)) {
+    const before = src.slice(Math.max(0, m.index! - 1), m.index!);
+    if (/[\w.]/.test(before)) continue; // part of another identifier
+    if (/^\s*$/.test(m[1]) || /\b(the|for|signed|last|with)\b/.test(m[1])) continue; // prose
+    out.push({ cols: m[1].split(',').map((c) => c.trim()).filter(Boolean), raw: m[0] });
+  }
+  return out;
+}
+
+function anonGrant(): string[] {
+  const block = schema.split('-- ANON: USERS COLUMN-LEVEL SELECT')[1] ?? '';
+  const m = block.match(/GRANT SELECT \(([^)]*)\) ON public\.users TO anon;/);
+  return m ? m[1].split(',').map((c) => c.trim()).filter(Boolean) : [];
+}
+
+/** Pages a signed-out visitor can open, and the code they run. */
+const PUBLIC_SURFACES = [
+  'src/components/PublicProfileViewV2.astro',
+  'src/components/ExploreRecentView.astro',
+  'src/components/DiscoverFeedView.astro',
+  'src/pages/share/obs/index.astro',
+  'src/components/Comments.astro',
+  'src/components/FollowersView.astro',
+  'src/components/FollowingView.astro',
+  'src/components/PokedexView.astro',
+  'src/components/UserListDetailView.astro',
+  'src/components/SpeciesListsView.astro',
+  'src/components/home/HomeObservadorDelMes.astro',
+  'src/lib/home-loaders.ts',
+  'cloudflare-workers/og-card/src/observation.ts',
+];
+
+/** Reads in a PUBLIC_SURFACES file that only run for the signed-in owner of
+ *  the row (they use the session's user id), with where they are. */
+const OWN_ROW_ONLY: Record<string, string> = {
+  'src/lib/home-loaders.ts: timezone': 'loadHeroInputs(c, userId): the signed-in hero card',
+};
+
+/** Never readable by anon (owner decision). */
+const PRIVATE = [
+  'birthday', 'centroid_geog', 'timezone', 'notification_prefs', 'last_observation_defaults',
+  'email_notifications_enabled', 'grace_until', 'credentialed_by', 'last_digest_sent_at',
+  'last_active_at', 'dismissed_privacy_intro_at', 'onboarding_completed_at',
+  'streak_digest_opt_in', 'surprises_opt_in',
+];
+
+describe('public.users reads', () => {
+  const srcFiles = files(join(ROOT, 'src'));
+
+  it('the parser finds reads (sanity)', () => {
+    const all = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8')));
+    expect(all.length).toBeGreaterThan(50);
+    expect(anonGrant()).toContain('username');
+  });
+
+  it("no select('*') (or no list) on users anywhere in src", () => {
+    const bad = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8'))
+      .filter((r) => r.cols.includes('*'))
+      .map((r) => `${relative(ROOT, f)}: ${r.raw}`));
+    expect(bad, 'use an explicit column list (USER_PROFILE_COLUMNS for the own row)').toEqual([]);
+  });
+
+  it('signed-out surfaces read only columns anon is granted', () => {
+    const granted = new Set(anonGrant());
+    const bad: string[] = [];
+    for (const f of PUBLIC_SURFACES) {
+      for (const r of usersReads(readFileSync(join(ROOT, f), 'utf8'))) {
+        for (const c of r.cols) if (!granted.has(c) && !(`${f}: ${c}` in OWN_ROW_ONLY)) bad.push(`${f}: ${c}`);
+      }
+    }
+    expect(bad, 'grant it in the anon users block (if it is public) or stop reading it').toEqual([]);
+  });
+
+  it('the anon grant never includes a private column', () => {
+    const granted = anonGrant();
+    expect(granted.length).toBeGreaterThan(10);
+    expect(granted.filter((c) => PRIVATE.includes(c))).toEqual([]);
+  });
+
+  it('the profile forms load every users field they write back (saving must not blank one)', () => {
+    const loaded = new Set(USER_PROFILE_COLUMNS.split(',').map((c) => c.trim()));
+    for (const f of ['src/components/ProfileEditForm.astro', 'src/components/ProfileBasicForm.astro']) {
+      const src = readFileSync(join(ROOT, f), 'utf8');
+      const payload = src.match(/const payload: Record<string, unknown> = \{([\s\S]*?)\n {4}\};/);
+      expect(payload, f).toBeTruthy();
+      const written = [...payload![1].matchAll(/^\s+([a-z_]+):/gm)].map((m) => m[1])
+        .filter((k) => k !== 'country_code' && k !== 'community_visible'); // via buildCommunityDiscoveryPayload
+      expect(written.length, f).toBeGreaterThan(8);
+      expect(written.filter((k) => !loaded.has(k)), f).toEqual([]);
+    }
+  });
+
+  it('USER_PROFILE_COLUMNS names real users columns', () => {
+    const cols = new Set<string>();
+    const table = schema.match(/CREATE TABLE IF NOT EXISTS public\.users\s*\(([\s\S]*?)\n\);/);
+    for (const m of (table?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)) cols.add(m[1]);
+    for (const m of schema.matchAll(/ALTER TABLE (?:IF EXISTS )?public\.users\b([^;]*);/g)) {
+      for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_]+)/g)) cols.add(c[1]);
+    }
+    expect(cols.size).toBeGreaterThan(40);
+    const missing = USER_PROFILE_COLUMNS.split(',').map((c) => c.trim()).filter((c) => !cols.has(c));
+    expect(missing).toEqual([]);
+  });
+});

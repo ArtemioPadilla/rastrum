@@ -14438,3 +14438,76 @@ BEGIN
   END LOOP;
 END
 $$;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- ANON: USERS COLUMN-LEVEL SELECT + AUTHENTICATED-ONLY VIEWS (2026-12-21)
+-- ════════════════════════════════════════════════════════════════════════
+-- The blanket `GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon` near
+-- the top re-grants table-level SELECT on every apply, and views count as
+-- tables there. So, as with observations above, this block must come
+-- after it (keep it at the end) and narrows anon again on every apply.
+--
+-- 1. Views the schema grants only to authenticated: the blanket grant gave
+--    them to anon too. community_observers_with_centroid's lack of an anon
+--    grant is the M28 security gate (CLAUDE.md, community rule 1).
+REVOKE SELECT ON public.community_observers_with_centroid FROM anon;
+REVOKE SELECT ON public.moderator_trust_scores FROM anon;
+
+-- 2. public.users: RLS (users_public_read) admits every row, so columns are
+--    the only gate. anon may read exactly the columns that signed-out
+--    surfaces use: public profile, explore/discover feeds, share/obs,
+--    comments, followers/following, community pages and views, the og-card
+--    Worker, and the users subqueries inside public-read RLS policies
+--    (user_badges, user_streaks, follows: profile_public,
+--    gamification_opt_in) and SECURITY INVOKER helpers (can_see_facet reads
+--    profile_privacy). Every other column is private to anon: birthday,
+--    centroid_geog, timezone, notification_prefs, opt-in preferences,
+--    activity timestamps, credential bookkeeping, and so on.
+--
+-- ⚠ MAINTENANCE: a new users column is private to anon unless added here.
+-- Add it only if a signed-out surface needs it; client code must use
+-- explicit column lists on users (select('*') would fail for anon).
+-- Guarded by tests/sql/rls.sql (anon-users-*) and
+-- tests/unit/users-select-explicit.test.ts.
+--
+-- Column-level REVOKE does not subtract from a table-level GRANT, and a
+-- column dropped from the list below would keep an earlier column grant,
+-- so: revoke table-level SELECT, revoke column SELECT on every column,
+-- then grant the list.
+REVOKE SELECT ON public.users FROM anon;
+DO $revoke_anon_users_columns$
+DECLARE
+  v_cols text;
+BEGIN
+  SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) INTO v_cols
+    FROM pg_attribute
+   WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped;
+  EXECUTE format('REVOKE SELECT (%s) ON public.users FROM anon', v_cols);
+END
+$revoke_anon_users_columns$;
+GRANT SELECT (
+  id,
+  username,
+  display_name,
+  bio,
+  avatar_url,
+  region_primary,
+  country_code,
+  joined_at,
+  is_expert,
+  expert_taxa,
+  credentialed_researcher,
+  karma_total,
+  karma_updated_at,
+  observation_count,
+  species_count,
+  obs_count_7d,
+  obs_count_30d,
+  last_observation_at,
+  follower_count,
+  following_count,
+  profile_public,
+  profile_privacy,
+  gamification_opt_in,
+  hide_from_leaderboards
+) ON public.users TO anon;
