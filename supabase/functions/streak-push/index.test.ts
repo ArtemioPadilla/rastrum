@@ -31,7 +31,7 @@ interface World {
   failUsers?: boolean;
 }
 
-async function run(w: World, now = NOW) {
+async function run(w: World, now = NOW, body = '{}') {
   const keys = await vapidKeys();
   const sent: string[] = [];
   const rpcCalls: Array<Record<string, unknown>> = [];
@@ -62,7 +62,7 @@ async function run(w: World, now = NOW) {
   };
   try {
     const send = (endpoint: string) => { sent.push(endpoint); return Promise.resolve({ ok: true, status: 201 }); };
-    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }), { send, now: () => now });
+    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' }, body }), { send, now: () => now });
     return { status: res.status, body: await res.json(), sent, rpcCalls, errors };
   } finally {
     globalThis.fetch = original;
@@ -97,14 +97,23 @@ Deno.test('streak-push: the users read failing is a 500 and a function_errors ro
   assertEquals(r.errors.map((e) => e.code), ['users_read_failed']);
 });
 
-Deno.test('streak-push: each timezone is reminded at 19:xx local, once a day', async () => {
+const HOURLY = '{"mode":"hourly"}';
+
+Deno.test('streak-push hourly mode: each timezone is reminded at 19:xx local, once a day', async () => {
   // 22:55 in Mexico City: not this run (it went out at 19:55).
-  const late = await run({ rpc: true }, new Date('2026-12-21T04:55:00Z'));
+  const late = await run({ rpc: true }, new Date('2026-12-21T04:55:00Z'), HOURLY);
   assertEquals([late.sent, late.body.candidates], [[], 0]);
+  assertEquals((await run({ rpc: true }, NOW, HOURLY)).sent, ['https://push.test/u1']);
   // São Paulo (UTC-3) is reminded at 22:55 UTC = 19:55 local, outside the
-  // default quiet hours (the old fixed 01:55 UTC run was 22:55 there).
-  const sp = await run({ rpc: true, tz: 'America/Sao_Paulo', last: '2026-12-19' }, new Date('2026-12-20T22:55:00Z'));
+  // default quiet hours (the fixed 01:55 UTC run is 22:55 there).
+  const sp = await run({ rpc: true, tz: 'America/Sao_Paulo', last: '2026-12-19' }, new Date('2026-12-20T22:55:00Z'), HOURLY);
   assertEquals(sp.sent, ['https://push.test/u1']);
+});
+
+Deno.test('streak-push without the hourly body keeps the once-a-day run for every timezone', async () => {
+  // Bogotá (UTC-5) is 20:55 at the 01:55 UTC run: still reminded.
+  const r = await run({ rpc: true, tz: 'America/Bogota', last: '2026-12-19' });
+  assertEquals(r.sent, ['https://push.test/u1']);
 });
 
 Deno.test('streak-push: quiet hours hold the push', async () => {

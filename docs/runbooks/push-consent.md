@@ -26,12 +26,15 @@ question: may we send this person this push now?
 
 ## Streak reminders and timezones
 
-streak-push handles a push subscription only in a run where the
-subscription's local time is 19:xx. With the cron hourly at :55, every
-timezone gets one reminder at 19:55 local, outside the default quiet
-hours. Until the cron moves from 01:55 UTC to hourly (a follow-up shipped
-after this version is deployed), only UTC-6 subscriptions (19:55 local at
-01:55 UTC, the original audience) are reminded.
+With body `{"mode":"hourly"}` (an hourly cron at :55), streak-push handles
+a push subscription only in the run where the subscription's local time
+is 19:xx, so every timezone gets one reminder at 19:55 local, outside the
+default quiet hours. With any other body it keeps the original once-a-day
+run (01:55 UTC) for every subscription; there, UTC-3 is at 22:55, inside
+the default quiet hours, so those reminders are held. The cron moves to
+hourly with that body in a follow-up, shipped after this version is
+deployed (an hourly cron calling an older version would remind everyone
+every hour).
 
 ## Fail closed
 

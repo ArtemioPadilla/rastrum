@@ -3,12 +3,13 @@
  *
  * Spec: docs/runbooks/ux-backlog.md → ux-streak-push.
  *
- * Each push subscription is handled only in a run where its own local time
- * (push_subscriptions.tz) is 19:xx, so with an hourly cron at :55 every
- * timezone gets one reminder at 19:55 local, outside the default 22–07
- * quiet hours. (The cron moves from 01:55 UTC to hourly in a follow-up,
- * after this version is deployed: an hourly cron calling the old version
- * would remind everyone every hour.) For every push subscription whose owner has streak_digest_opt_in = true
+ * Body {"mode":"hourly"} (an hourly cron at :55): a push subscription is
+ * handled only in the run where its own local time (push_subscriptions.tz)
+ * is 19:xx, so every timezone gets one reminder at 19:55 local, outside
+ * the default 22–07 quiet hours. Any other body: the original once-a-day
+ * run (01:55 UTC) for every subscription. The cron switches to hourly in a
+ * follow-up, after this version is deployed: an hourly cron calling the
+ * old version would remind everyone every hour. For every push subscription whose owner has streak_digest_opt_in = true
  * and whose `user_streaks.last_qualifying_day` is exactly *yesterday*
  * (== streak alive but at risk of breaking tomorrow), send one Web Push
  * via the VAPID-authenticated transport.
@@ -164,6 +165,16 @@ function tzYesterday(tz: string, when = new Date()): string {
 
 // ─────────────── HTTP handler ───────────────
 
+/** {"mode":"hourly"} in the body selects the per-timezone schedule. */
+export async function isHourlyRun(req: Request): Promise<boolean> {
+  try {
+    const body = await req.clone().json();
+    return (body as { mode?: unknown } | null)?.mode === 'hourly';
+  } catch {
+    return false;
+  }
+}
+
 type Sender = (endpoint: string, key: CryptoKey, vapidPub: string, subject: string) => Promise<{ ok: boolean; status: number }>;
 
 export async function handler(
@@ -174,6 +185,7 @@ export async function handler(
   const now = (deps.now ?? (() => new Date()))();
   const denied = requireCronSecret(req);
   if (denied) return denied;
+  const hourly = await isHourlyRun(req);
 
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -240,7 +252,7 @@ export async function handler(
   let errored = 0;
 
   for (const sub of subs) {
-    if (localHour(resolveTz(sub.tz), now) !== STREAK_LOCAL_HOUR) continue;
+    if (hourly && localHour(resolveTz(sub.tz), now) !== STREAK_LOCAL_HOUR) continue;
     if (!optedIn.has(sub.user_id)) continue;
     const streak = streakByUser.get(sub.user_id);
     if (!streak || streak.days < 1) continue;
