@@ -14065,6 +14065,31 @@ GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO ser
 -- country are mostly Mexican protected areas) count for no country; full
 -- coverage needs a country-boundary dataset.
 -- INVOKER: the only caller is service_role, which bypasses RLS.
+-- Production drift: #867 (May 2026) was applied by hand and never committed.
+-- Production has its own badge_eligible_country_diversity(integer) whose
+-- parameter has a DEFAULT, and CREATE OR REPLACE cannot remove a parameter
+-- default ("cannot remove parameter defaults from existing function"), which
+-- stopped db-apply at this statement. So it is dropped first, but only when
+-- it cannot be replaced in place (a parameter default, or another return
+-- type); otherwise CREATE OR REPLACE keeps its OID and ACL, with no window
+-- where it is missing or has default grants. Dropping is safe: the only
+-- caller (award-badges) always passes p_min, the out-of-band version never
+-- awarded anything (no Globetrotter rows exist), and a plain DROP (no
+-- CASCADE) fails loudly if anything depends on it.
+-- The same migration also added observations.country_code and probably
+-- fill_observation_country_code() + its trigger; those are left alone here
+-- (see docs/runbooks/schema-drift.md).
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_proc p
+     WHERE p.oid = to_regprocedure('public.badge_eligible_country_diversity(integer)')
+       AND (p.pronargdefaults > 0 OR NOT p.proretset OR p.prorettype <> 'uuid'::regtype)
+  ) THEN
+    DROP FUNCTION public.badge_eligible_country_diversity(integer);
+  END IF;
+END
+$$;
 CREATE OR REPLACE FUNCTION public.badge_eligible_country_diversity(p_min integer)
 RETURNS SETOF uuid
 LANGUAGE sql
