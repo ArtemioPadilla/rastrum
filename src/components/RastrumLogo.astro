@@ -1,0 +1,42 @@
+---
+// The Rastrum mark, inlined so pages make no request for it and the dev
+// toolbar's audit has no <img> to fetch. Pass `alt` when the logo is the
+// only name for its link or region; leave it out when visible text beside it
+// already says "Rastrum" (then it is decorative and hidden from AT).
+//
+// Drawn from public/rastrum-logo.svg (still used by the service worker for
+// push notification icons). That file's four secondary vein paths are
+// malformed (`C` with two points); browsers draw nothing for them but, once
+// inline, log a parse error per path on every page, so they are left out
+// here. The rendered mark is unchanged.
+interface Props {
+  class?: string;
+  width?: number;
+  height?: number;
+  alt?: string;
+}
+const { class: cls = '', width = 24, height = 24, alt } = Astro.props;
+---
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  viewBox="0 0 100 100"
+  width={width}
+  height={height}
+  class={cls || undefined}
+  role={alt ? 'img' : undefined}
+  aria-label={alt}
+  aria-hidden={alt ? undefined : 'true'}
+  focusable="false"
+>
+  {alt && <title>{alt}</title>}
+  <path d="M 0 100 C 0 20, 20 0, 100 0 C 100 80, 80 100, 0 100 Z" fill="#2E8B57" />
+  <path d="M 0 100 C 40 60, 60 40, 100 0 C 100 80, 80 100, 0 100 Z" fill="#247548" />
+  <path d="M 5 95 C 35 65, 65 35, 95 5" stroke="#4AC27E" stroke-width="1.5" fill="none" stroke-linecap="round" opacity="0.6" />
+  <g transform="translate(0, -1)" fill="#FFFFFF">
+    <path d="M 30 58 C 33 52, 40 49, 50 49 C 60 49, 67 52, 70 58 C 74 64, 74 70, 69 74 C 66 78, 60 79, 55 75 C 52 78, 48 78, 45 75 C 40 79, 34 78, 31 74 C 26 70, 26 64, 30 58 Z" />
+    <ellipse cx="27" cy="44" rx="6.5" ry="8" transform="rotate(-35 27 44)" />
+    <ellipse cx="40" cy="29" rx="7" ry="8.5" transform="rotate(-12 40 29)" />
+    <ellipse cx="60" cy="29" rx="7" ry="8.5" transform="rotate(12 60 29)" />
+    <ellipse cx="73" cy="44" rx="6.5" ry="8" transform="rotate(35 73 44)" />
+  </g>
+</svg>
