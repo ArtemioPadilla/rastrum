@@ -74,6 +74,7 @@ const docHref = lang === 'es' ? getDocPath('es', 'surprises') : getDocPath('en',
     }
 
     const { getSupabase, getCachedUser } = await import('../lib/supabase.ts');
+    const { getMyProfile, invalidateMyProfile } = await import('../lib/my-profile.ts');
     const supabase = getSupabase();
     const user = await getCachedUser();
     if (!user?.id) {
@@ -85,11 +86,8 @@ const docHref = lang === 'es' ? getDocPath('es', 'surprises') : getDocPath('en',
 
     // Read current pref
     try {
-      const { data } = await supabase
-        .from('users')
-        .select('surprises_opt_in')
-        .eq('id', userId)
-        .maybeSingle();
+      // Not a public users column: read through get_my_profile().
+      const data = await getMyProfile({ fresh: true });
       const current = data?.surprises_opt_in === true;
       cb.checked = current;
       setStatus(current);
@@ -107,6 +105,7 @@ const docHref = lang === 'es' ? getDocPath('es', 'surprises') : getDocPath('en',
           .update({ surprises_opt_in: desired })
           .eq('id', userId);
         if (error) throw error;
+        invalidateMyProfile();
         setStatus(desired);
       } catch {
         cb.checked = !desired;

@@ -29,6 +29,13 @@ vi.mock('../../src/lib/supabase', () => ({
   }),
 }));
 
+// Own-row reads go through getMyProfile() (get_my_profile()); writes still
+// hit the table.
+vi.mock('../../src/lib/my-profile', () => ({
+  getMyProfile: () => Promise.resolve(mockedUser ? { id: mockedUser.id, last_observation_defaults: { ...store } } : null),
+  invalidateMyProfile: () => {},
+}));
+
 import { getObservationDefaults, setObservationDefaults } from '../../src/lib/observation-defaults';
 
 beforeEach(() => {

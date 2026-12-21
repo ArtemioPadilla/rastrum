@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { HeroInputs } from './home-hero';
 import { pickCardImageUrl } from './media-url';
+import { getMyProfile } from './my-profile';
 
 type Client = SupabaseClient;
 
@@ -77,15 +78,9 @@ export async function loadHeroInputs(c: Client, userId: string, now: Date): Prom
     loadStreak(c, userId),
     loadWatchlistHit(c, userId),
     loadValidateCount(c),
-    (async () => {
-      try {
-        const { data } = await c.from('users')
-          .select('timezone, expert_taxa')
-          .eq('id', userId)
-          .maybeSingle();
-        return data as { timezone: string | null; expert_taxa: string[] | null } | null;
-      } catch { return null; }
-    })(),
+    // timezone is not a public users column: the own row comes through
+    // getMyProfile() (get_my_profile()).
+    getMyProfile().catch(() => null),
   ]);
   return {
     streak,

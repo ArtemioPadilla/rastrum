@@ -56,6 +56,44 @@ defines everything #867 left in production, so a replay converges it.
   predicate could not remove the hand-made version's parameter default, so
   db-apply run 50723094138 stopped there until #1311.
 
+### #766 leftovers and other out-of-band objects: resolved by archiving
+
+**Status: resolved by archiving (owner approved 2026-12-21).** The drift
+report found objects in production that the file does not define, with no
+references: the tables `cascade_config` and `taxon_pair_disambiguations`, the
+functions `nearby_similar_species` (an orphan of #766, SECURITY DEFINER,
+callable by anon until #1314) and `jsonb_to_geography`, and two duplicate
+indexes on `places` (`places_geo_idx`, `places_slug_idx`).
+
+- **Archived, not dropped.** The tables and functions move to the private
+  `archive` schema (not exposed by PostgREST; no client privileges on the
+  schema or on anything in it). Their data, indexes, constraints and
+  policies move with them. They can be dropped after 2027-03-31.
+- **Safety.** The move aborts, changing nothing, if anything outside the
+  leftovers still references them: a view, a `public` function body, a
+  pg_cron command, a trigger, column default, policy, constraint, foreign
+  key, a use of a leftover table's row type, or another table's default on a
+  sequence a leftover owns. It is skipped with a warning, changing nothing,
+  if the applying role does not own every leftover or if any of their names
+  already exists in `archive`. A leftover still in public gets no client
+  privileges either way.
+- **Duplicate indexes** are dropped only when provably duplicates:
+  `places_geo_idx` when its definition equals `idx_places_geometry`'s, and
+  `places_slug_idx` when it is a plain non-unique btree on `(slug)` and a
+  unique index on `(slug)` exists. Otherwise they are kept with a warning.
+- **Sentinel.** `db-sentinel.sql` fails while any of the six is in public.
+
+**Restoring one** (as the database owner, e.g. in the SQL editor), then
+re-granting what it needs:
+
+```sql
+ALTER TABLE archive.cascade_config SET SCHEMA public;
+ALTER FUNCTION archive.jsonb_to_geography(jsonb) SET SCHEMA public;
+```
+
+A restored object is drift again: add it to `supabase-schema.sql` (and
+remove the sentinel check), or the next db-apply archives it again.
+
 ## Guards
 
 - `db-validate.yml` → "Simulate production drift": recreates the #867
@@ -63,6 +101,10 @@ defines everything #867 left in production, so a replay converges it.
   names, with #867's broken body), so the second pass must apply over them
   as production does; "Drift converged" then asserts one canonical trigger
   and the schema's function body. Add any newly found drift there.
+- `db-validate.yml` → "Leftovers archived (#766)" and "Archive and index
+  safety cases": the leftovers end in `archive` with no client privileges;
+  a still-referenced leftover aborts the apply with nothing moved; a
+  same-named index with another definition is kept with a warning.
 - `scripts/db-sentinel.sql` checks for the last objects in the file
   (`refresh_materialized_view_safely`, the badge predicate *without* a
   parameter default, and `fill_observation_country_code_trigger`), so a

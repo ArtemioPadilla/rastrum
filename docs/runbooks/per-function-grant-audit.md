@@ -122,7 +122,7 @@ These are correctly granted already; no change needed.
 | `can_see_facets` | `anon, authenticated` | Batched version of above |
 | `community_active_observers_today` | `anon, authenticated` | Public explore page |
 | `count_distinct_observed_species` | `anon, authenticated` | Public stats widget |
-| `get_species_stats` | `anon, authenticated` | Public species profile |
+| `get_species_stats` | `service_role` | No caller (retired from anon/authenticated 2026-12-21) |
 | `home_pulse_stats` | `anon, authenticated` | Public homepage stats |
 | `is_collaborator_of` | `anon, authenticated` | Privacy helper |
 | `is_project_member` | `anon, authenticated, service_role` | Project access check |
