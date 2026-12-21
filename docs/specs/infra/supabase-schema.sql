@@ -10996,13 +10996,17 @@ BEGIN
 END;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.chat_obs_card(uuid)            FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_species_card(text)        FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_project_card(text)        FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_camera_station_card(uuid) FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_observer_card(uuid)       FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_self_profile_card(uuid)   FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_entity_card(text, text)   FROM PUBLIC;
+-- Signed-in only. `FROM PUBLIC` alone leaves the explicit anon grant that a
+-- Supabase default ACL can add to new functions; production has none, so
+-- anon is revoked explicitly to keep a fresh build the same. Asserted in
+-- tests/sql/chat.sql.
+REVOKE EXECUTE ON FUNCTION public.chat_obs_card(uuid)            FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_species_card(text)        FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_project_card(text)        FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_camera_station_card(uuid) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_observer_card(uuid)       FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_self_profile_card(uuid)   FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_entity_card(text, text)   FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.chat_obs_card(uuid)             TO authenticated;
 GRANT EXECUTE ON FUNCTION public.chat_species_card(text)         TO authenticated;
@@ -11151,11 +11155,13 @@ AS $$
   ) sub;
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.chat_find_observations(jsonb, int)        FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_find_species(text, int)              FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_find_projects(text, int)             FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_find_camera_stations(uuid, int)      FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION public.chat_find_observers(text, int)            FROM PUBLIC;
+-- Signed-in only, like the cards above (chat_find_location below is the
+-- deliberate anon exception).
+REVOKE EXECUTE ON FUNCTION public.chat_find_observations(jsonb, int)        FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_find_species(text, int)              FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_find_projects(text, int)             FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_find_camera_stations(uuid, int)      FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.chat_find_observers(text, int)            FROM PUBLIC, anon;
 
 GRANT EXECUTE ON FUNCTION public.chat_find_observations(jsonb, int)         TO authenticated;
 GRANT EXECUTE ON FUNCTION public.chat_find_species(text, int)               TO authenticated;
