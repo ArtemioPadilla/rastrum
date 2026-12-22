@@ -92,6 +92,10 @@ admin Edge Function dispatcher rejects any direct call to
 with HTTP 403 and the error code
 `direct_irreversible_call_forbidden`.
 
+A request cannot exempt itself: the dispatcher drops a client-sent
+`_via_proposal` before the gate reads it (tested in
+`supabase/functions/admin/two-person-gate.test.ts`).
+
 `proposal.approve` calls the inner handler directly (not via the
 dispatcher), so the gate doesn't fire on the second leg of an
 approved proposal. As defense-in-depth against future refactors,
