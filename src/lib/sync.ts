@@ -47,6 +47,8 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   // 1. Upload every media blob that hasn't been uploaded yet. We resize
   //    images client-side first (saves storage + bandwidth, see module 10).
   const blobs = await db.mediaBlobs.where('observation_id').equals(record.id).toArray();
+  // Files the server refused for good; said once, after the row syncs.
+  const rejected: MediaRejectedDetail['reason'][] = [];
   for (const b of blobs) {
     if (b.uploaded) continue;
     let payload: Blob = b.blob;
@@ -83,6 +85,7 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         console.warn(`[rastrum] media file not uploaded (${err.reason}); syncing the observation without it`);
         await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });
         emit<MediaRejectedDetail>(SYNC_EVENTS.mediaRejected, { observation_id: record.id, blob_id: b.id, reason: err.reason });
+        rejected.push(err.reason);
         continue;
       }
       throw err;
@@ -175,11 +178,13 @@ async function syncOne(record: ObservationRecord): Promise<void> {
       // select('id'), not '*': observations has column-level SELECT grants
       // (precise `location` is owner-RPC-only) and PostgREST expands '*'
       // to every column, which now fails with permission denied.
-      const { count } = await supabase
+      const { count, error: countErr } = await supabase
         .from('observations')
         .select('id', { count: 'exact', head: true })
         .eq('observer_id', observerRef.id)
         .eq('sync_status', 'synced');
+      // Analytics only: an unread count just skips the first-observation event.
+      if (countErr) return;
       if (count === 1) {
         // This was the first synced observation.
         // Mark the moment so InstallDiscoveryHint can defer the PWA install
@@ -277,6 +282,12 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     sync_status: 'synced',
     updated_at: new Date().toISOString(),
   });
+  // Nothing else tells the person a file didn't upload (it stays on this
+  // device): one notice per observation, now that the rest really synced.
+  if (rejected.length) {
+    const reason = rejected.includes('too_large') ? 'too_large' : 'unsupported_type';
+    void import('./sync-notices').then((m) => m.notifyMediaRejected(reason)).catch(() => {});
+  }
 
   // 4.5. If the client already identified the species (e.g. BirdNET on audio,
   //      EfficientNet on image), persist that identification directly. Audio

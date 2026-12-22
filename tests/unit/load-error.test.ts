@@ -89,7 +89,7 @@ describe('<LoadError> strings', () => {
 
 // Visitors never see a database message: these pages used to put
 // `error.message` (or a "{error}" template filled with it) on screen.
-const RAW_MESSAGE = /(?:textContent\s*=|setError\(|\.replace\(\s*'\{error\}')[^;\n]*(?:\b(?:e|err|error|\w+Err|result\.error)\??\.message\b|\)\??\.message\b|errorMessage\(|res\.last_error)/;
+const RAW_MESSAGE = /(?:textContent\s*=|innerHTML\s*=|set\w*Error\(|setNodeState\(|showToast\(|\.replace\(\s*'\{error\}')[^;\n]*(?:\b(?:e|err|error|\w+Err|result\.error)\??\.message\b|\)\??\.message\b|errorMessage\(|res\.last_error)/;
 
 describe('pages show no raw error text', () => {
   it.each([
@@ -109,6 +109,7 @@ describe('pages show no raw error text', () => {
     'src/components/profile/ProfileTopSpeciesGrid.astro',
     'src/components/ProfileBasicForm.astro',
     'src/components/ProfileEditForm.astro',
+    'src/components/ObserveView2.astro', 'src/components/ObservationForm.astro', 'src/components/QuickObserveSheet.astro',
     'src/components/ProfileSecurityForm.astro', 'src/components/profile/ProfileKarmaSection.astro',
     'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
     'src/components/SpeciesListsView.astro',
@@ -127,6 +128,10 @@ describe('pages show no raw error text', () => {
       "setError(error.message);",
       "showToast(tpl.replace('{error}', res.last_error), 'err');",
       "errEl.textContent = errorMessage(err);",
+      "setAiError(errorMessage(err));",
+      "setNodeState(state, node.id, 'failed', undefined, (err as Error).message);",
+      "showToast({ message: (err as Error).message, variant: 'error' });",
+      "list.innerHTML = `<li>${escapeHtml(errorMessage(e))}</li>`;",
     ]) {
       expect(RAW_MESSAGE.test(line), line).toBe(true);
     }
