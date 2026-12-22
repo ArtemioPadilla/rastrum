@@ -660,6 +660,16 @@ BEGIN
     INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
     VALUES (('bd9e0004-0000-0000-0000-00000000000' || i)::uuid, t_plain, 'Bdgtest plainus', 0.9, 'human', true, true);
   END LOOP;
+  -- A BioBlitz that ended 10 days ago, with an observation uploaded now and
+  -- dated inside it (backdated after the 7-day upload grace): not a participant.
+  INSERT INTO public.events (slug, name, starts_at, ends_at, region_geojson, kind) VALUES
+    ('bdg-old', 'Old', now() - interval '12 days', now() - interval '10 days',
+     ST_GeogFromText('POLYGON((-20.1 -20.1,-19.9 -20.1,-19.9 -19.9,-20.1 -19.9,-20.1 -20.1))'), 'bioblitz');
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_badtz, now() - interval '11 days', ST_SetSRID(ST_MakePoint(-20.0, -20.0), 4326), 'synced');
+  -- A hidden burrow observation (moderated): earns nothing.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, evidence_type, hidden) VALUES
+    (u_utc, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced', 'burrow', true);
   -- An ended BioBlitz whose only participant has no research-grade observation.
   INSERT INTO public.events (slug, name, starts_at, ends_at, region_geojson, kind) VALUES
     ('bdg-zero', 'Zero', now() - interval '3 days', now() - interval '1 day',
@@ -687,6 +697,8 @@ BEGIN
     'evidence_first: a synced scat observation';
   ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_evidence_first('nest') u WHERE u::text LIKE in_mine),
     'evidence_first: an unsynced observation does not count';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_evidence_first('burrow') u WHERE u::text LIKE in_mine),
+    'evidence_first: a hidden observation does not count';
   ASSERT (SELECT array_agg(u) FROM public.badge_eligible_validation_given(2) u WHERE u::text LIKE in_mine) = ARRAY[u_val],
     'validation_given: two other people''s observations reach 2';
   ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_validation_given(3) u WHERE u::text LIKE in_mine),
@@ -700,7 +712,7 @@ BEGIN
     'night_count: 23:00 UTC is night in UTC (no zone, or one Postgres does not know) but not in Mexico City';
   ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_event_participation() u WHERE u::text LIKE in_mine)
        = ARRAY[u_obs, u_val, u_utc, u_live],
-    'event_participation: in the area during the event; not outside its window';
+    'event_participation: in the area during the event; not outside its window, not backdated into an old one';
   ASSERT (SELECT array_agg(u) FROM public.badge_eligible_event_top_decile() u WHERE u::text LIKE 'bd9e000%') = ARRAY[u_obs],
     'event_top_decile: top 10 % (rounded up) of an ended event, with research-grade observations; not a running one';
   ASSERT (SELECT count(*) FROM public.badge_eligible_event_participation() u WHERE u::text LIKE 'bd9e0003-%') = 8,

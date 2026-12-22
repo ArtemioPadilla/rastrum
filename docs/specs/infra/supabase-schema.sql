@@ -15287,8 +15287,9 @@ GRANT  EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) TO s
 -- ─────────────────────────────────────────────────────────────────────
 -- Predicates for the rest of the seeded catalogue (seed-badges.sql) whose
 -- data exists. Same contract: SETOF uuid of users eligible now; the
--- award-badges Edge Function diffs against user_badges. Invoker functions:
--- only service_role (which bypasses RLS) may call them.
+-- award-badges Edge Function diffs against user_badges. Observations a
+-- moderator hid do not count. Invoker functions: only service_role (which
+-- bypasses RLS) may call them.
 -- Not here because the data does not exist yet: endemic_count (no
 -- per-state endemism), gbif_count (no record of what was published),
 -- helpful_comments (nothing marks a comment helpful), governance_completion
@@ -15305,7 +15306,7 @@ AS $$
   FROM public.observations o
   JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
   JOIN public.taxa t ON t.id = i.taxon_id
-  WHERE o.sync_status = 'synced' AND t.nom059_status IS NOT NULL;
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND t.nom059_status IS NOT NULL;
 $$;
 
 -- endemic_first (region MX): a synced observation of a Mexican endemic.
@@ -15318,7 +15319,7 @@ AS $$
   FROM public.observations o
   JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
   JOIN public.taxa t ON t.id = i.taxon_id
-  WHERE o.sync_status = 'synced' AND t.is_endemic_mexico;
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND t.is_endemic_mexico;
 $$;
 
 -- habitat_count: at least p_threshold synced observations in p_habitat.
@@ -15329,7 +15330,7 @@ SET search_path = public, extensions, pg_temp
 AS $$
   SELECT o.observer_id
   FROM public.observations o
-  WHERE o.sync_status = 'synced' AND o.habitat = p_habitat
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND o.habitat = p_habitat
   GROUP BY o.observer_id
   HAVING count(*) >= greatest(p_threshold, 1);
 $$;
@@ -15342,7 +15343,7 @@ SET search_path = public, extensions, pg_temp
 AS $$
   SELECT DISTINCT o.observer_id
   FROM public.observations o
-  WHERE o.sync_status = 'synced' AND o.evidence_type = p_evidence;
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND o.evidence_type = p_evidence;
 $$;
 
 -- validation_given_count: identifications suggested on at least
@@ -15358,7 +15359,7 @@ AS $$
   JOIN public.observations o ON o.id = i.observation_id
   WHERE i.validated_by IS NOT NULL
     AND i.validated_by <> o.observer_id
-    AND o.sync_status = 'synced'
+    AND o.sync_status = 'synced' AND NOT o.hidden
   GROUP BY i.validated_by
   HAVING count(DISTINCT i.observation_id) >= greatest(p_threshold, 1);
 $$;
@@ -15388,7 +15389,7 @@ AS $$
   FROM public.observations o
   JOIN public.users u ON u.id = o.observer_id
   LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
-  WHERE o.sync_status = 'synced'
+  WHERE o.sync_status = 'synced' AND NOT o.hidden
     AND (extract(hour FROM o.observed_at AT TIME ZONE coalesce(z.name, 'UTC')) >= 20
       OR extract(hour FROM o.observed_at AT TIME ZONE coalesce(z.name, 'UTC')) < 5)
   GROUP BY o.observer_id
@@ -15396,7 +15397,8 @@ AS $$
 $$;
 
 -- event_participation: a synced observation inside a BioBlitz's area and
--- time window.
+-- time window, uploaded during it or within 7 days after (offline sync),
+-- so one backdated afterwards does not count.
 CREATE OR REPLACE FUNCTION public.badge_eligible_event_participation()
 RETURNS SETOF uuid
 LANGUAGE sql STABLE
@@ -15405,8 +15407,9 @@ AS $$
   SELECT DISTINCT o.observer_id
   FROM public.events e
   JOIN public.observations o
-    ON o.sync_status = 'synced'
+    ON o.sync_status = 'synced' AND NOT o.hidden
    AND o.observed_at >= e.starts_at AND o.observed_at <= e.ends_at
+   AND o.created_at  >= e.starts_at AND o.created_at  <= e.ends_at + interval '7 days'
    AND ST_Covers(e.region_geojson, o.location)
   WHERE e.kind = 'bioblitz';
 $$;
@@ -15424,8 +15427,9 @@ AS $$
            count(*) FILTER (WHERE i.is_research_grade) AS rg
     FROM public.events e
     JOIN public.observations o
-      ON o.sync_status = 'synced'
+      ON o.sync_status = 'synced' AND NOT o.hidden
      AND o.observed_at >= e.starts_at AND o.observed_at <= e.ends_at
+     AND o.created_at  >= e.starts_at AND o.created_at  <= e.ends_at + interval '7 days'
      AND ST_Covers(e.region_geojson, o.location)
     LEFT JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
     WHERE e.kind = 'bioblitz' AND e.ends_at < now()
