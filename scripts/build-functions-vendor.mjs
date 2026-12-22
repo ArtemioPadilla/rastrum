@@ -9,7 +9,8 @@
 // the deploy bundler fetches nothing for them, and a lock is not needed.
 //
 // Each output keeps only the names the functions import (ENTRIES), is not
-// minified, and keeps licence comments. CI rebuilds and diffs the result:
+// minified, and keeps licence comments. The bundler (rolldown) is pinned in
+// _vendor/package.json with the packages, so a rebuild is reproducible. CI rebuilds and diffs the result:
 // never edit the output by hand.
 //
 // usage: node scripts/build-functions-vendor.mjs [--check]
@@ -19,7 +20,8 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { build } from 'rolldown';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const VENDOR = join(ROOT, 'supabase/functions/_vendor');
@@ -78,6 +80,9 @@ async function buildAll(outDir) {
     cpSync(join(VENDOR, 'package.json'), join(work, 'package.json'));
     cpSync(join(VENDOR, 'package-lock.json'), join(work, 'package-lock.json'));
     execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: work, stdio: 'inherit' });
+    // The bundler is pinned in the same package.json as the inputs.
+    const rolldownEntry = createRequire(join(work, 'package.json')).resolve('rolldown');
+    const { build } = await import(pathToFileURL(rolldownEntry).href);
 
     for (const entry of ENTRIES) {
       const entryPath = join(work, `entry-${entry.file}`);
