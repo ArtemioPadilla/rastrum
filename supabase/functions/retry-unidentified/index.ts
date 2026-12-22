@@ -14,7 +14,11 @@
  *     'abandoned' (one UPDATE per run, independent of the batch) so
  *     /console/identifications/ can flag them for human ID.
  *   - Pass user_hint derived from evidence_type to bias PlantNet vs Claude.
- *   - Fire-and-forget the identify EF (no await on each call).
+ *   - Sends the batch to the identify EF concurrently and waits for the
+ *     answers: a row counts as identified only when identify says it was
+ *     saved (persisted: true). A non-2xx answer or persisted: false is
+ *     counted, recorded and makes the run answer 500; an answer with no
+ *     result (nothing recognised) is neither.
  *   - Every row picked is marked identify_retried_at before anything is
  *     sent; picks go never-tried / longest-ago first and skip rows tried in
  *     the last RETRY_AFTER_HOURS, so skipped or failing rows cannot fill
@@ -26,7 +30,7 @@ import { serve } from '@std/http/server';
 import { createClient } from '@supabase/supabase-js';
 import { deriveHint } from './_helpers.ts';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 
 const BATCH_SIZE = 20;
 const MIN_AGE_MINUTES = 10;
@@ -112,6 +116,8 @@ export async function handler(req: Request): Promise<Response> {
   let queued = 0;
   let skippedActive = 0;
   let failed = 0;
+  type Outcome = 'identified' | 'no_result' | 'not_saved' | 'identify_failed';
+  const calls: Promise<Outcome>[] = [];
 
   for (const o of obs) {
     if (o.observer_id) {
@@ -140,7 +146,7 @@ export async function handler(req: Request): Promise<Response> {
     if (!media?.url) continue;
 
     const hint = deriveHint(o.evidence_type as string | null);
-    fetch(identifyUrl, {
+    calls.push(fetch(identifyUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -153,16 +159,34 @@ export async function handler(req: Request): Promise<Response> {
         user_hint: hint,
         force_provider: hint === 'plant' ? 'plantnet' : undefined,
       }),
-    }).catch(err => {
-      console.warn(`[retry-unidentified] identify fire failed for ${o.id}:`, err);
-    });
+    }).then(async (res): Promise<Outcome> => {
+      if (!res.ok) { await res.body?.cancel(); return 'identify_failed'; }
+      const body = await res.json().catch(() => null) as { persisted?: boolean } | null;
+      if (body?.persisted === true) return 'identified';
+      if (body?.persisted === false) return 'not_saved';
+      return 'no_result';
+    }).catch((): Outcome => 'identify_failed'));
 
     queued++;
   }
 
-  console.log(`[retry-unidentified] queued=${queued} abandoned=${abandoned} skipped_active=${skippedActive} failed=${failed}/${obs.length}`);
-  return new Response(JSON.stringify({ queued, abandoned, skipped_active: skippedActive, failed, total_found: obs.length }), {
-    status: failed > 0 ? 500 : 200,
+  const outcomes = await Promise.all(calls);
+  const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
+  const identified = count('identified');
+  const notSaved = count('not_saved');
+  const identifyFailed = count('identify_failed');
+  if (notSaved + identifyFailed > 0) {
+    await recordFunctionError('retry-unidentified', 'identify_not_saved', {
+      severity: 'error', context: { not_saved: notSaved, identify_failed: identifyFailed },
+    });
+  }
+
+  console.log(`[retry-unidentified] queued=${queued} identified=${identified} not_saved=${notSaved} identify_failed=${identifyFailed} abandoned=${abandoned} skipped_active=${skippedActive} failed=${failed}/${obs.length}`);
+  return new Response(JSON.stringify({
+    queued, identified, not_saved: notSaved, identify_failed: identifyFailed,
+    abandoned, skipped_active: skippedActive, failed, total_found: obs.length,
+  }), {
+    status: failed + notSaved + identifyFailed > 0 ? 500 : 200,
     headers: { 'content-type': 'application/json' },
   });
 }

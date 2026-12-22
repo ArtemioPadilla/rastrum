@@ -58,6 +58,8 @@ type RWorld = {
   failMark?: boolean;
   failOwnerRead?: boolean;
   old?: string[];
+  /** What identify answers (default: no result, {}). */
+  identify?: { status: number; body: unknown };
 };
 
 async function runRetry(w: RWorld) {
@@ -75,7 +77,7 @@ async function runRetry(w: RWorld) {
     const u = new URL(req.url);
     if (u.pathname === '/functions/v1/identify') {
       log.push(`identify:${(await req.json()).observation_id}`);
-      return reply({});
+      return reply(w.identify?.body ?? {}, w.identify?.status ?? 200);
     }
     if (u.pathname === '/rest/v1/observations' && req.method === 'GET') {
       query = u.searchParams;
@@ -163,3 +165,17 @@ Deno.test('retry-unidentified: abandons every row past 30 days in one update, wh
   // The batch itself only holds rows younger than that.
   assertEquals((r.query!.getAll('observed_at')).some((v) => v.startsWith('gte.')), true);
 });
+
+for (const [label, identify, status, field] of [
+  ['identify saved it', { status: 200, body: { persisted: true } }, 200, 'identified'],
+  ['identify answered without saving it', { status: 200, body: { persisted: false, persist_skipped_reason: 'write_failed' } }, 500, 'not_saved'],
+  ['identify failed', { status: 502, body: { error: 'upstream' } }, 500, 'identify_failed'],
+  ['identify recognised nothing', { status: 200, body: { error: 'no_result' } }, 200, null],
+] as const) {
+  Deno.test(`retry-unidentified: when ${label}, the run says so (${status})`, async () => {
+    const r = await runRetry({ obs: [{ id: 'o1', observer_id: 'dormant', observed_at: recent() }], identify });
+    assertEquals(r.status, status);
+    assertEquals(r.body.queued, 1);
+    for (const f of ['identified', 'not_saved', 'identify_failed']) assertEquals(r.body[f], f === field ? 1 : 0, f);
+  });
+}
