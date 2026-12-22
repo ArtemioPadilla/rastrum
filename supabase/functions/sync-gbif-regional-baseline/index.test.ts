@@ -65,3 +65,59 @@ Deno.test('sync-gbif-regional-baseline: correct secret passes the gate', async (
     assertEquals(await res.text(), 'Function not configured');
   }));
 });
+
+// ── status: a run that wrote nothing is not a success ──
+
+async function runSync(w: { gbifStatus?: (country: string) => number; dbFails?: boolean }) {
+  let upserts = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(String(input), init);
+    const u = new globalThis.URL(req.url);
+    if (u.hostname === 'api.gbif.org') {
+      const status = w.gbifStatus?.(u.searchParams.get('country') ?? '') ?? 200;
+      return new Response(JSON.stringify({ count: 42 }), { status, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.pathname === '/rest/v1/regional_taxa_baseline') {
+      if (w.dbFails) return new Response(JSON.stringify({ message: 'down' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      upserts++;
+      return new Response(null, { status: 201 });
+    }
+    throw new Error(`unexpected ${req.method} ${u.href}`);
+  };
+  let res: Response;
+  try {
+    await withEnv({ CRON_SECRET: 'expected', SUPABASE_URL: 'http://pg.test', SUPABASE_SERVICE_ROLE_KEY: 'role' }, async () => {
+      res = await handler(new Request(URL, { method: 'POST', headers: { 'x-cron-secret': 'expected' } }), { sleep: () => Promise.resolve() });
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+  return { status: res!.status, body: await res!.json(), upserts };
+}
+
+Deno.test('sync-gbif-regional-baseline: every row refreshed → 200', async () => {
+  const r = await runSync({});
+  assertEquals(r.status, 200);
+  assertEquals(r.body.upserted, 30);
+  assertEquals(r.body.errors, []);
+});
+
+Deno.test('sync-gbif-regional-baseline: some GBIF requests failed → 207', async () => {
+  const r = await runSync({ gbifStatus: (c) => (c === 'MX' ? 503 : 200) });
+  assertEquals(r.status, 207);
+  assertEquals(r.body.upserted, 27);
+});
+
+Deno.test('sync-gbif-regional-baseline: every GBIF request failed → 502', async () => {
+  const r = await runSync({ gbifStatus: () => 503 });
+  assertEquals(r.status, 502);
+  assertEquals(r.body.upserted, 0);
+  assertEquals(r.body.errors.length, 30);
+});
+
+Deno.test('sync-gbif-regional-baseline: every database write failed → 502', async () => {
+  const r = await runSync({ dbFails: true });
+  assertEquals(r.status, 502);
+  assertEquals(r.upserts, 0);
+});
