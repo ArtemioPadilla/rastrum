@@ -38,9 +38,12 @@ function decode(body: Buffer | null): string {
 }
 
 async function mockPosthog(page: Page, sdk: string, requests: string[], bodies: string[] = []) {
-  // The SDK's bot filter also reads navigator.webdriver, which Playwright sets.
+  // The SDK's bot filter also reads navigator.webdriver, which Playwright
+  // sets, and navigator.userAgentData's brands ("HeadlessChrome" in CI's
+  // headless shell).
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false });
+    Object.defineProperty(navigator, 'userAgentData', { get: () => undefined });
   });
   await page.route(`${HOST}/**`, (route) => {
     const url = route.request().url();
@@ -86,7 +89,7 @@ test('with consent, analytics run but never load the session recorder', async ({
 
   // No cookies: PostHog persists to localStorage only.
   const cookies = await page.context().cookies();
-  expect(cookies.filter((c) => /^ph_|posthog/i.test(c.name))).toEqual([]);
+  expect(cookies.filter((c) => c.name.startsWith('ph_') || /posthog/i.test(c.name))).toEqual([]);
 });
 
 test('event URLs carry no query or fragment (no observation id, no username)', async ({ page, request }) => {
