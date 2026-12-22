@@ -6,6 +6,7 @@
  *      CSV export of current filtered result, URL-state-driven filters.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
@@ -73,6 +74,7 @@ const tr = t(lang);
         type="search"
         placeholder={tr.console.audit_search_placeholder}
         class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-56"
+        aria-describedby="audit-search-hint"
       />
 
       <!-- CSV export -->
@@ -80,6 +82,8 @@ const tr = t(lang);
         {tr.console.audit_csv_export}
       </button>
     </div>
+
+    <p id="audit-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
 
     <!-- Active filter pills -->
     <div id="audit-active-pills" class="hidden flex flex-wrap gap-1.5 items-center">
@@ -89,13 +93,14 @@ const tr = t(lang);
 
   <div id="audit-loading" class="text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.loading}</div>
   <div id="audit-rows" class="hidden space-y-2"></div>
-  <p id="audit-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="audit-error" lang={lang} class="mt-3" />
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { ilikeAny } from '../lib/postgrest-search';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { MIN_SEARCH } from '../lib/member-name';
 
   type Row = {
     id: number;
@@ -123,80 +128,104 @@ const tr = t(lang);
   let allRows: Row[] = [];
   let searchTerm = '';
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let fetchSeq = 0;
 
-  async function load() {
-    const supabase = getSupabase();
+  const errorEl = document.getElementById('audit-error');
+
+  /** The search that is applied: shorter than MIN_SEARCH is no search. */
+  function appliedSearch(): string {
+    return searchTerm.length >= MIN_SEARCH ? searchTerm : '';
+  }
+
+  function sinceCutoff(): string | null {
+    const sinceVal = (document.getElementById('audit-filter-since') as HTMLSelectElement).value;
+    if (!sinceVal) return null;
+    const days = sinceVal === '7d' ? 7 : sinceVal === '30d' ? 30 : 90;
+    const cutoff = new Date();
+    cutoff.setUTCDate(cutoff.getUTCDate() - days);
+    return cutoff.toISOString();
+  }
+
+  async function init() {
     const user = await getCachedUser();
     if (!user) { hide('audit-loading'); show('audit-not-auth'); return; }
 
     show('audit-filters');
 
-    // Restore filters from URL
+    // The search text can hold names: it never goes in the address. An old
+    // link that still carries one is cleaned, not applied.
     const saved = readFilterState();
-    const actorFilter = document.getElementById('audit-filter-actor') as HTMLSelectElement;
-    const opFilter = document.getElementById('audit-filter-op') as HTMLSelectElement;
-    const targetFilter = document.getElementById('audit-filter-target') as HTMLSelectElement;
     const sinceFilter = document.getElementById('audit-filter-since') as HTMLSelectElement;
-
     if (saved['since'] !== undefined) sinceFilter.value = saved['since'];
-
-    // Restore search from URL state
-    const searchInput = document.getElementById('audit-search') as HTMLInputElement;
-    if (saved['search']) {
-      searchInput.value = saved['search'];
-      searchTerm = saved['search'];
+    for (const [key, id] of [['actor', 'audit-filter-actor'], ['op', 'audit-filter-op'], ['target', 'audit-filter-target']] as const) {
+      if (saved[key]) (document.getElementById(id) as HTMLSelectElement).dataset.pending = saved[key];
+    }
+    if (saved['search'] !== undefined) {
+      const rest = { ...saved };
+      delete rest['search'];
+      writeFilterState(rest);
     }
 
-    const sinceVal = sinceFilter.value;
-    let query = supabase
-      .from('admin_audit')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(500);
+    wireFilters();
+    await fetchRows();
+  }
 
-    if (sinceVal) {
-      const days = sinceVal === '7d' ? 7 : sinceVal === '30d' ? 30 : 90;
-      const cutoff = new Date();
-      cutoff.setUTCDate(cutoff.getUTCDate() - days);
-      query = query.gte('created_at', cutoff.toISOString());
+  async function fetchRows(): Promise<void> {
+    const seq = ++fetchSeq;
+    hideLoadError(errorEl);
+    document.getElementById('audit-search-hint')?.classList.toggle('hidden', !searchTerm || searchTerm.length >= MIN_SEARCH);
+
+    const supabase = getSupabase();
+    const since = sinceCutoff();
+    const search = appliedSearch();
+    let result: { data: unknown; error: unknown };
+    try {
+      if (search) {
+        // PostgREST refuses casts inside or=(), so the search over the
+        // before/after JSON runs in SQL; admin_audit's RLS still applies.
+        result = await supabase.rpc('search_admin_audit', { p_query: search, p_since: since, p_limit: 500 });
+      } else {
+        let query = supabase
+          .from('admin_audit')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(500);
+        if (since) query = query.gte('created_at', since);
+        result = await query;
+      }
+    } catch (err) {
+      result = { data: null, error: err };
     }
-
-    // What is typed is only ever text to match, never more filter.
-    const search = searchTerm ? ilikeAny(['reason', 'before::text', 'after::text'], searchTerm) : null;
-    if (search) query = query.or(search);
-
-    const { data, error } = await query;
+    if (seq !== fetchSeq) return; // a newer search or date range is on its way
     hide('audit-loading');
 
-    if (error) {
-      const e = document.getElementById('audit-error')!;
-      e.textContent = error.message; e.classList.remove('hidden');
+    if (result.error) {
+      logLoadFailure('console audit log', result.error);
+      hide('audit-rows');
+      showLoadError(errorEl, fetchRows);
       return;
     }
 
-    allRows = (data ?? []) as Row[];
-
-    // Populate filter dropdowns from data
+    allRows = (result.data ?? []) as Row[];
     populateDropdowns();
-
-    // Restore remaining filter values after populating
-    if (saved['actor']) actorFilter.value = saved['actor'];
-    if (saved['op']) opFilter.value = saved['op'];
-    if (saved['target']) targetFilter.value = saved['target'];
-
     renderRows();
     renderActivePills();
-    wireFilters();
+  }
+
+  function fillSelect(sel: HTMLSelectElement, anyLabel: string, values: string[], text: (v: string) => string) {
+    const current = sel.dataset.pending ?? sel.value;
+    delete sel.dataset.pending;
+    // Keep a chosen value even when the new rows lack it, so the filter stays applied.
+    const all = current && !values.includes(current) ? [current, ...values] : values;
+    sel.innerHTML = `<option value="">${escapeHtml(anyLabel)}</option>` +
+      all.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(text(v))}</option>`).join('');
+    sel.value = current;
   }
 
   function populateDropdowns() {
     const actors = [...new Set(allRows.map(r => r.actor_id))].sort();
     const ops = [...new Set(allRows.map(r => r.op))].sort();
     const targets = [...new Set(allRows.map(r => r.target_type).filter(Boolean) as string[])].sort();
-
-    const actorSel = document.getElementById('audit-filter-actor') as HTMLSelectElement;
-    const opSel = document.getElementById('audit-filter-op') as HTMLSelectElement;
-    const targetSel = document.getElementById('audit-filter-target') as HTMLSelectElement;
 
     const anyActorLabel = sectionEl.dataset.labelAnyActor ?? 'any actor';
     const anyOpLabel = sectionEl.dataset.labelAnyOp ?? 'any op';
@@ -205,14 +234,12 @@ const tr = t(lang);
     const opLabel = sectionEl.dataset.labelOp ?? 'Op';
     const targetLabel = sectionEl.dataset.labelTarget ?? 'Target type';
 
-    actorSel.innerHTML = `<option value="">${actorLabel}: ${anyActorLabel}</option>` +
-      actors.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a.slice(0, 12))}…</option>`).join('');
-
-    opSel.innerHTML = `<option value="">${opLabel}: ${anyOpLabel}</option>` +
-      ops.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
-
-    targetSel.innerHTML = `<option value="">${targetLabel}: ${anyTargetLabel}</option>` +
-      targets.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('');
+    fillSelect(document.getElementById('audit-filter-actor') as HTMLSelectElement,
+      `${actorLabel}: ${anyActorLabel}`, actors, a => `${a.slice(0, 12)}…`);
+    fillSelect(document.getElementById('audit-filter-op') as HTMLSelectElement,
+      `${opLabel}: ${anyOpLabel}`, ops, o => o);
+    fillSelect(document.getElementById('audit-filter-target') as HTMLSelectElement,
+      `${targetLabel}: ${anyTargetLabel}`, targets, v => v);
   }
 
   function getActiveFilters(): { actor: string; op: string; target: string; since: string; search: string } {
@@ -225,23 +252,17 @@ const tr = t(lang);
       op: opSel?.value ?? '',
       target: targetSel?.value ?? '',
       since: sinceSel?.value ?? '',
-      search: searchTerm,
+      search: appliedSearch(),
     };
   }
 
+  // The search is applied by the server (search_admin_audit); these three on the rows.
   function filteredRows(): Row[] {
-    const { actor, op, target, search } = getActiveFilters();
-    const lowerSearch = search.toLowerCase();
+    const { actor, op, target } = getActiveFilters();
     return allRows.filter(r => {
       if (actor && r.actor_id !== actor) return false;
       if (op && r.op !== op) return false;
       if (target && r.target_type !== target) return false;
-      if (lowerSearch) {
-        const inReason = r.reason.toLowerCase().includes(lowerSearch);
-        const inBefore = JSON.stringify(r.before).toLowerCase().includes(lowerSearch);
-        const inAfter = JSON.stringify(r.after).toLowerCase().includes(lowerSearch);
-        if (!inReason && !inBefore && !inAfter) return false;
-      }
       return true;
     });
   }
@@ -305,8 +326,8 @@ const tr = t(lang);
   }
 
   function onFilterChange() {
-    const { actor, op, target, since, search } = getActiveFilters();
-    writeFilterState({ actor, op, target, since, search });
+    const { actor, op, target, since } = getActiveFilters();
+    writeFilterState({ actor, op, target, since });
     renderRows();
     renderActivePills();
   }
@@ -321,21 +342,21 @@ const tr = t(lang);
     searchInput?.addEventListener('input', () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
-        searchTerm = searchInput.value.trim();
-        onFilterChange();
-        // Re-fetch from server with the search term applied
-        load().catch(err => {
-          const e = document.getElementById('audit-error')!;
-          e.textContent = (err as Error).message; e.classList.remove('hidden');
-        });
+        const term = searchInput.value.trim();
+        const before = appliedSearch();
+        searchTerm = term;
+        // Under MIN_SEARCH nothing is searched: refetch only when that changes what is.
+        if (appliedSearch() === before) {
+          document.getElementById('audit-search-hint')?.classList.toggle('hidden', !term || term.length >= MIN_SEARCH);
+          return;
+        }
+        void fetchRows().catch(onFetchFailure);
       }, 300);
     });
 
     document.getElementById('audit-filter-since')?.addEventListener('change', () => {
-      load().catch(err => {
-        const e = document.getElementById('audit-error')!;
-        e.textContent = (err as Error).message; e.classList.remove('hidden');
-      });
+      onFilterChange();
+      void fetchRows().catch(onFetchFailure);
     });
 
     document.getElementById('audit-active-pills')?.addEventListener('click', (ev) => {
@@ -356,6 +377,8 @@ const tr = t(lang);
         searchTerm = '';
         const searchInput = document.getElementById('audit-search') as HTMLInputElement | null;
         if (searchInput) searchInput.value = '';
+        void fetchRows().catch(onFetchFailure);
+        return;
       }
       onFilterChange();
     });
@@ -381,9 +404,11 @@ const tr = t(lang);
     });
   }
 
-  load().catch(err => {
+  function onFetchFailure(err: unknown) {
     hide('audit-loading');
-    const e = document.getElementById('audit-error')!;
-    e.textContent = (err as Error).message; e.classList.remove('hidden');
-  });
+    logLoadFailure('console audit log', err);
+    showLoadError(errorEl, fetchRows);
+  }
+
+  init().catch(onFetchFailure);
 </script>

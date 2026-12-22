@@ -238,3 +238,67 @@ Deno.test('mcp submit_observation: a failed taxon lookup writes nothing', async 
   assertEquals(threw, true);
   assertEquals(inserts.length, 0);
 });
+
+// ── every tool is gated by a scope a user can choose ──
+// A token holding every other scope must neither see nor run the tool, and
+// the tool's own code must not be reached (any non-token fetch throws).
+async function rpcWithScopes(scopes: string[], payload: Record<string, unknown>) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(String(input), init);
+    const u = new globalThis.URL(req.url);
+    if (u.pathname === '/rest/v1/user_api_tokens' && req.method === 'GET') {
+      return new Response(JSON.stringify([{ id: 'tok-s', user_id: 'token-user', scopes, expires_at: null }]),
+        { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.pathname === '/rest/v1/user_api_tokens') return new Response(null, { status: 204 });
+    throw new Error(`tool code reached: ${req.method} ${u.pathname}`);
+  };
+  try {
+    const res = await handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer rst_testtoken' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...payload }),
+    }));
+    const body = await res.json();
+    await new Promise((r) => setTimeout(r, 10));
+    return body;
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+Deno.test('mcp: every tool names a scope a user can choose', async () => {
+  const { TOKEN_SCOPES } = await import('../_shared/token-scopes.ts');
+  for (const tool of TOOLS) {
+    assertEquals((TOKEN_SCOPES as readonly string[]).includes(tool.scope), true, tool.name);
+  }
+});
+
+for (const tool of TOOLS) {
+  Deno.test({
+    name: `mcp: ${tool.name} is hidden and refused without scope '${tool.scope}'`,
+    sanitizeOps: false,
+    sanitizeResources: false,
+    async fn() {
+      const { TOKEN_SCOPES, RETIRED_SCOPES } = await import('../_shared/token-scopes.ts');
+      const others = [...TOKEN_SCOPES, ...RETIRED_SCOPES].filter((s) => s !== tool.scope);
+      const list = await rpcWithScopes(others, { method: 'tools/list' });
+      const names = (list.result.tools as Array<{ name: string }>).map((t) => t.name);
+      assertEquals(names.includes(tool.name), false);
+      const call = await rpcWithScopes(others, { method: 'tools/call', params: { name: tool.name, arguments: {} } });
+      assertEquals(call.error?.code, -32001);
+      assertEquals(call.result, undefined);
+    },
+  });
+}
+
+Deno.test({
+  name: 'mcp: a token with only the retired read_all scope sees no tool',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const list = await rpcWithScopes(['read_all'], { method: 'tools/list' });
+    assertEquals(list.result.tools, []);
+  },
+});
