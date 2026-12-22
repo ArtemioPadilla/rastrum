@@ -367,7 +367,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
     ></div>
 
     <script>
-      import { installConsoleKeybindings, openConsoleHelp } from '../lib/console-keybindings';
+      import { CONSOLE_ROLES_READY, installConsoleKeybindings, openConsoleHelp } from '../lib/console-keybindings';
       import { getCachedUser, getSupabase } from '../lib/supabase';
       import { getUserRoles } from '../lib/user-roles';
       import { rolePillsFor } from '../lib/console-tabs';
@@ -456,6 +456,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
           if (role === activeRole) ul.classList.remove('hidden');
           else                     ul.classList.add('hidden');
         });
+        document.dispatchEvent(new Event(CONSOLE_ROLES_READY));
       }
 
       hydrateConsoleChrome().catch(() => { /* swallow — gate UI shows error */ });

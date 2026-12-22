@@ -62,3 +62,33 @@ test('expert: the ? overlay offers taxon notes, the sidebar does not (es)', asyn
   await expect(more.locator('a[href*="/consola/notas-taxon/"]')).toHaveCount(1);
   await expect(more.locator('a[href*="/consola/sync/"]')).toHaveCount(0);
 });
+
+test('opened before the roles are known, More pages fills in once they are; the panel scrolls', async ({ adminPage: page }) => {
+  await page.addInitScript(() => { try { localStorage.setItem('rastrum.console.onboardingDone', 'true'); } catch { /* none */ } });
+  await page.route('**/auth/v1/user*', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({ id: 'e2e-user-00000000-0000-0000-0000-000000000001', aud: 'authenticated', role: 'authenticated' }),
+  }));
+  let releaseRoles: () => void = () => {};
+  const rolesHeld = new Promise<void>((r) => { releaseRoles = r; });
+  await page.route('**/rest/v1/**', async (route: Route) => {
+    const path = new URL(route.request().url()).pathname.replace('/rest/v1/', '');
+    if (path === 'user_roles') {
+      await rolesHeld;
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify([{ role: 'admin', revoked_at: null }]) });
+    }
+    return route.fulfill({ contentType: 'application/json', headers: { 'content-range': '*/0', 'access-control-expose-headers': 'content-range' }, body: '[]' });
+  });
+  await page.setViewportSize({ width: 1366, height: 600 });
+  await page.goto('/en/console/');
+  await page.locator('[data-console-sidebar] [data-console-more-open]').click();
+  await expect(page.locator('#console-kb-help')).toBeVisible();
+  await expect(page.locator('#console-kb-help nav a')).toHaveCount(0);
+  releaseRoles();
+  await expect(page.locator('#console-kb-help nav a[href="/en/console/sync/"]')).toHaveCount(1);
+  const panel = page.locator('#console-kb-help > div');
+  expect(await panel.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto');
+  const box = (await panel.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(600);
+});
