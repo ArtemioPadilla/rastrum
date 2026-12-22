@@ -154,11 +154,14 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
     const trimmed = input.trim();
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('id')
       .eq('username', trimmed)
       .maybeSingle();
+    // A failed lookup is not "no such user": the export would then cover
+    // every actor instead of this one.
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
@@ -234,13 +237,13 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
     if (!jwt) return null;
     const form = readForm();
     const supabase = getSupabase();
-    const actorId = await resolveActorId(form.actor, supabase);
     persistFilters();
 
     show('forensics-loading');
     hide('forensics-error');
 
     try {
+      const actorId = await resolveActorId(form.actor, supabase);
       const res = await adminClient.auditExport(
         {
           from: form.from,
