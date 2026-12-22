@@ -1,7 +1,8 @@
 -- What the NOM-059-SEMARNAT-2026 list would change, before it is loaded.
--- Writes nothing but this session's temporary tables: the 2026 list from the
--- committed CSV (client-side \copy) and a per-taxon working table, built from
--- reads only, then dropped. Every count runs in a READ ONLY transaction.
+-- One transaction, rolled back: it writes nothing but temporary tables (the
+-- 2026 list from the committed CSV, by client-side \copy, and a per-taxon
+-- working table built from reads), then turns READ ONLY for the counts. One
+-- transaction keeps the temporary tables on one backend behind a pooler.
 -- Prints counts only. Run from the repository root against production:
 --
 --   psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f scripts/sql/nom059-2026-impact.sql
@@ -10,6 +11,8 @@
 -- or canonical name against the listing's names, or the GBIF key.
 \set ON_ERROR_STOP on
 \pset footer off
+
+BEGIN;
 
 CREATE TEMP TABLE nom059_2026_csv (
   "group" text, subgroup text, family text, genus text, species text, infra_rank text, infra_name text,
@@ -45,7 +48,7 @@ SELECT x.id, x.nom059_status, x.obscure_level, x.cites_appendix, x.iucn_category
              ORDER BY public.nom059_rank(l.category) DESC LIMIT 1) AS cat26
       FROM public.taxa ta) x;
 
-BEGIN TRANSACTION READ ONLY;
+SET TRANSACTION READ ONLY;
 
 \echo '2026 listings loaded'
 SELECT count(*) AS listings FROM nom059_2026_csv;
@@ -81,5 +84,4 @@ SELECT count(*) AS unhide_candidates
          cites_appendix, iucn_category, family)
    AND level_new <> 'none';
 
-COMMIT;
-DROP TABLE t, l26, nom059_2026_csv;
+ROLLBACK;
