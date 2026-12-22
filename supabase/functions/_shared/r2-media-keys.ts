@@ -182,7 +182,8 @@ export interface DeleteKeyChecks {
  * planObservationKeys() plus two checks, run before anything is deleted:
  *  - observations/<observation id>/ is that observation's folder only when no
  *    user has that id (observation ids are client-generated); otherwise those
- *    keys are skipped. If this check fails or times out, they are skipped too.
+ *    keys are skipped (not ours). If this check fails or times out, they are
+ *    deferred (left for gc) and reference_check is 'skipped'.
  *  - a key something else still points at (see isKeyUsedElsewhere) is kept.
  *    If this check fails or the shared `referenceBudgetMs` (both checks
  *    together) runs out (reference_check: 'skipped'): keys in this
@@ -204,12 +205,18 @@ export async function observationDeleteKeys(
   const deadline = Date.now() + referenceBudgetMs;
   const left = () => Math.max(0, deadline - Date.now());
   let skipped = plan.skipped;
+  let deferred = 0;
   let obsFolderOk = true;
+  let userCheckFailed = false;
   if (plan.keys.some((k) => k.via === 'observation')) {
-    try { obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), left())); } catch { obsFolderOk = false; }
+    try { obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), left())); } catch { obsFolderOk = false; userCheckFailed = true; }
   }
   const candidates = plan.keys.filter((k) => {
-    if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
+    if (k.via === 'observation' && !obsFolderOk) {
+      // Not ours if the id is a user's; unknown (left for gc) if the check failed.
+      if (userCheckFailed) deferred++; else skipped++;
+      return false;
+    }
     return true;
   });
   // A few keys at a time, so a large observation does not fire every
@@ -226,13 +233,12 @@ export async function observationDeleteKeys(
   if (candidates.length > 0) {
     try { used = await withinTime(lookUp(), left()); } catch { used = null; }
   }
-  const checked = candidates.length === 0 || used !== null;
+  const checked = !userCheckFailed && (candidates.length === 0 || used !== null);
   const keys: string[] = [];
   let keptShared = 0;
-  let deferred = 0;
   candidates.forEach((k, i) => {
     if (used?.[i]) keptShared++;
-    else if (!checked && k.via === 'observer') deferred++;
+    else if (used === null && candidates.length > 0 && k.via === 'observer') deferred++;
     else keys.push(k.key);
   });
   return { keys, skipped, kept_shared: keptShared, deferred, reference_check: checked ? 'done' : 'skipped' };

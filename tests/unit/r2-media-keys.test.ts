@@ -103,11 +103,15 @@ describe('observationDeleteKeys', () => {
 
   it('a failed or slow user-id check skips the observation-folder keys only', async () => {
     const media = [{ url: at(`observations/${OBS}/a.jpg`) }, { url: at(`observations/${ME}/b.jpg`) }];
+    const want = { keys: [`observations/${ME}/b.jpg`], skipped: 0, deferred: 1, reference_check: 'skipped' };
     const failed = await observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } }));
-    expect(failed).toMatchObject({ keys: [`observations/${ME}/b.jpg`], skipped: 1 });
+    expect(failed).toMatchObject(want);
     const slow = await observationDeleteKeys(media, owner, hosts,
       checks({ isUserId: () => new Promise((r) => setTimeout(() => r(false), 200)) }), 20);
-    expect(slow).toMatchObject({ keys: [`observations/${ME}/b.jpg`], skipped: 1 });
+    expect(slow).toMatchObject(want);
+    // Only observation-folder keys: still reported as deferred, not done.
+    const only = await observationDeleteKeys([media[0]], owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } }));
+    expect(only).toEqual({ keys: [], skipped: 0, kept_shared: 0, deferred: 1, reference_check: 'skipped' });
   });
 
   it('both checks share one time budget', async () => {
