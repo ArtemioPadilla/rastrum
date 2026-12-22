@@ -137,6 +137,9 @@ describe('people', () => {
     expect(handle(ana)).toBe('ana');
     expect(handle({ ...ana, profile_public: false })).toBe('');
     expect(handle({ ...ana, profile_privacy: { profile: 'private' } })).toBe('');
+    expect(handle({ ...ana, profile_privacy: { profile: 'signed_in' } })).toBe(''); // the archive is read signed out
+    expect(handle({ ...ana, profile_privacy: {} })).toBe(''); // a missing facet reads as signed-in only
+    expect(isPrivateProfile({ ...ana, profile_privacy: { profile: 'signed_in' } })).toBe(false);
     expect(handle(null)).toBe('');
     expect(isPrivateProfile(null)).toBe(true);
   });
@@ -145,7 +148,7 @@ describe('people', () => {
     expect(identifiedBy('plantnet', null, ana)).toMatch(/^Pl@ntNet/);
     expect(identifiedBy('gemini', null, ana)).toMatch(/automated identification/);
     expect(identifiedBy('some_new_model', null, ana)).toBe('Automated identification');
-    expect(identifiedBy('human', { username: 'beto', profile_public: true }, ana)).toBe('beto');
+    expect(identifiedBy('human', { username: 'beto', profile_public: true, profile_privacy: { profile: 'public' } }, ana)).toBe('beto');
     expect(identifiedBy('human', { username: 'beto', profile_public: false }, ana)).toBe('');
     expect(identifiedBy('human', null, ana)).toBe('ana');
     expect(identifiedBy(null, null, ana)).toBe('');

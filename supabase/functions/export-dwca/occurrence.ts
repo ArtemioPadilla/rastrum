@@ -163,9 +163,14 @@ export function isPrivateProfile(u: PersonRef | null | undefined): boolean {
   return !u || u.profile_public === false || u.profile_privacy?.profile === 'private';
 }
 
-/** A person's public handle, or '' for no one / a private profile. */
+/**
+ * A person's handle, only if their profile is open to anyone: the published
+ * file is read by people who are not signed in, so a profile shown only to
+ * signed-in people (or with no `profile` facet, which can_see_facet reads
+ * as signed-in only) is not named.
+ */
 export function handle(u: PersonRef | null | undefined): string {
-  return u && !isPrivateProfile(u) && u.username ? u.username : '';
+  return u && !isPrivateProfile(u) && u.profile_privacy?.profile === 'public' && u.username ? u.username : '';
 }
 
 const MACHINE_IDENTIFIER: Record<string, string> = {

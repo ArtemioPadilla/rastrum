@@ -55,6 +55,8 @@ const FIXTURES: SourceObservation[] = [
   obs('44444444-4444-4444-8444-444444444444', {
     identifications: [{ scientific_name: 'Quercus rugosa', confidence: 0.9, source: 'human', is_primary: true, validator: person('secret', { profile_public: false }) }],
   }),
+  // A profile shown to signed-in people only: the observation is public, the person is not named.
+  obs('55555555-5555-4555-8555-555555555555', { users: { ...person('signedonly', { profile_privacy: { profile: 'signed_in' } }), observer_license: 'CC BY 4.0' } }),
   // Not shown to the public on the site, so never in the archive:
   obs('aaaaaaaa-0000-4000-8000-00000000000f', { obscure_level: 'full', location_public: null }),
   obs('aaaaaaaa-0000-4000-8000-0000000000f2', { obscure_level: 'full', location_public: CELL_01 }), // even with a point
@@ -64,8 +66,8 @@ const FIXTURES: SourceObservation[] = [
   obs('aaaaaaaa-0000-4000-8000-0000000000b1', { hidden: true }),
   obs('aaaaaaaa-0000-4000-8000-0000000000b2', { sync_status: 'pending' }),
 ];
-const PUBLISHED = FIXTURES.slice(0, 4).map((o) => o.id);
-const LEFT_OUT = FIXTURES.slice(4).map((o) => o.id);
+const PUBLISHED = FIXTURES.slice(0, 5).map((o) => o.id);
+const LEFT_OUT = FIXTURES.slice(5).map((o) => o.id);
 
 const MEDIA: SourceMedia[] = [
   { observation_id: PUBLISHED[0], url: 'https://media.rastrum.org/observations/1/a.jpg', mime_type: 'image/jpeg', media_type: 'photo', created_at: '2026-05-01T12:01:00Z' },
@@ -172,7 +174,7 @@ describe('what goes in: what the site shows the public', () => {
 
   it('a bbox keeps only records whose published point is inside it', () => {
     const b = build({ bbox: [-99.12, 19.3, -99.0, 19.42] });
-    expect(table(file(b, 'occurrence.txt')).rows.map((r) => r.occurrenceID)).toEqual([PUBLISHED[0], PUBLISHED[3]]);
+    expect(table(file(b, 'occurrence.txt')).rows.map((r) => r.occurrenceID)).toEqual([PUBLISHED[0], PUBLISHED[3], PUBLISHED[4]]);
   });
 });
 
@@ -230,6 +232,9 @@ describe('GBIF rules for each record', () => {
     const all = build().files.map((f) => f.content).join('\n');
     expect(all).not.toMatch(/Real Name of/);
     expect(all).not.toContain('secret');
+    expect(all).not.toContain('signedonly');
+    expect(byId[PUBLISHED[4]].recordedBy).toBe('');
+    expect(byId[PUBLISHED[4]].rightsHolder).toBe('');
     expect(byId[PUBLISHED[0]].recordedBy).toBe('ana');
     expect(byId[PUBLISHED[0]].rightsHolder).toBe('ana');
     expect(byId[PUBLISHED[0]].identifiedBy).toBe('beto');
@@ -246,6 +251,7 @@ describe('GBIF rules for each record', () => {
     expect(byId[PUBLISHED[0]].degreeOfEstablishment).toBe('');
     expect(byId[PUBLISHED[1]].identificationQualifier).toBe('cf.');
     expect(byId[PUBLISHED[0]].countryCode).toBe('MX');
+    expect(byId[PUBLISHED[1]].countryCode).toBe(''); // derived from the exact point, so not for an obscured one
   });
 });
 

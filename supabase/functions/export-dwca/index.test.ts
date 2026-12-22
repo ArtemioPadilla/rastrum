@@ -78,7 +78,7 @@ Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with t
     license: 'CC BY-NC 4.0', primary_taxon_id: 't-1', observer_id: 'u-1',
     taxa: { kingdom: 'Plantae', scientific_name: 'Quercus rugosa', taxon_rank: 'species' },
     identifications: [{ scientific_name: 'Quercus rugosa', confidence: 0.9, source: 'human', is_primary: true, is_research_grade: true }],
-    users: { username: 'obs', profile_public: true, profile_privacy: {}, observer_license: 'CC0' },
+    users: { username: 'obs', profile_public: true, profile_privacy: { profile: 'public' }, observer_license: 'CC0' },
   }, {
     id: 'o-private', observed_at: '2026-05-02T12:00:00Z', accuracy_m: 10, obscure_level: 'none',
     state_province: 'CDMX', habitat: null, establishment_means: null,
@@ -98,6 +98,7 @@ Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with t
     assertEquals(rec.license, 'http://creativecommons.org/licenses/by-nc/4.0/legalcode');
     assertEquals(rec.recordedBy, 'obs');
     assertEquals(res.headers.get('x-rastrum-license'), 'CC BY-NC 4.0');
+    assertEquals(res.headers.get('access-control-expose-headers')?.includes('X-Rastrum-Records'), true);
     const eml = await zip.file('eml.xml')!.async('string');
     assertEquals(eml.includes('http://creativecommons.org/licenses/by-nc/4.0/legalcode'), true);
     assertEquals(Number(rec.decimalLatitude).toFixed(6), '19.414414');

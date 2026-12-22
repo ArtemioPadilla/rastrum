@@ -136,8 +136,18 @@ in the next archive; its uuid is never given to another one.
 
 People are named by their **username** only (`recordedBy`, `rightsHolder`,
 `identifiedBy`), never their display name: the site shows a real name
-only to signed-in people, and a published archive is read by anyone. A
-validator with a private profile is not named.
+only to signed-in people, and a published archive is read by anyone.
+Only a person whose profile is open to anyone (`profile` facet `public`)
+is named; an observation by someone whose profile is for signed-in people
+only is in the archive without a name.
+
+`countryCode` is filled only for unobscured records: `country_code` is
+derived from the exact point, so near a border it would say more than the
+public cell.
+
+A person exporting their own archive gets only their public records too;
+the export page says so when that leaves none. Their own CSV (the export
+page's first section) has all of their observations, with their username.
 
 ### Sensitive species
 

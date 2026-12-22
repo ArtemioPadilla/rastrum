@@ -155,7 +155,8 @@ export function occurrenceRow(o: SourceObservation, recordLicence: LicenceCode):
     decimalLongitude: coords.decimalLongitude,
     geodeticDatum: coords.decimalLatitude === '' ? '' : 'EPSG:4326',
     coordinateUncertaintyInMeters: coords.coordinateUncertaintyInMeters,
-    countryCode: /^[A-Z]{2}$/.test(o.country_code ?? '') ? o.country_code! : '',
+    // country_code is derived from the precise point: near a border it would say more than the public cell.
+    countryCode: (o.obscure_level ?? 'none') === 'none' && /^[A-Z]{2}$/.test(o.country_code ?? '') ? o.country_code! : '',
     stateProvince: o.state_province ?? '',
     scientificName: name,
     taxonRank: rank,

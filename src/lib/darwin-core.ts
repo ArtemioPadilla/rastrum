@@ -33,7 +33,10 @@ export const DWC_COLUMNS: OccurrenceColumn[] = OCCURRENCE_COLUMNS;
 const DEFAULT_LICENCE = 'CC BY 4.0' as const;
 
 export function toDwCRecord(input: DwCInput, exactLocations = false): DwCRecord {
-  const row = occurrenceRow(input, rowLicense(input.license, input.users?.observer_license, DEFAULT_LICENCE));
+  // The observer's own file: their own username goes in whatever their
+  // profile's privacy (it is their attribution); other people stay as the archive names them.
+  const own = input.users ? { ...input.users, profile_public: true, profile_privacy: { profile: 'public' } } : null;
+  const row = occurrenceRow({ ...input, users: own }, rowLicense(input.license, input.users?.observer_license, DEFAULT_LICENCE));
   if (exactLocations && (input.obscure_level ?? 'none') !== 'none') {
     const c = exactCoordinates(input.exact ?? null, input.accuracy_m);
     Object.assign(row, c, { geodeticDatum: c.decimalLatitude === '' ? '' : 'EPSG:4326' });

@@ -89,10 +89,14 @@ describe('toDwCRecord', () => {
     }
   });
 
-  it('a private profile is not named, even in its own file', () => {
-    const r = toDwCRecord({ ...baseInput, users: { ...baseInput.users!, profile_public: false } });
-    expect(r.recordedBy).toBe('');
-    expect(r.rightsHolder).toBe('');
+  it('the owner is named in their own file, whatever their profile privacy; other people as in the archive', () => {
+    const human = [{ scientific_name: 'Quercus rugosa', confidence: 0.9, source: 'human', is_primary: true, validator: null }];
+    const r = toDwCRecord({ ...baseInput, identifications: human, users: { ...baseInput.users!, profile_public: false } });
+    expect(r.recordedBy).toBe('mhdz');
+    expect(r.rightsHolder).toBe('mhdz');
+    expect(r.identifiedBy).toBe('mhdz');
+    const other = [{ ...human[0], validator: { username: 'priv', profile_public: false } }];
+    expect(toDwCRecord({ ...baseInput, identifications: other }).identifiedBy).toBe('');
   });
 
   it('the observation licence beats the observer default', () => {

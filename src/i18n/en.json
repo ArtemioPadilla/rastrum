@@ -1535,6 +1535,7 @@
     "gbif_license_hint": "The archive gets the strictest of this and your observations' own licenses.",
     "gbif_include_multimedia": "Include multimedia extension (image URLs)",
     "gbif_download": "Download DwC-A ZIP",
+    "gbif_empty": "No observation can go in this archive: it holds only what the site shows the public, so nothing from a private profile, nothing hidden and no fully withheld location. The CSV above has all of yours.",
     "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI."
   },
   "vision": {
