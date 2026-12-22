@@ -95,13 +95,14 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
       </table>
     </div>
 
-    <p id="forensics-error" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+    <p id="forensics-error" data-load-error={tr.common.load_error} class="hidden text-sm text-red-600 dark:text-red-400"></p>
   </div>
 </section>
 
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError, type AdminAuditRow, type AuditExportResult } from '../lib/admin-client';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
@@ -242,8 +243,19 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
     show('forensics-loading');
     hide('forensics-error');
 
+    let actorId: string | undefined;
     try {
-      const actorId = await resolveActorId(form.actor, supabase);
+      actorId = await resolveActorId(form.actor, supabase);
+    } catch (err) {
+      // No export without the actor it is scoped to; said in plain words.
+      hide('forensics-loading');
+      logLoadFailure('forensics actor', err);
+      const errEl = document.getElementById('forensics-error');
+      if (errEl) { errEl.textContent = errEl.dataset.loadError ?? ''; errEl.classList.remove('hidden'); }
+      return null;
+    }
+
+    try {
       const res = await adminClient.auditExport(
         {
           from: form.from,

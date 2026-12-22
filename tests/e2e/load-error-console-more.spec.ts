@@ -40,7 +40,8 @@ test('forensics: a failed actor lookup never runs the export for every actor', a
   await page.goto('/en/console/forensics/');
   await page.locator('#forensics-actor').fill('someone');
   await page.locator('#forensics-preview').click();
-  await expect(page.locator('#forensics-error')).toBeVisible();
+  await expect(page.locator('#forensics-error')).toContainText("We couldn't load this");
+  await expect(page.locator('body')).not.toContainText(LEAK);
   await page.waitForTimeout(300);
   expect(exports).toEqual([]);
 });
@@ -74,11 +75,26 @@ test('appeals: a failed read is not "not authorized" or "no appeals"; "Try again
   await expect(block).toBeHidden();
 });
 
-test('observations: a failed owner search is not "no observations"', async ({ adminPage: page }) => {
-  await mock(page, (path, url) => path === 'users' && (url.searchParams.get('or') ?? '').includes('username.ilike'));
+test('observations: a failed owner search is not "no observations", and the error clears on the next load', async ({ adminPage: page }) => {
+  let down = true;
+  await mock(page, (path, url) => down && path === 'users' && (url.searchParams.get('or') ?? '').includes('username.ilike'));
   await page.goto('/en/console/observations/?q=someone');
   await expect(page.locator('#obs-error')).toContainText("We couldn't load this");
   await expect(page.locator('#obs-list-empty')).toBeHidden();
+  await expect(page.locator('body')).not.toContainText(LEAK);
+  down = false;
+  await page.locator('#obs-filter-owner').fill('someone else');
+  await expect(page.locator('#obs-error')).toBeHidden();
+  await expect(page.locator('#obs-list-empty')).toBeVisible();
+});
+
+test('observations: what is typed in the owner search stays text (no extra filter)', async ({ adminPage: page }) => {
+  const ors: string[] = [];
+  await mock(page, (path, url) => { if (path === 'users' && url.searchParams.has('or')) ors.push(url.searchParams.get('or') ?? ''); return false; });
+  await page.goto('/en/console/observations/?q=' + encodeURIComponent('a,id.not.is.null'));
+  await expect(page.locator('#obs-list-empty')).toBeVisible();
+  expect(ors.length).toBeGreaterThan(0);
+  for (const f of ors) expect(f).toBe('(username.ilike.%a id.not.is.null%,display_name.ilike.%a id.not.is.null%)');
 });
 
 test('watchlists: a failed user lookup is the load error, not "no rows"', async ({ adminPage: page }) => {
@@ -86,4 +102,20 @@ test('watchlists: a failed user lookup is the load error, not "no rows"', async 
   await page.goto('/en/console/watchlists/?user=someone');
   await expect(page.locator('#wl-error')).toContainText("We couldn't load this");
   await expect(page.locator('#wl-empty')).toBeHidden();
+});
+
+test('users: after a role change, a failed re-read says the roles shown are stale', async ({ adminPage: page }) => {
+  await page.route('**/functions/v1/admin*', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) }));
+  await mock(page, (path, url) => path === 'user_roles' && url.searchParams.get('user_id') === 'eq.u1', {
+    users: [{ id: 'u1', username: 'ana', display_name: 'Ana', avatar_url: null }],
+    user_roles: [{ user_id: 'u1', role: 'moderator', granted_at: '2026-01-01T00:00:00Z', expires_at: null, revoked_at: null }],
+  });
+  await page.goto('/en/console/users/');
+  await page.locator('li[data-user-id="u1"]').click();
+  const block = page.locator('#users-load-error');
+  await expect(block).toBeHidden();
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('console:slideover-submit', {
+    detail: { id: 'console-slideover-users', action: 'role.revoke', payload: { user_id: 'u1', role: 'moderator' }, reason: 'test' },
+  })));
+  await expect(block).toBeVisible();
 });
