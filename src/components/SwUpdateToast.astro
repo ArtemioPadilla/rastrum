@@ -62,6 +62,13 @@ const tr = t(lang);
     function show(sw) {
       if (dismissed) return;
       pendingSw = sw;
+      // Into the shared toast stack (Toast.astro) so no other toast covers it.
+      var host = document.getElementById('rastrum-toast-container');
+      if (host && toast.parentElement !== host) {
+        toast.classList.remove('fixed', 'left-1/2', '-translate-x-1/2', 'toast-offset', 'z-50', 'w-[92vw]');
+        toast.classList.add('pointer-events-auto', 'w-full');
+        host.appendChild(toast);
+      }
       toast.classList.remove('hidden');
       autoApply(sw);
     }

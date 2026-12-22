@@ -59,10 +59,10 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
     </div>
   </article>
 
-  <div id="local-obs-toast" class="hidden fixed toast-offset left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
 </div>
 
 <script>
+  import { showToast as showStackedToast } from '../lib/toast';
   import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { actionFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
   import { openConfirmDialog } from '../lib/confirm-dialog';
@@ -75,13 +75,9 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
   const params = new URLSearchParams(location.search);
   const id = params.get('id');
 
+  // The shared toast stack (src/lib/toast.ts), so it never covers another toast.
   function showToast(msg: string, kind: 'ok' | 'err' = 'ok') {
-    const el = document.getElementById('local-obs-toast');
-    if (!el) return;
-    el.textContent = msg;
-    el.className = `fixed toast-offset left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg ${kind === 'ok' ? 'bg-emerald-700' : 'bg-red-700'} text-white`;
-    el.classList.remove('hidden');
-    setTimeout(() => el.classList.add('hidden'), 4000);
+    showStackedToast({ message: msg, variant: kind === 'ok' ? 'success' : 'error' });
   }
 
   function statusPill(status: string): { html: string; classes: string } {
