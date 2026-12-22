@@ -11633,9 +11633,10 @@ LANGUAGE sql STABLE SECURITY INVOKER
 SET search_path = public, extensions, pg_temp
 AS $$
   -- preferred_lang and observer_license are not public columns: they come
-  -- from get_my_profile(), which only ever returns the caller's own row.
+  -- from get_my_profile(), which only ever returns the caller's own row. The
+  -- name comes from member_name(), which always gives a member their own.
   WITH u AS (
-    SELECT pub.id, pub.username, pub.display_name, pub.bio, pub.avatar_url, me.preferred_lang,
+    SELECT pub.id, pub.username, public.member_name(pub.id) AS display_name, pub.bio, pub.avatar_url, me.preferred_lang,
            pub.is_expert, pub.expert_taxa, me.observer_license,
            pub.observation_count, pub.country_code, pub.region_primary,
            pub.karma_total, pub.joined_at, pub.last_observation_at
