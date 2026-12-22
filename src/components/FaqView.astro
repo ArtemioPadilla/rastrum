@@ -1,10 +1,11 @@
 ---
-import { getDocPath } from '../i18n/utils';
+import { getDocPath, getLocalizedPath, routes } from '../i18n/utils';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const isEs = lang === 'es';
 const docsHome = getDocPath(lang);
+const privacyHref = getLocalizedPath(lang, routes.privacy[lang] + '/');
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-3xl">
@@ -16,7 +17,7 @@ const docsHome = getDocPath(lang);
     <a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'abre un issue' : 'open an issue'}</a>
     {isEs ? ' y la agregamos.' : ' and we\'ll add it.'}
   </p>
-  <p class="text-sm text-zinc-600 dark:text-zinc-300">{isEs ? 'Última actualización: 2026-04-25.' : 'Last updated: 2026-04-25.'}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>
 
   <h2>{isEs ? 'Para empezar' : 'Getting started'}</h2>
 
@@ -48,7 +49,8 @@ const docsHome = getDocPath(lang);
   <h3>{isEs ? '¿Por qué no veo sugerencias de identificación?' : 'Why don\'t I see identification suggestions?'}</h3>
   <p>{isEs ? 'Las razones más comunes:' : 'The most common reasons:'}</p>
   <ul>
-    <li><strong>{isEs ? 'No hay clave de PlantNet configurada.' : 'No PlantNet key configured.'}</strong>{isEs ? ' Inicia sesión, ve a Perfil → Editar y agrega una clave gratis de PlantNet (my.plantnet.org/account). Sin una clave, la cascada salta PlantNet y cae a plugins más lentos / opt-in.' : ' Sign in, go to Profile → Edit, and add a free PlantNet key (my.plantnet.org/account). Without a key, the cascade skips PlantNet and falls through to slower / opt-in plugins.'}</li>
+    <li><strong>{isEs ? 'Demasiados intentos sin iniciar sesión.' : 'Too many tries while signed out.'}</strong>{isEs ? ' Sin cuenta hay un límite de identificaciones por hora. Inicia sesión o espera un poco.' : ' Without an account there is an hourly limit on identifications. Sign in or wait a while.'}</li>
+    <li><strong>{isEs ? 'Se acabó el cupo diario de Pl@ntNet.' : 'Pl@ntNet\'s daily quota ran out.'}</strong>{isEs ? ' Es compartido entre todos y se renueva cada día. También puedes agregar tu propia clave gratuita (my.plantnet.org) en Perfil → Ajustes.' : ' It is shared by everyone and renews every day. You can also add your own free key (my.plantnet.org) in Profile → Settings.'}</li>
     <li><strong>{isEs ? 'Cascada solo offline.' : 'Offline-only cascade.'}</strong>{isEs ? ' Si estás offline y no tienes modelos on-device descargados, la cascada no tiene nada que correr. Aún puedes registrar la observación sin ID; la cascada vuelve a correr al sincronizar.' : ' If you\'re offline and don\'t have any on-device models downloaded, the cascade has nothing to run. You can still log the observation without an ID; the cascade re-runs when you sync.'}</li>
     <li><strong>{isEs ? 'Foto muy oscura / borrosa / recortada.' : 'Photo too dark / blurry / cropped.'}</strong>{isEs ? ' Identificadores como PlantNet fallan en silencio en fotos sin sujeto reconocible. Toma de nuevo más cerca o con mejor luz.' : ' Identifiers like PlantNet fail silently on photos with no recognisable subject. Retake closer or with better light.'}</li>
   </ul>
@@ -107,7 +109,7 @@ const docsHome = getDocPath(lang);
   <ul>
     <li><strong>{isEs ? 'Sesión iniciada:' : 'Signed in:'}</strong>{isEs ? ' las fotos se suben a Cloudflare R2 (media.rastrum.org) y se vinculan a la fila de tu observación en Supabase. La visibilidad por defecto es pública; puedes marcar una observación como oscurecida para especies sensibles.' : ' photos upload to Cloudflare R2 (media.rastrum.org) and are linked to your observation row in Supabase. Default visibility is public; you can mark an observation as obscured for sensitive species.'}</li>
     <li><strong>{isEs ? 'Invitado / offline:' : 'Guest / offline:'}</strong>{isEs ? ' las fotos se quedan en el outbox de IndexedDB de tu teléfono hasta que estés en línea y con sesión iniciada.' : ' photos stay in your phone\'s IndexedDB outbox until you\'re online and signed in.'}</li>
-    <li><strong>{isEs ? 'Identificación:' : 'Identification:'}</strong>{isEs ? ' las fotos se envían a PlantNet (cuando hay clave configurada) y a Anthropic (solo cuando provees tu propia clave). Nunca se envían a Anthropic por defecto.' : ' photos are sent to PlantNet (when a key is set) and to Anthropic (only when you supply your own key). They are never sent to Anthropic by default.'}</li>
+    <li><strong>{isEs ? 'Identificación:' : 'Identification:'}</strong>{isEs ? ' las fotos se envían a Pl@ntNet, sin tu ubicación ni tu cuenta. Solo van a un proveedor de IA como Anthropic si usas tu propia clave, alguien patrocina tus identificaciones o hay cupo en el fondo comunitario.' : ' photos are sent to Pl@ntNet, without your location or account. They go to an AI provider such as Anthropic only if you use your own key, someone sponsors your identifications, or the community pool has capacity.'}</li>
     <li><strong>{isEs ? 'Modelos on-device' : 'On-device models'}</strong>{isEs ? ' (BirdNET, EfficientNet-Lite0, Phi-3.5-vision, Llama-3.2-1B) nunca ven la red para los datos — solo la descarga única del modelo en sí.' : ' (BirdNET, EfficientNet-Lite0, Phi-3.5-vision, Llama-3.2-1B) never see the network for the data — only the one-time download of the model itself.'}</li>
   </ul>
   <p>
@@ -117,19 +119,7 @@ const docsHome = getDocPath(lang);
   </p>
 
   <h3>{isEs ? '¿Puedo eliminar mi cuenta?' : 'Can I delete my account?'}</h3>
-  <p>
-    {isEs ? 'Sí. Inicia sesión → ' : 'Yes. Sign in → '}
-    <code>/{isEs ? 'perfil/editar' : 'profile/edit'}/</code>
-    {isEs ? ' → ' : ' → '}<strong>{isEs ? 'Eliminar cuenta' : 'Delete account'}</strong>{isEs ? '. Después de la confirmación:' : '. After confirmation:'}
-  </p>
-  <ul>
-    <li>{isEs ? 'Tu identidad de auth se elimina.' : 'Your auth identity is removed.'}</li>
-    <li>{isEs ? 'Tus observaciones se anonimizan (el vínculo a tu user id se rompe).' : 'Your observations are anonymised (the link to your user id is severed).'}</li>
-    <li>{isEs ? 'Las fotos en R2 se ponen en cola para purga en 30 días.' : 'Photos in R2 are queued for purge within 30 days.'}</li>
-    <li>{isEs ? 'El audio se elimina inmediatamente.' : 'Audio is deleted immediately.'}</li>
-    <li>{isEs ? 'Las identificaciones y comentarios se conservan pero se anonimizan.' : 'Identifications and comments are retained but anonymised.'}</li>
-  </ul>
-  <p>{isEs ? 'Si quieres una exportación completa primero, usa ' : 'If you want a full export first, use '}<code>/{isEs ? 'perfil/exportar' : 'profile/export'}/</code>{isEs ? '. Si necesitas observaciones eliminadas completamente (en lugar de anonimizadas), abre un issue y lo resolvemos.' : '. If you need observations removed entirely (rather than anonymised), open an issue and we\'ll work it out.'}</p>
+  <p>{isEs ? 'Sí, pero todavía no hay un botón: se hace a mano, a petición tuya. Los pasos están en ' : 'Yes, but there is no button yet: it is done by hand, when you ask. The steps are in '}<a href={`${privacyHref}#delete`}>{isEs ? 'Privacidad' : 'Privacy'}</a>{isEs ? '. Las observaciones y fotos sí puedes eliminarlas tú, una por una, desde la página de cada observación.' : '. You can delete observations and photos yourself, one by one, from each observation\'s page.'}</p>
 
   <h3>{isEs ? '¿Y si quiero que mi observación sea privada?' : 'What if I want my observation to be private?'}</h3>
   <p>{isEs ? 'Dos caminos:' : 'Two paths:'}</p>
@@ -202,5 +192,5 @@ const docsHome = getDocPath(lang);
     <a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">github.com/ArtemioPadilla/rastrum/issues</a>
     {isEs ? ' y te respondemos (y agregamos la respuesta aquí si es una pregunta recurrente).' : ' and we will reply (and add the answer here if it\'s a recurring question).'}
   </p>
-  <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-04-25.' : 'Last updated: 2026-04-25.'}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>
 </article>

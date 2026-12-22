@@ -86,3 +86,36 @@ Deno.test('identify: retired Claude model → vision_model_unavailable row, same
   });
   assert(!JSON.stringify(rows[0]).includes('sk-ant-api03-test-key'), 'key must never be recorded');
 });
+
+Deno.test('identify: the AI provider gets an approximate place, never the precise point', async () => {
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
+  const originalFetch = globalThis.fetch;
+  const sent: string[] = [];
+  globalThis.fetch = (_url, init) => {
+    sent.push(String(init?.body ?? ''));
+    return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text: '{}' }] }), { status: 200 }));
+  };
+  try {
+    const call = (location: unknown) => handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        observation_id: 'cascade-only',
+        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        force_provider: 'claude_haiku',
+        client_keys: { anthropic: 'sk-ant-api03-test-key' },
+        location,
+      }),
+    }));
+    await call({ lat: 19.43261, lng: -99.13321 });
+    await call({ lat: null, lng: -99.13321 });
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+  }
+  assertEquals(sent.length, 2);
+  assert(sent[0].includes('Approximate location: 19.4, -99.2.'), sent[0].slice(0, 600));
+  for (const body of sent) assert(!/19\.43|99\.13/.test(body), 'precise coordinates sent');
+  assert(!sent[1].includes('location'));
+});
