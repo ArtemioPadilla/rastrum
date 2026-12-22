@@ -4,8 +4,10 @@
  * the Deno 2 the functions deploy with; the script runs the whole
  * supabase/functions directory, so a new test file is picked up without
  * touching CI, with --allow-net limited to the local listeners entry points
- * open on import and the quarantined *.flaky.test.ts left out. deno-check
- * (not required) only type-checks.
+ * open on import and the quarantined *.flaky.test.ts left out. The next
+ * step type-checks every function entry point with deno check, and fails
+ * the job on any error (it was a separate, report-only job until
+ * 2026-12-22).
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -51,7 +53,17 @@ describe('the Edge Function tests in CI', () => {
     expect(script).toContain("--ignore='supabase/functions/**/*.flaky.test.ts'");
   });
 
-  it('deno-check no longer runs tests of its own (one place to look)', () => {
-    expect(job('deno-check')).not.toMatch(/run:\s*deno test/);
+  it('verify type-checks every function entry point, and a type error fails it', () => {
+    const at = verify.indexOf('- name: Edge Function type check (Deno 2)');
+    expect(at).toBeGreaterThan(verify.indexOf('run: npm run test:functions'));
+    const step = verify.slice(at, verify.indexOf('\n      - name:', at + 1));
+    expect(step).toContain('for f in supabase/functions/*/index.ts; do');
+    expect(step).toMatch(/deno check --quiet --config "\$cfg" "\$f"/);
+    expect(step).toMatch(/if \[ "\$\{#failed\[@\]\}" -gt 0 \]; then[\s\S]*exit 1/);
+    expect(verify).not.toMatch(/continue-on-error/);
+  });
+
+  it('there is no separate report-only deno-check job left', () => {
+    expect(job('deno-check')).toBe('');
   });
 });

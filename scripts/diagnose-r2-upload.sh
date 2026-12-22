@@ -56,7 +56,7 @@ echo "════ R2 Response ════"
 printf '%s\n' "$PUT_RESP"
 echo
 echo "════ Verdict ════"
-if printf '%s' "$PUT_RESP" | grep -q '^HTTP/.* 200'; then
+if grep -q '^HTTP/.* 200' <<< "$PUT_RESP"; then
   echo "✓ PUT succeeded. The browser-side issue is something else (cached"
   echo "  preflight, service worker, etc). Try hard-refresh on the page."
 else

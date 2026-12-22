@@ -9,7 +9,7 @@
  *
  * See docs/specs/modules/14-user-api-tokens.md
  */
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
@@ -29,10 +29,18 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The user_api_tokens columns verifyToken reads. */
+interface TokenRow {
+  id: string;
+  user_id: string;
+  scopes: string[] | null;
+  expires_at: string | null;
+}
+
 async function verifyToken(
   token: string,
   requiredScope: string,
-  supabase: ReturnType<typeof createClient>
+  supabase: SupabaseClient
 ): Promise<{ user_id: string; scopes: string[] } | null> {
   const hash = await sha256(token);
 
@@ -41,7 +49,7 @@ async function verifyToken(
     .select('id, user_id, scopes, expires_at')
     .eq('token_hash', hash)
     .is('revoked_at', null)
-    .maybeSingle();
+    .maybeSingle<TokenRow>();
 
   if (error || !data) return null;
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;

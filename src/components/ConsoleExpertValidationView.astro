@@ -5,6 +5,7 @@
  * for the actual suggest/vote write path.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -37,7 +38,7 @@ const tr = t(lang);
 
     <!-- Loading / error -->
     <p id="exp-val-loading" class="text-sm text-zinc-600 dark:text-zinc-400">{tr.console.exp_val_loading}</p>
-    <p id="exp-val-error" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+    <LoadError id="exp-val-error" lang={lang} />
 
     <!-- Table -->
     <div id="exp-val-table-wrap" class="hidden overflow-x-auto">
@@ -73,6 +74,7 @@ const tr = t(lang);
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
+  import { runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
@@ -110,37 +112,44 @@ const tr = t(lang);
     const saved = readFilterState();
     if (saved['scope'] === 'all') myTaxaOnly = false;
 
-    // Fetch expert_taxa
-    const { data: userData } = await supabase.from('users').select('expert_taxa').eq('id', user.id).single();
+    const userId = user.id;
+    await runWithRetry(document.getElementById('exp-val-error'), 'expert validation queue', () => loadQueue(userId));
+  }
+
+  let filtersWired = false;
+
+  /** The queue and what "my taxa" needs: any failed read is the load error. */
+  async function loadQueue(userId: string) {
+    show('exp-val-loading');
+    // Without the expert's taxa or the kingdoms, "my taxa only" would show
+    // the wrong rows; it fails instead.
+    const { data: userData, error: userError } = await supabase.from('users').select('expert_taxa').eq('id', userId).single();
+    if (userError) { hide('exp-val-loading'); throw userError; }
     expertTaxa = userData?.expert_taxa ?? [];
 
-    // Fetch queue
     const { data: queueData, error: queueError } = await supabase
       .from('validation_queue')
       .select('observation_id, current_scientific_name, current_taxon_id, current_confidence, suggestion_count, distinct_voter_count, observer_id')
       .order('suggestion_count', { ascending: true })
       .limit(200);
+    if (queueError) { hide('exp-val-loading'); throw queueError; }
 
-    hide('exp-val-loading');
-
-    if (queueError) {
-      const errEl = document.getElementById('exp-val-error')!;
-      errEl.textContent = queueError.message;
-      show('exp-val-error');
-      return;
-    }
-
-    allRows = (queueData ?? []) as QueueRow[];
+    const rows = (queueData ?? []) as QueueRow[];
 
     // Batch-fetch kingdoms for all taxon IDs
-    const taxonIds = [...new Set(allRows.map(r => r.current_taxon_id).filter(Boolean))] as string[];
+    const taxonIds = [...new Set(rows.map(r => r.current_taxon_id).filter(Boolean))] as string[];
+    let kingdoms = new Map<string, string>();
     if (taxonIds.length > 0) {
-      const { data: taxaData } = await supabase.from('taxa').select('id, kingdom').in('id', taxonIds);
-      kingdomMap = new Map((taxaData ?? []).map(t => [t.id, t.kingdom]));
+      const { data: taxaData, error: taxaError } = await supabase.from('taxa').select('id, kingdom').in('id', taxonIds);
+      if (taxaError) { hide('exp-val-loading'); throw taxaError; }
+      kingdoms = new Map((taxaData ?? []).map(t => [t.id, t.kingdom]));
     }
+    hide('exp-val-loading');
+    allRows = rows;
+    kingdomMap = kingdoms;
 
     renderTable();
-    wireFilters();
+    if (!filtersWired) { filtersWired = true; wireFilters(); }
   }
 
   function filteredRows(): QueueRow[] {
@@ -216,10 +225,5 @@ const tr = t(lang);
     });
   }
 
-  init().catch(err => {
-    hide('exp-val-loading');
-    const errEl = document.getElementById('exp-val-error')!;
-    errEl.textContent = (err as Error).message;
-    show('exp-val-error');
-  });
+  void runWithRetry(document.getElementById('exp-val-error'), 'expert validation', init);
 </script>
