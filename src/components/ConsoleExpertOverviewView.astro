@@ -69,7 +69,7 @@ const tr = t(lang);
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { escapeHtml } from '../lib/escape';
   import { getUserRoles } from '../lib/user-roles';
-  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { dash, runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function setText(id: string, val: string) {
@@ -92,16 +92,7 @@ const tr = t(lang);
     show('exp-overview-shell');
     const userId = user.id;
     const loadErrEl = document.getElementById('exp-overview-load-error');
-    const loadAll = async () => {
-      hideLoadError(loadErrEl);
-      try {
-        await loadKpis(userId);
-      } catch (err) {
-        logLoadFailure('expert overview', err);
-        showLoadError(loadErrEl, loadAll);
-      }
-    };
-    await loadAll();
+    await runWithRetry(loadErrEl, 'expert overview', () => loadKpis(userId));
   }
 
   async function loadKpis(userId: string) {
@@ -121,7 +112,7 @@ const tr = t(lang);
     const scores = scoreResult.data ?? [];
     const totalScoreText = scoreResult.error ? '—' : String(Math.round(scores.reduce((sum, r) => sum + (r.score ?? 0), 0)));
     setText('exp-kpi-total-score', totalScoreText);
-    setText('exp-kpi-verified-taxa', verifiedResult.error ? '—' : String(verifiedResult.count ?? 0));
+    setText('exp-kpi-verified-taxa', verifiedResult.error ? '—' : dash(verifiedResult.count ?? 0));
 
     // Filter validation queue by expert kingdoms
     const expertTaxa: string[] = userResult.data?.expert_taxa ?? [];
@@ -143,7 +134,7 @@ const tr = t(lang);
     } else if (expertTaxa.length === 0 && queueResult.data) {
       pendingCount = queueResult.data.length;
     }
-    setText('exp-kpi-pending', pendingCount === null ? '—' : String(pendingCount));
+    setText('exp-kpi-pending', dash(pendingCount));
 
     // Action items
     const itemsEl = document.getElementById('exp-overview-items');
@@ -197,12 +188,5 @@ const tr = t(lang);
     if (firstError) throw firstError;
   }
 
-  function start() {
-    hideLoadError(document.getElementById('exp-overview-init-error'));
-    init().catch((err) => {
-      logLoadFailure('expert overview', err);
-      showLoadError(document.getElementById('exp-overview-init-error'), start);
-    });
-  }
-  start();
+  void runWithRetry(document.getElementById('exp-overview-init-error'), 'expert overview', init);
 </script>
