@@ -78,7 +78,7 @@ describe('observationDeleteKeys', () => {
       { url: at(`observations/${OTHER_USER}/a.jpg`) },
       { url: at(`observations/${ME}/mine.jpg`) },
     ], clash, hosts, isUser);
-    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0, reference_check: 'done' });
+    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0, deferred: 0, reference_check: 'done' });
   });
 
   it('keeps a key something else still points at, asking for every spelling of it', async () => {
@@ -90,7 +90,7 @@ describe('observationDeleteKeys', () => {
     ], owner, hosts, checks({
       isKeyUsedElsewhere: async (sp) => { asked.push(sp); return sp.includes(stored); },
     }));
-    expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1, reference_check: 'done' });
+    expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1, deferred: 0, reference_check: 'done' });
     expect(asked[0]).toEqual(expect.arrayContaining([stored, `observations/${ME}/foto%C3%B1.jpg`]));
   });
 
@@ -122,20 +122,20 @@ describe('observationDeleteKeys', () => {
       await vi.advanceTimersByTimeAsync(1000);
       // 400 ms + 400 ms > 600 ms: the lookup runs out, so it does not keep the key.
       expect(lookupRan).toBe(true);
-      expect(await pending).toEqual({ keys: [`observations/${OBS}/a.jpg`], skipped: 0, kept_shared: 0, reference_check: 'skipped' });
+      expect(await pending).toEqual({ keys: [`observations/${OBS}/a.jpg`], skipped: 0, kept_shared: 0, deferred: 0, reference_check: 'skipped' });
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('a failed or slow reference check still deletes the owned keys (the user asked for it)', async () => {
+  it('a failed or slow reference check deletes this observation\'s folder and leaves the observer folder for gc', async () => {
     const media = [{ url: at(`observations/${OBS}/a.jpg`) }, { url: at(`observations/${ME}/b.jpg`) }];
-    const all = [`observations/${OBS}/a.jpg`, `observations/${ME}/b.jpg`];
+    const want = { keys: [`observations/${OBS}/a.jpg`], skipped: 0, kept_shared: 0, deferred: 1, reference_check: 'skipped' };
     const failed = await observationDeleteKeys(media, owner, hosts, checks({ isKeyUsedElsewhere: async () => { throw new Error('down'); } }));
-    expect(failed).toEqual({ keys: all, skipped: 0, kept_shared: 0, reference_check: 'skipped' });
+    expect(failed).toEqual(want);
     const slow = await observationDeleteKeys(media, owner, hosts,
       checks({ isKeyUsedElsewhere: () => new Promise((r) => setTimeout(() => r(true), 200)) }), 20);
-    expect(slow).toEqual({ keys: all, skipped: 0, kept_shared: 0, reference_check: 'skipped' });
+    expect(slow).toEqual(want);
   });
 
   it('does not run the user-id check when only observer-folder keys are present', async () => {

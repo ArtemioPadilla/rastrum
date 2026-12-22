@@ -153,7 +153,7 @@ export async function handler(req: Request): Promise<Response> {
     },
     REFERENCE_BUDGET_MS,
   );
-  if (planned.reference_check === 'skipped') console.warn('[delete-observation] reference check did not finish; owned keys deleted');
+  if (planned.reference_check === 'skipped') console.warn(`[delete-observation] reference check did not finish; ${planned.deferred} key(s) left for gc`);
   const r2Keys = planned.keys;
   const r2Skipped = planned.skipped;
   if (r2Skipped > 0) console.warn(`[delete-observation] skipped ${r2Skipped} media key(s) not owned by the observation`);
@@ -223,6 +223,7 @@ export async function handler(req: Request): Promise<Response> {
       r2_skipped: r2Skipped,
       r2_kept_shared: planned.kept_shared,
       r2_reference_check: planned.reference_check,
+      r2_deferred: planned.deferred,
       r2_errors: r2Errors,
     }, 500);
   }
@@ -234,8 +235,9 @@ export async function handler(req: Request): Promise<Response> {
     r2_skipped: r2Skipped,
     r2_kept_shared: planned.kept_shared,
     r2_reference_check: planned.reference_check,
+    r2_deferred: planned.deferred,
     r2_errors: r2Errors,
-    r2_cleanup: r2Deferred ? 'deferred' : 'done',
+    r2_cleanup: r2Deferred || planned.deferred > 0 ? 'deferred' : 'done',
   });
 }
 

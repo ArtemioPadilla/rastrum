@@ -184,10 +184,13 @@ export interface DeleteKeyChecks {
  *    user has that id (observation ids are client-generated); otherwise those
  *    keys are skipped. If this check fails or times out, they are skipped too.
  *  - a key something else still points at (see isKeyUsedElsewhere) is kept.
- *    This check only protects the observer's own other uses of a key, so if
- *    it fails or the shared `referenceBudgetMs` (both checks together) runs
- *    out, the owned keys are deleted
- *    anyway (reference_check: 'skipped'): the user asked for the delete.
+ *    If this check fails or the shared `referenceBudgetMs` (both checks
+ *    together) runs out (reference_check: 'skipped'): keys in this
+ *    observation's own folder are deleted anyway (the user asked for the
+ *    delete; gc would otherwise hold them for months), and keys in the
+ *    observer's folder, where shared files and avatars live, are kept
+ *    (deferred) for gc-orphan-media, which removes unreferenced ones there
+ *    after its orphan window.
  */
 export async function observationDeleteKeys(
   media: ReadonlyArray<{ url?: string | null; thumbnail_url?: string | null }>,
@@ -195,7 +198,7 @@ export async function observationDeleteKeys(
   hosts: ReadonlySet<string>,
   checks: DeleteKeyChecks,
   referenceBudgetMs = 4000,
-): Promise<{ keys: string[]; skipped: number; kept_shared: number; reference_check: 'done' | 'skipped' }> {
+): Promise<{ keys: string[]; skipped: number; kept_shared: number; deferred: number; reference_check: 'done' | 'skipped' }> {
   const plan = planObservationKeys(media, owner, hosts);
   // One budget for both checks together.
   const deadline = Date.now() + referenceBudgetMs;
@@ -223,10 +226,14 @@ export async function observationDeleteKeys(
   if (candidates.length > 0) {
     try { used = await withinTime(lookUp(), left()); } catch { used = null; }
   }
+  const checked = candidates.length === 0 || used !== null;
   const keys: string[] = [];
   let keptShared = 0;
+  let deferred = 0;
   candidates.forEach((k, i) => {
-    if (used?.[i]) keptShared++; else keys.push(k.key);
+    if (used?.[i]) keptShared++;
+    else if (!checked && k.via === 'observer') deferred++;
+    else keys.push(k.key);
   });
-  return { keys, skipped, kept_shared: keptShared, reference_check: candidates.length > 0 && used === null ? 'skipped' : 'done' };
+  return { keys, skipped, kept_shared: keptShared, deferred, reference_check: checked ? 'done' : 'skipped' };
 }
