@@ -574,6 +574,15 @@ DECLARE
   u_utc   CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000004';
   u_badtz CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000005';
   u_live  CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000006';
+  u_sol_night CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000007';
+  u_noloc     CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000008';
+  u_mid_tz    CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000009';
+  u_mid_sol   CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000a';
+  u_mid_noon  CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000b';
+  u_mid_badtz CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000c';
+  u_mid_noloc CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000d';
+  day0 timestamptz := date_trunc('day', now()) - interval '3 days';
+  mx geography := ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326);
   t_nom   uuid; t_end uuid; t_plain uuid;
   o_a uuid := 'bd9e0002-0000-0000-0000-000000000001';
   o_b uuid := 'bd9e0002-0000-0000-0000-000000000002';
@@ -624,7 +633,29 @@ BEGIN
   -- Followers of u_obs: one accepted, one pending.
   INSERT INTO public.follows (follower_id, followee_id, status) VALUES (u_val, u_obs, 'accepted'), (u_tz, u_obs, 'pending');
 
-  -- Two observations at 23:00 UTC each: night in UTC, 17:00 in Mexico City.
+  INSERT INTO auth.users (id, email) VALUES
+    (u_sol_night, 'bdg-solnight@test.rastrum'), (u_noloc, 'bdg-noloc@test.rastrum'),
+    (u_mid_tz, 'bdg-midtz@test.rastrum'), (u_mid_sol, 'bdg-midsol@test.rastrum'),
+    (u_mid_noon, 'bdg-midnoon@test.rastrum'), (u_mid_badtz, 'bdg-midbadtz@test.rastrum'),
+    (u_mid_noloc, 'bdg-midnoloc@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET timezone = NULL WHERE id IN (u_sol_night, u_noloc, u_mid_sol, u_mid_noon, u_mid_noloc);
+  UPDATE public.users SET timezone = 'America/Mexico_City' WHERE id = u_mid_tz;
+  UPDATE public.users SET timezone = 'Nowhere/Not_A_Zone' WHERE id = u_mid_badtz;
+  FOR i IN 1..2 LOOP
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+      (u_sol_night, day0 + interval '3 hours', mx, 'synced'),     -- 20:24 solar: night
+      (u_utc,       day0 + interval '20 hours', mx, 'synced'),    -- 13:24 solar: day
+      (u_noloc,     day0 + interval '3 hours', NULL, 'synced');   -- no zone, no location
+  END LOOP;
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_mid_tz,    day0 + interval '7 hours', mx, 'synced'),       -- 01:00 Mexico City
+    (u_mid_sol,   day0 + interval '8 hours', mx, 'synced'),       -- 01:24 solar
+    (u_mid_noon,  day0 + interval '2 hours', mx, 'synced'),       -- 19:24 solar (00-04 UTC)
+    (u_mid_badtz, day0 + interval '8 hours', mx, 'synced'),       -- unknown zone: 01:24 solar
+    (u_mid_noloc, day0 + interval '2 hours', NULL, 'synced');     -- no zone, no location
+
+  -- Two observations at 23:00 UTC each: 17:00 in Mexico City, 16:24 solar at -99.
   FOR i IN 1..2 LOOP
     INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
       (u_tz,    night, ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced'),
@@ -707,9 +738,16 @@ BEGIN
     'follower_count: one accepted follower';
   ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_follower_count(2) u WHERE u::text LIKE in_mine),
     'follower_count: a pending follow does not count';
-  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_night_count(2) u WHERE u::text LIKE in_mine)
-       = ARRAY[u_utc, u_badtz],
-    'night_count: 23:00 UTC is night in UTC (no zone, or one Postgres does not know) but not in Mexico City';
+  -- Night and midnight are local: the user's zone when Postgres knows it,
+  -- else solar time at the observation's longitude (-99: UTC - 6 h 36 min).
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_night_count(2) u
+           WHERE u IN (u_tz, u_utc, u_badtz, u_sol_night, u_noloc))
+       = ARRAY[u_sol_night],
+    'night_count: 03:00 UTC at Mexico''s longitude is night (20:24 solar); 20:00 or 23:00 UTC there is not, nor in the Mexico City zone; no zone and no location does not count';
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_midnight_observation(NULL) u
+           WHERE u IN (u_mid_tz, u_mid_sol, u_mid_noon, u_mid_badtz, u_mid_noloc))
+       = ARRAY[u_mid_tz, u_mid_sol, u_mid_badtz],
+    'midnight: 01:00 in the Mexico City zone, 01:24 solar (no zone or an unknown one) count; 02:00 UTC (19:24 solar) and no location do not';
   ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_event_participation() u WHERE u::text LIKE in_mine)
        = ARRAY[u_obs, u_val, u_utc, u_live],
     'event_participation: in the area during the event; not outside its window, not backdated into an old one';

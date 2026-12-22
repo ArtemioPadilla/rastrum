@@ -1872,15 +1872,21 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
 BEGIN
-  -- Midnight is evaluated in the observer's timezone (falls back to UTC when
-  -- users.timezone is NULL). Mirrors the pattern in detect_admin_anomalies()
-  -- so a user observing at 1am their local time qualifies regardless of UTC.
+  -- 00:00-04:59 local: in the observer's time zone (users.timezone) when
+  -- Postgres knows it, else in solar time at the observation's longitude
+  -- (UTC + 4 min per degree east). users.timezone is unset for most people,
+  -- and UTC there would be 18:00-22:59 in Mexico. Without a zone or a
+  -- location an observation does not count.
   RETURN QUERY
     SELECT DISTINCT o.observer_id
       FROM public.observations o
       LEFT JOIN public.users u ON u.id = o.observer_id
+      LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
      WHERE o.sync_status = 'synced'
-       AND EXTRACT(HOUR FROM o.observed_at AT TIME ZONE COALESCE(u.timezone, 'UTC')) BETWEEN 0 AND 4
+       AND (z.name IS NOT NULL OR o.location IS NOT NULL)
+       AND EXTRACT(HOUR FROM CASE WHEN z.name IS NOT NULL THEN o.observed_at AT TIME ZONE z.name
+             ELSE (o.observed_at AT TIME ZONE 'UTC') + make_interval(secs => ST_X(o.location::geometry) * 240)
+           END) BETWEEN 0 AND 4
        AND (p_user_id IS NULL OR o.observer_id = p_user_id);
 END
 $$;
@@ -15453,21 +15459,30 @@ AS $$
 $$;
 
 -- night_count: at least p_threshold synced observations made between 20:00
--- and 04:59 in the observer's time zone (users.timezone; UTC when unset or
--- not a zone Postgres knows, as for the birthday badge).
+-- and 04:59 local: in the observer's time zone (users.timezone) when
+-- Postgres knows it, else in solar time at the observation's longitude (UTC
+-- + 4 min per degree east; users.timezone is unset for most people, and UTC
+-- would be the afternoon in Mexico). Without a zone or a location an
+-- observation does not count.
 CREATE OR REPLACE FUNCTION public.badge_eligible_night_count(p_threshold integer)
 RETURNS SETOF uuid
 LANGUAGE sql STABLE
 SET search_path = public, extensions, pg_temp
 AS $$
-  SELECT o.observer_id
-  FROM public.observations o
-  JOIN public.users u ON u.id = o.observer_id
-  LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
-  WHERE o.sync_status = 'synced' AND NOT o.hidden
-    AND (extract(hour FROM o.observed_at AT TIME ZONE coalesce(z.name, 'UTC')) >= 20
-      OR extract(hour FROM o.observed_at AT TIME ZONE coalesce(z.name, 'UTC')) < 5)
-  GROUP BY o.observer_id
+  SELECT l.observer_id
+  FROM (
+    SELECT o.observer_id,
+           extract(hour FROM CASE WHEN z.name IS NOT NULL THEN o.observed_at AT TIME ZONE z.name
+             ELSE (o.observed_at AT TIME ZONE 'UTC') + make_interval(secs => ST_X(o.location::geometry) * 240)
+           END) AS local_hour
+    FROM public.observations o
+    JOIN public.users u ON u.id = o.observer_id
+    LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
+    WHERE o.sync_status = 'synced' AND NOT o.hidden
+      AND (z.name IS NOT NULL OR o.location IS NOT NULL)
+  ) l
+  WHERE l.local_hour >= 20 OR l.local_hour < 5
+  GROUP BY l.observer_id
   HAVING count(*) >= greatest(p_threshold, 1);
 $$;
 
