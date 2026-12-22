@@ -1,5 +1,6 @@
 # CLI batch import (M30) — runbook
 
+> **Frozen:** bug fixes only, no new work.
 > **Spec:** [`docs/specs/modules/30-cli-batch-import.md`](../specs/modules/30-cli-batch-import.md).
 > **Code:** [`cli/`](../../cli/) — Node 20+ TypeScript package.
 > **Edge Function endpoint:** `POST /functions/v1/api/upload-url` (added by PR #134).
