@@ -85,10 +85,9 @@ delete it) from `/profile/observations/`.
 
 If your observation matches a species listed in NOM-059-SEMARNAT-2010 or
 CITES appendices, Rastrum will coarsen the public coordinates to
-approximately a 10×10 km square. Precise coordinates remain readable to:
-
-- you (the observer)
-- credentialed researchers, when authenticated
+approximately a 11 or 22 km square, and every other observation to about
+1 km unless you choose exact. Precise coordinates remain readable only to
+you (the observer).
 
 Don't attempt to circumvent this. Don't post precise GPS coordinates of
 sensitive species in your observation notes, and don't post screenshots of

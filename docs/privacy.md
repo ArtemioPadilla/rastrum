@@ -75,8 +75,9 @@ you log a sensitive species:
 
 - Public-readable views see the location coarsened to roughly a 10×10 km
   square (`obscure_level = 'public'`).
-- Only you and credentialed researchers (when authenticated and authorised)
-  can read the precise coordinates.
+- Only you can read the precise coordinates.
+- Any other observation is public at about 1 km by default, unless you
+  choose exact for it or as your default.
 - The obscuration is enforced by a database trigger that sets a separate
   `location_obscured` column at insert/update time, so the public view never
   even has the raw value.
