@@ -5,7 +5,8 @@
  * Edits bytes in place and never changes the length, so it needs no decoder
  * and works for what a browser cannot re-encode (HEIC, video). It clears the
  * EXIF GPS block (in JPEG, HEIC/AVIF, PNG and WebP alike), GPS fields in XMP
- * and in PNG text chunks, and the MP4/MOV location atoms. Dates, camera data
+ * and in PNG text chunks, the MP4/MOV location atoms, and the samples of a
+ * GPS track (GoPro, DJI, camm) by zeroing them in place. Dates, camera data
  * and orientation stay. A file that still claims a position it cannot clear
  * (a GPS block it cannot read, compressed PNG text) is refused: see
  * LocationNotClearedError.
@@ -351,8 +352,172 @@ const CONTAINER_BOXES = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts',
 const MAX_METADATA_BOX = 64 * 1024 * 1024;
 const MOVIE_FIRST_BOXES = new Set(['moov', 'wide', 'mdat', 'free', 'skip', 'pnot']);
 
-/** Clears the location boxes between `from` and `to`; edited boxes go to `edits`. */
-async function walkMovie(blob: Blob, from: number, to: number, edits: Array<{ at: number; bytes: Uint8Array }>): Promise<void> {
+/**
+ * Timed-metadata tracks whose samples, inside mdat, are a GPS track: GoPro
+ * GPMF ('gpmd'), DJI ('djmd', 'dbgi') and Google's camera motion metadata
+ * ('camm'). Found by the sample entry type in the track's stsd.
+ */
+const GPS_SAMPLE_ENTRIES = ['gpmd', 'djmd', 'dbgi', 'camm'];
+const MAX_GPS_SAMPLE_BYTES = 64 * 1024 * 1024;
+
+/** What the walk learns about where a movie's GPS samples are. */
+interface MovieScan {
+  edits: Array<{ at: number; bytes: Uint8Array }>;
+  /** Payload ranges of the top-level mdat boxes. */
+  mdats: Array<[number, number]>;
+  /** File ranges of GPS track samples, from the sample tables. */
+  gps: Array<[number, number]>;
+  gpsTrack: boolean;
+  fragmented: boolean;
+}
+
+interface Box { kind: string; body: number; end: number }
+
+/** The boxes between `from` and `to`; throws if one does not fit. */
+function boxesIn(bytes: Uint8Array, view: DataView, from: number, to: number): Box[] {
+  const out: Box[] = [];
+  for (let at = from; at < to;) {
+    if (at + 8 > to) throw new LocationNotClearedError();
+    let size = view.getUint32(at);
+    let body = at + 8;
+    if (size === 1) {
+      if (at + 16 > to) throw new LocationNotClearedError();
+      size = view.getUint32(at + 8) * 2 ** 32 + view.getUint32(at + 12);
+      body = at + 16;
+    } else if (size === 0) {
+      size = to - at;
+    }
+    if (size < body - at || at + size > to) throw new LocationNotClearedError();
+    out.push({ kind: latin1(bytes.subarray(at + 4, at + 8)), body, end: at + size });
+    at += size;
+  }
+  return out;
+}
+
+const hasGpsEntry = (text: string) => GPS_SAMPLE_ENTRIES.some((k) => text.includes(k));
+
+/**
+ * The file ranges of a GPS track's samples, from stsc, stsz and stco/co64.
+ * Nothing if the track is not a GPS track. Throws if the tables cannot be
+ * followed. Every loop is bounded by a table's length in `bytes`.
+ */
+function gpsTrackSamples(bytes: Uint8Array, view: DataView, trak: Box): Array<[number, number]> | null {
+  const child = (box: Box, kind: string) => boxesIn(bytes, view, box.body, box.end).find((b) => b.kind === kind);
+  const mdia = child(trak, 'mdia');
+  const minf = mdia && child(mdia, 'minf');
+  const stbl = minf && child(minf, 'stbl');
+  if (!stbl) throw new LocationNotClearedError();
+  const tables = boxesIn(bytes, view, stbl.body, stbl.end);
+  const table = (kind: string) => tables.find((b) => b.kind === kind);
+  const stsd = table('stsd');
+  if (!stsd || stsd.body + 8 > stsd.end) throw new LocationNotClearedError();
+  const entries = boxesIn(bytes, view, stsd.body + 8, stsd.end);
+  if (!entries.some((e) => GPS_SAMPLE_ENTRIES.includes(e.kind))) return null;
+
+  const stsz = table('stsz');
+  const stsc = table('stsc');
+  const stco = table('stco') ?? table('co64');
+  if (!stsz || !stsc || !stco || stsz.body + 12 > stsz.end || stsc.body + 8 > stsc.end || stco.body + 8 > stco.end) {
+    throw new LocationNotClearedError();
+  }
+  const fixedSize = view.getUint32(stsz.body + 4);
+  const sampleCount = view.getUint32(stsz.body + 8);
+  if (fixedSize === 0 && stsz.body + 12 + sampleCount * 4 > stsz.end) throw new LocationNotClearedError();
+  const sizeOf = (i: number) => fixedSize || view.getUint32(stsz.body + 12 + i * 4);
+
+  const wide = stco.kind === 'co64';
+  const chunkCount = view.getUint32(stco.body + 4);
+  if (stco.body + 8 + chunkCount * (wide ? 8 : 4) > stco.end) throw new LocationNotClearedError();
+  const chunkAt = (c: number) => {
+    const at = stco.body + 8 + c * (wide ? 8 : 4);
+    return wide ? view.getUint32(at) * 2 ** 32 + view.getUint32(at + 4) : view.getUint32(at);
+  };
+
+  const runs = view.getUint32(stsc.body + 4);
+  if (stsc.body + 8 + runs * 12 > stsc.end) throw new LocationNotClearedError();
+  const out: Array<[number, number]> = [];
+  let sample = 0;
+  for (let r = 0; r < runs; r++) {
+    const e = stsc.body + 8 + r * 12;
+    const first = view.getUint32(e);
+    const perChunk = view.getUint32(e + 4);
+    const next = r + 1 < runs ? view.getUint32(e + 12) : chunkCount + 1;
+    if ((r === 0 && first !== 1) || first > chunkCount || next <= first || next > chunkCount + 1) {
+      throw new LocationNotClearedError();
+    }
+    for (let c = first; c < next; c++) {
+      if (perChunk > sampleCount - sample) throw new LocationNotClearedError();
+      let at = chunkAt(c - 1);
+      if (fixedSize) {
+        out.push([at, perChunk * fixedSize]);
+        sample += perChunk;
+        continue;
+      }
+      for (let k = 0; k < perChunk; k++, sample++) {
+        out.push([at, sizeOf(sample)]);
+        at += sizeOf(sample);
+      }
+    }
+  }
+  if (sample !== sampleCount) throw new LocationNotClearedError();
+  return out;
+}
+
+/**
+ * Looks for GPS tracks in a box read whole (the movie box, or a track when
+ * the movie was too large to read at once) and notes their sample ranges.
+ */
+function scanGpsTracks(box: Uint8Array, kind: string, scan: MovieScan): void {
+  if (!hasGpsEntry(latin1(box))) return;
+  const view = new DataView(box.buffer, box.byteOffset, box.length);
+  const self: Box = { kind, body: 8, end: box.length };
+  if (view.getUint32(0) === 1) self.body = 16;
+  let traks: Box[];
+  if (kind === 'trak') {
+    traks = [self];
+  } else if (kind === 'moov') {
+    const children = boxesIn(box, view, self.body, self.end);
+    if (children.some((b) => b.kind === 'mvex')) scan.fragmented = true;
+    traks = children.filter((b) => b.kind === 'trak');
+  } else {
+    // A track's parts read on their own: the tables can't be tied to a track.
+    if (['mdia', 'minf', 'stbl', 'stsd'].includes(kind)) throw new LocationNotClearedError();
+    return;
+  }
+  for (const trak of traks) {
+    if (!hasGpsEntry(latin1(box.subarray(trak.body, trak.end)))) continue;
+    const samples = gpsTrackSamples(box, view, trak);
+    if (!samples) continue;
+    scan.gpsTrack = true;
+    scan.gps.push(...samples);
+  }
+}
+
+/**
+ * Zero-filled edits for the GPS samples: same offsets, same length. Throws
+ * if a sample is not inside an mdat or the samples add up to too much.
+ */
+function gpsSampleEdits(scan: MovieScan): void {
+  if (!scan.gpsTrack) return;
+  // Samples in movie fragments are described by moof, not by the tables read.
+  if (scan.fragmented) throw new LocationNotClearedError();
+  const ranges = scan.gps.filter(([, length]) => length > 0).sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  let total = 0;
+  for (const [at, length] of ranges) {
+    const end = at + length;
+    if (!scan.mdats.some(([from, to]) => at >= from && end <= to)) throw new LocationNotClearedError();
+    const last = merged[merged.length - 1];
+    if (last && at <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([at, end]);
+  }
+  for (const [from, to] of merged) total += to - from;
+  if (total > MAX_GPS_SAMPLE_BYTES) throw new LocationNotClearedError();
+  for (const [from, to] of merged) scan.edits.push({ at: from, bytes: new Uint8Array(to - from) });
+}
+
+/** Clears the location boxes between `from` and `to`, noting what the GPS tracks need. */
+async function walkMovie(blob: Blob, from: number, to: number, scan: MovieScan): Promise<void> {
   for (let at = from; at + 8 <= to;) {
     const head = new DataView(await blob.slice(at, at + 16).arrayBuffer());
     let size = head.getUint32(0);
@@ -361,16 +526,20 @@ async function walkMovie(blob: Blob, from: number, to: number, edits: Array<{ at
     if (size === 1 && head.byteLength === 16) { size = head.getUint32(8) * 2 ** 32 + head.getUint32(12); header = 16; }
     if (size === 0) size = to - at;
     if (size < header) break;
+    if (kind === 'mdat') scan.mdats.push([at + header, Math.min(to, at + size)]);
+    if (kind === 'moof' || kind === 'mvex') scan.fragmented = true;
     if (DATA_BOXES.has(kind) || TABLE_BOXES.has(kind)) {
       // the recording and its index: nothing to read
     } else if (size <= MAX_METADATA_BOX) {
       const box = new Uint8Array(await blob.slice(at, at + size).arrayBuffer());
+      // Before clearing: the sample tables are read as they are.
+      scanGpsTracks(box, kind, scan);
       const movie = clearMovieLocation(box);
       const xmp = clearXmpGps(box);
       if (movieLocationLeft(box) || xmpPositionLeft(latin1(box))) throw new LocationNotClearedError();
-      if (xmp || movie) edits.push({ at, bytes: box });
+      if (xmp || movie) scan.edits.push({ at, bytes: box });
     } else if (CONTAINER_BOXES.has(kind)) {
-      await walkMovie(blob, at + header, Math.min(to, at + size), edits);
+      await walkMovie(blob, at + header, Math.min(to, at + size), scan);
     } else {
       // A description too large to read cannot be checked: refuse it.
       throw new LocationNotClearedError();
@@ -380,8 +549,10 @@ async function walkMovie(blob: Blob, from: number, to: number, edits: Array<{ at
 }
 
 async function clearMovie(blob: Blob): Promise<Blob> {
-  const edits: Array<{ at: number; bytes: Uint8Array }> = [];
-  await walkMovie(blob, 0, blob.size, edits);
+  const scan: MovieScan = { edits: [], mdats: [], gps: [], gpsTrack: false, fragmented: false };
+  await walkMovie(blob, 0, blob.size, scan);
+  gpsSampleEdits(scan);
+  const edits = scan.edits;
   if (edits.length === 0) return blob;
   const parts: BlobPart[] = [];
   let kept = 0;

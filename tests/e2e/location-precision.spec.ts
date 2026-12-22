@@ -113,6 +113,7 @@ for (const [level, approximate, sensitive] of [['1km', true, false], ['0.2deg', 
     // The notes sit in the location section, which needs a point to show:
     // what is asserted is which note the page turns on.
     await (approximate ? expect(page.locator('#approximate')).not : expect(page.locator('#approximate'))).toHaveClass(/\bhidden\b/);
+    await expect(page.locator('#approximate')).toHaveText('The location is shown about 1 km from where it was observed.');
     await (sensitive ? expect(page.locator('#sensitive')).not : expect(page.locator('#sensitive'))).toHaveClass(/\bhidden\b/);
   });
 }
