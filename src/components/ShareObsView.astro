@@ -116,6 +116,9 @@ const inviteButton = 'inline-flex min-h-11 items-center justify-center rounded-l
               <p id="species-scientific" class="hidden text-lg italic text-zinc-600 dark:text-zinc-300"></p>
             </div>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-zinc-600 dark:text-zinc-300">
+              {/* The observer's real name, for a signed-in reader. Its line is
+                  reserved from the first paint: the name arrives later. */}
+              <p id="observer-name" class="hidden basis-full min-h-5 truncate font-medium text-zinc-800 dark:text-zinc-100"></p>
               <p>{v.recorded_by} <span id="observer"></span> · <span id="meta"></span></p>
               <div id="follow-mount" class="hidden"><FollowButton lang={lang} /></div>
             </div>

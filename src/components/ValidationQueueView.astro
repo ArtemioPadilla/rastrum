@@ -87,7 +87,7 @@ const sharePathBase = '/share/obs/';
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
+  import { memberNames } from '../lib/member-name';
   import { sourceTrustRank } from '../lib/source-trust';
   import type { ValidationQueueRow } from '../lib/types';
   import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
@@ -354,10 +354,10 @@ const sharePathBase = '/share/obs/';
         // Side-fetch primary media (url + media_type) + observer username for each row.
         const obsIds = rows.map(r => r.observation_id);
         const observerIds = Array.from(new Set(rows.map(r => r.observer_id)));
-        const nameCol = await nameColumn();
-        const [{ data: media }, { data: users }, flags, viewer] = await Promise.all([
+        const [{ data: media }, { data: users }, names, flags, viewer] = await Promise.all([
           supabase.from('media_files').select('observation_id, url, is_primary, media_type').in('observation_id', obsIds),
-          supabase.from('users').select(`id, username${nameCol}`).in('id', observerIds),
+          supabase.from('users').select('id, username').in('id', observerIds),
+          memberNames(observerIds),
           fetchSensitiveFlags(obsIds),
           getSensitiveViewer(),
         ]);
@@ -376,7 +376,7 @@ const sharePathBase = '/share/obs/';
         observerById = {};
         for (const u of (users ?? [])) {
           const id = (u as { id: string }).id;
-          observerById[id] = (u as { display_name?: string; username?: string }).display_name
+          observerById[id] = names.get(id)
                           ?? (u as { username?: string }).username
                           ?? '?';
         }

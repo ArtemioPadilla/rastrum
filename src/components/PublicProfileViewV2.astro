@@ -263,7 +263,6 @@ const sponsoringI18n = {
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
   import { escapeHtml } from '../lib/escape';
   import { wireOverflowMenu } from '../lib/overflow-menu';
   import { showToast } from '../lib/toast';
@@ -335,7 +334,6 @@ const sponsoringI18n = {
     }
 
     const viewer = await getCachedUser();
-    const nameCol = await nameColumn();
 
     const loadErrEl = document.getElementById('pp-load-error');
     // A read that failed is not "this person doesn't exist" (nor a profile
@@ -351,7 +349,7 @@ const sponsoringI18n = {
 
     const { data: profile, error: profileErr } = await supabase
       .from('users')
-      .select(`id, username${nameCol}, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
+      .select(`id, username, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
       .eq('username', username)
       .maybeSingle<PublicUser>();
     if (profileErr) { failed('profile', profileErr); return; }
@@ -379,20 +377,26 @@ const sponsoringI18n = {
       'obs_list', 'karma_total', 'pokedex',
     ];
 
-    const { data: facetData, error: facetErr } = await supabase.rpc('can_see_facets', {
-      target: profile.id,
-      facets: facetList,
-      viewer: viewer?.id ?? null,
-    });
+    // The name as this reader may see it (member_name() applies the owner's
+    // real_name setting). Signed in, it is asked alongside the visibility
+    // check; a visitor asks only when the setting makes the name public.
+    const nameRead = () => supabase.rpc('member_name', { p_user_id: profile.id });
+    const [{ data: facetData, error: facetErr }, early] = await Promise.all([
+      supabase.rpc('can_see_facets', {
+        target: profile.id,
+        facets: facetList,
+        viewer: viewer?.id ?? null,
+      }),
+      viewer ? nameRead() : Promise.resolve(null),
+    ]);
     if (facetErr) { failed('profile visibility', facetErr); return; }
     const facets = (facetData ?? {}) as FacetMap;
 
-    // Signed out, a name shows only when its owner made it public.
-    if (!viewer && facets.real_name) {
-      const { data: publicName, error: nameErr } = await supabase.rpc('member_name', { p_user_id: profile.id });
+    if (facets.real_name) {
+      const { data: shownName, error: nameErr } = early ?? await nameRead();
       // Without it the username stands alone, as for a private name.
-      if (nameErr) logLoadFailure('public name', nameErr);
-      profile.display_name = (publicName as string | null) ?? null;
+      if (nameErr) logLoadFailure('member name', nameErr);
+      profile.display_name = (shownName as string | null) ?? null;
     }
 
     if (!isOwner && facets.profile === false) {

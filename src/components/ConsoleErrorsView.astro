@@ -193,6 +193,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
 
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { memberNames } from '../lib/member-name';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError, type ErrorAcknowledgeBulkFilters } from '../lib/admin-client';
   import { errorSeverity, severityColorClass } from '../lib/error-severity';
@@ -403,12 +404,13 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     const supabase = getSupabase();
     const { data, error } = await supabase
       .from('users')
-      .select('id, username, display_name')
+      .select('id, username')
       .in('id', ids);
     // Without names the rows show the actor id.
     if (error) logLoadFailure('error actors', error);
-    for (const u of (data ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
-      actors[u.id] = { username: u.username, display_name: u.display_name };
+    const names = await memberNames(ids);
+    for (const u of (data ?? []) as Array<{ id: string; username: string | null }>) {
+      actors[u.id] = { username: u.username, display_name: names.get(u.id) ?? null };
     }
   }
 

@@ -61,7 +61,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 
 <script>
   import { getSupabase } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
+  import { memberNames } from '../lib/member-name';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type Lang = 'en' | 'es';
@@ -118,7 +118,6 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
       return;
     }
 
-    const nameCol = await nameColumn();
     const loadErrEl = document.getElementById('fv-load-error');
     // A failed read is not "no such person" or "nobody yet".
     const failed = (what: string, err: unknown) => {
@@ -131,9 +130,9 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
     };
     const { data: target, error: targetErr } = await supabase
       .from('users')
-      .select(`id, username${nameCol}`)
+      .select('id, username')
       .eq('username', username)
-      .maybeSingle<{ id: string; username: string | null; display_name?: string | null }>();
+      .maybeSingle<{ id: string; username: string | null }>();
     if (targetErr) { failed('profile', targetErr); return; }
 
     if (!target) {
@@ -144,12 +143,12 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 
     const subtitle = root.querySelector<HTMLElement>('[data-fv-subtitle]');
     if (subtitle) {
-      subtitle.textContent = [`@${target.username ?? username}`, target.display_name].filter(Boolean).join(' · ');
+      subtitle.textContent = [`@${target.username ?? username}`, (await memberNames([target.id])).get(target.id)].filter(Boolean).join(' · ');
     }
 
     const { data: rows, error: rowsErr } = await supabase
       .from('follows')
-      .select(`tier, accepted_at, users:followee_id(id, username${nameCol}, avatar_url)`)
+      .select(`tier, accepted_at, users:followee_id(id, username, avatar_url)`)
       .eq('follower_id', target.id)
       .eq('status', 'accepted')
       .order('accepted_at', { ascending: false })
@@ -158,6 +157,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
     hideLoadError(loadErrEl);
 
     const list = (rows ?? []) as unknown as FollowRow[];
+    const names = await memberNames(list.map((r) => pickUser(r.users)?.id));
     hide(root.querySelector('[data-fv-loading]'));
 
     if (list.length === 0) {
@@ -174,7 +174,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
     for (const row of list) {
       const u = pickUser(row.users);
       if (!u) continue;
-      const name = u.display_name || u.username || 'Observer';
+      const name = names.get(u.id) || u.username || 'Observer';
       const handleStr = u.username ?? '';
 
       const li = document.createElement('li');

@@ -28,6 +28,7 @@ const tr = t(lang);
           placeholder={tr.console.users_search_placeholder}
           class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
+        <p id="users-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
         <input
           id="users-search-email"
           type="search"
@@ -103,10 +104,10 @@ const tr = t(lang);
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
+  import { findMemberIds, MIN_SEARCH, withMemberNames } from '../lib/member-name';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
-  import { ilikeAny } from '../lib/postgrest-search';
 
   type UserRow = {
     id: string;
@@ -159,18 +160,34 @@ const tr = t(lang);
 
   async function loadUsers(q: string) {
     hideLoadError(document.getElementById('users-load-error'));
+    hide('users-search-hint');
     hide('users-list-empty');
     hide('users-list');
     show('users-list-loading');
 
     let query = supabase
       .from('users')
-      .select('id, username, display_name, avatar_url')
+      .select('id, username, avatar_url')
       .limit(50)
       .order('username', { ascending: true });
 
-    const search = ilikeAny(['username', 'display_name'], q);
-    if (search) query = query.or(search);
+    const term = q.trim();
+    if (term && term.length < MIN_SEARCH) {
+      // Too short to search: say so, and show the list unfiltered.
+      show('users-search-hint');
+    } else if (term) {
+      // By username or name: names follow each person's setting, which
+      // find_members() applies (console staff see them all).
+      let found: string[];
+      try { found = await findMemberIds(term, 25); } catch (e) {
+        hide('users-list-loading');
+        logLoadFailure('console people search', e);
+        showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
+        return;
+      }
+      if (found.length === 0) { hide('users-list-loading'); show('users-list-empty'); return; }
+      query = query.in('id', found);
+    }
 
     const { data: users, error } = await query;
     hide('users-list-loading');
@@ -182,6 +199,7 @@ const tr = t(lang);
       return;
     }
     allUsers = (users ?? []) as UserRow[];
+    await withMemberNames(allUsers, (u) => u.id, (u, n) => { u.display_name = n; });
 
     if (allUsers.length === 0) { show('users-list-empty'); return; }
 
@@ -405,7 +423,9 @@ const tr = t(lang);
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       const q = (ev.target as HTMLInputElement).value;
-      writeFilterState({ q });
+      // The text can be someone's name: it stays in the box, not in the
+      // address bar or the browser's history.
+      writeFilterState({});
       loadUsers(q);
     }, 300);
   });

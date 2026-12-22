@@ -416,6 +416,7 @@ const langJson = JSON.stringify(lang);
     listPoolBeneficiaries,
   } from '../lib/sponsorships';
   import { showToast } from '../lib/toast';
+  import { withMemberNames } from '../lib/member-name';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type I18nBag = {
@@ -1201,10 +1202,11 @@ const langJson = JSON.stringify(lang);
     const ids = Array.from(new Set(bens.map(b => b.beneficiary_id)));
     let usersMap: Record<string, { username: string; display_name?: string }> = {};
     if (ids.length > 0) {
-      const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      const { data: users, error: usersError } = await supabase.from('users').select('id,username').in('id', ids);
       // Without usernames the rows still show, with a short id.
       if (usersError) logLoadFailure('sponsorship usernames', usersError);
       const userRows = (users ?? []) as Array<{ id: string; username: string; display_name?: string }>;
+      await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
       usersMap = Object.fromEntries(userRows.map(u => [u.id, u]));
     }
 
@@ -1371,11 +1373,12 @@ const langJson = JSON.stringify(lang);
         topBensEl.innerHTML = `<li class="text-zinc-600 dark:text-zinc-300">—</li>`;
       } else {
         const ids = topIds.map(([id]) => id);
-        const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name,karma_total').in('id', ids);
+        const { data: users, error: usersError } = await supabase.from('users').select('id,username,karma_total').in('id', ids);
         // Without names the top list still shows, with short ids.
         if (usersError) logLoadFailure('sponsorship top beneficiaries', usersError);
         type UserRow = { id: string; username: string; display_name?: string; karma_total: number };
         const userRows = (users ?? []) as UserRow[];
+        await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
         const usersMap: Record<string, UserRow> = Object.fromEntries(userRows.map(u => [u.id, u]));
         topBensEl.innerHTML = topIds.map(([id, count]) => {
           const u = usersMap[id];
@@ -1446,10 +1449,11 @@ const langJson = JSON.stringify(lang);
     const ids = Array.from(new Set(requests.map(r => r.requester_id)));
     let usersMap: Record<string, { username: string; display_name?: string }> = {};
     if (ids.length > 0) {
-      const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      const { data: users, error: usersError } = await supabase.from('users').select('id,username').in('id', ids);
       // Without usernames the requests still show, with a short id.
       if (usersError) logLoadFailure('sponsorship request usernames', usersError);
       const userRows = (users ?? []) as Array<{ id: string; username: string; display_name?: string }>;
+      await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
       usersMap = Object.fromEntries(userRows.map(u => [u.id, u]));
     }
     for (const req of requests) {

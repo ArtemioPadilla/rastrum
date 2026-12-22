@@ -50,7 +50,7 @@ const block = (tr as unknown as {
   type Row = {
     blocked_id: string;
     created_at: string;
-    users: { username: string | null; display_name: string | null } | null;
+    users: { username: string | null } | null;
   };
 
   async function render(root: HTMLElement) {
@@ -83,7 +83,7 @@ const block = (tr as unknown as {
 
     const { data, error } = await supabase
       .from('blocks')
-      .select('blocked_id, created_at, users:blocked_id(username, display_name)')
+      .select('blocked_id, created_at, users:blocked_id(username)')
       .eq('blocker_id', user.id)
       .order('created_at', { ascending: false });
 

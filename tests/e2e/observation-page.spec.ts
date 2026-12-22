@@ -242,3 +242,47 @@ test.describe('someone with an account', () => {
     await expect(page.locator('#obs-report-btn')).toBeHidden();
   });
 });
+
+// Names follow each person's setting: a signed-in reader gets them from
+// member_names() after the first paint; a visitor's page never asks.
+test.describe('names', () => {
+  test.use({ locale: 'es-MX' });
+
+  test('a visitor makes no extra request and sees the username', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const asked: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/rpc/member_names')) asked.push(r.url()); });
+    await backend(page);
+    await open(page);
+    await expect(page.locator('#observer')).toHaveText('@ana');
+    await expect(page.locator('#observer-name')).toBeHidden();
+    await page.waitForLoadState('networkidle');
+    expect(asked).toEqual([]);
+  });
+
+  test('a signed-in reader sees the name arrive without anything moving (390 px)', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const VIEWER = '22222222-2222-4222-8222-222222222222';
+    await backend(page, undefined, VIEWER);
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    await page.route('**/rest/v1/rpc/member_names*', async (r) => {
+      await answered;
+      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: OWNER, display_name: 'Ana Pérez Hernández de la Fuente' }]) });
+    });
+    await open(page);
+    await expect(page.locator('#observer')).toHaveText('@ana');
+    await expect(page.locator('#observer-name')).toBeVisible();
+    // The species link appears on its own schedule; wait for it, then measure.
+    await expect(page.locator('#obs-species-link')).toBeVisible();
+    const boxes = async () => Promise.all(['#observer', '#meta', '#obs-species-link', '#species', '#follow-mount'].map(async (s) => {
+      const b = await page.locator(s).boundingBox();
+      return b ? [s, Math.round(b.x), Math.round(b.y)] : [s, null];
+    }));
+    const before = await boxes();
+    answer();
+    await expect(page.locator('#observer-name')).toHaveText('Ana Pérez Hernández de la Fuente');
+    await expect(page.locator('#observer')).toHaveText('@ana');
+    expect(await boxes()).toEqual(before);
+  });
+});

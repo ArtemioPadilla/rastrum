@@ -105,6 +105,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { memberNames } from '../lib/member-name';
   import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -275,12 +276,13 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
     if (ids.length > 0) {
       const { data: users, error: usersError } = await supabase
         .from('users')
-        .select('id, username, display_name')
+        .select('id, username')
         .in('id', ids);
       // Without names the rows show the proposer id.
       if (usersError) logLoadFailure('proposal authors', usersError);
-      for (const u of (users ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
-        actors[u.id] = { username: u.username, display_name: u.display_name };
+      const names = await memberNames(ids);
+      for (const u of (users ?? []) as Array<{ id: string; username: string | null }>) {
+        actors[u.id] = { username: u.username, display_name: names.get(u.id) ?? null };
       }
     }
 
