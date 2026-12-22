@@ -1,6 +1,7 @@
 ---
 import type { Locale } from '../../i18n/utils';
 import { t } from '../../i18n/utils';
+import LoadError from '../LoadError.astro';
 
 interface Props {
   lang: Locale;
@@ -34,6 +35,7 @@ const mapPath = lang === 'es' ? '/es/explorar/mapa/' : '/en/explore/map/';
   <p data-state="empty" class="hidden text-xs text-zinc-600 dark:text-zinc-300 italic py-4">
     {lang === 'es' ? 'Aún sin ubicaciones públicas.' : 'No public locations yet.'}
   </p>
+  <LoadError id="profile-observation-map-load-error" lang={lang} />
 
   <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
     <div class="aspect-[4/3] rounded-lg bg-emerald-50 dark:bg-emerald-900/20 flex items-center justify-center text-emerald-700 dark:text-emerald-400 text-xs font-medium" data-stat="pin-count">—</div>
@@ -46,6 +48,7 @@ const mapPath = lang === 'es' ? '/es/explorar/mapa/' : '/en/explore/map/';
 
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../../lib/load-error';
 
   async function hydrate(el: HTMLElement) {
     let supabase;
@@ -58,13 +61,21 @@ const mapPath = lang === 'es' ? '/es/explorar/mapa/' : '/en/explore/map/';
     }
     const isEs = (document.documentElement.lang || 'en') === 'es';
 
-    const { data, count } = await supabase
+    const { data, count, error } = await supabase
       .from('observations')
       .select('observed_at, state_province', { count: 'exact' })
       .eq('observer_id', userId)
       .eq('sync_status', 'synced')
       .order('observed_at', { ascending: false })
       .limit(100);
+    const loadErrEl = el.querySelector<HTMLElement>('[data-load-error]');
+    if (error) {
+      // Not the empty state: the read failed. "Try again" re-runs this widget.
+      logLoadFailure('observation map', error);
+      showLoadError(loadErrEl, () => hydrate(el));
+      return;
+    }
+    hideLoadError(loadErrEl);
     const rows = (data ?? []) as Array<{ observed_at: string; state_province: string | null }>;
     const empty = el.querySelector<HTMLElement>('[data-state="empty"]');
     if (!rows.length) {

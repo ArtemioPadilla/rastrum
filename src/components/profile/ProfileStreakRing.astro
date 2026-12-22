@@ -54,6 +54,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
 
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
+  import { logLoadFailure } from '../../lib/load-error';
 
   async function hydrate(el: HTMLElement) {
     let supabase;
@@ -64,11 +65,18 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
       if (!user) return;
       userId = user.id;
     }
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('user_streaks')
       .select('current_days, longest_days')
       .eq('user_id', userId)
       .maybeSingle<{ current_days: number | null; longest_days: number | null }>();
+    if (error) {
+      // The ring keeps its "—" rather than drawing a streak of 0.
+      logLoadFailure('streak ring', error);
+      const text = el.querySelector<SVGTextElement>('[data-current-text]');
+      if (text) text.textContent = '—';
+      return;
+    }
 
     const current = Math.max(0, data?.current_days ?? 0);
     const longest = Math.max(0, data?.longest_days ?? 0, current);
