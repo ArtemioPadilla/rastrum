@@ -1,12 +1,7 @@
 ---
-// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
-import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 import BaseLayout from '../../../../../layouts/BaseLayout.astro';
 import PlaceCompareView from '../../../../../components/PlaceCompareView.astro';
 ---
 <BaseLayout title="Comparar Lugares — Rastrum" description="Compara la biodiversidad entre dos lugares." lang="es">
   <PlaceCompareView lang="es" />
-  <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
-  <link rel="stylesheet" href={maplibreCssUrl} media="print" onload="this.media='all'; this.onload=null;" />
-  <noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 </BaseLayout>

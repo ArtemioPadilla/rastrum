@@ -14,6 +14,11 @@
  *      (type-only `import('maplibre-gl').Map` is fine).
  *   4. src/lib/maplibre.ts sets the worker URL from a `?url` import.
  *   5. No CDN copy of the stylesheet (it drifted to @4 while the JS was @5).
+ *   6. Every map shows its credits: the tiles are OpenStreetMap data (ODbL)
+ *      and must say so. A map that turns the built-in credit off adds its
+ *      own AttributionControl.
+ *   7. Every component that builds a map loads MapLibre's stylesheet. Without
+ *      it the credits and buttons land outside the map and nobody sees them.
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -62,6 +67,26 @@ describe('maplibre-gl 6 imports', () => {
       findViolations(relative(process.cwd(), f), readFileSync(f, 'utf8')),
     );
     expect(violations).toEqual([]);
+  });
+
+  it('no map hides the credits of its tiles', () => {
+    const hidden = walk(ROOT)
+      .filter((f) => {
+        const src = readFileSync(f, 'utf8');
+        return /attributionControl\s*:\s*false/.test(src) && !/new\s+\w+\.AttributionControl\(/.test(src);
+      })
+      .map((f) => relative(process.cwd(), f));
+    expect(hidden).toEqual([]);
+  });
+
+  it('every component that builds a map loads its stylesheet', () => {
+    const without = walk(ROOT)
+      .filter((f) => {
+        const src = readFileSync(f, 'utf8');
+        return /new\s+maplibre(?:gl)?\.Map\(/.test(src) && !/<link\s[^>]*href=\{maplibreCssUrl\}/.test(src);
+      })
+      .map((f) => relative(process.cwd(), f));
+    expect(without).toEqual([]);
   });
 
   it('the loader points maplibre at a Vite-emitted worker', () => {

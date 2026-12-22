@@ -8,7 +8,7 @@
  * Each card links to /share/obs/?id=<id>. The observer username is rendered
  * only when `users.profile_public` is true; otherwise we render "Anonymous".
  */
-import { t } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
 import Skeleton from './Skeleton.astro';
 import WhyAmISeeingThis from './WhyAmISeeingThis.astro';
 import LoadError from './LoadError.astro';
@@ -24,6 +24,7 @@ const profileBase = `/${lang}/u/`;
 // Observation links are locale-neutral (the page picks the language itself).
 // Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
+const mapHref = getLocalizedPath(lang, routes.exploreMap[lang]) + '/';
 const validation = (tr as unknown as { validation?: Record<string, string> }).validation ?? {};
 const rgLabel = validation.research_grade        ?? (lang === 'es' ? 'Grado investigación' : 'Research grade');
 const rgTitle = validation.research_grade_title  ?? rgLabel;
@@ -119,16 +120,14 @@ const distancePage = page as unknown as Record<string, string>;
         >
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         </button>
-        <button
-          type="button"
-          class="er-view-btn er-view-map inline-flex h-11 w-11 items-center justify-center rounded-md text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 aria-pressed:bg-emerald-100 dark:aria-pressed:bg-emerald-900/40 aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300"
-          data-mode="map"
-          aria-label={(view as unknown as Record<string, string>).map_aria ?? 'Map view'}
-          aria-pressed="false"
-          title={(view as unknown as Record<string, string>).map ?? 'Map'}
+        <a
+          href={mapHref}
+          class="er-view-map inline-flex h-11 w-11 items-center justify-center rounded-md text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          aria-label={view.map_aria}
+          title={view.map_aria}
         >
           <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
-        </button>
+        </a>
         <button
           type="button"
           class="er-view-btn er-view-timeline inline-flex h-11 w-11 items-center justify-center rounded-md text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 aria-pressed:bg-emerald-100 dark:aria-pressed:bg-emerald-900/40 aria-pressed:text-emerald-800 dark:aria-pressed:text-emerald-300"
@@ -179,9 +178,6 @@ const distancePage = page as unknown as Record<string, string>;
 
   <!-- List mode block -->
   <div id="er-list-block" class="hidden mt-2 space-y-2"></div>
-
-  <!-- Map mode block -->
-  <div id="er-map-block" class="hidden min-h-[400px] rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800 mt-2"></div>
 
   <!-- Timeline mode block -->
   <div id="er-timeline-block" class="hidden mt-2 space-y-4"></div>
@@ -521,7 +517,6 @@ const distancePage = page as unknown as Record<string, string>;
 
     const listEl = root.querySelector('.er-list') as HTMLUListElement | null;
     const listBlockEl = root.querySelector<HTMLElement>('#er-list-block');
-    const mapBlockEl = root.querySelector<HTMLElement>('#er-map-block');
     const timelineBlockEl = root.querySelector<HTMLElement>('#er-timeline-block');
     const skeletonEl = root.querySelector('.er-skeleton') as HTMLElement | null;
     const emptyEl = root.querySelector('.er-empty') as HTMLElement | null;
@@ -654,10 +649,6 @@ const distancePage = page as unknown as Record<string, string>;
     }
     // ── End distance filter setup ────────────────────────────────────────────
 
-    // MapLibre state
-    let mapInstance: { resize: () => void; fitBounds: (b: [[number,number],[number,number]], o?: Record<string,unknown>) => void } | null = null;
-    let mapInited = false;
-
     function listRowMarkup(r: Row): string {
       const ident = pickIdent(r);
       const observer = pickObserver(r);
@@ -777,35 +768,6 @@ const distancePage = page as unknown as Record<string, string>;
       timelineBlockEl.innerHTML = html;
     }
 
-    async function initMap(_rows: Row[]) {
-      if (!mapBlockEl) return;
-      const maplibregl = await import('../lib/maplibre') as unknown as {
-        Map: new (o: Record<string, unknown>) => {
-          on: (e: string, cb: () => void) => void;
-          resize: () => void;
-          fitBounds: (b: [[number,number],[number,number]], o?: Record<string,unknown>) => void;
-        };
-        Marker: new (o?: Record<string, unknown>) => { setLngLat: (c: [number,number]) => { addTo: (m: unknown) => unknown } };
-        NavigationControl: new () => unknown;
-        Popup: new (o?: Record<string, unknown>) => { setHTML: (h: string) => { setLngLat: (c: [number,number]) => { addTo: (m: unknown) => unknown } } };
-      };
-
-      // Collect rows with coordinates (stored as lat/lng in state_province — fallback CDMX)
-      // Note: observations don't have lat/lng directly exposed in the Row type here,
-      // so we use CDMX as center and skip per-marker coords (they'd need a schema change).
-      // Map still renders; markers would need coordinate data from the API.
-      const cdmx: [number, number] = [-99.1332, 19.4326];
-
-      const map = new maplibregl.Map({
-        container: mapBlockEl,
-        style: 'https://demotiles.maplibre.org/style.json',
-        center: cdmx,
-        zoom: 5,
-      });
-      mapInstance = map;
-      mapInited = true;
-    }
-
     function setViewMode(mode: ViewMode) {
       // Update URL param
       try {
@@ -818,7 +780,6 @@ const distancePage = page as unknown as Record<string, string>;
       const isCardsGrid = mode === 'cards' || mode === 'grid';
       listEl?.classList.toggle('hidden', !isCardsGrid);
       if (listBlockEl) listBlockEl.classList.toggle('hidden', mode !== 'list');
-      if (mapBlockEl) mapBlockEl.classList.toggle('hidden', mode !== 'map');
       if (timelineBlockEl) timelineBlockEl.classList.toggle('hidden', mode !== 'timeline');
 
       // Cards/grid class toggling
@@ -830,13 +791,6 @@ const distancePage = page as unknown as Record<string, string>;
       // Render alternative views
       if (mode === 'list') renderListBlock(allRows);
       if (mode === 'timeline') renderTimelineBlock(allRows);
-      if (mode === 'map') {
-        if (!mapInited) {
-          initMap(allRows).catch(() => { /* map unavailable */ });
-        } else {
-          mapInstance?.resize();
-        }
-      }
 
       // Update aria-pressed on buttons
       root.querySelectorAll<HTMLButtonElement>('.er-view-btn').forEach((btn) => {
