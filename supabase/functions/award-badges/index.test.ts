@@ -97,3 +97,74 @@ Deno.test('award-badges: no cron secret → 403', async () => {
   assertEquals(res.status, 403);
   await res.body?.cancel();
 });
+
+// ── every seeded rule type reaches its predicate ──
+
+async function rpcFor(rule: Record<string, unknown>) {
+  const calls: Array<{ fn: string; args: unknown }> = [];
+  const env = { CRON_SECRET: 'cron', SUPABASE_URL: 'http://pg.test', SUPABASE_SERVICE_ROLE_KEY: 'role' };
+  const saved = Object.keys(env).map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
+  const reply = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(String(input), init);
+    const u = new URL(req.url);
+    if (u.pathname === '/rest/v1/badges') return reply([{ key: 'b1', rule_json: rule }]);
+    if (u.pathname.startsWith('/rest/v1/rpc/')) {
+      const text = await req.text();
+      calls.push({ fn: u.pathname.slice('/rest/v1/rpc/'.length), args: text ? JSON.parse(text) : {} });
+      return reply([]);
+    }
+    throw new Error(`unexpected ${req.method} ${u.pathname}`);
+  };
+  try {
+    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }));
+    return { status: res.status, body: await res.json(), calls };
+  } finally {
+    globalThis.fetch = original;
+    for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  }
+}
+
+const ROUTES: Array<[Record<string, unknown>, string, Record<string, unknown>]> = [
+  [{ type: 'nom059_any' }, 'badge_eligible_nom059_any', {}],
+  [{ type: 'endemic_first', region: 'MX' }, 'badge_eligible_endemic_mx', {}],
+  [{ type: 'habitat_count', habitat: 'cloud_forest', threshold: 5 }, 'badge_eligible_habitat_count', { p_habitat: 'cloud_forest', p_threshold: 5 }],
+  [{ type: 'evidence_first', evidence: 'scat' }, 'badge_eligible_evidence_first', { p_evidence: 'scat' }],
+  [{ type: 'my_research_grade_count', threshold: 100 }, 'badge_eligible_rg_count', { p_kingdom: null, p_class: null, p_threshold: 100 }],
+  [{ type: 'validation_given_count', threshold: 100 }, 'badge_eligible_validation_given', { p_threshold: 100 }],
+  [{ type: 'follower_count', threshold: 50 }, 'badge_eligible_follower_count', { p_threshold: 50 }],
+  [{ type: 'night_count', threshold: 15 }, 'badge_eligible_night_count', { p_threshold: 15 }],
+  [{ type: 'event_participation' }, 'badge_eligible_event_participation', {}],
+  [{ type: 'event_top_decile' }, 'badge_eligible_event_top_decile', {}],
+];
+
+for (const [rule, fn, args] of ROUTES) {
+  Deno.test(`award-badges: ${rule.type} is evaluated by ${fn}`, async () => {
+    const r = await rpcFor(rule);
+    assertEquals(r.status, 200);
+    assertEquals(r.calls, [{ fn, args }]);
+  });
+}
+
+Deno.test('award-badges: a rule type with no data yet evaluates to nobody, without failing', async () => {
+  for (const type of ['endemic_count', 'gbif_count', 'helpful_comments', 'governance_completion']) {
+    const r = await rpcFor({ type, threshold: 1 });
+    assertEquals(r.status, 200, type);
+    assertEquals(r.calls, [], type);
+  }
+});
+
+Deno.test('award-badges: endemic_first outside MX has no data: nobody, no query', async () => {
+  const r = await rpcFor({ type: 'endemic_first', region: 'GT' });
+  assertEquals(r.status, 200);
+  assertEquals(r.calls, []);
+});
+
+Deno.test('award-badges: an unknown rule type is a failed badge, not a silent skip', async () => {
+  const r = await rpcFor({ type: 'made_up' });
+  assertEquals(r.status, 500);
+  assertEquals(r.body.failed_badges, ['b1']);
+});

@@ -85,7 +85,7 @@ INSERT INTO public.badges (key, name_es, name_en, description_es, description_en
   'governance','silver', '{"type":"governance_completion","course_id":"local_contexts"}'),
 ('nom059_sensitivity',    'Sensibilidad NOM-059',  'NOM-059 sensitivity',     'Completaste el curso de sensibilización NOM-059','Completed the NOM-059 sensitivity course',
   'governance','silver', '{"type":"governance_completion","course_id":"nom059"}'),
-('night_observer_15',     'Observador nocturno',   'Night observer',          '15 observaciones entre 20:00 y 05:00','15 observations between 20:00 and 05:00',
+('night_observer_15',     'Observador nocturno',   'Night observer',          '15 observaciones entre 20:00 y 05:00, hora local','15 observations between 20:00 and 05:00 local time',
   'discovery','bronze',  '{"type":"night_count","threshold":15}'),
 
 ('first_track',  'Primera huella',     'First track',     'Tu primera observación de huella','Your first track observation',
@@ -114,7 +114,7 @@ INSERT INTO public.badges (key, name_es, name_en, description_es, description_en
   'discovery','silver', '{"type":"country_diversity","threshold":2}'),
 
 -- ─────────── EASTER EGGS (hidden, #701) ───────────
-('midnight_owl', '🌙 Búho nocturno', '🌙 Midnight owl', 'Una observación entre las 00:00 y las 04:59 UTC','An observation between 00:00 and 04:59 UTC',
+('midnight_owl', '🌙 Búho nocturno', '🌙 Midnight owl', 'Una observación entre las 00:00 y las 04:59, hora local','An observation between 00:00 and 04:59 local time',
   'discovery','bronze', '{"type":"midnight_observation"}')
 
 ON CONFLICT (key) DO UPDATE

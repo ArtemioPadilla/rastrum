@@ -41,3 +41,6 @@ src-tauri/gen/
 src-tauri/icons/*.png
 src-tauri/icons/*.icns
 src-tauri/icons/*.ico
+
+# Temporary deno.json copy with the types lock (scripts/functions-deps.sh)
+supabase/functions/.deno.types.json

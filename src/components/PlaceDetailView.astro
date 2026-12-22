@@ -4,6 +4,8 @@
  * Reads slug from the last path segment.
  */
 import LoadError from './LoadError.astro';
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -96,6 +98,10 @@ const { lang } = Astro.props;
 
   </div>
 </div>
+
+<!-- Not render-blocking; see MapPicker.astro. -->
+<link rel="stylesheet" href={maplibreCssUrl} media="print" onload="this.media='all'; this.onload=null;" />
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
   import { getSupabase } from '../lib/supabase';
@@ -245,7 +251,7 @@ const { lang } = Astro.props;
       style: 'https://tiles.openfreemap.org/styles/liberty',
       center: [centroid[0], centroid[1]],
       zoom: 9,
-      attributionControl: false,
+      attributionControl: { compact: true },
     });
 
     map.on('load', () => {
