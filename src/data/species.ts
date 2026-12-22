@@ -3,15 +3,18 @@
 import raw from './species-mx.json';
 import {
   isIndexable,
+  observeSpeciesQuery,
+  speciesGroup,
   speciesPath,
   type Lang,
   type SpeciesEntry,
+  type SpeciesGroup,
   type SpeciesSnapshot,
 } from '../../scripts/lib/species-snapshot';
 
 export const snapshot = raw as unknown as SpeciesSnapshot;
-export type { Lang, SpeciesEntry };
-export { isIndexable, speciesPath };
+export type { Lang, SpeciesEntry, SpeciesGroup };
+export { isIndexable, observeSpeciesQuery, speciesGroup, speciesPath };
 
 export function countryName(lang: Lang, code: string = snapshot.country): string {
   try {

@@ -8,9 +8,10 @@ import { parseLocationToGeoJSON } from '../geo';
 import { labelFor } from '../observation-enums';
 import { shouldBlur } from '../sensitive-media';
 import { getSensitiveViewer } from '../sensitive-media-client';
+import { logLoadFailure } from '../load-error';
 import {
-  audio, coordinatesText, invite, isObscured, namedPlace, names, photos, primaryIdentification, sharePath,
-  signInPath, speciesPath, status, suggestions, type MediaRow, type ObservationRow,
+  audio, coordinatesText, invite, isObscured, namedPlace, names, ownerLocation, photos, primaryIdentification, sharePath,
+  signInPath, speciesPath, status, suggestions, type MediaRow, type ObservationRow, type Point,
 } from './model';
 import { observationSelect } from './query';
 import { earlyRead, el, pageLang, pageText, paintIdentity, reveal, setText, show } from './render';
@@ -164,12 +165,14 @@ async function mountAudio(row: ObservationRow, sounds: MediaRow[], expand: boole
   host.innerHTML = sounds.map((s, i) => `<div class="rastrum-audio-player-mount" data-audio-url="${escapeHtml(s.url)}" data-mime-type="${escapeHtml(s.mime_type ?? 'audio/mpeg')}" data-obs-id="obs-detail-audio-${i}" data-lang="${pageLang()}" data-auto-expand="${expand}"></div>`).join('');
   document.dispatchEvent(new CustomEvent('rastrum:audio-players-ready'));
 
-  const { data } = await getSupabase()
+  const { data, error } = await getSupabase()
     .from('identifications')
     .select('source, scientific_name, confidence, raw_response')
     .eq('observation_id', row.id)
     .eq('is_primary', true)
     .maybeSingle();
+  // The players work without it; only the identification trace is missing.
+  if (error) logLoadFailure('audio identification', error);
   if (!data) return;
   const ident = data as { source: string; scientific_name: string; confidence: number; raw_response: unknown };
 
@@ -202,18 +205,22 @@ async function paintPlace(row: ObservationRow, viewer: Viewer): Promise<void> {
   // `location_public` is the public-safe point; the precise one is only
   // readable by its owner, through an RPC. It is stashed on the row for the
   // manage panel.
-  let point = parseLocationToGeoJSON(row.location_public);
+  let point = parseLocationToGeoJSON(row.location_public) as Point | null;
   let precise = false;
   if (viewer.isOwner) {
+    let rpc: { data: unknown; error: unknown };
     try {
-      const { data } = await getSupabase().rpc('get_own_observation_locations', { p_observation_ids: [row.id] });
-      const own = Array.isArray(data) ? (data[0] as { lat?: number; lng?: number } | undefined) : undefined;
-      if (own && Number.isFinite(own.lat) && Number.isFinite(own.lng)) {
-        point = { coordinates: [own.lng as number, own.lat as number] };
-        precise = true;
-      }
-    } catch { /* the public point is still correct */ }
-    (row as unknown as Record<string, unknown>).location = point;
+      rpc = await getSupabase().rpc('get_own_observation_locations', { p_observation_ids: [row.id] });
+    } catch (err) {
+      rpc = { data: null, error: err };
+    }
+    if (rpc.error) logLoadFailure('exact location', rpc.error);
+    const loc = ownerLocation(point, rpc);
+    point = loc.shown;
+    precise = loc.precise;
+    const stash = row as unknown as Record<string, unknown>;
+    stash.location = loc.editable;
+    stash.location_unavailable = loc.unavailable;
   }
   if (!point) {
     show('obs-map-block', viewer.isOwner);
