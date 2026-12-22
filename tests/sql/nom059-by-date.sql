@@ -25,6 +25,8 @@ DECLARE
   t_gone    CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000a4'; -- Polioptila plumbea: Pr, not in 2026
   t_hand    CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000a5'; -- Totoaba macdonaldi: P -> A, set to E by hand
   t_public  CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000a6'; -- Agelaius tricolor: only 2026, P
+  t_console CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000a7'; -- Dipodomys gravipes: E -> P, E set again in the console
+  t_undone  CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000a8'; -- Geothlypis tolmiei: A, not in 2026; console set Pr, the list kept A
   o_public  CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000b1';
   o_coarse  CONSTANT uuid := 'ed9e0005-0000-0000-0000-0000000000b2';
   r record;
@@ -41,6 +43,19 @@ BEGIN
     (t_gone, 'Polioptila plumbea', 'species'),
     (t_hand, 'Totoaba macdonaldi', 'species');
   UPDATE public.taxa SET nom059_status = 'E' WHERE id = t_hand;
+
+  -- Statuses an admin set in the console: the audit row says so. The latest
+  -- row that changed the status decides.
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank) VALUES
+    (t_console, 'Dipodomys gravipes', 'species'),
+    (t_undone, 'Geothlypis tolmiei', 'species');
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, before, after, reason, created_at) VALUES
+    (u, 'taxon_conservation_set', 'taxon', t_console::text, '{"nom059_status": null}', '{"nom059_status": "E"}', 'test', now() - interval '2 days'),
+    (u, 'taxon_conservation_set', 'taxon', t_console::text, '{"nom059_status": "E", "cites_appendix": null}', '{"nom059_status": "E", "cites_appendix": "I"}', 'test', now() - interval '1 day'),
+    (u, 'taxon_conservation_set', 'taxon', t_undone::text, '{"nom059_status": "A"}', '{"nom059_status": "Pr"}', 'test', now() - interval '1 day');
+  ASSERT public.nom059_status_set_by_hand(t_console, 'E'), 'console status not seen (a later row that changed another flag hid it)';
+  ASSERT NOT public.nom059_status_set_by_hand(t_console, 'P'), 'another status counted as set by hand';
+  ASSERT NOT public.nom059_status_set_by_hand(t_undone, 'A'), 'a status the list kept counted as set by hand';
 
   -- Before the date: shown = 2019 list; hidden = the stricter of both lists.
   SELECT nom059_status, obscure_level INTO r FROM public.taxa WHERE id = t_added;
@@ -98,6 +113,8 @@ BEGIN
   SELECT nom059_status, obscure_level INTO r FROM public.taxa WHERE scientific_name = 'Polioptila plumbea';
   ASSERT r.nom059_status IS NULL AND r.obscure_level = '0.1deg', format('removed: %s %s (status cleared, level kept)', r.nom059_status, r.obscure_level);
   ASSERT (SELECT nom059_status FROM public.taxa WHERE scientific_name = 'Totoaba macdonaldi') = 'E', 'a status set stricter by hand was lowered';
+  ASSERT (SELECT nom059_status FROM public.taxa WHERE scientific_name = 'Dipodomys gravipes') = 'E', 'a status set in the console was lowered';
+  ASSERT (SELECT nom059_status FROM public.taxa WHERE scientific_name = 'Geothlypis tolmiei') IS NULL, 'a status from the ended list was kept because of an unrelated console change';
   ASSERT (SELECT obscure_level FROM public.observations WHERE id = 'ed9e0005-0000-0000-0000-0000000000b2') = 'full', 'a person''s choice changed';
 
   ASSERT EXISTS (SELECT 1 FROM public.nom059_unhide_candidates WHERE scientific_name = 'Bison bison' AND level_by_rules_now = '0.1deg'),
@@ -114,6 +131,8 @@ BEGIN
   ASSERT NOT has_function_privilege('authenticated', 'public.nom059_apply_lists()', 'EXECUTE');
   ASSERT NOT has_table_privilege('authenticated', 'public.nom059_unhide_candidates', 'SELECT');
   ASSERT NOT has_table_privilege('anon', 'public.nom059_unhide_candidates', 'SELECT');
+  ASSERT NOT has_function_privilege('anon', 'public.nom059_status_set_by_hand(uuid, text)', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.nom059_status_set_by_hand(uuid, text)', 'EXECUTE');
 END $$;
 
 ROLLBACK;

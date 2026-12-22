@@ -141,9 +141,12 @@ publication it could be 2027-06-20, and the CSV header says so.
 - **Nothing is un-hidden.** Levels only go up. When a list ends,
   `nom059_apply_lists()` lowers only the status that came from it (a
   status equal to the ended list's category and stricter than the new
-  list) and leaves the level alone. A status set by hand to the same
-  value as the old category is lowered too; set it again after the date
-  if it must stay.
+  list) and leaves the level alone. A status set by hand stays: one
+  stricter than the ended list's, and one an admin last set with the
+  console's conservation toggle (`nom059_status_set_by_hand` reads the
+  `taxon_conservation_set` audit rows). A status changed by hand some other
+  way (SQL, no audit row) cannot be told apart from the list's and is
+  lowered with it.
 - **Daily job:** pg_cron `nom059-lists-daily` (06:13 UTC, 00:13 in Mexico
   City) runs `nom059_apply_lists()`, which raises taxa the lists now
   cover, carries levels to their observations (public ones included),
@@ -168,7 +171,8 @@ psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f scripts/sql/nom059-2026-impact.
 
 It prints how many taxa change level now, how many observations (all,
 public, shown at their exact point) that hides, and what changes on the
-date: taxa raised, lowered, cleared, and the un-hide candidates.
+date: taxa raised, lowered, cleared, kept because an admin set them, and
+the un-hide candidates.
 
 ### Updating
 

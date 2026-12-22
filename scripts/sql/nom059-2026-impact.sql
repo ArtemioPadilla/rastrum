@@ -28,6 +28,11 @@ SELECT category, nullif(gbif_key, '')::integer AS gbif_key,
 CREATE TEMP TABLE t AS
 SELECT x.id, x.nom059_status, x.obscure_level, x.cites_appendix, x.iucn_category, x.family,
        x.cat19, x.cat26,
+       coalesce((SELECT a.after->>'nom059_status' = x.nom059_status
+                   FROM public.admin_audit a
+                  WHERE a.op = 'taxon_conservation_set' AND a.target_type = 'taxon' AND a.target_id = x.id::text
+                    AND (a.before->>'nom059_status') IS DISTINCT FROM (a.after->>'nom059_status')
+                  ORDER BY a.created_at DESC, a.id DESC LIMIT 1), false) AS by_hand,
        public.strictest_obscure_level(x.obscure_level, public.taxon_obscure_level_for(
          public.strictest_nom059(x.nom059_status, x.cat26), x.cites_appendix, x.iucn_category, x.family)) AS level_new
   FROM (
@@ -58,18 +63,20 @@ SELECT count(*) AS observations,
   JOIN t ON t.id = o.primary_taxon_id
  WHERE public.strictest_obscure_level(o.obscure_level_requested, t.level_new) IS DISTINCT FROM o.obscure_level;
 
-\echo 'On 2027-06-19: taxa whose shown category would change (raised / lowered from the 2019 list / cleared)'
+\echo 'On 2027-06-19: taxa whose shown category would change (raised / lowered from the 2019 list / cleared / kept: set in the console)'
 SELECT count(*) FILTER (WHERE public.nom059_rank(cat26) > public.nom059_rank(nom059_status)) AS raised,
-       count(*) FILTER (WHERE nom059_status = cat19 AND cat26 IS NOT NULL
+       count(*) FILTER (WHERE nom059_status = cat19 AND cat26 IS NOT NULL AND NOT by_hand
                           AND public.nom059_rank(cat26) < public.nom059_rank(nom059_status)) AS lowered,
-       count(*) FILTER (WHERE nom059_status = cat19 AND cat26 IS NULL) AS cleared
+       count(*) FILTER (WHERE nom059_status = cat19 AND cat26 IS NULL AND NOT by_hand) AS cleared,
+       count(*) FILTER (WHERE nom059_status = cat19 AND by_hand
+                          AND public.nom059_rank(cat26) < public.nom059_rank(nom059_status)) AS kept_set_by_hand
   FROM t;
 
 \echo 'On 2027-06-19: taxa the rules would then hide less (kept hidden, listed for a person)'
 SELECT count(*) AS unhide_candidates
   FROM t
  WHERE level_new IS DISTINCT FROM public.taxon_obscure_level_for(
-         CASE WHEN nom059_status = cat19 AND public.nom059_rank(cat26) < public.nom059_rank(nom059_status)
+         CASE WHEN nom059_status = cat19 AND NOT by_hand AND public.nom059_rank(cat26) < public.nom059_rank(nom059_status)
               THEN cat26 ELSE public.strictest_nom059(nom059_status, cat26) END,
          cites_appendix, iucn_category, family)
    AND level_new <> 'none';

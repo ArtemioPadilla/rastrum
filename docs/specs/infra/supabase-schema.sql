@@ -21735,11 +21735,35 @@ UPDATE public.nom059_species s
 --  2. Lower the status shown, never the level: once a list has ended, a
 --     status equal to its category for the taxon (it came from that list)
 --     and stricter than the list now in force is set to the new category,
---     or NULL when the taxon is no longer listed. A status set stricter by
---     hand stays. Locations stay hidden: nom059_unhide_candidates lists
+--     or NULL when the taxon is no longer listed. A status set by hand
+--     stays: stricter than the ended list's, or the one an admin last set
+--     with the console (nom059_status_set_by_hand). Locations stay hidden:
+--     nom059_unhide_candidates lists
 --     what the rules would now hide less, for a person to decide.
 --  3. Leaves its job_heartbeats row, which the ops heartbeat checks.
 -- Returns counts only.
+-- True when p_status is what an admin last set as the taxon's NOM-059 status
+-- with the console (taxon_conservation_set: its audit row changed it). The
+-- console writes the audit row in the same request as the change.
+CREATE OR REPLACE FUNCTION public.nom059_status_set_by_hand(p_taxon uuid, p_status text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT coalesce((
+    SELECT a.after->>'nom059_status' = p_status
+      FROM public.admin_audit a
+     WHERE a.op = 'taxon_conservation_set'
+       AND a.target_type = 'taxon'
+       AND a.target_id = p_taxon::text
+       AND (a.before->>'nom059_status') IS DISTINCT FROM (a.after->>'nom059_status')
+     ORDER BY a.created_at DESC, a.id DESC
+     LIMIT 1), false);
+$$;
+REVOKE EXECUTE ON FUNCTION public.nom059_status_set_by_hand(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.nom059_status_set_by_hand(uuid, text) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.nom059_apply_lists()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -21784,7 +21808,8 @@ BEGIN
       FROM c
      WHERE t.id = c.id
        AND t.nom059_status = c.ended_cat
-       AND public.nom059_rank(c.now_cat) < public.nom059_rank(t.nom059_status);
+       AND public.nom059_rank(c.now_cat) < public.nom059_rank(t.nom059_status)
+       AND NOT public.nom059_status_set_by_hand(t.id, t.nom059_status);
     GET DIAGNOSTICS v_lowered = ROW_COUNT;
   END IF;
 
