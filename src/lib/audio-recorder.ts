@@ -54,8 +54,9 @@ export interface Recording {
 }
 
 /**
- * Starts recording from the microphone. Rejects when access is refused.
- * Stops by itself after `maxSecs`. `onTick` gets the elapsed seconds.
+ * Starts recording from the microphone. Rejects when access is refused or
+ * the recorder cannot start; the microphone is released either way. Stops
+ * by itself after `maxSecs`. `onTick` gets the elapsed seconds.
  */
 export async function startAudioRecording(
   opts: { maxSecs?: number; onTick?: (secs: number) => void } = {},
@@ -65,14 +66,16 @@ export async function startAudioRecording(
   const requested = pickAudioMime((m) => MediaRecorder.isTypeSupported(m));
   let recorder: MediaRecorder;
   try {
-    recorder = requested ? new MediaRecorder(stream, { mimeType: requested }) : new MediaRecorder(stream);
-  } catch {
-    recorder = new MediaRecorder(stream);
+    try {
+      recorder = requested ? new MediaRecorder(stream, { mimeType: requested }) : new MediaRecorder(stream);
+    } catch {
+      recorder = new MediaRecorder(stream);
+    }
+  } catch (err) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw err;
   }
   const chunks: Blob[] = [];
-  const startedAt = Date.now();
-  const tick = setInterval(() => opts.onTick?.((Date.now() - startedAt) / 1000), 200);
-  const cutoff = setTimeout(() => stop(), maxSecs * 1000);
 
   function stop(): void {
     if (recorder.state !== 'inactive') {
@@ -80,6 +83,8 @@ export async function startAudioRecording(
     }
   }
 
+  let tick: ReturnType<typeof setInterval> | undefined;
+  let cutoff: ReturnType<typeof setTimeout> | undefined;
   const done = new Promise<File | null>((resolve) => {
     recorder.addEventListener('dataavailable', (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); });
     recorder.addEventListener('stop', () => {
@@ -92,7 +97,15 @@ export async function startAudioRecording(
     });
   });
 
-  recorder.start(1000);
+  try {
+    recorder.start(1000);
+  } catch (err) {
+    stream.getTracks().forEach((t) => t.stop());
+    throw err;
+  }
+  const startedAt = Date.now();
+  tick = setInterval(() => opts.onTick?.((Date.now() - startedAt) / 1000), 200);
+  cutoff = setTimeout(() => stop(), maxSecs * 1000);
   opts.onTick?.(0);
   return { stop, done };
 }

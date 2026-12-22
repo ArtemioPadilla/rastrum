@@ -9,10 +9,11 @@ import { test, expect, type Page } from '@playwright/test';
 import { dismissConsent } from './fixtures/journey-helpers';
 
 /** A fake microphone, and a log of every file Observe receives. */
-async function fakeMic(page: Page, mode: 'ok' | 'denied' | 'none'): Promise<void> {
+async function fakeMic(page: Page, mode: 'ok' | 'slow' | 'denied' | 'nomic' | 'none'): Promise<void> {
   await page.addInitScript((m) => {
-    const w = window as unknown as { __dropped: { name: string; type: string; size: number }[] };
+    const w = window as unknown as { __dropped: { name: string; type: string; size: number }[]; __mics: number };
     w.__dropped = [];
+    w.__mics = 0;
     document.addEventListener('rastrum:files-dropped', (e) => {
       for (const f of (e as CustomEvent<{ files: File[] }>).detail.files) w.__dropped.push({ name: f.name, type: f.type, size: f.size });
     });
@@ -22,6 +23,9 @@ async function fakeMic(page: Page, mode: 'ok' | 'denied' | 'none'): Promise<void
     }
     navigator.mediaDevices.getUserMedia = async () => {
       if (m === 'denied') throw new DOMException('Permission denied', 'NotAllowedError');
+      if (m === 'nomic') throw new DOMException('Requested device not found', 'NotFoundError');
+      w.__mics++;
+      if (m === 'slow') await new Promise((r) => setTimeout(r, 800));
       const ctx = new AudioContext();
       const osc = ctx.createOscillator();
       const dest = ctx.createMediaStreamDestination();
@@ -73,6 +77,30 @@ test('a refused microphone says so and receives nothing', async ({ page }) => {
   await expect(page.locator('#dz-audio-status')).toHaveText('Microphone access denied. Allow it in your browser settings to record.');
   await expect(page.locator('#dz-audio-btn')).toHaveAttribute('aria-pressed', 'false');
   expect(await dropped(page)).toEqual([]);
+});
+
+test('a second tap while the microphone is starting does not start a second recording', async ({ page }) => {
+  await dismissConsent(page);
+  await fakeMic(page, 'slow');
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  const btn = page.locator('#dz-audio-btn');
+  await btn.click();
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1_500);
+  await btn.click();
+  await expect.poll(() => dropped(page)).toHaveLength(1);
+  expect(await page.evaluate(() => (window as unknown as { __mics: number }).__mics)).toBe(1);
+});
+
+test('with no microphone it offers the audio file picker instead of a wrong "denied"', async ({ page }) => {
+  await dismissConsent(page);
+  await fakeMic(page, 'nomic');
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#dz-audio-btn').click();
+  expect((await chooser).element()).toBeTruthy();
+  await expect(page.locator('#dz-audio-status')).toBeHidden();
 });
 
 test('without MediaRecorder the button opens the audio file picker', async ({ page }) => {

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { AUDIO_MIME_PREFERENCE, pickAudioMime, recordingFileName, recordingType } from '../../src/lib/audio-recorder';
+import { isRefusal } from '../../src/lib/dropzone-audio';
 
 describe('audio recorder MIME choice (ported from the classic form)', () => {
   it('takes the first supported type in preference order', () => {
@@ -29,5 +30,16 @@ describe('audio recorder MIME choice (ported from the classic form)', () => {
     expect(recordingFileName('audio/webm;codecs=opus', at)).toBe('recording-2026-12-22T10-20-30-400Z.webm');
     expect(recordingFileName('audio/mp4', at)).toMatch(/\.m4a$/);
     expect(recordingFileName('audio/ogg;codecs=opus', at)).toMatch(/\.ogg$/);
+  });
+});
+
+describe('which failures count as a refusal', () => {
+  it('only NotAllowedError and SecurityError', () => {
+    expect(isRefusal(new DOMException('x', 'NotAllowedError'))).toBe(true);
+    expect(isRefusal(new DOMException('x', 'SecurityError'))).toBe(true);
+    expect(isRefusal(new DOMException('x', 'NotFoundError'))).toBe(false);
+    expect(isRefusal(new DOMException('x', 'NotReadableError'))).toBe(false);
+    expect(isRefusal(new Error('boom'))).toBe(false);
+    expect(isRefusal(null)).toBe(false);
   });
 });

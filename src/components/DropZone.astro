@@ -148,7 +148,7 @@ galBtn?.addEventListener('click', () => galInput?.click());
 audBtn?.addEventListener('click', () => {
   if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) return audInput?.click();
   import('../lib/dropzone-audio')
-    .then((m) => m.toggleAudioRecording(audBtn as HTMLButtonElement, document.getElementById('dz-audio-status'), (f) => dispatch([f])))
+    .then((m) => m.toggleAudioRecording(audBtn as HTMLButtonElement, document.getElementById('dz-audio-status'), (f) => dispatch([f]), () => audInput?.click()))
     .catch(() => audInput?.click());
 });
 // "+ add more" tile — opens gallery so the user can append more files after an initial drop
