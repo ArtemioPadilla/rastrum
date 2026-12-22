@@ -36,6 +36,7 @@ const emptyMsg = lang === 'es'
 
 <script>
   import { getExpertiseCoverage, legendTitle, tierColors } from '../lib/expertise-legends';
+  import { escapeHtml } from '../lib/escape';
   import { getCachedUser, getSupabase } from '../lib/supabase';
 
   async function init() {
@@ -63,11 +64,11 @@ const emptyMsg = lang === 'es'
       const rankBadge = r.region_rank <= 10
         ? `<span class="ml-auto text-[10px] font-bold ${c.text} opacity-80">#${r.region_rank}</span>`
         : '';
-      const regionLine = `<span class="text-[10px] ${c.text} opacity-60 truncate">${r.region}</span>`;
+      const regionLine = `<span class="text-[10px] ${c.text} opacity-60 truncate">${escapeHtml(r.region ?? '')}</span>`;
       return `
         <div class="flex flex-col gap-0.5 rounded-lg border ${c.border} ${c.bg} px-3 py-2">
           <div class="flex items-center gap-1">
-            <span class="text-xs font-semibold ${c.text} truncate flex-1">${r.taxon_family}</span>
+            <span class="text-xs font-semibold ${c.text} truncate flex-1">${escapeHtml(r.taxon_family ?? '')}</span>
             ${rankBadge}
           </div>
           ${regionLine}

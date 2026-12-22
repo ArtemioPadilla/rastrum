@@ -151,10 +151,10 @@ function rowHtml(att: CascadeAttemptUI, dataset: DOMStringMap): string {
 function compactSummary(data: CascadeTraceData): string {
   const winner = data.attempts.find(a => a.state === 'accepted');
   if (!winner) {
-    return `<span class="text-zinc-600 dark:text-zinc-300">${data.attempts.map(a => `${a.brand ?? ''}${a.display_name}`).join(' → ')}</span>`;
+    return `<span class="text-zinc-600 dark:text-zinc-300">${data.attempts.map(a => escapeHtml(`${a.brand ?? ''}${a.display_name}`)).join(' → ')}</span>`;
   }
   const conf = winner.confidence != null ? ` ${Math.round(winner.confidence * 100)}%` : '';
-  return `<span class="text-emerald-700 dark:text-emerald-400 font-medium">${winner.brand ?? ''} ${winner.display_name}${conf}</span>`;
+  return `<span class="text-emerald-700 dark:text-emerald-400 font-medium">${escapeHtml(`${winner.brand ?? ''} ${winner.display_name}`)}${conf}</span>`;
 }
 
 function render(el: HTMLElement, data: CascadeTraceData): void {

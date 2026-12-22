@@ -109,6 +109,7 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
 
 <script>
   import {getCachedSession, getCachedUser, getSupabase} from '../../../../lib/supabase';
+  import { escapeHtml } from '../../../../lib/escape';
 
   interface WrappedPayload {
     year: number;
@@ -165,10 +166,10 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
         li.className = 'flex items-center gap-3';
         li.innerHTML = `
           <span class="text-2xl font-bold text-emerald-400/50">${i + 1}</span>
-          ${sp.thumbnail_url ? `<img src="${sp.thumbnail_url}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" alt="" />` : '<div class="w-10 h-10 rounded-lg bg-white/10 flex-shrink-0"></div>'}
+          ${sp.thumbnail_url ? `<img src="${escapeHtml(sp.thumbnail_url)}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" alt="" />` : '<div class="w-10 h-10 rounded-lg bg-white/10 flex-shrink-0"></div>'}
           <div>
-            <div class="font-semibold italic">${sp.scientific_name}</div>
-            ${sp.common_name_es ? `<div class="text-xs text-zinc-400">${sp.common_name_es}</div>` : ''}
+            <div class="font-semibold italic">${escapeHtml(sp.scientific_name ?? '')}</div>
+            ${sp.common_name_es ? `<div class="text-xs text-zinc-400">${escapeHtml(sp.common_name_es)}</div>` : ''}
           </div>
           <span class="ml-auto text-xs text-zinc-400">${sp.count}×</span>
         `;
@@ -185,7 +186,7 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
         const bar = document.createElement('div');
         bar.innerHTML = `
           <div class="flex justify-between text-sm mb-1">
-            <span class="capitalize">${h.habitat}</span>
+            <span class="capitalize">${escapeHtml(h.habitat ?? '')}</span>
             <span class="text-zinc-400">${h.count}</span>
           </div>
           <div class="h-2 rounded-full bg-white/10">

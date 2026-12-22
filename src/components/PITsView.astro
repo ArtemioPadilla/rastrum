@@ -250,7 +250,7 @@ const copy = {
         <!-- Info -->
         <div class="flex-1 min-w-0 space-y-1">
           <h3 class="font-semibold text-zinc-900 dark:text-zinc-50 truncate">${escapeHtml(pit.name)}</h3>
-          <p class="text-xs font-mono text-zinc-400">/${pit.slug}</p>
+          <p class="text-xs font-mono text-zinc-400">/${escapeHtml(pit.slug)}</p>
           <p class="text-xs text-zinc-600 dark:text-zinc-300">
             📍 ${Number(pit.lat).toFixed(5)}, ${Number(pit.lng).toFixed(5)}
           </p>

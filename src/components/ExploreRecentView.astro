@@ -221,6 +221,7 @@ const distancePage = page as unknown as Record<string, string>;
 <script>
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
+  import { nameColumn } from '../lib/member-name';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredImageHtml, blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveViewer } from '../lib/sensitive-media';
@@ -885,6 +886,7 @@ const distancePage = page as unknown as Record<string, string>;
       viewerId = _cachedUser?.id ?? null;
     } catch { viewerAuthed = false; viewerId = null; }
     sensitiveViewer = await getSensitiveViewer();
+    const nameCol = await nameColumn();
 
     async function fetchPage(): Promise<Row[]> {
       const { data, error } = await supabase
@@ -893,7 +895,7 @@ const distancePage = page as unknown as Record<string, string>;
           id, observed_at, state_province, observer_id, content_sensitive, vital_status,
           identifications(scientific_name, is_primary, is_research_grade, confidence, taxa(common_name_es, common_name_en)),
           media_files(url, thumbnail_url, is_primary, media_type, deleted_at),
-          users:observer_id(id, username, display_name, profile_public, profile_privacy, avatar_url, karma_total)
+          users:observer_id(id, username${nameCol}, profile_public, profile_privacy, avatar_url, karma_total)
         `)
         .eq('sync_status', 'synced')
         .order('observed_at', { ascending: false })
