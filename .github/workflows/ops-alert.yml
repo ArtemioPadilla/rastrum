@@ -36,6 +36,7 @@ on:
       - Triage issue
       - Weekly maintainer digest
       - Schema drift report
+      - PlantNet benchmark
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'
