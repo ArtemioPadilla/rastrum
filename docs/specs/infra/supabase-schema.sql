@@ -12641,8 +12641,13 @@ DECLARE
   v_count int := 0;
 BEGIN
   IF NEW.slug IS NOT NULL AND NEW.slug != '' THEN RETURN NEW; END IF;
-  v_base := lower(regexp_replace(coalesce(NEW.name_es, NEW.name_en, 'list'), '[^a-z0-9]+', '-', 'g'));
-  v_base := trim(both '-' from v_base);
+  -- Lower case first, then accents to plain letters, so "Águilas de México"
+  -- becomes "aguilas-de-mexico". A name with nothing usable becomes "list".
+  -- Only new lists get a slug here; existing slugs are never rewritten.
+  v_base := lower(coalesce(nullif(btrim(NEW.name_es), ''), nullif(btrim(NEW.name_en), ''), ''));
+  v_base := translate(v_base, 'áàâäãåéèêëíìîïóòôöõøúùûüñçýÿ', 'aaaaaaeeeeiiiioooooouuuuncyy');
+  v_base := trim(both '-' from regexp_replace(v_base, '[^a-z0-9]+', '-', 'g'));
+  IF v_base = '' THEN v_base := 'list'; END IF;
   v_slug := v_base;
   LOOP
     EXIT WHEN NOT EXISTS (SELECT 1 FROM public.species_lists WHERE user_id = NEW.user_id AND slug = v_slug);
