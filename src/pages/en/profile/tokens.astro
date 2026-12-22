@@ -48,7 +48,10 @@ const tr = t(lang) as any;
         <label class="block text-sm font-medium mb-1">{tr.tokens.scopes_label}</label>
         <div class="flex flex-wrap gap-3">
           {['observe', 'identify', 'export', 'status', 'admin', 'read_all'].map(scope => (
-            <label class="flex items-center gap-2 text-sm cursor-pointer">
+            <label
+              class:list={['flex items-center gap-2 text-sm cursor-pointer', scope === 'admin' && 'hidden']}
+              data-admin-scope={scope === 'admin' ? '' : undefined}
+            >
               <input type="checkbox" name="scope" value={scope}
                 checked={['observe', 'identify', 'export'].includes(scope)} />
               <code class="text-xs bg-gray-100 dark:bg-zinc-700 dark:text-zinc-200 px-1 rounded">{scope}</code>
@@ -75,9 +78,10 @@ const tr = t(lang) as any;
 
 <script>
   import { errorMessage } from '../../../lib/error-message';
-  import {getCachedSession, getSupabase} from '../../../lib/supabase';
+  import { getCachedSession, getCachedUser, getSupabase } from '../../../lib/supabase';
   import { openConfirmDialog } from '../../../lib/confirm-dialog';
   import { showToast } from '../../../lib/toast';
+  import { getUserRoles } from '../../../lib/user-roles';
   const supabase = getSupabase();
   const TOKENS_URL = `${import.meta.env.PUBLIC_SUPABASE_URL}/functions/v1/tokens`;
   const mainEl = document.querySelector<HTMLElement>('main');
@@ -188,6 +192,11 @@ const tr = t(lang) as any;
       if (btn) { btn.disabled = false; btn.textContent = 'Create token'; }
     }
   });
+
+  // The admin scope is offered to admins only (the tokens function refuses it otherwise).
+  getCachedUser().then((u) => getUserRoles(u?.id)).then((roles) => {
+    if (roles.has('admin')) document.querySelector('[data-admin-scope]')?.classList.remove('hidden');
+  }).catch(() => { /* stays hidden */ });
 
   loadTokens();
 </script>

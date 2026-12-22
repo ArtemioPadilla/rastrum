@@ -4285,7 +4285,7 @@
     "nom059_P": "En peligro de extinción",
     "nom059_A": "Amenazada",
     "nom059_Pr": "Sujeta a protección especial",
-    "nom059_source": "Según la lista de 2019 de la NOM-059-SEMARNAT-2010. Rastrum muestra sus registros en un área aproximada.",
+    "nom059_source": "Según {list}. Rastrum muestra sus registros en un área aproximada.",
     "no_common_name_heading": "Aún sin nombre común en español",
     "detail_meta_description": "{name} ({sci}) en {country}: {what}. {count} registros en GBIF.",
     "detail_meta_description_no_name": "{sci} en {country}: {what}. {count} registros en GBIF.",
@@ -4399,5 +4399,17 @@
     "description": "Puede que el enlace esté mal escrito o que la página haya cambiado de lugar.",
     "home": "Ir al inicio",
     "explore": "Ver observaciones"
+  },
+  "nom059_lists": {
+    "2019": {
+      "short": "la NOM-059-SEMARNAT-2010 (lista de 2019)",
+      "long": "Anexo Normativo III de la NOM-059-SEMARNAT-2010, modificado en el DOF el 14 de noviembre de 2019",
+      "source": "la lista de 2019 de la NOM-059-SEMARNAT-2010"
+    },
+    "2026": {
+      "short": "la NOM-059-SEMARNAT-2026",
+      "long": "la Lista de Especies en Riesgo de la NOM-059-SEMARNAT-2026 (DOF, 21 de diciembre de 2026)",
+      "source": "la lista de la NOM-059-SEMARNAT-2026"
+    }
   }
 }

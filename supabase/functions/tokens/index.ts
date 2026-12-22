@@ -83,6 +83,12 @@ export async function handler(req: Request): Promise<Response> {
     if (invalidScopes.length > 0) {
       return json({ error: `Invalid scopes: ${invalidScopes.join(', ')}` }, 400);
     }
+    // The admin scope is offered to admins only; a failed role check refuses.
+    if (scopes.includes('admin')) {
+      const { data: isAdmin, error: roleErr } = await supabase.rpc('has_role', { uid: user.id, r: 'admin' });
+      if (roleErr) return json({ error: 'Could not check the admin role' }, 503);
+      if (isAdmin !== true) return json({ error: 'The admin scope is offered to admins only' }, 403);
+    }
 
     const raw = generateToken();
     const token_hash = await sha256(raw);

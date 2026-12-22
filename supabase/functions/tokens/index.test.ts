@@ -136,3 +136,75 @@ Deno.test({
     }
   },
 });
+
+// The admin scope, against a stand-in that answers has_role as asked.
+function stubRoles(answer: { status: number; body: unknown }) {
+  const real = globalThis.fetch;
+  const inserts: unknown[] = [];
+  const roleCalls: unknown[] = [];
+  globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const reply = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/auth/v1/user') return reply(200, { id: 'u-1', aud: 'authenticated', role: 'authenticated' });
+    if (u.pathname === '/rest/v1/rpc/has_role') { roleCalls.push(JSON.parse(String(init?.body))); return reply(answer.status, answer.body); }
+    if (u.pathname === '/rest/v1/user_api_tokens' && init?.method === 'POST') {
+      inserts.push(JSON.parse(String(init.body)));
+      return reply(201, { id: 't-1', name: 'x', prefix: 'rst_x', scopes: ['admin'], expires_at: null, created_at: 'now' });
+    }
+    return reply(200, []);
+  }) as typeof fetch;
+  return { inserts, roleCalls, restore: () => { globalThis.fetch = real; } };
+}
+
+const adminScope = () => new Request('http://localhost/tokens', {
+  method: 'POST', headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+  body: JSON.stringify({ name: 'ops', scopes: ['observe', 'admin'] }),
+});
+
+for (const [label, answer, status] of [
+  ['a user without the admin role', { status: 200, body: false }, 403],
+  ['a failed role check', { status: 500, body: { message: 'down' } }, 503],
+] as const) {
+  Deno.test({
+    name: `tokens: the admin scope for ${label} → ${status}, nothing stored`,
+    sanitizeOps: false,
+    sanitizeResources: false,
+    async fn() {
+      const stub = stubRoles(answer);
+      try {
+        const res = await handler(adminScope());
+        assertEquals(res.status, status);
+        await res.body?.cancel();
+        assertEquals(stub.roleCalls, [{ uid: 'u-1', r: 'admin' }]);
+        assertEquals(stub.inserts.length, 0);
+      } finally {
+        stub.restore();
+      }
+    },
+  });
+}
+
+Deno.test({
+  name: 'tokens: an admin gets a token with the admin scope; other scopes never ask for the role',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const stub = stubRoles({ status: 200, body: true });
+    try {
+      const res = await handler(adminScope());
+      assertEquals(res.status, 201);
+      await res.body?.cancel();
+      assertEquals(stub.inserts.length, 1);
+      const plain = await handler(new Request('http://localhost/tokens', {
+        method: 'POST', headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+        body: JSON.stringify({ scopes: ['observe', 'read_all'] }),
+      }));
+      assertEquals(plain.status, 201);
+      await plain.body?.cancel();
+      assertEquals(stub.roleCalls.length, 1);
+    } finally {
+      stub.restore();
+    }
+  },
+});

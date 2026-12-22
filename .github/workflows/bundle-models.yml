@@ -89,7 +89,7 @@ jobs:
           ls -lh
 
           # Verify ONNX magic bytes (protobuf marker)
-          file birdnet_v2.4.onnx | grep -qiE 'data|onnx|protobuf' \
+          grep -qiE 'data|onnx|protobuf' <<< "$(file birdnet_v2.4.onnx)" \
             || { echo "::error::Downloaded ONNX failed sanity check"; exit 1; }
 
           # Upload (Cache-Control hints aggressive caching since URLs are versioned)
