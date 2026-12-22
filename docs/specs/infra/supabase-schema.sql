@@ -22076,3 +22076,85 @@ UPDATE public.users u
 --    full rebuilds).
 SELECT public.recompute_probable_taxa_cache();
 SELECT public.refresh_taxon_ranges();
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Claude subscription tokens (sponsor_credentials.kind = 'oauth_token') are
+-- no longer accepted or used. purge_subscription_tokens() deletes their Vault
+-- secrets, marks them revoked and pauses pools still active on one (the
+-- public pool list cannot see another sponsor's credential kind).
+-- Sponsorships are left as they are: a revoked credential is never resolved,
+-- and pausing one would take karma from the sponsor. Rows are kept.
+-- Idempotent: only credentials not yet revoked are touched, so a second run
+-- finds nothing. Reports counts only. Not callable by any API role.
+-- ═══════════════════════════════════════════════════════════════════════════
+CREATE OR REPLACE FUNCTION public.purge_subscription_tokens(
+  OUT credentials_revoked integer,
+  OUT secrets_deleted integer,
+  OUT pools_paused integer
+)
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r record;
+BEGIN
+  secrets_deleted := 0;
+
+  UPDATE public.sponsor_pools sp
+     SET status = 'paused', updated_at = now()
+   WHERE sp.status = 'active'
+     AND sp.deleted_at IS NULL
+     AND EXISTS (SELECT 1 FROM public.sponsor_credentials c
+                  WHERE c.id = sp.credential_id AND c.kind = 'oauth_token');
+  GET DIAGNOSTICS pools_paused = ROW_COUNT;
+
+  FOR r IN
+    SELECT c.id, c.vault_secret_id
+      FROM public.sponsor_credentials c
+     WHERE c.kind = 'oauth_token' AND c.revoked_at IS NULL
+     FOR UPDATE
+  LOOP
+    PERFORM public.delete_vault_secret(r.vault_secret_id);
+    secrets_deleted := secrets_deleted + 1;
+  END LOOP;
+
+  UPDATE public.sponsor_credentials
+     SET revoked_at = now()
+   WHERE kind = 'oauth_token' AND revoked_at IS NULL;
+  GET DIAGNOSTICS credentials_revoked = ROW_COUNT;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.purge_subscription_tokens() FROM PUBLIC, anon, authenticated;
+
+-- A client cannot resume a pool on a credential that will never serve it
+-- (revoked, or a subscription token): consume_pool_slot() skips both. The
+-- monthly reset (exhausted -> active, cron as owner) is not stopped: one such
+-- pool must not fail the reset of every pool.
+CREATE OR REPLACE FUNCTION public.sponsor_pools_resume_needs_usable_credential()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon')
+     AND NEW.status = 'active' AND OLD.status IS DISTINCT FROM 'active' AND EXISTS (
+    SELECT 1 FROM public.sponsor_credentials c
+     WHERE c.id = NEW.credential_id
+       AND (c.revoked_at IS NOT NULL OR c.kind = 'oauth_token')
+  ) THEN
+    RAISE EXCEPTION 'sponsor_pools: the pool credential is revoked or a subscription token; add an API key'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_pools_resume_needs_usable_credential ON public.sponsor_pools;
+CREATE TRIGGER sponsor_pools_resume_needs_usable_credential
+  BEFORE UPDATE OF status ON public.sponsor_pools
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_resume_needs_usable_credential();
+
+DO $purge_subscription_tokens$
+DECLARE
+  p record;
+BEGIN
+  SELECT * INTO p FROM public.purge_subscription_tokens();
+  RAISE NOTICE 'subscription tokens: % credentials revoked, % secrets deleted, % pools paused',
+    p.credentials_revoked, p.secrets_deleted, p.pools_paused;
+END
+$purge_subscription_tokens$;

@@ -2132,6 +2132,122 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- purge_subscription_tokens(): Vault secrets of Claude subscription tokens
+-- are deleted and the credentials revoked, pools on them paused; API keys,
+-- their pools and every sponsorship (and the sponsor's karma) are untouched;
+-- a second run does nothing.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+-- CI's Postgres has no Supabase Vault: a stand-in table for this test only.
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+
+DO $$
+DECLARE
+  sponsor CONSTANT uuid := 'cf100000-0000-0000-0000-000000000001';
+  friend  CONSTANT uuid := 'cf100000-0000-0000-0000-000000000002';
+  c_sub   CONSTANT uuid := 'cf100000-0000-0000-0000-0000000000c1';
+  c_key   CONSTANT uuid := 'cf100000-0000-0000-0000-0000000000c2';
+  v_sub   CONSTANT uuid := 'cf100000-0000-0000-0000-0000000000e1';
+  v_key   CONSTANT uuid := 'cf100000-0000-0000-0000-0000000000e2';
+  karma_before numeric;
+  karma_after  numeric;
+  p record;
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (sponsor, 'purge-sponsor@test.rastrum'), (friend, 'purge-friend@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (sponsor, 'rls_purge_sponsor', 'Sponsor'), (friend, 'rls_purge_friend', 'Friend')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO vault.secrets (id) VALUES (v_sub), (v_key);
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sponsor, 'anthropic', 'oauth_token', 'subscription', v_sub),
+    (c_key, sponsor, 'anthropic', 'api_key',     'key',          v_key);
+  INSERT INTO public.sponsorships (sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap)
+    VALUES (sponsor, friend, c_sub, 'anthropic', 100);
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap, status) VALUES
+    ('cf100000-0000-0000-0000-0000000000a1', sponsor, c_sub, 100, 'active'),
+    ('cf100000-0000-0000-0000-0000000000a2', sponsor, c_key, 100, 'active');
+  SELECT karma_total INTO karma_before FROM public.users WHERE id = sponsor;
+
+  SELECT * INTO p FROM public.purge_subscription_tokens();
+  IF (p.credentials_revoked, p.secrets_deleted, p.pools_paused) <> (1, 1, 1) THEN
+    RAISE EXCEPTION 'FAIL [purge-1]: counts %/%/%, expected 1/1/1', p.credentials_revoked, p.secrets_deleted, p.pools_paused;
+  END IF;
+  IF EXISTS (SELECT 1 FROM vault.secrets WHERE id = v_sub) THEN
+    RAISE EXCEPTION 'FAIL [purge-2]: the subscription token secret is still in Vault';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.sponsor_credentials WHERE id = c_sub AND revoked_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'FAIL [purge-2]: the subscription token credential was not revoked (or was removed)';
+  END IF;
+  IF (SELECT status FROM public.sponsor_pools WHERE id = 'cf100000-0000-0000-0000-0000000000a1') <> 'paused' THEN
+    RAISE EXCEPTION 'FAIL [purge-3]: the pool on a subscription token is still active';
+  END IF;
+
+  -- Test purge-4: API keys, their pool, the sponsorship and karma are untouched.
+  IF NOT EXISTS (SELECT 1 FROM vault.secrets WHERE id = v_key)
+     OR NOT EXISTS (SELECT 1 FROM public.sponsor_credentials WHERE id = c_key AND revoked_at IS NULL)
+     OR (SELECT status FROM public.sponsor_pools WHERE id = 'cf100000-0000-0000-0000-0000000000a2') <> 'active' THEN
+    RAISE EXCEPTION 'FAIL [purge-4]: an API key or its pool was changed';
+  END IF;
+  SELECT count(*) INTO n FROM public.sponsorships WHERE sponsor_id = sponsor AND status = 'active';
+  SELECT karma_total INTO karma_after FROM public.users WHERE id = sponsor;
+  IF n <> 1 OR karma_after IS DISTINCT FROM karma_before THEN
+    RAISE EXCEPTION 'FAIL [purge-4]: a sponsorship or the sponsor''s karma was changed';
+  END IF;
+
+  -- Test purge-5: a second run does nothing.
+  SELECT * INTO p FROM public.purge_subscription_tokens();
+  IF (p.credentials_revoked, p.secrets_deleted, p.pools_paused) <> (0, 0, 0) THEN
+    RAISE EXCEPTION 'FAIL [purge-5]: a second run changed %/%/%', p.credentials_revoked, p.secrets_deleted, p.pools_paused;
+  END IF;
+END $$;
+
+-- Test purge-7: the sponsor cannot resume the paused pool on the revoked token.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cf100000-0000-0000-0000-000000000001';
+DO $$
+BEGIN
+  BEGIN
+    UPDATE public.sponsor_pools SET status = 'active' WHERE id = 'cf100000-0000-0000-0000-0000000000a1';
+    RAISE EXCEPTION 'FAIL [purge-7]: a pool on a revoked subscription token was resumed';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Pausing and resuming the API-key pool still works.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = 'cf100000-0000-0000-0000-0000000000a2';
+  UPDATE public.sponsor_pools SET status = 'active' WHERE id = 'cf100000-0000-0000-0000-0000000000a2';
+  IF (SELECT status FROM public.sponsor_pools WHERE id = 'cf100000-0000-0000-0000-0000000000a2') <> 'active' THEN
+    RAISE EXCEPTION 'FAIL [purge-7]: the API-key pool could not be resumed';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test purge-8: the monthly reset (exhausted -> active, as owner) is not stopped.
+DO $$
+BEGIN
+  UPDATE public.sponsor_pools SET status = 'exhausted' WHERE id = 'cf100000-0000-0000-0000-0000000000a1';
+  UPDATE public.sponsor_pools
+     SET status = CASE WHEN status = 'exhausted' THEN 'active' ELSE status END
+   WHERE id IN ('cf100000-0000-0000-0000-0000000000a1', 'cf100000-0000-0000-0000-0000000000a2');
+EXCEPTION WHEN insufficient_privilege THEN
+  RAISE EXCEPTION 'FAIL [purge-8]: a pool on a revoked credential stopped the monthly reset';
+END $$;
+
+-- Test purge-6: no API role can run it.
+DO $$
+BEGIN
+  IF has_function_privilege('anon', 'public.purge_subscription_tokens()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.purge_subscription_tokens()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [purge-6]: an API role can run purge_subscription_tokens()';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- taxa enrichment columns (enrich-taxon): the Wikipedia attribution for each
 -- description and the retry timestamp exist, and anon can read the
 -- attribution, because signed-out species pages must show it.
