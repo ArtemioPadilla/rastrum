@@ -1,25 +1,29 @@
 /**
- * Edge Function dependencies have one home: supabase/functions/deno.json
- * names each package and its exact version, and supabase/functions/deno.lock
- * holds the hash of every module behind them. The deploy bundler reads both
- * (it finds deno.json above each function and refuses a module whose hash
- * differs from the lock). CI runs `scripts/functions-deps.sh check` (frozen)
- * and `boot`; this test keeps the sources from going around deno.json.
+ * Edge Function dependencies have one home: supabase/functions/deno.json.
+ * npm packages are built into supabase/functions/_vendor/ (local files, by
+ * scripts/build-functions-vendor.mjs, from exact versions with npm integrity
+ * hashes); deno.land std stays remote at exact versions with its hashes in
+ * supabase/functions/deno.lock. CI runs the vendor --check, the frozen lock
+ * check and the boot check; this test keeps the sources and the map honest.
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const root = join(__dirname, '../../supabase/functions');
 const denoJson = JSON.parse(readFileSync(join(root, 'deno.json'), 'utf8')) as {
+  lock?: unknown;
   imports: Record<string, string>;
+};
+const vendorPkg = JSON.parse(readFileSync(join(root, '_vendor/package.json'), 'utf8')) as {
+  dependencies: Record<string, string>;
 };
 const lock = JSON.parse(readFileSync(join(root, 'deno.lock'), 'utf8')) as {
   remote: Record<string, string>;
 };
 
 function tsFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
+  return readdirSync(dir).filter((name) => name !== 'node_modules').flatMap((name) => {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) return tsFiles(p);
     return p.endsWith('.ts') ? [p] : [];
@@ -59,16 +63,43 @@ describe('Edge Function dependencies', () => {
     expect(outside).toEqual([]);
   });
 
-  it('pins every package in deno.json to an exact version', () => {
-    const loose = Object.entries(denoJson.imports)
-      .filter(([, url]) => !/^https:\/\/(esm\.sh\/(@[^/@]+\/)?[^/@]+|deno\.land\/std)@\d+\.\d+\.\d+(\/|$)/.test(url))
+  it('maps each name to a vendored file or to a remote URL at an exact version', () => {
+    const bad = Object.entries(denoJson.imports)
+      .filter(([, target]) => !/^\.\/_vendor\/[a-z0-9-]+\.ts$/.test(target)
+        && !/^https:\/\/deno\.land\/std@\d+\.\d+\.\d+\//.test(target))
       .map(([name]) => name);
-    expect(loose).toEqual([]);
+    expect(bad).toEqual([]);
   });
 
-  it('has a lock entry for every package in deno.json', () => {
-    const unlocked = Object.values(denoJson.imports).filter((url) => !(url in lock.remote));
+  it('never fetches from esm.sh', () => {
+    expect(Object.values(denoJson.imports).filter((t) => t.includes('esm.sh'))).toEqual([]);
+  });
+
+  it('points every vendored name at a wrapper typed from the exact npm version it was built from', () => {
+    const wrong: string[] = [];
+    for (const [name, target] of Object.entries(denoJson.imports)) {
+      if (!target.startsWith('./_vendor/')) continue;
+      const file = join(root, target);
+      if (!existsSync(file)) { wrong.push(`${name}: ${target} missing`); continue; }
+      const types = readFileSync(file, 'utf8').match(/@ts-types="npm:(.+)@(\d+\.\d+\.\d+)"/);
+      if (!types || types[1] !== name || types[2] !== vendorPkg.dependencies[name]) {
+        wrong.push(`${name}: types ${types?.[1]}@${types?.[2]}, package.json ${vendorPkg.dependencies[name]}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('builds from exact npm versions only', () => {
+    expect(Object.entries(vendorPkg.dependencies).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v))).toEqual([]);
+  });
+
+  it('has a lock entry for every remote URL in deno.json', () => {
+    const unlocked = Object.values(denoJson.imports).filter((url) => url.startsWith('https://') && !(url in lock.remote));
     expect(unlocked).toEqual([]);
+  });
+
+  it('keeps the deploy bundler off the lock (it would download every npm package in it)', () => {
+    expect(denoJson.lock).toBe(false);
   });
 
   it('has no package in deno.json that no function imports', () => {
