@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   cleanPrTitle,
+  lastStoredBackup,
   latestRun,
   countRuns,
   digestTitle,
@@ -57,6 +58,7 @@ const FULL: DigestInput = {
   failed_runs: [{ workflow: 'Nightly Smoke Test', n: 3 }],
   heartbeat: { success: 27, failure: 1, other: 0 },
   schema_drift: { conclusion: 'failure', date: '2026-12-21' },
+  backup: '2026-12-20',
   gc: { run_date: '2026-12-20', mode: 'delete', moved: 4, purged: 2, errors: 0 },
   pages_deploys: { success: 5, failure: 0, other: 1 },
   owner_prs: [{ number: 1280, title: 'feat: something', age_days: 3 }],
@@ -75,7 +77,7 @@ const NONE: DigestInput = {
   ops_alerts: null,
   failed_runs: null,
   heartbeat: null,
-  schema_drift: null,
+  schema_drift: null, backup: null,
   gc: null,
   pages_deploys: null,
   owner_prs: null,
@@ -111,6 +113,7 @@ describe('renderDigest', () => {
     expect(body).toContain('  - Nightly Smoke Test: 3');
     expect(body).toContain('Ops heartbeat runs: 27 succeeded, 1 failed, 0 other');
     expect(body).toContain('- Schema drift: last report failure, 2026-12-21');
+    expect(body).toContain('- Backup: last stored 2026-12-20');
     expect(body).toContain('(2026-12-20, delete): 4 moved to trash, 2 purged, 0 errors');
     expect(body).toContain('GitHub Pages deploys: 5 succeeded, 0 failed, 1 other');
     expect(body).toContain("- Owner's open PRs (1):\n  - #1280 feat: something (3 d)");
@@ -138,6 +141,7 @@ describe('renderDigest', () => {
     expect(body).toContain(`- Failed workflow runs on main: ${NO_DATA}`);
     expect(body).toContain(`- Ops heartbeat runs: ${NO_DATA}`);
     expect(body).toContain(`- Schema drift: ${NO_DATA}`);
+    expect(body).toContain(`- Backup: ${NO_DATA}`);
     expect(body).toContain(`- gc-orphan-media, last report: ${NO_DATA}`);
     expect(body).toContain(`- GitHub Pages deploys: ${NO_DATA}`);
     expect(body).toContain(`- Owner's open PRs: ${NO_DATA}`);
@@ -293,6 +297,15 @@ describe('parsers keep only aggregates', () => {
     expect(latestRun([{ event: 'schedule', status: 'completed', conclusion: 'a@b.co', updated_at: '2026-12-21T00:00:00Z' }]))
       .toEqual({ conclusion: 'other', date: '2026-12-21' });
     expect(renderDigest({ ...FULL, schema_drift: 'none' }).body).toContain('- Schema drift: no report yet');
+  });
+
+  it('counts a backup only when its `stored` job succeeded, whatever the run says', () => {
+    const run = (updated_at: string, conclusion: string | null, name = 'stored') => ({ updated_at, jobs: [{ name: 'backup', conclusion: 'success' }, { name, conclusion }] });
+    expect(lastStoredBackup([])).toBe('none');
+    // Settings missing, or a rehearsal: the run is green and `stored` skipped.
+    expect(lastStoredBackup([run('2026-12-27T05:30:00Z', 'skipped'), run('2026-12-20T05:30:00Z', 'success', 'selftest')])).toBe('none');
+    expect(lastStoredBackup([run('2026-12-27T05:30:00Z', 'skipped'), run('2026-12-13T05:30:00Z', 'success'), run('2026-12-20T05:30:00Z', 'success')])).toBe('2026-12-20');
+    expect(renderDigest({ ...FULL, backup: 'none' }).body).toContain('- Backup: none stored in the last runs');
   });
 
   it('counts ops-alert issues opened and closed inside the week only', () => {
@@ -456,6 +469,8 @@ describe('collectGitHub', () => {
         return new Response(JSON.stringify({ workflow_runs: runs }), { status: 200 });
       }
       if (u.pathname.endsWith('/pulls')) return new Response('down', { status: 502 });
+      if (u.pathname.endsWith('/actions/workflows/backup.yml/runs')) return new Response(JSON.stringify({ workflow_runs: [{ id: 7, updated_at: '2026-12-20T05:40:00Z' }] }), { status: 200 });
+      if (u.pathname.endsWith('/actions/runs/7/jobs')) return new Response(JSON.stringify({ jobs: [{ name: 'stored', conclusion: 'success' }] }), { status: 200 });
       if (u.pathname.includes('/actions/workflows/')) return new Response(JSON.stringify({ workflow_runs: [{ conclusion: 'success' }] }), { status: 200 });
       return new Response('[]', { status: 200 });
     }) as unknown as typeof fetch;
@@ -465,6 +480,7 @@ describe('collectGitHub', () => {
     expect(paths.some((p) => p.includes('status=timed_out') && p.includes('created=2026-12-14T00:00:00Z..2026-12-20T23:59:59Z'))).toBe(true);
     expect(g.heartbeat).toEqual({ success: 1, failure: 0, other: 0 });
     expect(g.alerts).toEqual({ opened: 0, closed: 0, open_now: 0 });
+    expect(g.backup).toBe('2026-12-20');
     expect(g.prs).toBeNull();
     expect(failed).toEqual(['open PRs']);
   });

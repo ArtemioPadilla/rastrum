@@ -36,6 +36,7 @@ on:
       - Triage issue
       - Weekly maintainer digest
       - Schema drift report
+      - Weekly backup
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'
