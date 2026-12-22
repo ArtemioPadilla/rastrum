@@ -50,6 +50,7 @@ const FULL: DigestInput = {
   ],
   ai_accuracy_week: '2026-12-14',
   ai_accuracy: [{ source: 'plantnet', n: 60, n_exact: 45, exact_rate: 0.75 }],
+  reports: { waiting: 4, oldest_waiting_days: 9 },
   ops_alerts: { opened: 2, closed: 1, open_now: 1 },
   failed_runs: [{ workflow: 'Nightly Smoke Test', n: 3 }],
   heartbeat: { success: 27, failure: 1, other: 0 },
@@ -67,6 +68,7 @@ const NONE: DigestInput = {
   ids_by_source_kingdom: null,
   ai_accuracy_week: null,
   ai_accuracy: null,
+  reports: null,
   ops_alerts: null,
   failed_runs: null,
   heartbeat: null,
@@ -111,6 +113,10 @@ describe('renderDigest', () => {
     expect(body).toContain("- Owner's open PRs (1):\n  - #1280 feat: something (3 d)");
     expect(body).toContain('- Claude PRs awaiting review (1):\n  - #1296 fix(ops): lane work (1 d)');
     expect(body).toContain('  - #1100 build(deps): bump types/node from 22 to 24 (30 d)');
+    expect(body).toContain('- User reports waiting: 4, oldest 9 d. Review them in the console: https://rastrum.org/en/console/flag-queue/');
+    // Public issue, small community: no type, reason or weekly count that could point at someone.
+    const line = body.split('\n').find((l) => l.includes('User reports'))!;
+    expect(line).not.toMatch(/comment|observation|user |photo|identification|filed|closed|triaged|this week/);
     expect(body).not.toContain(NO_DATA + ' ');
   });
 
@@ -130,6 +136,7 @@ describe('renderDigest', () => {
     expect(body).toContain(`- GitHub Pages deploys: ${NO_DATA}`);
     expect(body).toContain(`- Owner's open PRs: ${NO_DATA}`);
     expect(body).toContain(`- Claude PRs awaiting review: ${NO_DATA}`);
+    expect(body).toContain(`- User reports: ${NO_DATA}`);
     expect(body).toMatch(/Dependabot PRs older than 14 days: no data/);
     // No digit in the data rows at all: nothing defaulted to 0.
     const data = body.split('\n').filter((l) => /^(\| (?!Metric|---)|- )/.test(l));
@@ -146,8 +153,10 @@ describe('renderDigest', () => {
       owner_prs: [],
       claude_prs: [],
       stale_dependabot: [],
+      reports: { waiting: 0, oldest_waiting_days: null },
     };
     const { body } = renderDigest(zero);
+    expect(body).toContain('- User reports: none waiting');
     expect(body).toContain('| New observations | 0 | 0 | ±0 | 0 |');
     expect(body).toContain('No identifications this week.');
     expect(body).toContain('AI accuracy: no source has n ≥ 50 yet.');
@@ -207,6 +216,15 @@ describe('parsers keep only aggregates', () => {
     expect(parseDbSection({ ...doc, ids_by_source_kingdom: [{ source: 'plantnet', kingdom: 'Plantae', n: -1 }] }).ids_by_source_kingdom).toBeNull();
     const w = parseDbSection({ ...doc, weeks: [{ ...FULL.weeks![0], observations: '12a' }, ...FULL.weeks!.slice(1)] }).weeks!;
     expect(w[0].observations).toBeNull();
+  });
+
+  it('reads only the waiting total and the oldest age of reports, and rejects malformed ones', () => {
+    const reports = { waiting: 3, oldest_waiting_days: 4, open_by_type: [{ target_type: 'user', n: 3 }] };
+    expect(parseDbSection({ ...doc, reports }).reports).toEqual({ waiting: 3, oldest_waiting_days: 4 });
+    expect(parseDbSection(doc).reports).toBeNull();
+    expect(parseDbSection({ ...doc, reports: { ...reports, waiting: -1 } }).reports).toBeNull();
+    expect(parseDbSection({ ...doc, reports: { ...reports, oldest_waiting_days: 'old' } }).reports).toBeNull();
+    expect(parseDbSection({ ...doc, reports: { waiting: 0, oldest_waiting_days: null } }).reports).toEqual({ waiting: 0, oldest_waiting_days: null });
   });
 
   it('reads the gc report counts and nothing else', () => {

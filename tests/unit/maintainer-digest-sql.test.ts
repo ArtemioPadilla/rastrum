@@ -99,6 +99,21 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
       CREATE TABLE public.identifications (observation_id text, taxon_id text, source text NOT NULL,
         is_primary boolean NOT NULL DEFAULT false, is_research_grade boolean DEFAULT false, created_at timestamptz NOT NULL);
       CREATE TABLE public.ai_accuracy_public (iso_week date, source text, n integer, n_exact integer, exact_rate numeric(5,4));
+      CREATE TABLE public.reports (id text PRIMARY KEY, reporter_id text, target_type text NOT NULL, target_id text NOT NULL,
+        reason text NOT NULL, note text, status text NOT NULL, created_at timestamptz NOT NULL);
+      CREATE TABLE public.admin_audit (id serial PRIMARY KEY, actor_id text NOT NULL, op text NOT NULL, target_type text,
+        target_id text, reason text NOT NULL, created_at timestamptz NOT NULL);
+      INSERT INTO public.reports VALUES
+        ('r1','u9','comment','c1','harassment','private words','open',  '2026-12-15T10:00Z'),  -- filed in W51
+        ('r2','u9','comment','c2','spam',NULL,'open',                    '2026-12-02T10:00Z'),  -- oldest waiting
+        ('r3','u8','user','u1','other',NULL,'triaged',                   '2026-12-16T10:00Z'),  -- filed in W51
+        ('r4','u8','observation','o1','spam',NULL,'resolved',            '2026-12-10T10:00Z'),
+        ('r5','u8','observation','o2','spam',NULL,'dismissed',           '2026-12-21T00:00Z'),  -- W52
+        ('r6','u8','photo','m1','copyright',NULL,'resolved',             '2026-11-20T10:00Z');  -- closed: not waiting, however old
+      INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, created_at) VALUES
+        ('m1','report_resolved','report','r4','handled','2026-12-15T09:00Z'),
+        ('m1','report_dismissed','report','r5','not a problem','2026-12-21T01:00Z'),
+        ('m1','report_triaged','report','r3','looking','2026-12-16T11:00Z');
       CREATE TABLE public.gc_orphan_media_log (run_at timestamptz NOT NULL, prefix text NOT NULL, deleted int NOT NULL,
         errors int NOT NULL, notes text);
       INSERT INTO public.taxa VALUES ('oak','species','Plantae'), ('puma','species','Animalia'), ('quercus','genus','Plantae'), ('fern','species',NULL);
@@ -157,6 +172,16 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     const doc = run();
     expect(doc.ai_accuracy_week).toBe('2026-12-14');
     expect(doc.ai_accuracy).toHaveLength(2);
+  });
+
+  it('counts the reports that wait for a moderator', () => {
+    const r = run().reports;
+    expect(Object.keys(r).sort()).toEqual(['oldest_waiting_days', 'waiting']);
+    expect(r.waiting).toBe(3);
+    // Age of the oldest waiting report (2026-12-02T10:00Z), computed by the server at run time.
+    const expected = Math.floor((Date.now() - Date.parse('2026-12-02T10:00Z')) / 86_400_000);
+    expect(Math.abs(r.oldest_waiting_days - expected)).toBeLessThanOrEqual(1);
+    expect(JSON.stringify(r)).not.toMatch(/private words|harassment|u9|c1|r1/);
   });
 
   it('returns only counts from the latest full gc report', () => {
