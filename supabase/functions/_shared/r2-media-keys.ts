@@ -134,14 +134,30 @@ export function planObservationKeys(
 /** A check delete-observation needs before it deletes anything failed. */
 export class KeyCheckError extends Error {}
 
+/** The spellings one key can have in a stored value: as written, decoded,
+ *  and percent-encoded the way URL pathnames are. */
+export function keySpellings(key: string): string[] {
+  const out = new Set<string>([key]);
+  let decoded = key;
+  try { decoded = decodeURIComponent(key); } catch { /* keep as written */ }
+  out.add(decoded);
+  try { out.add(new URL(`https://k.invalid/${decoded}`).pathname.slice(1)); } catch { /* ignore */ }
+  return [...out];
+}
+
+/** A LIKE pattern matching any value that contains `s`. */
+export function likeContains(s: string): string {
+  return '%' + s.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+}
+
 export interface DeleteKeyChecks {
   /** Is this id some user's id? */
   isUserId(id: string): Promise<boolean>;
-  /** Every R2 key (keysFromUrl) that something else still points at: the
-   *  same observer's other observations, the observer's avatar, and the
-   *  admin-set columns of OTHER_REFERENCES. Rows other users control are
-   *  not asked: they cannot keep someone's objects from being deleted. */
-  keysUsedElsewhere(): Promise<Set<string>>;
+  /** Does something else still point at the key, in any of these spellings:
+   *  the same observer's other observations, the observer's avatar, or an
+   *  admin-set column of OTHER_REFERENCES? Rows other users control are not
+   *  asked: they cannot keep someone's objects from being deleted. */
+  isKeyUsedElsewhere(spellings: string[]): Promise<boolean>;
 }
 
 /**
@@ -149,7 +165,7 @@ export interface DeleteKeyChecks {
  *  - observations/<observation id>/ is that observation's folder only when no
  *    user has that id (observation ids are client-generated); otherwise those
  *    keys are skipped;
- *  - a key something else still points at (see keysUsedElsewhere) is kept.
+ *  - a key something else still points at (see isKeyUsedElsewhere) is kept.
  * A failed check throws KeyCheckError: the caller deletes nothing.
  */
 export async function observationDeleteKeys(
@@ -168,15 +184,14 @@ export async function observationDeleteKeys(
     if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
     return true;
   });
-  let used = new Set<string>();
-  if (candidates.length > 0) {
-    try { used = await checks.keysUsedElsewhere(); } catch { throw new KeyCheckError('reference check failed'); }
-  }
+  let used: boolean[];
+  try {
+    used = await Promise.all(candidates.map((k) => checks.isKeyUsedElsewhere(keySpellings(k.key))));
+  } catch { throw new KeyCheckError('reference check failed'); }
   const keys: string[] = [];
   let keptShared = 0;
-  for (const k of candidates) {
-    if (used.has(k.key)) { keptShared++; continue; }
-    keys.push(k.key);
-  }
+  candidates.forEach((k, i) => {
+    if (used[i]) keptShared++; else keys.push(k.key);
+  });
   return { keys, skipped, kept_shared: keptShared };
 }

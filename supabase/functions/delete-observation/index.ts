@@ -29,7 +29,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import {
-  fetchAllPages, KeyCheckError, keysFromUrl, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,
+  KeyCheckError, likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,
 } from '../_shared/r2-media-keys.ts';
 
 const CORS_HEADERS = {
@@ -113,31 +113,31 @@ export async function handler(req: Request): Promise<Response> {
           if (error) throw new Error('users lookup failed');
           return !!data;
         },
-        keysUsedElsewhere: async () => {
-          const used = new Set<string>();
-          const add = (u: unknown) => {
-            if (typeof u === 'string' && u) for (const k of keysFromUrl(u)) used.add(k);
-          };
-          const others = await fetchAllPages<{ url: string | null; thumbnail_url: string | null }>((from, to) =>
-            supaAdmin.from('media_files')
-              .select('url, thumbnail_url, observations!inner(observer_id)')
-              .eq('observations.observer_id', user.id)
-              .neq('observation_id', obsId)
-              .order('id')
-              .range(from, to));
-          for (const m of others) { add(m.url); add(m.thumbnail_url); }
-          for (const { table, column } of OTHER_REFERENCES) {
-            // users rows are user-controlled: only the observer's own avatar counts.
-            const rows = await fetchAllPages<Record<string, unknown>>((from, to) => {
-              let q = supaAdmin.from(table).select(column).not(column, 'is', null);
+        isKeyUsedElsewhere: async (spellings) => {
+          const count = async (table: string, column: string, pattern: string): Promise<number> => {
+            let q;
+            if (table === 'media_files') {
+              q = supaAdmin.from('media_files')
+                .select('id, observations!inner(observer_id)', { count: 'exact', head: true })
+                .eq('observations.observer_id', user.id)
+                .neq('observation_id', obsId)
+                .like(column, pattern);
+            } else {
+              q = supaAdmin.from(table).select(column, { count: 'exact', head: true }).like(column, pattern);
+              // users rows are user-controlled: only the observer's own avatar counts.
               if (table === 'users') q = q.eq('id', user.id);
-              // A dynamic column name types as an error row; the shape is known.
-              return q.order(column).range(from, to) as unknown as
-                PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>;
-            });
-            for (const r of rows) add(r[column]);
+            }
+            const { count: n, error } = await q;
+            if (error || typeof n !== 'number') throw new Error('reference lookup failed');
+            return n;
+          };
+          const lookups: Array<Promise<number>> = [];
+          for (const sp of spellings) {
+            const pattern = likeContains(sp);
+            lookups.push(count('media_files', 'url', pattern), count('media_files', 'thumbnail_url', pattern));
+            for (const { table, column } of OTHER_REFERENCES) lookups.push(count(table, column, pattern));
           }
-          return used;
+          return (await Promise.all(lookups)).some((n) => n > 0);
         },
       },
     );

@@ -65,7 +65,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import {
-  fetchAllPages, keysFromUrl, OTHER_REFERENCES, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey,
+  fetchAllPages, keysFromUrl, likeContains, OTHER_REFERENCES, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey,
 } from '../_shared/r2-media-keys.ts';
 
 export { fetchAllPages, keysFromUrl, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey };
@@ -675,9 +675,6 @@ type Db = any;
 
 /** LIKE pattern matching the key anywhere in the column (query strings,
  *  other hosts): a false match only keeps an object, never deletes one. */
-function likeContains(key: string): string {
-  return '%' + key.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
-}
 
 
 

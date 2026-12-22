@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   KeyCheckError,
-  keysFromUrl,
+  keySpellings,
+  likeContains,
   mediaHosts,
   observationDeleteKeys,
   ownedKey,
@@ -24,7 +25,7 @@ const at = (key: string, host = 'media.rastrum.org') => `https://${host}/${key}`
 const hosts = mediaHosts('https://media.rastrum.org');
 const checks = (over: Partial<DeleteKeyChecks> = {}): DeleteKeyChecks => ({
   isUserId: async () => false,
-  keysUsedElsewhere: async () => new Set<string>(),
+  isKeyUsedElsewhere: async () => false,
   ...over,
 });
 const noUser = checks();
@@ -78,22 +79,31 @@ describe('observationDeleteKeys', () => {
     expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0 });
   });
 
-  it('keeps a key something else still points at, matched by key whatever the URL spelling', async () => {
+  it('keeps a key something else still points at, asking for every spelling of it', async () => {
+    const asked: string[][] = [];
+    const stored = `observations/${ME}/fotoñ.jpg`; // another row holds the raw form
     const out = await observationDeleteKeys([
-      { url: at(`observations/${ME}/shared.jpg`) },
+      { url: at(stored) }, // the URL parser percent-encodes it
       { url: at(`observations/${ME}/only-here.jpg`) },
     ], owner, hosts, checks({
-      // e.g. another of my observations stores the bare key, or a ?v= URL
-      keysUsedElsewhere: async () => new Set(keysFromUrl(`observations/${ME}/shared.jpg?v=2`)),
+      isKeyUsedElsewhere: async (sp) => { asked.push(sp); return sp.includes(stored); },
     }));
     expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1 });
+    expect(asked[0]).toEqual(expect.arrayContaining([stored, `observations/${ME}/foto%C3%B1.jpg`]));
+  });
+
+  it('keySpellings / likeContains', () => {
+    expect(keySpellings('observations/u/a.jpg')).toEqual(['observations/u/a.jpg']);
+    expect(keySpellings('observations/u/a%20b.jpg')).toEqual(['observations/u/a%20b.jpg', 'observations/u/a b.jpg']);
+    expect(keySpellings('observations/u/100%.jpg')).toContain('observations/u/100%.jpg');
+    expect(likeContains('a_b%c\\d')).toBe('%a\\_b\\%c\\\\d%');
   });
 
   it('throws (so nothing is deleted) when a check fails', async () => {
     const media = [{ url: at(`observations/${OBS}/a.jpg`) }];
     await expect(observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } })))
       .rejects.toBeInstanceOf(KeyCheckError);
-    await expect(observationDeleteKeys(media, owner, hosts, checks({ keysUsedElsewhere: async () => { throw new Error('down'); } })))
+    await expect(observationDeleteKeys(media, owner, hosts, checks({ isKeyUsedElsewhere: async () => { throw new Error('down'); } })))
       .rejects.toBeInstanceOf(KeyCheckError);
   });
 
@@ -133,7 +143,7 @@ describe('delete-observation wiring', () => {
     // References other users control are limited to the observer's own rows.
     expect(src).toContain(".eq('observations.observer_id', user.id)");
     expect(src).toContain("if (table === 'users') q = q.eq('id', user.id);");
-    expect(src).toContain('for (const { table, column } of OTHER_REFERENCES)');
+    expect(src).toContain('for (const { table, column } of OTHER_REFERENCES) lookups.push(');
     expect(src).not.toMatch(/urlToKey|pathname/);
     expect([...src.matchAll(/r2Keys\.push\([^;]*;/g)].map((m) => m[0]))
       .toEqual(['r2Keys.push(`og/${obsId}.png`);']);
