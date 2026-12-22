@@ -167,6 +167,7 @@ const copy = {
 
 <script>
   import {getCachedUser, getSupabase} from '../lib/supabase';
+  import { pageParam } from '../lib/page-params';
 
   const lang = document.getElementById('trails-view-root')?.dataset.lang ?? 'en';
   const isEs = lang === 'es';
@@ -349,5 +350,6 @@ const copy = {
   });
 
   // Kick off data load
-  loadTrails();
+  // With ?slug= the page shows one trail (TrailDetailView); the list is hidden.
+  if (!pageParam('slug')) loadTrails();
 </script>

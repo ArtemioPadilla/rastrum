@@ -12,13 +12,13 @@
  * locale-agnostic (no `define:vars` — see CLAUDE.md 2026-05-09 pitfall).
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
-  slug: string;
 }
 
-const { lang, slug } = Astro.props;
+const { lang } = Astro.props;
 
 type TrailDetailTree = {
   not_found: string;
@@ -40,7 +40,6 @@ const td = tr.trail_detail;
 <div
   id="trail-detail-root"
   data-lang={lang}
-  data-slug={slug}
   data-l-created={td.created}
   data-l-public={td.public}
   data-l-private={td.private}
@@ -66,6 +65,8 @@ const td = tr.trail_detail;
   <!-- Content rendered by client script -->
   <div id="trail-detail-content" class="hidden space-y-6"></div>
 
+  <LoadError id="trail-detail-load-error" lang={lang} />
+
   <!-- Error state -->
   <div id="trail-detail-error" class="hidden">
     <p class="text-sm text-red-600 dark:text-red-400">{td.not_found}</p>
@@ -75,10 +76,13 @@ const td = tr.trail_detail;
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { revealByParam } from '../lib/page-params';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('trail-detail-root');
-  if (root) {
-    const slug = root.dataset.slug ?? '';
+  // The trails page ships the list and this detail; ?slug= picks one.
+  const slug = revealByParam('slug');
+  if (root && slug) {
     const lang = root.dataset.lang ?? 'en';
     const isEs = lang === 'es';
 
@@ -100,28 +104,27 @@ const td = tr.trail_detail;
     const errorEl = document.getElementById('trail-detail-error')!;
 
     async function loadTrail(): Promise<void> {
-      if (!slug) {
-        showError();
-        return;
-      }
-
+      const loadErr = document.getElementById('trail-detail-load-error');
+      hideLoadError(loadErr);
+      loading.classList.remove('hidden');
       try {
         const sb = getSupabase();
         const { data: trail, error } = await sb
           .from('trails')
           .select('*')
           .eq('id', slug)
-          .single();
-
-        if (error || !trail) {
+          .maybeSingle();
+        // A failed read is not "this trail does not exist".
+        if (error) throw error;
+        if (!trail) {
           showError();
           return;
         }
-
         renderTrail(trail);
       } catch (err) {
-        console.error('[TrailDetail] load error', err);
-        showError();
+        logLoadFailure('trail', err);
+        loading.classList.add('hidden');
+        showLoadError(loadErr, loadTrail);
       }
     }
 
