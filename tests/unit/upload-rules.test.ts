@@ -152,6 +152,9 @@ describe('PWA: a refused file does not hold back the observation', () => {
     // own index, so a refused file does not shift the primary photo.
     expect(src).toContain('.map((b, idx) => ({ b, idx }))\n      .filter(({ b }) => b.upload_url)');
     expect(src).toContain('is_primary: idx === obs.primaryPhotoIndex');
+    // …and if the primary file itself was refused, a surviving photo is primary.
+    expect(src).toContain("if (mediaRows.length > 0 && !mediaRows.some((r) => r.is_primary)) {");
+    expect(src).toContain("(mediaRows.find((r) => r.media_type === 'photo') ?? mediaRows[0]).is_primary = true;");
   });
 });
 

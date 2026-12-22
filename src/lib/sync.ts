@@ -211,6 +211,12 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         sort_order: idx,
         is_primary: idx === obs.primaryPhotoIndex,
       }));
+    // The primary file itself may have been refused: then the first photo
+    // that did upload (or the first file) is primary, so the observation
+    // never ends up without one.
+    if (mediaRows.length > 0 && !mediaRows.some((r) => r.is_primary)) {
+      (mediaRows.find((r) => r.media_type === 'photo') ?? mediaRows[0]).is_primary = true;
+    }
     const { error: mediaErr } = await supabase
       .from('media_files')
       .upsert(mediaRows, { onConflict: 'id' });
