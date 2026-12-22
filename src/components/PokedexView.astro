@@ -152,6 +152,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { logLoadFailure, showLoadError } from '../lib/load-error';
+  import { buildObservedTree, type TreeNodeState } from '../lib/pokedex-tree';
   import { escAttr } from '../lib/karma';
   import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
   import {
@@ -715,42 +716,6 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
   // Observed nodes are coloured; unobserved (grey) are NOT shown here since
   // the tree only shows observed taxa (the full catalogue tree is out of scope
   // for this view — that lives in the explore species page).
-
-  type TreeNodeState = { name: string; rank: string; observed: number; total: number; children: TreeNodeState[] };
-
-  function buildObservedTree(rows: DexRow[]): TreeNodeState {
-    const RANKS: Array<keyof DexRow> = ['kingdom', 'scientific_name'];
-    // Build nested map: kingdom → { family: {genus: [species]} }
-    type NodeMap = Map<string, { observed: number; children: NodeMap; rank: string }>;
-    const root: NodeMap = new Map();
-
-    for (const r of rows) {
-      const path: Array<{ rank: string; name: string }> = [];
-      if (r.kingdom) path.push({ rank: 'Kingdom', name: r.kingdom });
-      // We don't have phylum/class/order/family in DexRow from PokedexView,
-      // so we fall back to a 2-level tree: Kingdom → Species.
-      path.push({ rank: 'Species', name: r.scientific_name });
-
-      let cur = root;
-      for (const step of path) {
-        if (!cur.has(step.name)) {
-          cur.set(step.name, { observed: 0, children: new Map(), rank: step.rank });
-        }
-        const node = cur.get(step.name)!;
-        node.observed += r.obs_count ?? 1;
-        cur = node.children;
-      }
-    }
-
-    function toNode(name: string, data: { observed: number; children: NodeMap; rank: string }): TreeNodeState {
-      const children = Array.from(data.children.entries()).map(([n, d]) => toNode(n, d));
-      return { name, rank: data.rank, observed: data.observed, total: children.length || 1, children };
-    }
-
-    const children = Array.from(root.entries()).map(([n, d]) => toNode(n, d));
-    const totalObs = children.reduce((s, c) => s + c.observed, 0);
-    return { name: 'root', rank: 'root', observed: totalObs, total: children.length, children };
-  }
 
   function renderTreeHtml(node: TreeNodeState, depth: number, isLastChild: boolean): string {
     const isLeaf = node.children.length === 0 || node.rank === 'Species';
