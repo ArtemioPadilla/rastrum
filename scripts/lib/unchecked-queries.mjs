@@ -231,6 +231,7 @@ function classifyChain(root) {
     while (k(p) === SyntaxKind.ConditionalExpression && p.condition !== n) ({ node: n, parent: p } = unwrapUp(p));
     if (k(p) === SyntaxKind.VariableDeclaration && p.initializer === n) return classifyStoredQuery(p);
     if (k(p) === SyntaxKind.AwaitExpression) return classifySettled(p);
+    if (k(p) === SyntaxKind.ArrayLiteralExpression) return classifyAllElement(p, p.elements.indexOf(n));
   }
   return 'unjudged';
 }
