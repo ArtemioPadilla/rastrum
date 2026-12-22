@@ -40,7 +40,7 @@ watched_workflows() {
 }
 
 is_rerun_safe() {
-  printf '%s\n' "$RERUN_SAFE" | grep -Fxq -- "$1"
+  grep -Fxq -- "$1" <<<"$RERUN_SAFE"
 }
 
 open_issue_for() {
@@ -55,18 +55,35 @@ close_issue() {
   echo "closed #$1"
 }
 
-# name conclusion event sha url [extra line]
+# What a deploy run left undeployed: the message of each annotation titled
+# "Undeployed" (deploy-functions.yml, db-apply.yml emit one on failure).
+# Function and file names only; anything else is stripped.
+undeployed_note() {
+  local jobs id
+  [ -n "${1:-}" ] || return 0
+  jobs=$(gh api "repos/$REPO/actions/runs/$1/jobs?per_page=100" 2>/dev/null) || return 0
+  # Best effort: an API error here must never stop the alert itself.
+  {
+    for id in $(jq -r '.jobs[]?.id // empty' <<<"$jobs" 2>/dev/null); do
+      gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" 2>/dev/null \
+        | jq -r '.[]? | select(.title == "Undeployed") | .message' 2>/dev/null || true
+    done | head -n 3 | tr -cd 'A-Za-z0-9_ ,.;:()\n-' | cut -c1-400 | paste -sd ';' -
+  } || true
+  return 0
+}
+
+# name conclusion event sha url [extra line...]
 open_issue() {
-  local body
+  local body extra
   body=$(printf '%s\n' \
     "**$1** finished with \`$2\` on \`main\` (trigger \`$3\`, ${4:0:7})." \
     "" \
     "- Run: $5" \
     "- This issue stays open while the workflow keeps failing and closes itself on the next green run." \
     "- Runbook: docs/runbooks/ops-alerts.md")
-  if [ -n "${6:-}" ]; then
-    body="$body"$'\n'"- $6"
-  fi
+  for extra in "${@:6}"; do
+    if [ -n "$extra" ]; then body="$body"$'\n'"- $extra"; fi
+  done
   gh api -X POST "repos/$REPO/issues" \
     -f title="ops-alert: $1" -f body="$body" -f 'labels[]=ops-alert' >/dev/null
   echo "opened alert for $1"
@@ -91,18 +108,22 @@ event() {
     echo "::warning::GitHub refused to re-run $WF_NAME; alerting now."
   fi
 
+  local note left=""
+  note=$(undeployed_note "$RUN_ID") || note=""
+  if [ -n "$note" ]; then left="Not deployed: $note"; fi
+
   if [ -n "$existing" ]; then
     count=$(gh api "repos/$REPO/issues/$existing" --jq '.comments')
     gh api -X POST "repos/$REPO/issues/$existing/comments" \
-      -f body="Still failing (\`$CONCLUSION\`, trigger \`${RUN_EVENT:-?}\`, ${HEAD_SHA:0:7}): [run]($RUN_URL). Consecutive failure #$((count + 2))." >/dev/null
+      -f body="Still failing (\`$CONCLUSION\`, trigger \`${RUN_EVENT:-?}\`, ${HEAD_SHA:0:7}): [run]($RUN_URL). Consecutive failure #$((count + 2)).${left:+ $left.}" >/dev/null
     echo "commented on #$existing"
   else
-    open_issue "$WF_NAME" "$CONCLUSION" "${RUN_EVENT:-?}" "${HEAD_SHA:-}" "$RUN_URL"
+    open_issue "$WF_NAME" "$CONCLUSION" "${RUN_EVENT:-?}" "${HEAD_SHA:-}" "$RUN_URL" "$left"
   fi
 }
 
 reconcile() {
-  local workflows names=() name id latest conclusion url run_event sha existing line
+  local workflows names=() name id latest conclusion url run_event sha existing line note
   workflows=$(gh api "repos/$REPO/actions/workflows?per_page=100")
   while IFS= read -r line; do
     [ -n "$line" ] && names+=("$line")
@@ -137,8 +158,10 @@ reconcile() {
     if [ "$conclusion" = success ]; then
       if [ -n "$existing" ]; then close_issue "$existing" "$url"; fi
     elif [ -z "$existing" ]; then
+      note=$(undeployed_note "$(jq -r '.id // empty' <<<"$latest")") || note=""
       open_issue "$name" "$conclusion" "$run_event" "$sha" "$url" \
-        "Opened by the 6-hourly reconcile: no event-driven alert was raised for this run."
+        "Opened by the 6-hourly reconcile: no event-driven alert was raised for this run." \
+        "${note:+Not deployed: $note}"
     fi
   done
 }

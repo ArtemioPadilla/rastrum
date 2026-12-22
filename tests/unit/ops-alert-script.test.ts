@@ -35,6 +35,11 @@ case "$args" in
   "api repos/o/r/actions/workflows/"*"/runs?"*)
     id=\${args#api repos/o/r/actions/workflows/}; id=\${id%%/*}
     cat "$FAKE/runs-$id.json" ;;
+  "api repos/o/r/actions/runs/"*"/jobs?per_page=100") cat "$FAKE/jobs.json" 2>/dev/null || echo '{}' ;;
+  "api repos/o/r/check-runs/"*"/annotations?per_page=100")
+    id=\${args#api repos/o/r/check-runs/}; id=\${id%%/*}
+    [ -n "\${FAKE_ANNOTATIONS_FAIL:-}" ] && exit 1
+    cat "$FAKE/annotations-$id.json" 2>/dev/null || echo '[]' ;;
   *) echo '{}' ;;
 esac
 `;
@@ -129,6 +134,36 @@ describe.skipIf(!hasTools)('scripts/ops-alert.sh', () => {
         expect.stringContaining('repos/o/r/issues/9/comments'),
         'api -X PATCH repos/o/r/issues/9 -f state=closed -f state_reason=completed',
       ]);
+    });
+
+    it('names what a failed deploy left undeployed, in the issue and in later comments', () => {
+      writeFileSync(join(fake, 'jobs.json'), JSON.stringify({ jobs: [{ id: 501 }, { id: 502 }] }));
+      writeFileSync(join(fake, 'annotations-502.json'), JSON.stringify([
+        { title: 'deploy failed', message: 'identify' },
+        { title: 'Undeployed', message: '2 of 3 functions: identify api <b>x</b> `y`' },
+      ]));
+      const r = run('event', failure('Deploy Supabase Edge Functions'));
+      const w = writes(r.calls);
+      expect(w).toHaveLength(1);
+      expect(w[0]).toContain('- Not deployed: 2 of 3 functions: identify api bxb y');
+      expect(w[0]).not.toContain('deploy failed');
+
+      issues([{ number: 4, title: 'ops-alert: Deploy Supabase Edge Functions' }]);
+      const again = writes(run('event', failure('Deploy Supabase Edge Functions')).calls);
+      expect(again.at(-1)).toContain('repos/o/r/issues/4/comments');
+      expect(again.at(-1)).toContain('Not deployed: 2 of 3 functions: identify api');
+    });
+
+    it('still alerts when the annotations cannot be read', () => {
+      writeFileSync(join(fake, 'jobs.json'), JSON.stringify({ jobs: [{ id: 501 }] }));
+      const r = run('event', { ...failure('Deploy Supabase Edge Functions'), FAKE_ANNOTATIONS_FAIL: '1' });
+      expect(r.status, r.out).toBe(0);
+      expect(writes(r.calls)[0]).toContain('title=ops-alert: Deploy Supabase Edge Functions');
+    });
+
+    it('adds no line when the run has no Undeployed annotation', () => {
+      const r = run('event', failure('Deploy to GitHub Pages'));
+      expect(writes(r.calls)[0]).not.toContain('Not deployed');
     });
 
     it('does nothing on a green run with no alert open', () => {

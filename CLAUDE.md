@@ -59,8 +59,10 @@ make db-psql                  # interactive psql shell
 Edge Function deploys go through CI (the local `supabase` CLI 2.90.0
 is broken on this project's config). **As of PR #62 this is automatic**
 on push to `main` when any file under `supabase/functions/**` changes —
-the workflow detects the changed function set via `git diff` and only
-redeploys those (mirrors the `db-apply.yml` symmetry). The workflow's
+the workflow detects the changed function set via `git diff` against the
+last complete deploy that succeeded (`scripts/deploy-base.sh`, not the
+push's `before`, so a failed deploy is shipped by the next push) and only
+redeploys those (`db-apply.yml` does the same for the SQL files). The workflow's
 "all functions" list is derived from `ls supabase/functions/` at
 runtime so it can't drift from disk.
 

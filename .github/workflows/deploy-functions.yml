@@ -9,16 +9,18 @@ name: Deploy Supabase Edge Functions
 # Module 26 in prod (UI returned 404 for follow/react/report). Symmetric with
 # `db-apply.yml`, which already auto-applies schema changes on path-filtered
 # push. Functions and schema are equally critical to a working app.
+# The run name marks what a run deploys: "(push)" and "(all)" runs ship every
+# change up to their commit, so scripts/deploy-base.sh diffs against the last
+# such run that succeeded; a single-function dispatch is not a base.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Deploy functions ({0})', inputs.function) || 'Deploy functions (push)' }}
+
 on:
   workflow_dispatch:
     inputs:
       function:
-        # NOTE: this enum is a UX nicety for the dropdown only. The actual
-        # "deploy all" path reads the function set from the filesystem
-        # (`ls supabase/functions/`) at runtime, so missing entries here
-        # don't block deploys — they just mean the dropdown won't list
-        # them. Add new function directories to keep the dropdown
-        # complete; the workflow won't drift if you forget.
+        # Every directory under supabase/functions/ except _shared, plus
+        # "all"; tests/unit/deploy-functions-workflow.test.ts keeps the list
+        # complete.
         description: 'Function name to deploy (or "all")'
         required: true
         default: all
@@ -26,27 +28,40 @@ on:
         options:
           - all
           - admin
-          - get-upload-url
-          - identify
+          - api
+          - award-badges
+          - delete-observation
+          - delete-photo
+          - email-unsubscribe
           - enrich-environment
           - enrich-taxon
+          - export-dwca
+          - export-trail-pdf
+          - follow
+          - gc-orphan-media
+          - generate-wrapped
+          - get-upload-url
+          - identify
+          - kairos-fire
+          - mcp
+          - plantnet-monitor
+          - react
           - recompute-streaks
-          - award-badges
+          - recompute-taxa-cache
+          - recompute-user-stats
+          - refresh-conservation-status
+          - refresh-taxon-ranges
+          - report
+          - retry-unidentified
           - share-card
           - sponsorships
-          - export-dwca
-          - mcp
-          - api
-          - plantnet-monitor
           - streak-push
+          - stripe-webhook
           - sync-error
-          - delete-observation
-          - gc-orphan-media
-          - follow
-          - react
-          - report
+          - sync-gbif-regional-baseline
           - tokens
-          - retry-unidentified
+          - weekly-digest
+          - weekly-expert-lottery
       sync_secrets:
         description: 'Sync GitHub Actions secrets → Supabase Edge Function secrets before deploy'
         required: false
@@ -60,6 +75,15 @@ on:
 
 permissions:
   contents: read
+  actions: read   # scripts/deploy-base.sh lists this workflow's runs
+
+# Push deploys run one at a time, in order (a newer pending push may replace
+# an older pending one: its diff from the last success covers both). Manual
+# runs have their own group, so a single-function dispatch never cancels a
+# pending push deploy.
+concurrency:
+  group: deploy-functions-prod-${{ github.event_name }}
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -70,12 +94,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Full history so `git diff <before> <sha>` always resolves. A
-          # shallow clone (fetch-depth: 2) made github.event.before
-          # unreachable on multi-commit pushes; the diff failed, `|| true`
-          # masked it, and the run went green having deployed nothing —
-          # the same masked-diff class that hid PR #42's schema in
-          # db-apply.yml. Mirrors db-apply.yml's hardening.
+          # Full history so the diff against the last complete deploy always
+          # resolves. A shallow clone once made the diff base unreachable;
+          # the diff failed, `|| true` masked it, and the run went green
+          # having deployed nothing (the class that hid PR #42's schema).
           fetch-depth: 0
 
       # Pinned: `latest` became CLI 3.x on 2026-11-02, which refuses hosted
@@ -90,77 +112,62 @@ jobs:
 
       - name: Determine deploy targets
         id: targets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_FUNCTION: ${{ inputs.function }}
+          INPUT_SYNC: ${{ inputs.sync_secrets }}
+          HEAD: ${{ github.sha }}
         run: |
-          set -e
+          set -euo pipefail
           # Single source of truth for "all functions": directory names under
-          # supabase/functions/. No hardcoded list to drift. The choice enum
-          # above is just a UX nicety for the dropdown; the actual deploy
-          # loop reads from the filesystem.
-          # Filter out directories starting with `_` (e.g. `_shared` — shared
-          # libs, not deployable functions). Supabase rejects function names
-          # that don't match ^[A-Za-z][A-Za-z0-9_-]*$.
+          # supabase/functions/, minus _shared (shared code, not a function;
+          # Supabase rejects names outside ^[A-Za-z][A-Za-z0-9_-]*$).
           ALL_FNS=$(find supabase/functions -mindepth 1 -maxdepth 1 -type d -printf '%f\n' \
-            | grep -v '^_' \
-            | sort -u \
-            | tr '\n' ' ')
-          ALL_FNS=$(echo "$ALL_FNS" | xargs)
-          echo "→ all functions on disk: $ALL_FNS"
+            | grep -v '^_' | sort -u | xargs)
+          echo "→ $(wc -w <<<"$ALL_FNS") functions on disk"
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            INPUT="${{ inputs.function }}"
-            if [ "$INPUT" = "all" ]; then
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ "$INPUT_FUNCTION" = "all" ]; then
               FNS="$ALL_FNS"
+            elif grep -qx -- "$INPUT_FUNCTION" <<<"$(tr ' ' '\n' <<<"$ALL_FNS")"; then
+              FNS="$INPUT_FUNCTION"
             else
-              FNS="$INPUT"
-            fi
-            echo "sync_secrets=${{ inputs.sync_secrets }}" >> "$GITHUB_OUTPUT"
-          else
-            # Push event: derive the changed function set from the diff.
-            # If the workflow file itself changed, fall back to deploy-all so
-            # backfills work after a workflow refactor.
-            BASE="${{ github.event.before }}"
-            HEAD="${{ github.sha }}"
-            if [ "$BASE" = "0000000000000000000000000000000000000000" ] || [ -z "$BASE" ]; then
-              # Force-push or first push to branch: no usable diff base.
-              # Deploy everything defensively (deploys are idempotent).
-              echo "→ no diff base (first/force push); deploying all functions"
-              FNS="$ALL_FNS"
-            elif ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
-              # An unresolvable diff base previously fell through
-              # `2>/dev/null || true` into an empty CHANGED set, so the run
-              # went green with "no function-code changes detected" while
-              # deploying nothing (the PR #42 masked-diff class). Fail loud
-              # instead; the operator can backfill unconditionally.
-              echo "::error::Cannot resolve before-SHA ${BASE} (shallow clone? rewritten history?). Refusing to silently skip — re-run via: gh workflow run deploy-functions.yml -f function=all"
+              echo "::error::no function named '$INPUT_FUNCTION' under supabase/functions/"
               exit 1
+            fi
+            echo "sync_secrets=$INPUT_SYNC" >> "$GITHUB_OUTPUT"
+          else
+            # Diff against the last complete deploy that succeeded, not the
+            # push's `before`: when a deploy fails, the next push must still
+            # ship what the failed one did not.
+            BASE=$(bash scripts/deploy-base.sh deploy-functions.yml '^Deploy functions \((push|all)\)$' "$HEAD")
+            if [ -z "$BASE" ]; then
+              echo "::notice::no earlier complete deploy found; deploying all functions"
+              FNS="$ALL_FNS"
             else
+              echo "→ last complete deploy: ${BASE:0:7}"
               CHANGED=$(git diff --name-only "$BASE" "$HEAD")
-              WORKFLOW_TOUCHED=$(echo "$CHANGED" | grep -E '^\.github/workflows/deploy-functions\.yml$' || true)
-              SHARED_TOUCHED=$(echo "$CHANGED" | grep -E '^supabase/functions/_' || true)
-              if [ -n "$WORKFLOW_TOUCHED" ] || [ -n "$SHARED_TOUCHED" ]; then
+              if grep -qE '^(\.github/workflows/deploy-functions\.yml|supabase/functions/_)' <<<"$CHANGED"; then
                 echo "→ workflow or _shared changed; deploying all functions"
                 FNS="$ALL_FNS"
               else
-                # Same _-prefix filter as ALL_FNS — _shared/ changes don't
-                # produce a deployable function on their own.
-                FNS=$(echo "$CHANGED" \
-                  | grep -E '^supabase/functions/' \
-                  | awk -F/ 'NF>=3 && $3!="" {print $3}' \
-                  | grep -v '^_' \
-                  | sort -u \
-                  | tr '\n' ' ')
+                # A deleted function's directory is gone; only deploy what exists.
+                FNS=$(grep -E '^supabase/functions/[^_/][^/]*/' <<<"$CHANGED" \
+                  | cut -d/ -f3 | sort -u \
+                  | while read -r fn; do [ -d "supabase/functions/$fn" ] && echo "$fn"; done \
+                  | xargs || true)
               fi
             fi
-            FNS=$(echo "$FNS" | xargs)
-            if [ -z "$FNS" ]; then
-              echo "→ no function-code changes detected; skipping deploy"
-            else
-              echo "→ deploying: $FNS"
-            fi
-            # On push, always sync secrets — ensures Supabase has the latest
-            # values whenever a function is deployed (prevents 500s from stale
-            # or missing env vars after first-time function deploys).
+            # On push, always sync secrets, so a first-time function never
+            # runs with missing env vars.
             echo "sync_secrets=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -z "$FNS" ]; then
+            echo "→ no function changes since the last complete deploy; nothing to deploy"
+          else
+            echo "→ deploying: $FNS"
           fi
           echo "fns=$FNS" >> "$GITHUB_OUTPUT"
 
@@ -242,9 +249,15 @@ jobs:
           echo "cron_only=$CRON_ONLY" >> "$GITHUB_OUTPUT"
 
       - name: Deploy
+        id: deploy
         if: ${{ steps.targets.outputs.fns != '' }}
         run: |
-          set -e
+          set -uo pipefail
+          # Each function that deploys is recorded in $RUNNER_TEMP/deployed;
+          # one failure doesn't stop the rest, and the last step names what
+          # is left.
+          : > "$RUNNER_TEMP/deployed"
+          failed=""
           # Two categories of functions skip JWT verification at the Edge layer:
           #
           # 1. Cron-only (from classify step) — called by pg_cron with the
@@ -272,20 +285,26 @@ jobs:
           OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error"
           for fn in ${{ steps.targets.outputs.fns }}; do
             EXTRA_FLAGS=""
-            if echo " $CRON_ONLY " | grep -q " $fn "; then
+            if grep -q " $fn " <<<" $CRON_ONLY "; then
               EXTRA_FLAGS="--no-verify-jwt"
               echo "→ deploying $fn (cron-only, --no-verify-jwt)"
-            elif echo " $OTHER_NO_JWT " | grep -q " $fn "; then
+            elif grep -q " $fn " <<<" $OTHER_NO_JWT "; then
               EXTRA_FLAGS="--no-verify-jwt"
               echo "→ deploying $fn (no-jwt, --no-verify-jwt)"
             else
               echo "→ deploying $fn"
             fi
-            supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --yes $EXTRA_FLAGS
+            if supabase functions deploy "$fn" --project-ref "$PROJECT_REF" --yes $EXTRA_FLAGS; then
+              echo "$fn" >> "$RUNNER_TEMP/deployed"
+            else
+              echo "::error::deploy failed: $fn"
+              failed="$failed $fn"
+            fi
           done
+          if [ -n "$failed" ]; then exit 1; fi
 
       - name: Verify runtime serves every deployed function
-        if: ${{ steps.targets.outputs.fns != '' }}
+        if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' && steps.targets.outputs.fns != '' }}
         run: |
           set -euo pipefail
           # The Supabase CLI prints "Deployed Functions on project ...: X" even
@@ -300,7 +319,7 @@ jobs:
           # `sb-error-code: NOT_FOUND` unambiguously means "runtime not serving".
           base="https://${PROJECT_REF}.supabase.co/functions/v1"
           failed=""
-          for fn in ${{ steps.targets.outputs.fns }}; do
+          for fn in $(cat "$RUNNER_TEMP/deployed"); do
             code=""
             for attempt in 1 2 3 4 5 6; do
               code=$(curl -s -o /dev/null -w "%{http_code}" -X OPTIONS \
@@ -316,6 +335,7 @@ jobs:
             if [ "$code" = "404" ] || [ "$code" = "000" ]; then
               echo "  MISSING $fn -> $code (runtime does NOT serve this function)"
               failed="$failed $fn"
+              sed -i "/^${fn}\$/d" "$RUNNER_TEMP/deployed"
             else
               echo "  ok      $fn -> $code"
             fi
@@ -332,3 +352,24 @@ jobs:
           # Give Supabase a beat to propagate the deploy.
           sleep 5
           ./scripts/audit-edge-cors.sh
+
+      # Names what this run left undeployed, as an annotation titled
+      # "Undeployed" that scripts/ops-alert.sh copies into the alert issue.
+      # The next push redeploys it anyway (its base is the last success).
+      - name: Report what was not deployed
+        if: ${{ failure() }}
+        env:
+          FNS: ${{ steps.targets.outputs.fns }}
+        run: |
+          set -uo pipefail
+          if [ -z "$FNS" ]; then
+            echo "::error title=Undeployed::target selection failed; the next run redeploys everything since the last complete deploy"
+            exit 0
+          fi
+          touch "$RUNNER_TEMP/deployed"
+          left=$(for fn in $FNS; do grep -qx -- "$fn" "$RUNNER_TEMP/deployed" || echo "$fn"; done | xargs)
+          if [ -n "$left" ]; then
+            echo "::error title=Undeployed::$(wc -w <<<"$left") of $(wc -w <<<"$FNS") functions: $left"
+          else
+            echo "::error title=Undeployed::all $(wc -w <<<"$FNS") functions deployed and served; a later check failed (see the CORS audit)"
+          fi
