@@ -272,12 +272,10 @@ jobs:
           #                  ran → browser "Failed to fetch" (#1093).
           #    email-unsubscribe — the reader is not signed in: verifies the
           #                  HMAC token itself; no UNSUBSCRIBE_SECRET → 503.
-          #    stripe-webhook — Stripe cannot send a JWT: verifies the
-          #                  Stripe-Signature itself; no secret → 503.
           #
           # Module 26 functions (follow / react / report) DO verify JWT.
           CRON_ONLY="${{ steps.classify.outputs.cron_only }}"
-          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error email-unsubscribe stripe-webhook"
+          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error email-unsubscribe"
           for fn in ${{ steps.targets.outputs.fns }}; do
             EXTRA_FLAGS=""
             if echo " $CRON_ONLY " | grep -q " $fn "; then

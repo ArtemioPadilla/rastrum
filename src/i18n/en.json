@@ -4208,7 +4208,7 @@
   "unsubscribe": {
     "page_title": "Unsubscribe",
     "heading": "Stop the weekly email digest?",
-    "body": "You will stop receiving Rastrum's weekly email digest. Your account and observations are not affected, and you can turn emails back on in your notification settings.",
+    "body": "You will stop receiving Rastrum's weekly email digest. Your account and observations are not affected.",
     "confirm": "Unsubscribe",
     "working": "Unsubscribing…",
     "done_heading": "You've been unsubscribed",

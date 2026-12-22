@@ -100,14 +100,8 @@ verify_jwt = false
 
 # email-unsubscribe is opened from an email by a reader who is not signed in;
 # it verifies the HMAC token in the request and fails closed without
-# UNSUBSCRIBE_SECRET. stripe-webhook is called by Stripe, which cannot send a
-# JWT; it verifies the Stripe-Signature header and fails closed without
-# STRIPE_WEBHOOK_SECRET. Both are in OTHER_NO_JWT in deploy-functions.yml.
+# UNSUBSCRIBE_SECRET. Also in OTHER_NO_JWT in deploy-functions.yml.
 [functions.email-unsubscribe]
-enabled = true
-verify_jwt = false
-
-[functions.stripe-webhook]
 enabled = true
 verify_jwt = false
 

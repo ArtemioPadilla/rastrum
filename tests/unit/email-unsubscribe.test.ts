@@ -72,12 +72,6 @@ describe('wiring', () => {
     expect(fn.indexOf('verifyUnsubscribeToken(')).toBeLessThan(update);
   });
 
-  it('stripe-webhook (verifies its own signature) is reachable without a JWT', () => {
-    expect(read('.github/workflows/deploy-functions.yml')).toMatch(/OTHER_NO_JWT="[^"]*\bstripe-webhook\b/);
-    expect(read('supabase/config.toml')).toMatch(/\[functions\.stripe-webhook\]\nenabled = true\nverify_jwt = false/);
-    expect(read('supabase/functions/stripe-webhook/index.ts')).toContain("if (!secret) return new Response('not configured', { status: 503 });");
-  });
-
   it('weekly-digest sends nothing without the secret and signs with the shared helper', () => {
     const fn = read('supabase/functions/weekly-digest/index.ts');
     const guard = fn.indexOf('if (!unsubscribeSecret) {');
