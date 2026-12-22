@@ -1,124 +1,107 @@
 /**
  * #725 — Rastrum Wrapped (Principle of Self-Monitoring)
  *
- * Tests for the Wrapped stats generation logic (pure helpers).
+ * The year's numbers come from aggregateWrapped() in the Edge Function's own
+ * stats module, which the handler calls.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import {
+  aggregateWrapped,
+  isWrappedCacheFresh,
+  WRAPPED_CACHE_TTL_MS,
+  type WrappedObservation,
+} from '../../supabase/functions/generate-wrapped/stats';
 
-// ---------------------------------------------------------------------------
-// Helpers mirrored from generate-wrapped EF
-// ---------------------------------------------------------------------------
-
-function buildSpeciesMap(
-  obsData: Array<{ identifications: Array<{ scientific_name: string; is_primary: boolean; taxa: { common_name_es: string | null } | null }> }>,
-): Map<string, { count: number; common_name_es: string | null }> {
-  const map = new Map<string, { count: number; common_name_es: string | null }>();
-  for (const obs of obsData) {
-    const primary = obs.identifications.find(i => i.is_primary);
-    if (primary?.scientific_name) {
-      const existing = map.get(primary.scientific_name) ?? {
-        common_name_es: primary.taxa?.common_name_es ?? null,
-        count: 0,
-      };
-      existing.count++;
-      map.set(primary.scientific_name, existing);
-    }
-  }
-  return map;
+const taxon = (es: string, nom059: string | null = null) => ({
+  common_name_es: es, common_name_en: null, thumbnail_url: null, nom059_status: nom059,
+});
+let n = 0;
+function obs(p: Omit<Partial<WrappedObservation>, 'reactions'> & { sci?: string; nom059?: string | null; reactions?: number }): WrappedObservation {
+  n++;
+  return {
+    id: p.id ?? `o${n}`,
+    observed_at: p.observed_at ?? '2026-05-01T12:00:00Z',
+    habitat: p.habitat ?? null,
+    photos: p.photos ?? [],
+    identifications: p.sci ? [{ scientific_name: p.sci, is_primary: true, taxa: taxon(p.sci, p.nom059 ?? null) }] : [],
+    reactions: typeof p.reactions === 'number' ? [{ count: p.reactions }] : [],
+  };
 }
-
-function getTopSpecies(
-  speciesMap: Map<string, { count: number; common_name_es: string | null }>,
-  n = 5,
-): Array<{ scientific_name: string; count: number }> {
-  return [...speciesMap.entries()]
-    .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, n)
-    .map(([sci, v]) => ({ scientific_name: sci, ...v }));
-}
-
-function buildHabitatMap(
-  obsData: Array<{ habitat: string | null }>,
-): Map<string, number> {
-  const map = new Map<string, number>();
-  for (const obs of obsData) {
-    if (obs.habitat) {
-      map.set(obs.habitat, (map.get(obs.habitat) ?? 0) + 1);
-    }
-  }
-  return map;
-}
-
-function getPeakHour(obsData: Array<{ observed_at: string }>): number {
-  const buckets = new Array<number>(24).fill(0);
-  for (const obs of obsData) {
-    buckets[new Date(obs.observed_at).getUTCHours()]++;
-  }
-  return buckets.indexOf(Math.max(...buckets));
-}
-
-function isCacheValid(generatedAt: string, ttlMs = 24 * 60 * 60 * 1000): boolean {
-  return Date.now() - new Date(generatedAt).getTime() < ttlMs;
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe('Rastrum Wrapped (#725)', () => {
-  it('buildSpeciesMap counts primary identifications correctly', () => {
-    const obsData = [
-      { identifications: [{ scientific_name: 'Quercus robur', is_primary: true, taxa: { common_name_es: 'Roble' } }] },
-      { identifications: [{ scientific_name: 'Quercus robur', is_primary: true, taxa: { common_name_es: 'Roble' } }] },
-      { identifications: [{ scientific_name: 'Pinus sylvestris', is_primary: true, taxa: { common_name_es: 'Pino' } }] },
-    ];
-    const map = buildSpeciesMap(obsData);
-    expect(map.get('Quercus robur')?.count).toBe(2);
-    expect(map.get('Pinus sylvestris')?.count).toBe(1);
+  it('counts each primary identification once per observation', () => {
+    const s = aggregateWrapped([obs({ sci: 'Quercus robur' }), obs({ sci: 'Quercus robur' }), obs({ sci: 'Pinus sylvestris' })]);
+    expect(s.total_species).toBe(2);
+    expect(s.top_species.map((t) => [t.scientific_name, t.count])).toEqual([['Quercus robur', 2], ['Pinus sylvestris', 1]]);
+    expect(s.top_species[0].common_name_es).toBe('Quercus robur');
   });
 
-  it('getTopSpecies returns top N sorted by count', () => {
-    const map = new Map([
-      ['A', { count: 3, common_name_es: null }],
-      ['B', { count: 10, common_name_es: null }],
-      ['C', { count: 1, common_name_es: null }],
+  it('a non-primary identification does not count as a species', () => {
+    const o = obs({});
+    o.identifications = [{ scientific_name: 'Zea mays', is_primary: false, taxa: null }];
+    expect(aggregateWrapped([o]).total_species).toBe(0);
+  });
+
+  it('keeps the five most-seen species, most first', () => {
+    const list = ['A', 'B', 'B', 'C', 'C', 'C', 'D', 'E', 'F', 'F'].map((sci) => obs({ sci }));
+    const s = aggregateWrapped(list);
+    expect(s.top_species).toHaveLength(5);
+    expect(s.top_species[0].scientific_name).toBe('C');
+    expect(s.top_species[1].count).toBe(2);
+    expect(s.total_species).toBe(6);
+  });
+
+  it('counts habitats and skips observations without one', () => {
+    const s = aggregateWrapped([obs({ habitat: 'bosque' }), obs({ habitat: 'bosque' }), obs({ habitat: 'selva' }), obs({})]);
+    expect(s.habitats).toEqual([{ habitat: 'bosque', count: 2 }, { habitat: 'selva', count: 1 }]);
+  });
+
+  it('peak hour is the UTC hour with most observations, and null for an empty year', () => {
+    const s = aggregateWrapped([
+      obs({ observed_at: '2026-05-01T06:00:00Z' }),
+      obs({ observed_at: '2026-05-01T06:30:00Z' }),
+      obs({ observed_at: '2026-05-01T08:00:00Z' }),
     ]);
-    const top = getTopSpecies(map, 2);
-    expect(top[0].scientific_name).toBe('B');
-    expect(top[1].scientific_name).toBe('A');
-    expect(top).toHaveLength(2);
+    expect(s.peak_hour).toBe(6);
+    expect(aggregateWrapped([]).peak_hour).toBeNull();
   });
 
-  it('buildHabitatMap counts habitats correctly', () => {
-    const obsData = [
-      { habitat: 'bosque' },
-      { habitat: 'bosque' },
-      { habitat: 'selva' },
-      { habitat: null },
-    ];
-    const map = buildHabitatMap(obsData);
-    expect(map.get('bosque')).toBe(2);
-    expect(map.get('selva')).toBe(1);
-    expect(map.has('null')).toBe(false);
+  it('first and last dates follow the read order', () => {
+    const s = aggregateWrapped([obs({ observed_at: '2026-01-02T00:00:00Z' }), obs({ observed_at: '2026-11-30T00:00:00Z' })]);
+    expect(s.first_obs_date).toBe('2026-01-02T00:00:00Z');
+    expect(s.last_obs_date).toBe('2026-11-30T00:00:00Z');
+    expect(aggregateWrapped([]).first_obs_date).toBeNull();
   });
 
-  it('getPeakHour returns the hour with most observations', () => {
-    const obsData = [
-      { observed_at: '2026-05-01T06:00:00Z' },
-      { observed_at: '2026-05-01T06:30:00Z' },
-      { observed_at: '2026-05-01T08:00:00Z' },
-    ];
-    expect(getPeakHour(obsData)).toBe(6);
+  it('top photo is the most-reacted observation, primary photo first', () => {
+    const s = aggregateWrapped([
+      obs({ id: 'a', reactions: 2, photos: [{ photo_url: 'a.jpg', is_primary: true }] }),
+      obs({ id: 'b', reactions: 5, photos: [{ photo_url: 'b1.jpg', is_primary: false }, { photo_url: 'b2.jpg', is_primary: true }] }),
+      obs({ id: 'c', reactions: 5, photos: [{ photo_url: 'c.jpg', is_primary: true }] }),
+    ]);
+    expect(s.top_photo_obs_id).toBe('b');
+    expect(s.top_photo_url).toBe('b2.jpg');
+    expect(aggregateWrapped([obs({ reactions: 0 })]).top_photo_obs_id).toBeNull();
   });
 
-  it('isCacheValid returns true for fresh cache (< 24h)', () => {
-    const now = new Date().toISOString();
-    expect(isCacheValid(now)).toBe(true);
+  it('counts threatened species once each', () => {
+    const s = aggregateWrapped([obs({ sci: 'Ara macao', nom059: 'P' }), obs({ sci: 'Ara macao', nom059: 'P' }), obs({ sci: 'Zea mays' })]);
+    expect(s.threatened_species_count).toBe(1);
   });
 
-  it('isCacheValid returns false for stale cache (> 24h)', () => {
-    const stale = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
-    expect(isCacheValid(stale)).toBe(false);
+  it('the cache is fresh for 24 h', () => {
+    const now = Date.parse('2026-06-01T12:00:00Z');
+    expect(isWrappedCacheFresh(new Date(now - WRAPPED_CACHE_TTL_MS + 1000).toISOString(), now)).toBe(true);
+    expect(isWrappedCacheFresh(new Date(now - WRAPPED_CACHE_TTL_MS - 1000).toISOString(), now)).toBe(false);
+    expect(WRAPPED_CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000);
+  });
+
+  it('the handler builds its payload from aggregateWrapped and the cache check', () => {
+    const src = readFileSync('supabase/functions/generate-wrapped/index.ts', 'utf-8');
+    expect(src).toMatch(/const stats = aggregateWrapped\(\(obsData \?\? \[\]\)/);
+    expect(src).toContain('...stats,');
+    expect(src).toContain('isWrappedCacheFresh(cached.generated_at)');
   });
 
   it('EF file exists and references wrapped_cache', () => {

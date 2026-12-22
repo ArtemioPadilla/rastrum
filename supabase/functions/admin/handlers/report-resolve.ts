@@ -9,7 +9,9 @@ export const reportResolveHandler: ActionHandler<Payload> = {
   requiredRole: 'moderator',
   payloadSchema: Payload,
   async execute(admin, payload, _actor, _reason) {
-    const { data: before } = await admin.from('reports').select('*').eq('id', payload.report_id).single();
+    const { data: before, error: readError } = await admin.from('reports').select('*').eq('id', payload.report_id).maybeSingle();
+    // A failed read is not "the report is gone": throw so the dispatcher reports it.
+    if (readError) throw new Error(`report.resolve: ${readError.message}`);
     // Report already gone (cascade-deleted with its target, or previously purged).
     // Treat as already resolved — write the audit row so the action is on record
     // and return success rather than throwing into function_errors.
@@ -23,7 +25,7 @@ export const reportResolveHandler: ActionHandler<Payload> = {
     }
     const { error } = await admin.from('reports').update({ status: 'resolved' }).eq('id', payload.report_id);
     if (error) throw new Error(`report.resolve: ${error.message}`);
-    const { data: after } = await admin.from('reports').select('*').eq('id', payload.report_id).single();
+    const { data: after } = await admin.from('reports').select('*').eq('id', payload.report_id).maybeSingle();
     return { before, after, target: { type: 'report', id: payload.report_id } };
   },
 };
