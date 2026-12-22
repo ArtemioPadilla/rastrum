@@ -5635,6 +5635,29 @@ BEGIN
   IF n <> 3 THEN RAISE EXCEPTION 'FAIL [location-precision]: owner reads % of 3 exact points', n; END IF;
 END $$;
 
+-- What belongs to the exact point goes with it: no client reads the
+-- altitude, and its owner still writes it (a new row, and a retry).
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, altitude_m, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d009', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1337 19.4321)', 2244.7, 'synced');
+  WITH retry AS (
+    UPDATE public.observations SET altitude_m = 2245.1 WHERE id = 'a5000000-0000-0000-0000-00000000d009' RETURNING id
+  ) SELECT count(*) INTO n FROM retry;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [location-precision]: the owner could not save an altitude again'; END IF;
+  DELETE FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d009';
+
+  SELECT count(*) INTO n
+    FROM (VALUES ('public.observations', 'location'), ('public.observations', 'altitude_m'),
+                 ('public.observations', 'country_code'), ('public.observations', 'locality'),
+                 ('public.media_files', 'gps_lat'), ('public.media_files', 'gps_lng'), ('public.media_files', 'gps_alt')) c(tbl, col),
+         (VALUES ('anon'), ('authenticated')) r(who)
+   WHERE has_column_privilege(r.who, c.tbl, c.col, 'SELECT');
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: a client role reads % columns that belong to an exact point', n; END IF;
+END $$;
+
 -- Each other reader: the same public points, and never `location`.
 CREATE TEMP TABLE lp_seen (reader text, id uuid, level text, lat double precision, lng double precision) ON COMMIT DROP;
 GRANT INSERT, SELECT ON lp_seen TO anon, authenticated;
