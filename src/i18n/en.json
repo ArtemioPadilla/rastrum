@@ -1674,7 +1674,17 @@
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
-      "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed."
+      "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
+      "requests_title": "Follow requests",
+      "request_follower": "{{actor}} wants to follow you",
+      "request_collaborator": "{{actor}} wants to follow you as a collaborator, which would let them see your private observations",
+      "request_accept": "Accept",
+      "request_reject": "Reject",
+      "request_accept_aria": "Accept {{actor}}'s follow request",
+      "request_reject_aria": "Reject {{actor}}'s follow request",
+      "request_accepted": "You accepted {{actor}}'s request",
+      "request_rejected": "You rejected {{actor}}'s request",
+      "request_failed": "Could not update this request. Please try again."
     },
     "report": {
       "button": "Report",
