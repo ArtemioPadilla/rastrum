@@ -58,27 +58,31 @@ export async function handler(req: Request): Promise<Response> {
   const { table, col } = TARGETS[target];
 
   // Rate-limit: count this user's reactions in the last hour.
-  const { count: hourCount } = await supabase
+  const { count: hourCount, error: hourErr } = await supabase
     .from(table)
     .select('*', { count: 'exact', head: true })
     .eq('user_id', userId)
     .gte('created_at', new Date(Date.now() - 3600_000).toISOString());
+  // An unknown count is not zero: the limit fails closed.
+  if (hourErr) return json({ error: 'rate_check_failed' }, 503);
   if ((hourCount ?? 0) >= REACT_RATE_PER_HOUR) {
     return json({ error: 'rate_limited', retry_after_s: 3600 }, 429);
   }
 
   // Idempotent toggle.
-  const { data: existing } = await supabase
+  const { data: existing, error: existingErr } = await supabase
     .from(table)
     .select('id')
     .eq('user_id', userId)
     .eq(col, targetId)
     .eq('kind', kind)
     .maybeSingle();
+  if (existingErr) return json({ error: 'reaction_read_failed' }, 503);
 
   if (existing) {
     if (toggle) {
-      await supabase.from(table).delete().eq('id', existing.id);
+      const { error: deleteErr } = await supabase.from(table).delete().eq('id', existing.id);
+      if (deleteErr) return json({ error: 'reaction_delete_failed' }, 500);
       return json({ ok: true, action: 'deleted' });
     }
     return json({ ok: true, action: 'noop' });

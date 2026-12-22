@@ -42,11 +42,13 @@ export async function handler(req: Request): Promise<Response> {
   const action = String(body.action ?? '');
 
   // Rate-limit: count follows by this user in last hour.
-  const { count: hourCount } = await supabase
+  const { count: hourCount, error: hourErr } = await supabase
     .from('follows')
     .select('*', { count: 'exact', head: true })
     .eq('follower_id', userId)
     .gte('requested_at', new Date(Date.now() - 3600_000).toISOString());
+  // An unknown count is not zero: the limit fails closed.
+  if (hourErr) return json({ error: 'rate_check_failed' }, 503);
 
   // Only new follows are limited; answering or withdrawing one never is.
   if ((hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR && action !== 'unfollow' && action !== 'accept' && action !== 'reject') {
@@ -59,20 +61,24 @@ export async function handler(req: Request): Promise<Response> {
     if (!target || target === userId) return json({ error: 'bad_target' }, 400);
 
     if (tier === 'collaborator') {
-      const { count: dayCount } = await supabase
+      const { count: dayCount, error: dayErr } = await supabase
         .from('follows')
         .select('*', { count: 'exact', head: true })
         .eq('follower_id', userId)
         .eq('tier', 'collaborator')
         .gte('requested_at', new Date(Date.now() - 86400_000).toISOString());
+      if (dayErr) return json({ error: 'rate_check_failed' }, 503);
       if ((dayCount ?? 0) >= COLLAB_REQUEST_PER_DAY) {
         return json({ error: 'rate_limited', retry_after_s: 86400 }, 429);
       }
     }
 
     // Profile-privacy gate: if target's profile_privacy.profile = 'private', store as pending.
-    const { data: target_user } = await supabase
+    const { data: target_user, error: targetErr } = await supabase
       .from('users').select('profile_privacy').eq('id', target).single();
+    // Without the target's privacy setting, an approval-only profile would be
+    // followed at once; "no such user" (PGRST116) keeps today's answer.
+    if (targetErr && targetErr.code !== 'PGRST116') return json({ error: 'target_read_failed' }, 503);
 
     const profileMode = (target_user?.profile_privacy as Record<string, string> | null)
       ?.profile ?? 'signed_in';
