@@ -39,6 +39,11 @@ name: db-apply
 #     functions exist. Catches partial-apply states (e.g., when the apply
 #     fails mid-file, leaving some objects created and others not).
 
+# Every run applies everything that changed since the last run that
+# succeeded (scripts/deploy-base.sh), so a failed apply is retried by the
+# next push. Dispatch runs apply both files and count as a base too.
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'db-apply (dispatch)' || 'db-apply (push)' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -56,6 +61,10 @@ concurrency:
   group: db-apply-prod
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  actions: read   # scripts/deploy-base.sh lists this workflow's runs
+
 jobs:
   apply:
     runs-on: ubuntu-latest
@@ -69,40 +78,37 @@ jobs:
 
       - name: Detect changed SQL files
         id: changes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$EVENT" = "workflow_dispatch" ]; then
             echo "schema=true"  >> "$GITHUB_OUTPUT"
             echo "cron=true"    >> "$GITHUB_OUTPUT"
             echo "::notice::workflow_dispatch — applying both schema and cron"
             exit 0
           fi
-          # Force-push or first push to branch: github.event.before is 40 zeros.
-          # Replay both files defensively (idempotent).
-          before='${{ github.event.before }}'
-          if [ "$before" = "0000000000000000000000000000000000000000" ] || [ -z "$before" ]; then
+          # Diff against the last run that succeeded, not the push's `before`:
+          # when an apply fails, the next push must still apply what it missed.
+          base=$(bash scripts/deploy-base.sh db-apply.yml '^db-apply \((push|dispatch)\)$' "$HEAD")
+          if [ -z "$base" ]; then
             echo "schema=true"  >> "$GITHUB_OUTPUT"
             echo "cron=true"    >> "$GITHUB_OUTPUT"
-            echo "::notice::no diff base (first/force push) — applying both"
+            echo "::notice::no earlier successful apply found — applying both"
             exit 0
           fi
-          # If we cannot resolve `before` (shallow clone, force-push gone, etc.)
-          # we previously fell back to schema=false which silently skipped the
-          # apply step. That hid PR #42's schema for a day. Fail loud instead;
-          # operator can re-fire via workflow_dispatch which always applies.
-          if ! git cat-file -e "${before}^{commit}" 2>/dev/null; then
-            echo "::error::Cannot resolve before-SHA ${before} (shallow clone? rewritten history?). Refusing to silently skip — re-run via workflow_dispatch to apply unconditionally."
-            exit 1
-          fi
-          changed=$(git diff --name-only "$before" "${{ github.sha }}")
-          echo "Changed files between $before and ${{ github.sha }}:"
-          echo "$changed"
-          if echo "$changed" | grep -qx 'docs/specs/infra/supabase-schema.sql'; then
+          changed=$(git diff --name-only "$base" "$HEAD")
+          echo "Changed SQL since the last successful apply (${base:0:7}):"
+          grep -E '^docs/specs/infra/(supabase-schema|cron-schedules)\.sql$' <<<"$changed" || echo "  (none)"
+          if grep -qx 'docs/specs/infra/supabase-schema.sql' <<<"$changed"; then
             echo "schema=true" >> "$GITHUB_OUTPUT"
           else
             echo "schema=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$changed" | grep -qx 'docs/specs/infra/cron-schedules.sql'; then
+          if grep -qx 'docs/specs/infra/cron-schedules.sql' <<<"$changed"; then
             echo "cron=true" >> "$GITHUB_OUTPUT"
           else
             echo "cron=false" >> "$GITHUB_OUTPUT"
@@ -116,6 +122,7 @@ jobs:
           fi
 
       - name: Apply schema
+        id: schema
         if: steps.changes.outputs.schema == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -136,6 +143,7 @@ jobs:
           echo "sponsorships_cron_token synced to Vault."
 
       - name: Apply cron schedules
+        id: cron
         if: steps.changes.outputs.cron == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -195,3 +203,24 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -c "SELECT public.refresh_taxon_rarity();"
+
+      # Names what this run left unapplied, as an annotation titled
+      # "Undeployed" that scripts/ops-alert.sh copies into the alert issue.
+      # The next push applies it anyway (its base is the last success).
+      - name: Report what was not applied
+        if: ${{ failure() }}
+        env:
+          WANT_SCHEMA: ${{ steps.changes.outputs.schema }}
+          WANT_CRON: ${{ steps.changes.outputs.cron }}
+          SCHEMA: ${{ steps.schema.outcome }}
+          CRON: ${{ steps.cron.outcome }}
+        run: |
+          left=""
+          if [ -z "$WANT_SCHEMA" ]; then left="change detection failed; the next run applies everything since the last success"; fi
+          if [ "$WANT_SCHEMA" = true ] && [ "$SCHEMA" != success ]; then left="$left supabase-schema.sql"; fi
+          if [ "$WANT_CRON" = true ] && [ "$CRON" != success ]; then left="$left cron-schedules.sql"; fi
+          if [ -n "$left" ]; then
+            echo "::error title=Undeployed::$(echo $left)"
+          else
+            echo "::error title=Undeployed::no SQL file left unapplied; a later step failed (sentinel, Vault sync or a backfill)"
+          fi

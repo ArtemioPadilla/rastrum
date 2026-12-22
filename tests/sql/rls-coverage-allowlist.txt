@@ -142,9 +142,6 @@ public.push_subscriptions.push_subs_insert_own  # justification: initial seed 20
 public.push_subscriptions.push_subs_select_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.rate_limit_buckets.rate_limit_no_client_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.regional_taxa_baseline.regional_baseline_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.reports.reports_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.reports.reports_mod_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.reports.reports_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.spatial_ref_sys.spatial_ref_sys_world_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.species_list_items.species_list_items_owner_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.species_list_items.species_list_items_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched

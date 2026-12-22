@@ -321,6 +321,15 @@ export async function acceptFollow(followerId: string) {
   return data as { ok: boolean };
 }
 
+/** Turn down a pending follow request (the follow Edge Function deletes it). */
+export async function rejectFollow(followerId: string) {
+  const { data, error } = await getSupabase().functions.invoke('follow', {
+    body: { action: 'reject', follower_id: followerId },
+  });
+  if (error) throw error;
+  return data as { ok: boolean };
+}
+
 export async function react(args: {
   target: ReactionTarget;
   target_id: string;

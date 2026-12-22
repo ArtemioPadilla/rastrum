@@ -16,12 +16,19 @@ export type ObservationRow = { id: string } & Record<string, unknown>;
 export async function saveOwnObservation(
   supabase: SupabaseClient,
   row: ObservationRow,
+  opts: { insertOnly?: string[] } = {},
 ): Promise<void> {
   const inserted = await supabase.from('observations').insert(row);
   if (!inserted.error) return;
   if (inserted.error.code !== UNIQUE_VIOLATION) throw writeError('insert', inserted.error);
 
-  const { id, ...changes } = row;
+  // insertOnly columns are set when the row is created and left alone on a
+  // retry: the server may have moved them since (primary_taxon_id follows
+  // the primary identification).
+  const { id, ...rest } = row;
+  const changes = Object.fromEntries(
+    Object.entries(rest).filter(([k]) => !(opts.insertOnly ?? []).includes(k)),
+  );
   const updated = await supabase.from('observations').update(changes).eq('id', id).select('id');
   if (updated.error) throw writeError('update', updated.error);
   // RLS filters a row the caller may not write instead of raising, so an
