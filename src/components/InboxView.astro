@@ -142,7 +142,7 @@ const subtitleCopy = lang === 'es'
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { acceptFollow, rejectFollow } from '../lib/social';
-  import { nameColumn } from '../lib/member-name';
+  import { withMemberNames } from '../lib/member-name';
   import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveFlags, SensitiveViewer } from '../lib/sensitive-media';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
@@ -318,9 +318,9 @@ const subtitleCopy = lang === 'es'
       if (actor.username) return '@' + actor.username;
     }
     const p = (n.payload ?? {}) as Record<string, unknown>;
+    // Not p.actor_display_name: a copy taken when the row was written, which
+    // would not follow the actor's setting.
     const handle = typeof p.actor_handle === 'string' ? (p.actor_handle as string) : '';
-    const display = typeof p.actor_display_name === 'string' ? (p.actor_display_name as string) : '';
-    if (display) return display;
     if (handle) return '@' + handle;
     return lang === 'es' ? 'Alguien' : 'Someone';
   }
@@ -541,15 +541,15 @@ const subtitleCopy = lang === 'es'
     const blockedIds = new Set(((blocked ?? []) as { blocked_id: string }[]).map((b) => b.blocked_id));
     const requests = (data as PendingRequest[]).filter((r) => !blockedIds.has(r.follower_id));
     if (requests.length === 0) { section?.classList.add('hidden'); return; }
-    const nameCol = await nameColumn();
     const { data: users, error: usersErr } = await supabase
       .from('users')
-      .select(`id, username${nameCol}, avatar_url`)
+      .select('id, username, avatar_url')
       .in('id', requests.map((r) => r.follower_id));
     // Requests still show, with "Someone" for a name that could not be read.
     if (usersErr) logLoadFailure('requester names', usersErr);
     const byId = new Map<string, ActorInfo>();
-    for (const u of (users ?? []) as unknown as ActorInfo[]) byId.set(u.id, u);
+    const requesters = await withMemberNames((users ?? []) as unknown as ActorInfo[], (u) => u.id, (u, n) => { u.display_name = n; });
+    for (const u of requesters) byId.set(u.id, u);
     const list = document.getElementById('inbox-requests-list');
     if (!list || !section) return;
     list.innerHTML = requests.map((r) => renderRequest(r, byId.get(r.follower_id))).join('');
@@ -621,11 +621,12 @@ const subtitleCopy = lang === 'es'
     if (actorIds.size > 0) {
       const { data: users, error: usersErr } = await supabase
         .from('users')
-        .select('id, username, display_name, avatar_url')
+        .select('id, username, avatar_url')
         .in('id', Array.from(actorIds));
       // Rows still show, without the names that could not be read.
       if (usersErr) logLoadFailure('notification names', usersErr);
-      for (const u of (users ?? []) as ActorInfo[]) actorById.set(u.id, u);
+      const actors = await withMemberNames((users ?? []) as ActorInfo[], (u) => u.id, (u, n) => { u.display_name = n; });
+      for (const u of actors) actorById.set(u.id, u);
     }
 
     const thumbByObsId = new Map<string, string>();

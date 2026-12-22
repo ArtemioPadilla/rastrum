@@ -12,7 +12,6 @@
   "src/components/ConsoleForensicsView.astro": 1,
   "src/components/ConsoleIdentificationsView.astro": 2,
   "src/components/ConsoleNotificationsView.astro": 1,
-  "src/components/ConsoleObservationsView.astro": 1,
   "src/components/ConsoleProjectsView.astro": 2,
   "src/components/ConsoleProposalsView.astro": 2,
   "src/components/ConsoleTaxaView.astro": 1,

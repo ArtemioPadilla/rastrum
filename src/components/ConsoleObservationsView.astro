@@ -162,6 +162,7 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { findMemberIds, memberNames } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -241,7 +242,7 @@ const tr = t(lang);
 
     let query = supabase
       .from('observations')
-      .select('id, observer_id, observed_at, primary_taxon_id, obscure_level, location_obscured, hidden, hidden_reason, hidden_at, hidden_by, sync_status, created_at, license, taxa!primary_taxon_id(scientific_name), users!observer_id(username, display_name, observer_license)')
+      .select('id, observer_id, observed_at, primary_taxon_id, obscure_level, location_obscured, hidden, hidden_reason, hidden_at, hidden_by, sync_status, created_at, license, taxa!primary_taxon_id(scientific_name), users!observer_id(username, observer_license)')
       .order('created_at', { ascending: false })
       .limit(50);
 
@@ -253,13 +254,16 @@ const tr = t(lang);
     if (hiddenVal === 'true') query = query.eq('hidden', true);
     if (hiddenVal === 'false') query = query.eq('hidden', false);
     if (owner) {
-      // Filter via users subquery — approximate with a join search
-      const { data: matchedUsers } = await supabase
-        .from('users')
-        .select('id')
-        .or(`username.ilike.%${owner}%,display_name.ilike.%${owner}%`)
-        .limit(20);
-      const ids = (matchedUsers ?? []).map((u: { id: string }) => u.id);
+      // By username or name (find_members(): names follow each person's
+      // setting; console staff see them all).
+      let ids: string[] = [];
+      try { ids = await findMemberIds(owner, 20); } catch (e) {
+        hide('obs-list-loading');
+        const el = document.getElementById('obs-error')!;
+        el.textContent = (e as { message?: string }).message ?? String(e);
+        show('obs-error');
+        return;
+      }
       if (ids.length === 0) {
         hide('obs-list-loading');
         show('obs-list-empty');
@@ -279,6 +283,8 @@ const tr = t(lang);
     }
 
     allObs = (data ?? []) as unknown as ObsRow[];
+    const observerNames = await memberNames(allObs.map((o) => o.observer_id));
+    for (const o of allObs) if (o.users) o.users.display_name = observerNames.get(o.observer_id) ?? null;
     if (license) allObs = allObs.filter((o) => effectiveLicense(o) === license);
     if (allObs.length === 0) { show('obs-list-empty'); return; }
     renderList();

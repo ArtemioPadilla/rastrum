@@ -77,7 +77,7 @@ const isEs = lang === 'es';
 
 <script>
   import { getSupabase } from '../../lib/supabase';
-  import { nameColumn } from '../../lib/member-name';
+  import { memberNames } from '../../lib/member-name';
   import {
     featuredMonthDate, featuredMonthRange, featuredProfileHref, featuredDisplayName,
     featuredObsCountLabel, topSpecies, type FeaturedObsRow,
@@ -109,12 +109,11 @@ const isEs = lang === 'es';
     const today = new Date();
     const monthDate = featuredMonthDate(today);
 
-    const nameCol = await nameColumn();
     const { data } = await supabase
       .from('featured_observers')
       .select(`
         month_date, user_id, headline_es, headline_en,
-        users!user_id ( username${nameCol}, avatar_url )
+        users!user_id ( username, avatar_url )
       `)
       .eq('month_date', monthDate)
       .maybeSingle<FeaturedObserver>();
@@ -126,6 +125,8 @@ const isEs = lang === 'es';
       section.classList.remove('hidden');
       return;
     }
+
+    data.users.display_name = (await memberNames([data.user_id])).get(data.user_id) ?? null;
 
     // Populate fields
     const profileUrl  = featuredProfileHref(lang, data.users);

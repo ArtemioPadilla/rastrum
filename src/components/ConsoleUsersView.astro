@@ -101,6 +101,7 @@ const tr = t(lang);
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
+  import { findMemberIds, withMemberNames } from '../lib/member-name';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
 
@@ -160,12 +161,23 @@ const tr = t(lang);
 
     let query = supabase
       .from('users')
-      .select('id, username, display_name, avatar_url')
+      .select('id, username, avatar_url')
       .limit(50)
       .order('username', { ascending: true });
 
     if (q.trim()) {
-      query = query.or(`username.ilike.%${q}%,display_name.ilike.%${q}%`);
+      // By username or name: names follow each person's setting, which
+      // find_members() applies (console staff see them all).
+      let found: string[];
+      try { found = await findMemberIds(q.trim(), 50); } catch (e) {
+        hide('users-list-loading');
+        const el = document.getElementById('users-error')!;
+        el.textContent = (e as { message?: string }).message ?? String(e);
+        show('users-error');
+        return;
+      }
+      if (found.length === 0) { hide('users-list-loading'); show('users-list-empty'); return; }
+      query = query.in('id', found);
     }
 
     const { data: users, error } = await query;
@@ -178,6 +190,7 @@ const tr = t(lang);
       return;
     }
     allUsers = (users ?? []) as UserRow[];
+    await withMemberNames(allUsers, (u) => u.id, (u, n) => { u.display_name = n; });
 
     if (allUsers.length === 0) { show('users-list-empty'); return; }
 

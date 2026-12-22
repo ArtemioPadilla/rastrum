@@ -9,9 +9,10 @@ import { labelFor } from '../observation-enums';
 import { shouldBlur } from '../sensitive-media';
 import { getSensitiveViewer } from '../sensitive-media-client';
 import { logLoadFailure } from '../load-error';
+import { memberNames } from '../member-name';
 import {
-  audio, coordinatesText, invite, isObscured, namedPlace, names, ownerLocation, photos, primaryIdentification, sharePath,
-  signInPath, speciesPath, status, suggestions, type MediaRow, type ObservationRow, type Point,
+  audio, coordinatesText, invite, isObscured, namedPlace, names, ownerLocation, peopleIds, photos, primaryIdentification, sharePath,
+  signInPath, speciesPath, status, suggestions, withNames, type MediaRow, type ObservationRow, type Point,
 } from './model';
 import { observationSelect } from './query';
 import { earlyRead, el, pageLang, pageText, paintIdentity, reveal, setText, show } from './render';
@@ -22,6 +23,12 @@ const STALE_MS = 30_000;
 
 function hasStoredSession(): boolean {
   try { return !!localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY); } catch { return false; }
+}
+
+/** The request asks for usernames; the names this reader may see come from
+ *  member_names(). Every row the page paints goes through here. */
+async function addNames(row: ObservationRow, viewer: { signedIn: boolean }): Promise<void> {
+  if (viewer.signedIn) withNames(row, await memberNames(peopleIds(row)));
 }
 
 async function readRow(id: string, signedIn: boolean): Promise<ObservationRow | null> {
@@ -77,6 +84,7 @@ export async function initShareObsPage(): Promise<void> {
 
   const user = await getCachedUser().catch(() => null);
   const viewer: Viewer = { id: user?.id ?? null, signedIn: !!user, isOwner: !!user && user.id === row.observer_id };
+  await addNames(row, viewer);
   paintIdentity(row, viewer);
   reveal();
   paintDetails(row);
@@ -93,6 +101,7 @@ export async function initShareObsPage(): Promise<void> {
     try {
       const fresh = await readRow(id, viewer.signedIn);
       if (!fresh) return;
+      await addNames(fresh, viewer);
       paintIdentity(fresh, viewer);
       paintDetails(fresh);
       paintSuggestions(fresh, viewer);

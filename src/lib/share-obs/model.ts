@@ -58,6 +58,21 @@ function one<T>(v: T | T[] | null | undefined): T | null {
   return Array.isArray(v) ? v[0] ?? null : v ?? null;
 }
 
+/** The people whose names the page shows: the observer and the validators. */
+export function peopleIds(row: ObservationRow): string[] {
+  const ids = [row.observer_id, ...(row.identifications ?? []).map((i) => i.validated_by)];
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+/** Puts in the names the reader may see (member_names(), by id); the others
+ *  keep their usernames. The request itself asks for usernames only. */
+export function withNames(row: ObservationRow, names: Map<string, string>): ObservationRow {
+  const set = (u: UserRef | null, id: string | null) => { if (u) u.display_name = id ? names.get(id) ?? null : null; };
+  set(one(row.users), row.observer_id);
+  for (const i of row.identifications ?? []) set(one(i.validator), i.validated_by);
+  return row;
+}
+
 const newestFirst = (a: IdentificationRow, b: IdentificationRow) => b.created_at.localeCompare(a.created_at);
 
 export function primaryIdentification(row: ObservationRow): IdentificationRow | null {
