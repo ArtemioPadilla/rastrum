@@ -90,6 +90,7 @@ high-level system view.
 
 | Runbook | Covers |
 |---|---|
+| [`environment-enrichment.md`](environment-enrichment.md) | `enrich-environment`: moon + Open-Meteo weather per observation, nightly batch of 50 with attempts, 502 on outage, CC BY credit rule. |
 | [`kairos-prompts.md`](kairos-prompts.md) | M34 — golden-hour push, `kairos-fire` 15-min cron, hard 1-per-day cap, manual fire instructions, VAPID prod-deploy checklist. |
 | [`vapid-keys-deploy.md`](vapid-keys-deploy.md) | VAPID keys standalone runbook — what they are, one-time setup (4 steps), key rotation, SW registration, failure modes, secrets inventory. Closes #815. |
 | [`weekly-digest.md`](weekly-digest.md) | `weekly-digest` + `email-unsubscribe` Edge Functions — Monday digest schedule, opt-out flow, secrets (#868). |

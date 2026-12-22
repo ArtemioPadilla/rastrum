@@ -133,6 +133,7 @@ describe('early narrowing lists equal the late grants', () => {
 
 // Late narrowings where RLS already prevents harm during the window.
 const RLS_GATED: Record<string, string> = {
+  environment_enrichment_attempts: 'RLS on with no client policy: every client read and write is denied',
   pool_donation_awards: 'RLS on with no client policy: every client read and write is denied',
   ai_accuracy_weekly: 'RLS on with no client policy: every client read and write is denied',
   probable_taxa_cache: 'only writes are narrowed, and RLS has no write policy',
