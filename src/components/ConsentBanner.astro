@@ -6,11 +6,13 @@
  * Hidden when DNT is set (no analytics fire regardless of this banner).
  * Stores 'rastrum_analytics_consent' = 'true' | 'false' in localStorage.
  *
- * Layout (PBI 1.1, UI/UX audit): default state is a slim bottom-sheet
- * (≤ 80 px tall) so the primary CTA above-the-fold stays visible. Past
- * scrollY > 200 the banner collapses to a 36 px floating pill in the
- * bottom-right corner; clicking the pill re-expands it. Respects
+ * Layout: a slim sheet at the bottom. On phones it sits above the bottom bar,
+ * so it never hides the main navigation or its own text. Past scrollY > 200 it
+ * collapses to a small pill, which opens it again. Respects
  * prefers-reduced-motion.
+ *
+ * One notice at a time: the install hint waits until this is answered, and
+ * this waits while the welcome tour is open (see the global styles below).
  *
  * After accepting, PostHog is initialised by dispatching a custom event
  * ('rastrum:consent-updated') that posthog.astro listens for via
@@ -18,6 +20,7 @@
  */
 import enStrings from '../i18n/en.json';
 import esStrings from '../i18n/es.json';
+import { getLocalizedPath, routes } from '../i18n/utils';
 
 interface Props {
   lang?: 'en' | 'es';
@@ -25,6 +28,7 @@ interface Props {
 
 const { lang = 'en' } = Astro.props;
 const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
+const privacyHref = getLocalizedPath(lang, routes.privacy[lang] + '/');
 ---
 
 <div
@@ -36,21 +40,22 @@ const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
   class="rastrum-consent fixed z-[9000] hidden"
 >
   <div
-    class="rastrum-consent-sheet mx-auto max-w-3xl px-4 py-2 sm:py-3 rounded-t-xl shadow-xl border border-b-0 border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 flex flex-row items-center gap-3"
+    class="rastrum-consent-sheet mx-auto max-w-3xl px-4 py-2 sm:py-3 rounded-t-xl shadow-xl border border-b-0 border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 flex flex-row items-center gap-3"
   >
     <p class="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 flex-1 leading-tight">
       {tr.banner_text}
+      <a href={privacyHref} class="underline text-emerald-700 dark:text-emerald-400">{tr.banner_more}</a>
     </p>
     <div class="flex gap-2 shrink-0">
       <button
         id="rastrum-consent-decline"
-        class="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium border border-zinc-300 dark:border-zinc-600 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+        class="rounded-lg min-h-10 px-3 py-1.5 text-xs sm:text-sm font-medium border border-zinc-300 dark:border-zinc-600 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
       >
         {tr.decline}
       </button>
       <button
         id="rastrum-consent-accept"
-        class="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition-colors"
+        class="rounded-lg min-h-10 px-3 py-1.5 text-xs sm:text-sm font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition-colors"
       >
         {tr.accept}
       </button>
@@ -72,7 +77,6 @@ const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
     bottom: 0;
     left: 0;
     right: 0;
-    max-height: 80px;
   }
   .rastrum-consent[data-collapsed='false'] .rastrum-consent-sheet {
     display: flex;
@@ -82,8 +86,8 @@ const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
   }
   .rastrum-consent[data-collapsed='true'] {
     bottom: 1rem;
-    right: 1rem;
-    left: auto;
+    left: 1rem;
+    right: auto;
   }
   .rastrum-consent[data-collapsed='true'] .rastrum-consent-sheet {
     display: none;
@@ -92,7 +96,20 @@ const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-    max-height: 36px;
+    min-height: 1.75rem;
+  }
+  /* Phones: above the bottom bar (4rem), and above its camera button, which
+     sticks out of it once signed in. */
+  @media (max-width: 639.98px) {
+    :global(body:has(#mobile-bottom-bar)) .rastrum-consent[data-collapsed='false'] {
+      bottom: calc(4rem + 1px + env(safe-area-inset-bottom, 0px));
+    }
+    :global(body:has(#mbb-authed:not(.hidden))) .rastrum-consent[data-collapsed='false'] {
+      bottom: calc(6.25rem + env(safe-area-inset-bottom, 0px));
+    }
+    :global(body:has(#mobile-bottom-bar)) .rastrum-consent[data-collapsed='true'] {
+      bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+    }
   }
   .rastrum-consent-sheet,
   .rastrum-consent-toast {
@@ -103,6 +120,13 @@ const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
     .rastrum-consent-toast {
       transition: none;
     }
+  }
+</style>
+
+<style is:global>
+  body:has(#rastrum-consent-banner:not(.hidden)) #install-discovery-hint,
+  body:has(#onboarding-tour:not(.hidden)) #rastrum-consent-banner {
+    display: none;
   }
 </style>
 

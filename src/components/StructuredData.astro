@@ -1,4 +1,6 @@
 ---
+import { t } from '../i18n/utils';
+
 interface OrganizationProps { type: 'organization' }
 interface WebSiteProps { type: 'website'; lang: 'en' | 'es' }
 interface BreadcrumbItem { name: string; url?: string }
@@ -29,7 +31,7 @@ if (props.type === 'organization') {
     url: SITE,
     logo: `${SITE}/rastrum-logo-512.png`,
     sameAs: ['https://github.com/ArtemioPadilla/rastrum'],
-    description: 'Open-source biodiversity observation platform for Latin America. Multi-modal AI species identification, offline-first, indigenous-language ready.',
+    description: t('en').site.description,
   };
 } else if (props.type === 'website') {
   const localeRoot = `${SITE}/${props.lang}/`;
@@ -40,9 +42,7 @@ if (props.type === 'organization') {
     name: 'Rastrum',
     url: localeRoot,
     inLanguage: isEn ? 'en' : 'es',
-    description: isEn
-      ? 'Open-source biodiversity observation platform built for Latin America. Multi-modal AI species ID, offline-first, indigenous-language ready, GBIF-aligned.'
-      : 'Plataforma open-source de observación de biodiversidad construida para América Latina. ID multi-modal con IA, offline-first, lenguas indígenas, alineada con GBIF.',
+    description: t(props.lang).site.description,
     publisher: {
       '@type': 'Organization',
       name: 'Rastrum',

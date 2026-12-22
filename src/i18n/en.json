@@ -1,7 +1,7 @@
 {
   "site": {
     "title": "Rastrum",
-    "description": "Open-source biodiversity observation platform built for Latin America. Multi-modal AI species ID, offline-first, indigenous-language ready, GBIF-aligned."
+    "description": "Record plants, animals and fungi with a photo or a sound. Rastrum suggests names and people confirm them. Works offline. Open source, made for Latin America."
   },
   "nav": {
     "home": "Home",
@@ -49,7 +49,7 @@
         "market": "Market"
       },
       "community_items": {
-        "indigenous": "Indigenous",
+        "indigenous": "Indigenous sovereignty",
         "funding": "Funding",
         "contribute": "Contribute",
         "sponsorships": "Sponsorships"
@@ -83,55 +83,66 @@
     }
   },
   "home": {
-    "hero_title": "Identify any living thing — anywhere",
-    "hero_subtitle": "Rastrum exists to make every living thing identifiable by anyone, anywhere — even without cell signal, even without formal training, even in the languages that field guides forgot.",
-    "cta": "Record Observation",
-    "how_title": "How It Works",
+    "hero_title": "Identify plants and birds. Record any living thing.",
+    "hero_subtitle": "Take a photo or record a sound: Rastrum suggests what it is and other people confirm it. It works without signal too.",
+    "cta": "Record an observation",
+    "cta_subtitle": "With a photo or sound, date and place",
+    "explore_cta": "See observations",
+    "docs_cta": "Read the docs",
+    "how_title": "How it works",
     "how_steps": [
       {
         "title": "Observe",
-        "description": "Capture photos, audio, or video of any species in the field — online or offline."
+        "description": "Add a photo, a sound or a video, or record it on the spot. The date and place come from the file or from your phone."
       },
       {
         "title": "Identify",
-        "description": "Our AI pipeline analyzes your evidence using PlantNet, BirdNET, and Claude Vision with regional accuracy."
+        "description": "Pl@ntNet suggests plants from the photo and BirdNET suggests birds from the song. These are suggestions: you choose the name. For other animals you can type it, or leave it blank and ask for help."
       },
       {
-        "title": "Contribute",
-        "description": "Validated observations join a growing open dataset you can export as Darwin Core for GBIF and SNIB-CONABIO."
+        "title": "Share",
+        "description": "Other people confirm or correct the identification. Your records can be downloaded in Darwin Core, the format scientists use."
       }
     ],
-    "why_title": "Why Rastrum",
+    "why_title": "What you get",
     "why_items": [
       {
-        "title": "Offline-First",
-        "description": "Works without cell signal. Regional ML models cached on-device via ONNX + WebAssembly."
+        "key": "offline",
+        "title": "Works without signal",
+        "description": "Record in the field with no connection; everything syncs when you are back online. You can also download models that identify on your phone.",
+        "link": "How it works offline"
       },
       {
-        "title": "Multi-Modal ID",
-        "description": "Photo, audio, video, and ecological evidence — tracks, scat, burrows — all in one platform."
+        "key": "evidence",
+        "title": "More than photos",
+        "description": "Bird songs, tracks, scat, burrows, nests and feathers also count as evidence.",
+        "link": "Record something"
       },
       {
-        "title": "Indigenous Languages",
-        "description": "Zapoteco, Mixteco, Náhuatl, Maya, Tsotsil/Tseltal. Built with CARE principles and community consent."
+        "key": "privacy",
+        "title": "Your location, protected",
+        "description": "Species at risk appear to everyone else in an approximate area. You can also blur any record of yours and choose its licence.",
+        "link": "Read about privacy"
       },
       {
-        "title": "LATAM-Focused",
-        "description": "Trained on megadiverse Neotropical data, not just North American and European species."
+        "key": "latam",
+        "title": "Made for Latin America",
+        "description": "In Spanish and English, with the species protected by Mexico's NOM-059 list.",
+        "link": "See the species"
       },
       {
-        "title": "Open Source",
-        "description": "AGPL-3.0 server, Apache 2.0 SDKs. Every observation strengthens the commons."
+        "key": "data",
+        "title": "Your data is yours",
+        "description": "Download it whenever you like in Darwin Core, with formats for GBIF, SNIB-CONABIO and CONANP.",
+        "link": "Export your data"
       },
       {
-        "title": "Conservation Pipeline",
-        "description": "Darwin Core exports with presets for GBIF, SNIB-CONABIO and CONANP."
+        "key": "open",
+        "title": "Open source",
+        "description": "Anyone can check how it works, report problems and help improve it.",
+        "link": "See the code"
       }
     ],
-    "docs_cta": "Read the Docs",
-    "github_cta": "View on GitHub",
-    "cta_identify": "Identify without saving",
-    "cta_subtitle": "Save with GPS, photo and habitat",
     "widgets": {
       "greeting_madrugada": "Up late",
       "greeting_morning": "Good morning",
@@ -389,9 +400,6 @@
       "privacy": "Privacy",
       "terms": "Terms",
       "faq": "FAQ",
-      "install_pwa": "Install PWA",
-      "mastodon": "Mastodon ↗",
-      "rss": "RSS",
       "contribute": "Contribute",
       "funding": "Funding",
       "metrics": "Public metrics",
@@ -1414,13 +1422,12 @@
     "hide_alternates": "Hide alternatives"
   },
   "pwa": {
-    "install": "Install app",
+    "install": "Install the app",
     "installed": "Installed",
     "update_available": "A new version is available.",
     "update_reload": "Reload",
     "update_dismiss": "Dismiss",
     "ios_hint": "Tap Share, then Add to Home Screen.",
-    "ios_hint_close": "Got it",
     "discovery_title": "Install Rastrum as an app",
     "discovery_body": "Works offline and saves your observations more reliably.",
     "discovery_emoji": "📱",
@@ -4107,7 +4114,8 @@
     "sign_in_hint": "Sign in to get a personalized feed."
   },
   "consent": {
-    "banner_text": "Optional, anonymous usage analytics help us improve Rastrum. No session recording, nothing linked to your account, no personal data sold.",
+    "banner_text": "May we count visits anonymously, to improve Rastrum? We never record your screen or sell data.",
+    "banner_more": "Details",
     "accept": "Accept",
     "decline": "Decline",
     "settings_label": "Analytics",
@@ -4279,5 +4287,11 @@
     "invalid": "This link is not valid. Please use the link from your most recent email.",
     "error": "Something went wrong. Please try again in a moment.",
     "manage": "Notification settings"
+  },
+  "not_found": {
+    "title": "This page isn't here",
+    "description": "The link may be mistyped, or the page may have moved.",
+    "home": "Go to the home page",
+    "explore": "See observations"
   }
 }

@@ -1,10 +1,13 @@
 ---
 import RastrumLogo from '../components/RastrumLogo.astro';
+import { t } from '../i18n/utils';
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const site = 'https://rastrum.org';
 const ogImage = `${site}/rastrum-logo-512.png`;
-const description = 'Open-source biodiversity observation platform for Latin America. Multi-modal AI species identification, offline-first, indigenous-language ready.';
-const descriptionEs = 'Plataforma open-source de observación de biodiversidad para América Latina. Identificación de especies multi-modal con IA, offline-first, lista para lenguas indígenas.';
+const tr = { en: t('en'), es: t('es') };
+const title = `Rastrum — ${tr.en.home.hero_title}`;
+const description = tr.en.site.description;
+const descriptionEs = tr.es.site.description;
 ---
 
 <!doctype html>
@@ -12,7 +15,7 @@ const descriptionEs = 'Plataforma open-source de observación de biodiversidad p
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Rastrum — Identify any living thing, anywhere</title>
+    <title>{title}</title>
     <meta name="description" content={description} />
 
     <!-- Crawlers: this is a transit page; prefer indexing the locale roots. -->
@@ -25,13 +28,13 @@ const descriptionEs = 'Plataforma open-source de observación de biodiversidad p
     <!-- Open Graph + Twitter -->
     <meta property="og:type" content="website" />
     <meta property="og:url" content={`${site}/`} />
-    <meta property="og:title" content="Rastrum — Identify any living thing, anywhere" />
+    <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:image" content={ogImage} />
     <meta property="og:locale" content="en_US" />
     <meta property="og:locale:alternate" content="es_MX" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Rastrum — Identify any living thing, anywhere" />
+    <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
 
@@ -77,7 +80,7 @@ const descriptionEs = 'Plataforma open-source de observación de biodiversidad p
     <main>
       <RastrumLogo width={80} height={80} alt="Rastrum" />
       <h1>Rastrum</h1>
-      <p class="tagline">Identify any living thing, anywhere · Identifica cualquier ser vivo, donde sea</p>
+      <p class="tagline">{tr.es.home.hero_title} · {tr.en.home.hero_title}</p>
       <p class="desc">{description}<br /><br />{descriptionEs}</p>
       <div class="links">
         <a href={`${base}/en/`} hreflang="en">English →</a>

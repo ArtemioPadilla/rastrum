@@ -1,0 +1,89 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import SeasonalAccent from './SeasonalAccent.astro';
+import HomeWidgets from './HomeWidgets.astro';
+import { t, getLocalizedPath, getDocPath, routes } from '../i18n/utils';
+
+interface Props { lang: 'en' | 'es' }
+const { lang } = Astro.props;
+const tr = t(lang);
+
+const path = (key: string) => getLocalizedPath(lang, routes[key][lang] + '/');
+const hrefs: Record<string, string> = {
+  offline: `${path('faq')}#offline`,
+  evidence: path('observe'),
+  privacy: path('privacy'),
+  latam: path('exploreSpecies'),
+  data: path('profileExport'),
+  open: 'https://github.com/ArtemioPadilla/rastrum',
+};
+type WhyItem = { key: string; title: string; description: string; link: string };
+const items = (tr.home.why_items as WhyItem[]).map((item) => {
+  const href = hrefs[item.key];
+  if (!href) throw new Error(`HomeView: no link for home.why_items key "${item.key}"`);
+  return { ...item, href, external: href.startsWith('https:') };
+});
+const steps = tr.home.how_steps as { title: string; description: string }[];
+const secondary = 'inline-flex items-center justify-center px-6 py-3 border border-zinc-300 dark:border-zinc-700 hover:border-emerald-600 dark:hover:border-emerald-500 text-zinc-700 dark:text-zinc-300 font-medium rounded-lg transition-colors';
+---
+
+<BaseLayout title={`${tr.site.title} — ${tr.home.hero_title}`} description={tr.site.description} lang={lang}>
+  <!-- Signed-in people see their greeting, streak and nearby records above the hero (#704). -->
+  <HomeWidgets lang={lang} />
+
+  <section class="text-center pt-2 pb-12 sm:py-24 space-y-4 sm:space-y-6">
+    <SeasonalAccent class="mb-2 flex justify-center" />
+    <h1 class="text-3xl sm:text-5xl font-bold tracking-tight max-w-3xl mx-auto text-balance">
+      {tr.home.hero_title}
+    </h1>
+    <p class="text-base sm:text-lg text-zinc-600 dark:text-zinc-400 max-w-2xl mx-auto">
+      {tr.home.hero_subtitle}
+    </p>
+    <div class="flex flex-wrap justify-center gap-3">
+      <a
+        href={path('observe')}
+        class="inline-flex flex-col items-center px-6 py-3 bg-emerald-700 hover:bg-emerald-800 text-white font-medium rounded-lg transition-colors"
+      >
+        <span>{tr.home.cta}</span>
+        <span class="text-xs font-normal opacity-95">{tr.home.cta_subtitle}</span>
+      </a>
+      <a href={path('exploreRecent')} class={secondary}>{tr.home.explore_cta}</a>
+      <a href={getDocPath(lang)} class={secondary}>{tr.home.docs_cta}</a>
+    </div>
+  </section>
+
+  <section class="py-12 border-t border-zinc-200 dark:border-zinc-800">
+    <h2 class="text-2xl font-bold tracking-tight text-center mb-10">{tr.home.how_title}</h2>
+    <ol class="grid sm:grid-cols-3 gap-8 sm:gap-6 list-none p-0">
+      {steps.map((step, i) => (
+        <li class="text-center space-y-3">
+          <div aria-hidden="true" class="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-bold text-lg flex items-center justify-center mx-auto">
+            {i + 1}
+          </div>
+          <h3 class="font-semibold text-zinc-900 dark:text-zinc-100">{step.title}</h3>
+          <p class="text-sm text-zinc-600 dark:text-zinc-400">{step.description}</p>
+        </li>
+      ))}
+    </ol>
+  </section>
+
+  <section class="py-12 border-t border-zinc-200 dark:border-zinc-800">
+    <h2 class="text-2xl font-bold tracking-tight text-center mb-10">{tr.home.why_title}</h2>
+    <ul class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 list-none p-0">
+      {items.map((item) => (
+        <li class="flex flex-col p-5 rounded-xl border border-zinc-200 dark:border-zinc-800">
+          <h3 class="font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{item.title}</h3>
+          <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-3">{item.description}</p>
+          <a
+            href={item.href}
+            target={item.external ? '_blank' : undefined}
+            rel={item.external ? 'noopener' : undefined}
+            class="mt-auto self-start inline-flex items-center min-h-6 text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
+          >
+            {item.link}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </section>
+</BaseLayout>
