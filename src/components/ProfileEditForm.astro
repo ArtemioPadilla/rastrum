@@ -39,7 +39,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   <h1 class="text-2xl font-bold tracking-tight mb-6">{tr.profile.edit}</h1>
 
   {showBasic && (
-  <form id="edit-form" class="space-y-5" novalidate>
+  <form id="edit-form" class="space-y-5" novalidate data-save-error={tr.common.save_error}>
     <div>
       <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.profile.username}</label>
       <input name="username" type="text" pattern="[a-zA-Z0-9_]{3,30}" maxlength="30" class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" />
@@ -393,6 +393,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   import { errorMessage } from '../lib/error-message';
   import { escapeHtml } from '../lib/escape';
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { errorCode } from '../lib/load-error';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import type { UserProfile } from '../lib/types';
@@ -576,7 +577,9 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
         } else if (error.message.includes('username') && error.message.includes('unique')) {
           err.textContent = isEs ? 'Ese nombre de usuario ya está en uso.' : 'That username is already taken.';
         } else {
-          err.textContent = error.message;
+          // Anything else: one plain sentence; the form keeps what was typed.
+          console.warn(`[rastrum] profile save failed (${errorCode(error)})`);
+          err.textContent = (document.getElementById('edit-form') as HTMLElement | null)?.dataset.saveError ?? '';
         }
         err.classList.remove('hidden');
       }
@@ -596,16 +599,18 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       const username = (payload.username as string | null) ?? null;
       if (username) {
         // Pull stats so the card reflects current numbers.
-        const { count: obsCount } = await supabase
+        const { count: obsCount, error: countErr } = await supabase
           .from('observations')
           .select('id', { count: 'exact', head: true })
           .eq('observer_id', user.id);
+        // The card goes without a count rather than a wrong one.
+        if (countErr) console.warn(`[rastrum] profile card count failed (${errorCode(countErr)})`);
         const { renderProfileOgPng } = await import('../lib/og-card');
         const { uploadMedia } = await import('../lib/upload');
         const png = await renderProfileOgPng({
           displayName:        (payload.display_name as string) || username,
           username,
-          observationsCount:  obsCount ?? undefined,
+          observationsCount:  countErr ? undefined : (obsCount ?? undefined),
           region:             (payload.region_primary as string) || null,
         });
         await uploadMedia(png, `og/u/${username}.png`, 'image/png');
