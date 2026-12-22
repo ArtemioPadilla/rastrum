@@ -122,4 +122,32 @@ describe('console and admin dispatcher actions', () => {
     expect([...uiList].sort()).toEqual([...fnList].sort());
     expect(fnList.filter((a) => !registered.has(a))).toEqual([]);
   });
+
+  it('every handler that declares itself irreversible is gated, and every gated op can be proposed and approved', () => {
+    const fn = read('supabase/functions/admin/_shared/irreversible.ts');
+    const gated = new Set([...fn.slice(fn.indexOf('IRREVERSIBLE_OPS = [')).split('] as const')[0].matchAll(/'([a-z_.]+)'/g)].map((m) => m[1]));
+
+    // action key -> the handler file it is registered from
+    const index = read('supabase/functions/admin/handlers/index.ts');
+    const fileOf = new Map([...index.matchAll(/import \{ (\w+) \} from '\.\/([\w-]+)\.ts'/g)].map((m) => [m[1], m[2]]));
+    const declared = [...index.matchAll(/^\s+'([a-z_]+\.[a-z_]+)':\s*(\w+)/gm)]
+      .filter(([, , v]) => /^\s*irreversible:\s*true\b/m.test(read(`supabase/functions/admin/handlers/${fileOf.get(v)}.ts`)))
+      .map(([, action]) => action);
+    expect(declared).toContain('user.merge');
+    expect(declared.filter((a) => !gated.has(a))).toEqual([]);
+
+    // proposal.create stores HANDLERS[action].op; proposal.approve maps it back.
+    const create = read('supabase/functions/admin/handlers/proposal-create.ts');
+    const approve = read('supabase/functions/admin/handlers/proposal-approve.ts');
+    const pairs = (src: string, start: string) =>
+      [...src.slice(src.indexOf(start)).split('};')[0].matchAll(/'?([a-z_.]+)'?:\s*'([a-z_.]+)'/g)].map((m): [string, string] => [m[1], m[2]]);
+    const toOp = new Map(pairs(create, 'AUDIT_OP_BY_ACTION'));
+    const toAction = new Map(pairs(approve, 'ACTION_BY_AUDIT_OP'));
+    for (const action of gated) {
+      const v = [...index.matchAll(new RegExp(`'${action.replace('.', '\\.')}':\\s*(\\w+)`, 'g'))][0]?.[1];
+      const handlerOp = read(`supabase/functions/admin/handlers/${fileOf.get(v!)}.ts`).match(/^\s*op:\s*'([a-z_.]+)'/m)?.[1];
+      expect(toOp.get(action), action).toBe(handlerOp);
+      expect(toAction.get(handlerOp!), action).toBe(action);
+    }
+  });
 });
