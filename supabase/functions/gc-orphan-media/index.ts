@@ -64,9 +64,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
-import { ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey } from '../_shared/r2-media-keys.ts';
+import {
+  fetchAllPages, keysFromUrl, OTHER_REFERENCES, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey,
+} from '../_shared/r2-media-keys.ts';
 
-export { ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey };
+export { fetchAllPages, keysFromUrl, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey };
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -87,7 +89,6 @@ export const PENDING_SYNC_MIN_DAYS = 180;
 export const MAX_ORPHAN_CHECKS = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
-const PAGE = 1000;
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 500;
 
@@ -454,19 +455,6 @@ export function expiredTrash(objects: R2Object[], now: Date, days = TRASH_RETENT
 }
 
 /** Read every page; throws on the first error (callers fail closed). */
-export async function fetchAllPages<T>(
-  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-  size = PAGE,
-): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += size) {
-    const { data, error } = await page(from, from + size - 1);
-    if (error) throw new Error('reference read failed');
-    const rows = data ?? [];
-    out.push(...rows);
-    if (rows.length < size) return out;
-  }
-}
 
 // ── Runner (I/O injected) ─────────────────────────────────────────────────────
 
@@ -691,22 +679,7 @@ function likeContains(key: string): string {
   return '%' + key.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
 }
 
-/** Every R2 key a stored URL may point at: its path, plus any
- *  observations/… or avatars/… segment inside a longer path. */
-export function keysFromUrl(u: string): string[] {
-  const out = new Set<string>();
-  const k = r2KeyFromUrl(u);
-  if (k) out.add(k);
-  for (const m of u.matchAll(/(?:observations|avatars)\/[^?#\s"]+/g)) out.add(m[0]);
-  return [...out];
-}
 
-const OTHER_REFERENCES: Array<{ table: string; column: string }> = [
-  { table: 'users', column: 'avatar_url' },
-  { table: 'featured_observers', column: 'custom_photo_url' },
-  { table: 'institutions', column: 'logo_url' },
-  { table: 'badges', column: 'art_url' },
-];
 
 export function supabaseStore(db: Db): GcStore {
   const countMatches = async (table: string, column: string, key: string, excludeMediaId?: string): Promise<number> => {

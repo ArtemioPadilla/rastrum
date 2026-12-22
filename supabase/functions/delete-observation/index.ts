@@ -28,7 +28,9 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
-import { KeyCheckError, mediaHosts, observationDeleteKeys } from '../_shared/r2-media-keys.ts';
+import {
+  fetchAllPages, KeyCheckError, keysFromUrl, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,
+} from '../_shared/r2-media-keys.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -111,20 +113,29 @@ export async function handler(req: Request): Promise<Response> {
           if (error) throw new Error('users lookup failed');
           return !!data;
         },
-        urlsUsedElsewhere: async (urls) => {
+        keysUsedElsewhere: async () => {
           const used = new Set<string>();
-          for (const col of ['url', 'thumbnail_url'] as const) {
-            const { data, error } = await supaAdmin
-              .from('media_files')
-              .select(`${col}, observations!inner(observer_id)`)
+          const add = (u: unknown) => {
+            if (typeof u === 'string' && u) for (const k of keysFromUrl(u)) used.add(k);
+          };
+          const others = await fetchAllPages<{ url: string | null; thumbnail_url: string | null }>((from, to) =>
+            supaAdmin.from('media_files')
+              .select('url, thumbnail_url, observations!inner(observer_id)')
               .eq('observations.observer_id', user.id)
               .neq('observation_id', obsId)
-              .in(col, urls);
-            if (error) throw new Error('media reference lookup failed');
-            for (const r of (data ?? []) as Array<Record<string, unknown>>) {
-              const v = r[col];
-              if (typeof v === 'string') used.add(v);
-            }
+              .order('id')
+              .range(from, to));
+          for (const m of others) { add(m.url); add(m.thumbnail_url); }
+          for (const { table, column } of OTHER_REFERENCES) {
+            // users rows are user-controlled: only the observer's own avatar counts.
+            const rows = await fetchAllPages<Record<string, unknown>>((from, to) => {
+              let q = supaAdmin.from(table).select(column).not(column, 'is', null);
+              if (table === 'users') q = q.eq('id', user.id);
+              // A dynamic column name types as an error row; the shape is known.
+              return q.order(column).range(from, to) as unknown as
+                PromiseLike<{ data: Record<string, unknown>[] | null; error: { message: string } | null }>;
+            });
+            for (const r of rows) add(r[column]);
           }
           return used;
         },

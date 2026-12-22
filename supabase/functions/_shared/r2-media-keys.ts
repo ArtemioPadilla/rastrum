@@ -29,6 +29,41 @@ export function r2KeyFromUrl(url: string): string | null {
   }
 }
 
+/** Every R2 key a stored URL may point at: its path, plus any
+ *  observations/… or avatars/… segment inside a longer path. */
+export function keysFromUrl(u: string): string[] {
+  const out = new Set<string>();
+  const k = r2KeyFromUrl(u);
+  if (k) out.add(k);
+  for (const m of u.matchAll(/(?:observations|avatars)\/[^?#\s"]+/g)) out.add(m[0]);
+  return [...out];
+}
+
+/** Columns outside media_files that hold media URLs (gc-orphan-media keeps
+ *  any object they point at). */
+export const OTHER_REFERENCES: Array<{ table: string; column: string }> = [
+  { table: 'users', column: 'avatar_url' },
+  { table: 'featured_observers', column: 'custom_photo_url' },
+  { table: 'institutions', column: 'logo_url' },
+  { table: 'badges', column: 'art_url' },
+];
+
+/** Read every page of a PostgREST range query (its default page limit is
+ *  1000 rows). Throws on an error. */
+export async function fetchAllPages<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  size = 1000,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += size) {
+    const { data, error } = await page(from, from + size - 1);
+    if (error) throw new Error('reference read failed');
+    const rows = data ?? [];
+    out.push(...rows);
+    if (rows.length < size) return out;
+  }
+}
+
 export interface OwnedKey {
   key: string;
   /** Which id the folder matched. An 'observation' folder whose id is also
@@ -73,11 +108,6 @@ export function mediaHosts(publicBase: string | null | undefined): Set<string> {
   return out;
 }
 
-/** A key a row owns, with the stored URLs that point at it. */
-export interface PlannedKey extends OwnedKey {
-  urls: string[];
-}
-
 /**
  * The R2 keys delete-observation may remove for one observation: each
  * media URL (and thumbnail) that ownedKey() accepts for that observation and
@@ -87,16 +117,14 @@ export function planObservationKeys(
   media: ReadonlyArray<{ url?: string | null; thumbnail_url?: string | null }>,
   owner: { observation_id: string; observer_id: string },
   hosts: ReadonlySet<string> = R2_PUBLIC_HOSTS,
-): { keys: PlannedKey[]; skipped: number } {
-  const keys = new Map<string, PlannedKey>();
+): { keys: OwnedKey[]; skipped: number } {
+  const keys = new Map<string, OwnedKey>();
   let skipped = 0;
   for (const m of media) {
     for (const u of [m.url, m.thumbnail_url]) {
       if (!u) continue;
       const k = ownedKey(u, owner, hosts);
-      if (!k) { skipped++; continue; }
-      const prev = keys.get(k.key);
-      if (prev) { if (!prev.urls.includes(u)) prev.urls.push(u); } else keys.set(k.key, { ...k, urls: [u] });
+      if (k) keys.set(k.key, k); else skipped++;
     }
   }
   return { keys: [...keys.values()], skipped };
@@ -108,10 +136,11 @@ export class KeyCheckError extends Error {}
 export interface DeleteKeyChecks {
   /** Is this id some user's id? */
   isUserId(id: string): Promise<boolean>;
-  /** Of these stored URLs, the ones another observation of the same
-   *  observer still uses. Rows of other users are not asked: they cannot
-   *  keep someone's objects from being deleted. */
-  urlsUsedElsewhere(urls: string[]): Promise<Set<string>>;
+  /** Every R2 key (keysFromUrl) that something else still points at: the
+   *  same observer's other observations, the observer's avatar, and the
+   *  admin-set columns of OTHER_REFERENCES. Rows other users control are
+   *  not asked: they cannot keep someone's objects from being deleted. */
+  keysUsedElsewhere(): Promise<Set<string>>;
 }
 
 /**
@@ -119,7 +148,7 @@ export interface DeleteKeyChecks {
  *  - observations/<observation id>/ is that observation's folder only when no
  *    user has that id (observation ids are client-generated); otherwise those
  *    keys are skipped;
- *  - a key another observation of the same observer still points at is kept.
+ *  - a key something else still points at (see keysUsedElsewhere) is kept.
  * A failed check throws KeyCheckError: the caller deletes nothing.
  */
 export async function observationDeleteKeys(
@@ -138,15 +167,14 @@ export async function observationDeleteKeys(
     if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
     return true;
   });
-  let shared = new Set<string>();
-  const urls = candidates.flatMap((k) => k.urls);
-  if (urls.length > 0) {
-    try { shared = await checks.urlsUsedElsewhere(urls); } catch { throw new KeyCheckError('reference check failed'); }
+  let used = new Set<string>();
+  if (candidates.length > 0) {
+    try { used = await checks.keysUsedElsewhere(); } catch { throw new KeyCheckError('reference check failed'); }
   }
   const keys: string[] = [];
   let keptShared = 0;
   for (const k of candidates) {
-    if (k.urls.some((u) => shared.has(u))) { keptShared++; continue; }
+    if (used.has(k.key)) { keptShared++; continue; }
     keys.push(k.key);
   }
   return { keys, skipped, kept_shared: keptShared };

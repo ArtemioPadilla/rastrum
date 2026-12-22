@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   KeyCheckError,
+  keysFromUrl,
   mediaHosts,
   observationDeleteKeys,
   ownedKey,
@@ -23,7 +24,7 @@ const at = (key: string, host = 'media.rastrum.org') => `https://${host}/${key}`
 const hosts = mediaHosts('https://media.rastrum.org');
 const checks = (over: Partial<DeleteKeyChecks> = {}): DeleteKeyChecks => ({
   isUserId: async () => false,
-  urlsUsedElsewhere: async () => new Set<string>(),
+  keysUsedElsewhere: async () => new Set<string>(),
   ...over,
 });
 const noUser = checks();
@@ -77,14 +78,14 @@ describe('observationDeleteKeys', () => {
     expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0 });
   });
 
-  it('keeps a key another observation of the same observer still uses', async () => {
-    const shared = at(`observations/${ME}/shared.jpg`);
-    let asked: string[] = [];
+  it('keeps a key something else still points at, matched by key whatever the URL spelling', async () => {
     const out = await observationDeleteKeys([
-      { url: shared },
+      { url: at(`observations/${ME}/shared.jpg`) },
       { url: at(`observations/${ME}/only-here.jpg`) },
-    ], owner, hosts, checks({ urlsUsedElsewhere: async (u) => { asked = u; return new Set([shared]); } }));
-    expect(asked).toContain(shared);
+    ], owner, hosts, checks({
+      // e.g. another of my observations stores the bare key, or a ?v= URL
+      keysUsedElsewhere: async () => new Set(keysFromUrl(`observations/${ME}/shared.jpg?v=2`)),
+    }));
     expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1 });
   });
 
@@ -92,7 +93,7 @@ describe('observationDeleteKeys', () => {
     const media = [{ url: at(`observations/${OBS}/a.jpg`) }];
     await expect(observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } })))
       .rejects.toBeInstanceOf(KeyCheckError);
-    await expect(observationDeleteKeys(media, owner, hosts, checks({ urlsUsedElsewhere: async () => { throw new Error('down'); } })))
+    await expect(observationDeleteKeys(media, owner, hosts, checks({ keysUsedElsewhere: async () => { throw new Error('down'); } })))
       .rejects.toBeInstanceOf(KeyCheckError);
   });
 
@@ -125,8 +126,10 @@ describe('delete-observation wiring', () => {
     expect(src.indexOf('KeyCheckError) return textResponse')).toBeGreaterThan(-1);
     expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf('DeleteObjectsCommand({'));
     expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf(".from('observations')\n    .delete()"));
-    // Other observations' references are limited to the same observer.
+    // References other users control are limited to the observer's own rows.
     expect(src).toContain(".eq('observations.observer_id', user.id)");
+    expect(src).toContain("if (table === 'users') q = q.eq('id', user.id);");
+    expect(src).toContain('for (const { table, column } of OTHER_REFERENCES)');
     expect(src).not.toMatch(/urlToKey|pathname/);
     expect([...src.matchAll(/r2Keys\.push\([^;]*;/g)].map((m) => m[0]))
       .toEqual(['r2Keys.push(`og/${obsId}.png`);']);
