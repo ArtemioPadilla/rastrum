@@ -5,7 +5,7 @@
     "npm:@aws-sdk/s3-request-presigner@3.1190.0": "3.1190.0",
     "npm:@supabase/supabase-js@2.39.7": "2.39.7",
     "npm:jszip@3.10.2": "3.10.2",
-    "npm:zod@3.23.8": "3.23.8"
+    "npm:zod@4.6.7": "4.6.7"
   },
   "npm": {
     "@aws-sdk/checksums@3.1003.0": {
@@ -415,8 +415,8 @@
     "ws@8.23.4": {
       "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="
     },
-    "zod@3.23.8": {
-      "integrity": "sha512-XBx9AXhXktjUqnepgTiE5flcKIYWi/rme0Eaj+5Y0lftuGBq+jyRu/md4WnuxqgP1ubdpNCsYEYPxrzVHD8d6g=="
+    "zod@4.6.7": {
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
     }
   },
   "remote": {
