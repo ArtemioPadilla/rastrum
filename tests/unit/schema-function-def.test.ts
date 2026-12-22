@@ -69,6 +69,16 @@ $$ LANGUAGE plpgsql SECURITY DEFINER
     expect(SQL.split('\n').slice(a - 1, b).join('\n') + '\n').toBe(def(SQL, 'f').out);
   });
 
+  it('--list gives every function once, with the range of its last definition', () => {
+    const list = def(SQL, '--list').out.trim().split('\n').sort();
+    expect(list).toEqual([
+      `f ${def(SQL, '--lines', 'f').out.trim()}`,
+      `fx ${def(SQL, '--lines', 'fx').out.trim()}`,
+    ]);
+    const cut = SQL.replace('$$ SELECT 9 $$;', '$$ SELECT 9');
+    expect(def(cut, '--list').out).not.toMatch(/^fx /m);
+  });
+
   it('refuses an unknown function and anything that is not a name', () => {
     expect(def(SQL, 'nope').status).toBe(1);
     expect(def(SQL, 'f(').status).toBe(2);
@@ -79,7 +89,13 @@ $$ LANGUAGE plpgsql SECURITY DEFINER
     const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8');
     const names = [...new Set([...schema.matchAll(/^CREATE (?:OR REPLACE )?FUNCTION public\.([a-z0-9_]+)/gm)].map((m) => m[1]))];
     expect(names.length).toBeGreaterThan(100);
-    const missing = names.filter((n) => def(schema, n).status !== 0);
-    expect(missing).toEqual([]);
+    // One pass for all of them: a process per function took 5 s on CI.
+    const listed = new Map(def(schema, '--list').out.trim().split('\n').map((l) => l.split(' ') as [string, string]));
+    expect(names.filter((n) => !listed.has(n))).toEqual([]);
+    expect(listed.size).toBe(names.length);
+    // --list and a single lookup agree, on a function defined several times too.
+    for (const n of ['recompute_consensus', 'may_interact_with', names[0], names.at(-1)!]) {
+      expect(def(schema, '--lines', n).out.trim(), n).toBe(listed.get(n));
+    }
   });
 });

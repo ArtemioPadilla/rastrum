@@ -38,7 +38,7 @@ the convention map is in [`AGENTS.md`](AGENTS.md).
 npm run dev          # http://localhost:4321
 npm run build        # static site into dist/
 npm run typecheck    # tsc --noEmit
-npm run test         # vitest (225 tests today)
+npm run test         # vitest
 npm run test:e2e     # Playwright on chromium + mobile-chrome
 npm run test:lhci    # Lighthouse CI against dist/
 ```
@@ -48,7 +48,7 @@ Schema work uses the `Makefile`:
 ```bash
 make db-apply        # idempotent supabase-schema.sql
 make db-verify       # tables + RLS + triggers
-make db-seed-badges  # 39-badge seed
+make db-seed-badges  # badge catalogue
 ```
 
 ## Pull request conventions
@@ -69,7 +69,7 @@ that bite first-time contributors are documented there.
 4. **No `console.log` in shipped code.** `console.warn` for
    genuinely-exceptional ignored errors only.
 5. **Astro JSX `Record<string, …>` casts** must be extracted to typed
-   frontmatter consts — see [`AGENTS.md`](AGENTS.md#astro-jsx-gotcha--records-is-parsed-as-a-tag).
+   frontmatter consts — see [`AGENTS.md`](AGENTS.md#astro-jsx-gotcha--record-is-parsed-as-a-tag).
 6. **Pre-PR checklist:** `npm run typecheck && npm run test && npm run build`.
 
 ### Commit messages

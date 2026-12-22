@@ -107,6 +107,19 @@ describe('Edge Function dependencies', () => {
     expect(stdLock.remote).toEqual(typesLock.remote);
   });
 
+  it('opens no Dependabot version PRs for the vendored packages, and audits them weekly instead', () => {
+    const dependabot = readFileSync(join(__dirname, '../../.github/dependabot.yml'), 'utf8');
+    const entry = dependabot.slice(dependabot.indexOf('directory: /supabase/functions/_vendor'));
+    expect(entry.slice(0, entry.indexOf('- package-ecosystem'))).toMatch(/open-pull-requests-limit: 0\n/);
+    const scans = readFileSync(join(__dirname, '../../.github/workflows/scheduled-scans.yml'), 'utf8');
+    const job = scans.slice(scans.indexOf('  vendor-advisories:'), scans.indexOf('  lighthouse:'));
+    expect(job).toContain('working-directory: supabase/functions/_vendor');
+    expect(job).toMatch(/npm audit --package-lock-only --omit=dev --audit-level=high\n/);
+    expect(job).not.toMatch(/continue-on-error|\|\|\s*true/);
+    const alert = readFileSync(join(__dirname, '../../.github/workflows/ops-alert.yml'), 'utf8');
+    expect(alert).toMatch(/\n\s+- Scheduled scans\n/);
+  });
+
   it('has no package in deno.json that no function imports', () => {
     const unused = Object.keys(denoJson.imports).filter((name) => !used.has(name));
     expect(unused).toEqual([]);

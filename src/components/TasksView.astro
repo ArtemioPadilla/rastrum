@@ -1,4 +1,5 @@
 ---
+import { phaseTone, type PhaseTone, type SubtaskStatus } from '../lib/roadmap';
 import { t } from '../i18n/utils';
 import progressData from '../../docs/progress.json';
 import tasksData from '../../docs/tasks.json';
@@ -19,7 +20,6 @@ function loc<T extends Record<string, unknown>>(obj: T, base: string): string {
   return typeof bare === 'string' ? bare : '';
 }
 
-type SubtaskStatus = 'done' | 'in_progress' | 'planned' | 'blocked';
 type Subtask = {
   label_en: string;
   label_es?: string;
@@ -39,7 +39,8 @@ type TaskItem = {
 
 // Group items by phase. Precompute every localised string here so the JSX
 // stays free of `Record<…>` casts (which Astro's parser misreads as tags).
-const phaseOrder = ['v0.1','v0.3','v0.5','v1.0','v1.1','v1.2','v1.5','v2.0','v2.5'];
+// Phases in the roadmap's order, so a new phase shows here too.
+const phaseOrder = Object.keys(progressData.phases);
 const items = tasksData.items as Record<string, TaskItem>;
 
 interface DisplaySubtask {
@@ -82,13 +83,16 @@ const tStatus = {
   in_progress: isEs ? 'En curso' : 'In progress',
   planned:     isEs ? 'Pendiente': 'Planned',
   blocked:     isEs ? 'Bloqueado': 'Blocked',
+  on_hold:     isEs ? 'En pausa' : 'On hold',
 };
 
-type PhaseShape = { status: string; name?: string; name_es?: string };
+type PhaseShape = { status: string; name?: string; name_es?: string; items: Array<{ done: boolean; blocked_by?: string }> };
 const phasesMap = progressData.phases as unknown as Record<string, PhaseShape>;
 
-const phaseStatusOf = (phaseId: string): string => {
-  return phasesMap[phaseId]?.status ?? 'planned';
+// Same derivation and labels as the roadmap's phase pill.
+const phaseStatusOf = (phaseId: string): PhaseTone => {
+  const items = phasesMap[phaseId]?.items ?? [];
+  return phaseTone(items.map(i => ({ done: Boolean(i.done), blocked: Boolean(i.blocked_by) })));
 };
 
 const phaseLabelOf = (phaseId: string): string => {
@@ -121,6 +125,7 @@ const updated = isEs ? 'Actualizado' : 'Updated';
     <span class="px-2 py-1 rounded border bg-amber-500/15 text-amber-800 dark:text-amber-400 border-amber-500/30">~ {tStatus.in_progress}</span>
     <span class="px-2 py-1 rounded border bg-zinc-200/50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-700">○ {tStatus.planned}</span>
     <span class="px-2 py-1 rounded border bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30">! {tStatus.blocked}</span>
+    <span class="px-2 py-1 rounded border bg-stone-200/60 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700">‖ {tStatus.on_hold}</span>
   </div>
 
   {phaseOrder.filter(p => byPhase[p]).map(phaseId => {
@@ -132,8 +137,9 @@ const updated = isEs ? 'Actualizado' : 'Updated';
         <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100 mb-3 flex items-center gap-2 flex-wrap">
           <code class="font-mono text-sm">{phaseId}</code>
           <span>{phaseLabel}</span>
-          {phaseStatus === 'done' && <span class="text-xs px-2 py-0.5 rounded-full border bg-sky-500/20 text-sky-800 dark:text-sky-400 border-sky-500/30">{isEs ? 'Lanzado' : 'Shipped'}</span>}
-          {phaseStatus === 'in_progress' && <span class="text-xs px-2 py-0.5 rounded-full border bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border-emerald-500/30">{isEs ? 'En progreso' : 'In Progress'}</span>}
+          {phaseStatus === 'shipped' && <span class="text-xs px-2 py-0.5 rounded-full border bg-sky-500/20 text-sky-800 dark:text-sky-400 border-sky-500/30">{isEs ? 'Lanzado' : 'Shipped'}</span>}
+          {phaseStatus === 'partial' && <span class="text-xs px-2 py-0.5 rounded-full border bg-amber-500/20 text-amber-800 dark:text-amber-400 border-amber-500/30">{isEs ? 'Parcial' : 'Partial'}</span>}
+          {phaseStatus === 'active' && <span class="text-xs px-2 py-0.5 rounded-full border bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border-emerald-500/30">{isEs ? 'En progreso' : 'In progress'}</span>}
           {phaseStatus === 'planned' && <span class="text-xs px-2 py-0.5 rounded-full border bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-700">{isEs ? 'Planeado' : 'Planned'}</span>}
         </h2>
 
@@ -182,11 +188,12 @@ const updated = isEs ? 'Actualizado' : 'Updated';
                     </p>
                   )}
                   {item.subtasks.map(sub => {
-                    const icon = sub.status === 'done' ? '✓' : sub.status === 'in_progress' ? '~' : sub.status === 'blocked' ? '!' : '○';
+                    const icon = sub.status === 'done' ? '✓' : sub.status === 'in_progress' ? '~' : sub.status === 'blocked' ? '!' : sub.status === 'on_hold' ? '‖' : '○';
                     const cls =
                       sub.status === 'done'        ? 'text-emerald-700 dark:text-emerald-400'
                     : sub.status === 'in_progress' ? 'text-amber-700 dark:text-amber-400'
                     : sub.status === 'blocked'     ? 'text-red-600 dark:text-red-400'
+                    : sub.status === 'on_hold'     ? 'text-stone-700 dark:text-stone-300'
                                                    : 'text-zinc-600 dark:text-zinc-300';
                     return (
                       <div class="flex items-start gap-2 text-sm">
