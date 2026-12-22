@@ -60,31 +60,44 @@ describe('memberNames', () => {
 });
 
 // Names follow each person's setting, which only member_name(s)() and the
-// views built on them apply. So no page asks users (or the 30-day leaderboard)
-// for display_name, except about the reader's own row.
-describe('pages read names through member_names()', () => {
-  // community_observers returns the name through member_name(); own-row reads
-  // are filtered on the reader's id.
-  const allowed = (block: string) => /from\('community_observers'\)/.test(block)
-    || /\.eq\('id', (?:user|me|session|uid|viewer|currentUser)[\w.?!]*\)/.test(block);
+// views built on them apply. No client code reads the stored name, or a
+// real_name column, from users or the 30-day leaderboard; the reader's own name
+// too comes from member_name(), so pages keep working once the name is off
+// the column grant. community_observers(_with_centroid) is the exception: its
+// display_name column is member_name() itself.
+describe('client code reads names through member_name(s)()', () => {
+  const NAME = /\b(?:display_name|real_name)\b/;
+  const viaMemberName = (block: string) => /from\('community_observers(?:_with_centroid)?'\)/.test(block);
+  const list = (dir: string, ext: RegExp) => (readdirSync(dir, { recursive: true }) as string[])
+    .filter((f) => ext.test(f) && !/\.test\.ts$/.test(f) && !f.includes('node_modules'))
+    .map((f) => join(dir, f));
 
-  it('no column list asks for display_name', () => {
+  it('no column list asks for display_name or real_name', () => {
     const files = [
-      ...(readdirSync('src/components', { recursive: true }) as string[]).filter((f) => f.endsWith('.astro')).map((f) => join('src/components', f)),
-      ...(readdirSync('src/lib', { recursive: true }) as string[]).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => join('src/lib', f)),
+      ...list('src', /\.(astro|ts)$/),
+      ...list('cli/src', /\.ts$/),
+      ...list('cloudflare-workers', /\.ts$/),
     ];
     const offenders: string[] = [];
     for (const f of files) {
       const src = readFileSync(f, 'utf8');
       for (const m of src.matchAll(/\.select\(\s*(['`])([\s\S]*?)\1/g)) {
-        if (!/\bdisplay_name\b/.test(m[2])) continue;
-        if (allowed(src.slice(Math.max(0, m.index - 160), m.index + m[0].length + 160))) continue;
+        if (!NAME.test(m[2])) continue;
+        if (viaMemberName(src.slice(Math.max(0, m.index - 160), m.index + m[0].length + 160))) continue;
         offenders.push(`${f}: ${m[2].trim().slice(0, 60)}`);
       }
-      for (const m of src.matchAll(/['`]users:\w+\(([^)]*)\)/g)) {
-        if (/\bdisplay_name\b/.test(m[1])) offenders.push(`${f}: ${m[0].slice(0, 60)}`);
+      for (const m of src.matchAll(/['`]users(?:![\w!]+|:\w+)?\(([^)]*)\)/g)) {
+        if (NAME.test(m[1])) offenders.push(`${f}: ${m[0].slice(0, 60)}`);
       }
+      // The full public list has display_name: getMyProfile() reads MY_TABLE_COLUMNS.
+      if (/\.select\(\s*MY_PUBLIC_COLUMNS\b/.test(src)) offenders.push(`${f}: .select(MY_PUBLIC_COLUMNS)`);
     }
-    expect(offenders, 'ask for usernames, then memberNames() from src/lib/member-name.ts').toEqual([]);
+    expect(offenders, 'ask for usernames, then memberNames() / member_name()').toEqual([]);
+  });
+
+  it("getMyProfile()'s table read leaves the name out", async () => {
+    const { MY_TABLE_COLUMNS, MY_PUBLIC_COLUMNS } = await import('../../src/lib/my-profile');
+    expect(MY_TABLE_COLUMNS.split(', ')).not.toContain('display_name');
+    expect(MY_TABLE_COLUMNS.split(', ')).toEqual(MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name'));
   });
 });
