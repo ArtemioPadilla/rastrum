@@ -11,7 +11,6 @@ src/components/ConsoleExpertTaxonNotesView.astro | unknown-relation | taxon_note
 src/components/ConsoleModDisputesView.astro | unknown-relation | license_disputes   # console stub for a table that was never created (deferred stub)
 src/components/DisambiguationView.astro | unknown-column | observations.quality_grade (order)   # no such column; ordering fails, reference photos never load
 src/components/PlacesNearby.astro | unknown-rpc | places_near_point   # RPC not in the schema
-src/components/SuggestIdModal.astro | unknown-column | user_streaks.current_streak   # column not in user_streaks
 src/lib/pool-analytics.ts | unknown-rpc | pool_unique_users   # RPC not in the schema
 src/lib/share-obs/best-shot.ts | unknown-relation | reactions   # table is observation_reactions / identification_reactions
 supabase/functions/_shared/sponsorship.ts | unknown-column | users.email   # email lives in auth.users, not public.users
