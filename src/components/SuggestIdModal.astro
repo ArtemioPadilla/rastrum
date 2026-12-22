@@ -108,6 +108,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
 </div>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getMyProfile } from '../lib/my-profile';
   import { microcopyForVote, type Bucket } from '../lib/karma';
@@ -419,7 +420,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
         }));
         close();
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = errorMessage(err);
         if (errorEl) {
           errorEl.textContent = failedTpl.replace('{error}', msg);
           errorEl.classList.remove('hidden');

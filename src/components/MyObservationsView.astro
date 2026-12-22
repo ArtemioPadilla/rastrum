@@ -226,6 +226,7 @@ const tabs = [
 <FirstObservationCelebration lang={lang} />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
   import { isSyncFilter, type SyncFilter } from '../lib/social';
@@ -640,7 +641,7 @@ const tabs = [
         showToast(tpl.replace('{error}', res.last_error), 'err');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       const tpl = root.dataset.labelRetryFailed ?? 'Sync failed: {error}';
       showToast(tpl.replace('{error}', msg), 'err');
     } finally {

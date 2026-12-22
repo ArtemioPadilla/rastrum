@@ -192,6 +192,7 @@ const copy = {
 </div>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import {getCachedUser, getSupabase} from '../lib/supabase';
 
   const root = document.getElementById('pits-view-root')!;
@@ -399,7 +400,7 @@ const copy = {
       closeModal();
       loadPits(); // refresh list
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       errorEl.textContent = msg.includes('duplicate') || msg.includes('unique')
         ? (isEs ? 'Ese slug ya existe.' : 'That slug already exists.')
         : (isEs ? 'Error al guardar el PIT.' : 'Failed to save PIT.');

@@ -11212,20 +11212,22 @@ DECLARE
   v_n       bigint := 0;
   v_total   bigint := 0;
 BEGIN
+  -- Columns are qualified: the OUT parameter `n` would otherwise make every
+  -- bare `n` ambiguous (42702) and the function fail on each call.
   IF p_scope = 'license' THEN
-    SELECT COALESCE(SUM(n) FILTER (WHERE license = p_key), 0),
-           COALESCE(SUM(n), 0)
+    SELECT COALESCE(SUM(ln.n) FILTER (WHERE ln.license = p_key), 0),
+           COALESCE(SUM(ln.n), 0)
       INTO v_n, v_total
-      FROM public.license_norm
-     WHERE v_country IS NULL OR country_code = v_country;
+      FROM public.license_norm ln
+     WHERE v_country IS NULL OR ln.country_code = v_country;
   ELSIF p_scope LIKE 'privacy:%' THEN
     v_facet := substr(p_scope, 9);
-    SELECT COALESCE(SUM(n) FILTER (WHERE visibility = p_key), 0),
-           COALESCE(SUM(n), 0)
+    SELECT COALESCE(SUM(pn.n) FILTER (WHERE pn.visibility = p_key), 0),
+           COALESCE(SUM(pn.n), 0)
       INTO v_n, v_total
-      FROM public.privacy_norm
-     WHERE facet = v_facet
-       AND (v_country IS NULL OR country_code = v_country);
+      FROM public.privacy_norm pn
+     WHERE pn.facet = v_facet
+       AND (v_country IS NULL OR pn.country_code = v_country);
   ELSE
     RETURN QUERY SELECT 0::numeric, 0::bigint, 0::bigint;
     RETURN;

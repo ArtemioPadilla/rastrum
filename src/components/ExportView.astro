@@ -82,6 +82,7 @@ const tr = t(lang);
 </div>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
   import { getMyProfile } from '../lib/my-profile';
   import { toDwCRecord, toCSV, toCsvSnib, toCsvConanp, downloadCSV, type DwCInput } from '../lib/darwin-core';
@@ -185,7 +186,7 @@ const tr = t(lang);
       window.posthog?.capture('observations_exported', { format: fmt, row_count: rows.length, type: 'csv' });
     } catch (e) {
       if (err) {
-        err.textContent = e instanceof Error ? e.message : String(e);
+        err.textContent = errorMessage(e);
         err.classList.remove('hidden');
       }
     } finally {
@@ -249,7 +250,7 @@ const tr = t(lang);
       window.posthog?.capture('observations_exported', { format: 'dwca', quality, license, type: 'gbif_zip' });
     } catch (e) {
       if (gbifErr) {
-        gbifErr.textContent = e instanceof Error ? e.message : String(e);
+        gbifErr.textContent = errorMessage(e);
         gbifErr.classList.remove('hidden');
       }
     } finally {

@@ -264,6 +264,7 @@ const stringsJson = JSON.stringify({
 </section>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
   import { tierForKarma } from '../lib/karma-frame';
@@ -974,7 +975,7 @@ const stringsJson = JSON.stringify({
       tableWrap!.classList.remove('hidden');
     } catch (err) {
       loadingEl!.classList.remove('hidden');
-      loadingEl!.textContent = err instanceof Error ? err.message : String(err);
+      loadingEl!.textContent = errorMessage(err);
       loadingEl!.classList.add('text-red-600', 'dark:text-red-400');
       loadingEl!.classList.remove('text-zinc-600', 'dark:text-zinc-300');
     }
@@ -1050,7 +1051,7 @@ const stringsJson = JSON.stringify({
       tableWrap!.classList.remove('hidden');
     } catch (err) {
       loadingEl!.classList.remove('hidden');
-      loadingEl!.textContent = err instanceof Error ? err.message : String(err);
+      loadingEl!.textContent = errorMessage(err);
       loadingEl!.classList.add('text-red-600', 'dark:text-red-400');
       loadingEl!.classList.remove('text-zinc-600', 'dark:text-zinc-300');
     }

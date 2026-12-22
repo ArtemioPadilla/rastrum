@@ -390,6 +390,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
   import { openConfirmDialog } from '../lib/confirm-dialog';
@@ -712,7 +713,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       }
     } catch (err) {
       if (pkMsg) {
-        const m = err instanceof Error ? err.message : String(err);
+        const m = errorMessage(err);
         pkMsg.textContent = (isEsLang ? 'No se pudo registrar la passkey: ' : 'Couldn’t register passkey: ') + m;
         pkMsg.className = 'text-sm text-red-600 dark:text-red-400';
         pkMsg.classList.remove('hidden');
