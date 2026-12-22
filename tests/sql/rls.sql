@@ -3596,6 +3596,9 @@ BEGIN
     ('a4000000-0000-0000-0000-0000000000c3', 'idv_v2'),
     ('a4000000-0000-0000-0000-0000000000d4', 'idv_other')
   ON CONFLICT (id) DO NOTHING;
+  -- Established validators, past the research-grade account-age bar.
+  UPDATE public.users SET created_at = now() - interval '30 days'
+   WHERE id IN ('a4000000-0000-0000-0000-0000000000b2', 'a4000000-0000-0000-0000-0000000000c3');
   INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
     ('a4000000-0000-0000-0000-00000000c001', 'Testus validatus', 'species', 'Animalia');
   INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
@@ -3778,6 +3781,178 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.identifications
               WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001') THEN
     RAISE EXCEPTION 'FAIL [idv-9]: identifications outlived their observation';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Moderation, karma on deletion, photo GPS. As `authenticated` with an
+-- author and a separate moderator (the admin actions run as service_role,
+-- here the superuser), and as `anon`.
+--   * the author cannot undo or set an observation's hidden state, nor
+--     unlock or restore a comment a moderator locked or removed; ordinary
+--     edits and deleting one's own comment still work;
+--   * deleting an observation takes back the karma it earned its observer,
+--     and deleting a whole account still works;
+--   * media_files.gps_lat / gps_lng are not readable by clients.
+-- policy:public.observations.obs_owner
+-- policy:public.observation_comments.comments_self_update
+-- policy:public.media_files.media_public_read
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'mod-author@example.test'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'mod-moderator@example.test'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'mod-leaver@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'mod_author'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'mod_moderator'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'mod_leaver')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced'),
+    ('a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced'),
+    ('a5000000-0000-0000-0000-00000000d003', 'a5000000-0000-0000-0000-0000000000c3', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- The moderator's actions (observation.hide, comment.hide, comment.lock).
+  UPDATE public.observations
+     SET hidden = true, hidden_reason = 'test', hidden_at = now(),
+         hidden_by = 'a5000000-0000-0000-0000-0000000000b2'
+   WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+  INSERT INTO public.observation_comments (id, observation_id, author_id, body, deleted_at, locked) VALUES
+    ('a5000000-0000-0000-0000-00000000e001', 'a5000000-0000-0000-0000-00000000d001',
+     'a5000000-0000-0000-0000-0000000000a1', 'removed by a moderator', now(), false),
+    ('a5000000-0000-0000-0000-00000000e002', 'a5000000-0000-0000-0000-00000000d001',
+     'a5000000-0000-0000-0000-0000000000a1', 'locked by a moderator', NULL, true),
+    ('a5000000-0000-0000-0000-00000000e003', 'a5000000-0000-0000-0000-00000000d001',
+     'a5000000-0000-0000-0000-0000000000a1', 'an ordinary comment', NULL, false);
+  -- A first_in_rastrum award on d002, as recompute_consensus writes it.
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a5000000-0000-0000-0000-00000000c001', 'Testus primus', 'species', 'Animalia');
+  INSERT INTO public.karma_events (user_id, observation_id, taxon_id, delta, reason)
+  VALUES ('a5000000-0000-0000-0000-0000000000a1', 'a5000000-0000-0000-0000-00000000d002',
+          'a5000000-0000-0000-0000-00000000c001', 10, 'first_in_rastrum');
+  UPDATE public.users SET karma_total = karma_total + 10 WHERE id = 'a5000000-0000-0000-0000-0000000000a1';
+  INSERT INTO public.media_files (observation_id, media_type, url, gps_lat, gps_lng) VALUES
+    ('a5000000-0000-0000-0000-00000000d002', 'photo', 'https://media.example/x.jpg', 19.4, -99.1);
+END $$;
+
+-- Test mod-karma-0: each observation's own +1 names it.
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.karma_events
+       WHERE reason = 'observation_synced'
+         AND observation_id IN ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-00000000d002',
+                                'a5000000-0000-0000-0000-00000000d003')) <> 3 THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-0]: observation_synced events do not name their observation';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  n int;
+  k_before numeric;
+  k_after numeric;
+BEGIN
+  -- Test mod-1: the author cannot undo, edit or set moderation state.
+  BEGIN
+    UPDATE public.observations SET hidden = false WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [mod-1]: author unhid a hidden observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observations SET hidden_by = NULL, hidden_at = NULL, hidden_reason = NULL
+     WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [mod-1]: author cleared the moderation record';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status, hidden_by)
+    VALUES ('a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',
+            'a5000000-0000-0000-0000-0000000000b2');
+    RAISE EXCEPTION 'FAIL [mod-1]: author inserted a moderation record';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Ordinary edits still work.
+  UPDATE public.observations SET notes = 'edited' WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [mod-1]: author could not edit their observation'; END IF;
+
+  -- Test mod-2: the author cannot unlock or restore a moderated comment,
+  -- but may edit and delete an ordinary one.
+  BEGIN
+    UPDATE public.observation_comments SET locked = false WHERE id = 'a5000000-0000-0000-0000-00000000e002';
+    RAISE EXCEPTION 'FAIL [mod-2]: author unlocked a locked comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET deleted_at = NULL WHERE id = 'a5000000-0000-0000-0000-00000000e001';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET body = 'rewritten' WHERE id = 'a5000000-0000-0000-0000-00000000e002';
+    RAISE EXCEPTION 'FAIL [mod-2]: author edited a locked comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.observation_comments SET body = 'edited' WHERE id = 'a5000000-0000-0000-0000-00000000e003';
+  UPDATE public.observation_comments SET deleted_at = now() WHERE id = 'a5000000-0000-0000-0000-00000000e003';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [mod-2]: author could not delete their own comment'; END IF;
+
+  -- Test mod-karma-1: deleting d002 takes back its +1 and its +10.
+  SELECT karma_total INTO k_before FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000a1';
+  DELETE FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d002';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [mod-karma-1]: author could not delete their observation'; END IF;
+  SELECT karma_total INTO k_after FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000a1';
+  IF k_before - k_after <> 11 THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-1]: deleting took back % karma, expected 11', k_before - k_after;
+  END IF;
+END $$;
+
+-- Test mod-3: anon (and authenticated) cannot read a photo's GPS position.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM gps_lat FROM public.media_files LIMIT 1;
+    RAISE EXCEPTION 'FAIL [mod-3]: anon read media_files.gps_lat';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM url, thumbnail_url, is_primary, media_type, deleted_at FROM public.media_files LIMIT 1;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF (SELECT deleted_at FROM public.observation_comments WHERE id = 'a5000000-0000-0000-0000-00000000e001') IS NULL THEN
+    RAISE EXCEPTION 'FAIL [mod-2]: author restored a comment a moderator removed';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.karma_events
+                  WHERE user_id = 'a5000000-0000-0000-0000-0000000000a1'
+                    AND reason = 'observation_deleted' AND delta = -11) THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-1]: no observation_deleted event for the reversal';
+  END IF;
+  -- The taxon is free for the next first_in_rastrum.
+  IF EXISTS (SELECT 1 FROM public.karma_events
+              WHERE reason = 'first_in_rastrum' AND taxon_id = 'a5000000-0000-0000-0000-00000000c001') THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-1]: a reversed first_in_rastrum still holds its taxon';
+  END IF;
+  -- Test mod-karma-2: deleting a whole account, observations included, works.
+  DELETE FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000c3';
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d003') THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-2]: the account''s observations outlived it';
   END IF;
 END $$;
 

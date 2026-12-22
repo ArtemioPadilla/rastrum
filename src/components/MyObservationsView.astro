@@ -22,7 +22,7 @@ const { lang } = Astro.props;
 const tr = t(lang);
 const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
-// Share route is locale-neutral: src/pages/share/obs/index.astro.
+// Share route is locale-neutral (the page picks the language itself).
 // Earlier this was built as `/${lang}/share/obs/` and 404'd in
 // production — the locale-prefixed share route does not exist.
 const shareObsBase = `/share/obs/`;

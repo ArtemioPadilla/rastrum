@@ -111,7 +111,7 @@ src/
 ├── pages/{en,es}/          Locale-paired routes. /en/observe ↔ /es/observar;
 │                           explore subroutes: /explore/{recent,watchlist,species}
 ├── pages/auth/callback.astro  Language-neutral OAuth/PKCE landing page
-├── pages/share/obs/        Public OG-card observation viewer
+├── pages/share/obs/        Observation page: index (Spanish + neutral address) and en
 └── env.d.ts                Typed import.meta.env
 
 supabase/
@@ -492,9 +492,26 @@ mobile layout. Three reusable components fell out:
    aria-labels). `mode='owner'` renders a delete button per photo whose
    onClick dispatches `rastrum:photogallery-delete`; PR6's `delete-photo`
    Edge Function wires the handler.
-3. **`ShareObsView.astro`** — extracted from `share/obs/index.astro`
-   (slimmed from 524 → ~15 LOC wrapper). All view-side strings under
-   `obs_detail.view.*` i18n.
+3. **`ShareObsView.astro`** — the layout, one language per page. All
+   view-side strings under `obs_detail.view.*` i18n.
+
+Rebuilt 2026-12-22 for a person opening a shared link on a phone. Four
+rules keep it fast and in the reader's language:
+
+- **Two pages, one address to share.** `/share/obs/?id=` is what every
+  link uses; it is the Spanish page and sends readers of English to
+  `/share/obs/en/?id=` before painting (order: the page they came from →
+  saved choice → browser → Spanish). Never link to the English page
+  directly except from the language switch.
+- **One read, started in `<head>`.** `src/lib/share-obs/query.ts` builds
+  the request and embeds everything the first screen needs. Adding a
+  field = add it there; don't add a second query.
+- **`render.ts` paints first and imports only `model.ts`.** Every other
+  import costs a round trip before the name shows. Behaviour goes in
+  `page.ts`; decisions (what to show, to whom) go in `model.ts`, which is
+  pure and unit-tested.
+- **A visitor without an account sees usernames only**, and one invitation
+  to take part instead of a row of sign-in buttons.
 
 Material-edit semantics: a BEFORE UPDATE trigger on `observations` flags
 `last_material_edit_at` when `ST_Distance(NEW.location, OLD.location) > 1000`
@@ -737,7 +754,7 @@ Full context: `docs/runbooks/observe-progressive-card.md` + the spec
 | Edge Function 403 from cron after rotation | `CRON_SECRET` mismatch — Vault and GitHub Secret out of sync | Rotate Vault **first**, then GitHub Secret, then re-run `db-apply`. See `docs/runbooks/cron-secret-rotation.md` |
 | Cron EF returns 403 from `community-backfill.yml` | Workflow doesn't send `X-Cron-Secret` header | Pass `-H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}"` to every curl call targeting a cron-only EF |
 | Custom OAuth domain (`auth.rastrum.org`) fails | Requires Supabase Pro plan ($25/mo) | **Resolved by deferring** (2026-04-26): default Supabase callback host is fine for v1.0; revisit if billing changes. Out of scope for the zero-cost target. |
-| `/es/share/obs/?id=…` 404s on production | `src/pages/share/obs/index.astro` is the **only** share-obs page (locale-neutral); building it as `/${lang}/share/obs/` from a list view 404s | All explore / profile / observation views must use `/share/obs/?id=` — never prefix the locale. Regression covered by `tests/e2e/smoke.spec.ts` ("share/obs/ is locale-neutral"). Bit us in MyObs first (fixed), then again in PublicProfile/ExploreSpecies/ExploreRecent (fixed 2026-04-27). |
+| `/es/share/obs/?id=…` 404s on production | The observation page lives at `/share/obs/` (Spanish, neutral address) and `/share/obs/en/`; building it as `/${lang}/share/obs/` from a list view 404s | All explore / profile / observation views must use `/share/obs/?id=` — never prefix the locale. Regression covered by `tests/e2e/smoke.spec.ts` ("share/obs/ is locale-neutral"). Bit us in MyObs first (fixed), then again in PublicProfile/ExploreSpecies/ExploreRecent (fixed 2026-04-27). |
 | 404 on `media.rastrum.app/...` after domain migration | Old hostname `media.rastrum.app` retired | **Resolved 2026-04-26:** use `https://media.rastrum.org/...`. Service worker pass-through list and env vars updated. |
 | Test file imports `phi-vision.ts` directly and panics in Node | WebLLM bundle pulls WebGPU APIs at import time | Mock at the module boundary in your test, not at the WebLLM SDK level (see `local-ai.test.ts`). |
 | `gh` CLI deploys still hit `rastrum.artemiop.com` in docs | Old canonical domain | **Resolved 2026-04-26:** all docs migrated to `rastrum.org`; the old domain redirects but new content goes to `rastrum.org`. |

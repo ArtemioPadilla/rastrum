@@ -60,3 +60,12 @@ export function collectPageErrors(page: Page): string[] {
   page.on('pageerror', (e) => errors.push(e.message));
   return errors;
 }
+
+/** Open the observation page for an id that does not exist and wait until it
+ *  has said so. Specs that then force its hidden parts visible need this: the
+ *  page hides them again whenever its own read finishes. */
+export async function openMissingObservation(page: Page, id: string): Promise<void> {
+  await page.route(/\/rest\/v1\/observations\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.goto(`/share/obs/?id=${id}`);
+  await page.locator('#err').waitFor();
+}

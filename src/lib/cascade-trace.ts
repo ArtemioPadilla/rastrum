@@ -183,6 +183,10 @@ const DISPLAY: Record<string, { name: string; brand: string }> = {
   gemini:                    { name: 'Gemini',            brand: '☁️' },
 };
 
+/** Every known identifier's reader-facing name, for pages that bake it in. */
+export const displayNames = (): Record<string, string> =>
+  Object.fromEntries(Object.entries(DISPLAY).map(([id, d]) => [id, d.name]));
+
 /** Reader-facing name of an identifier ("PlantNet", not "plantnet"). */
 export function display(id: string): { name: string; brand: string } {
   return DISPLAY[id] ?? { name: id, brand: '🧪' };
