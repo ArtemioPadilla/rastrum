@@ -10,7 +10,7 @@
  * have no auth; private trails honour Bearer JWT via RLS). The happy path
  * needs a real `trails` row and is covered by nightly smoke.
  */
-import { assertEquals, assertStringIncludes } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals, assertStringIncludes } from '@std/assert';
 import { handler } from './index.ts';
 
 Deno.test('export-trail-pdf: OPTIONS preflight returns CORS headers', async () => {

@@ -4,7 +4,7 @@
  *
  * Used by: kairos-fire (after_rain trigger)
  */
-import { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { SupabaseClient } from '@supabase/supabase-js';
 
 interface WeatherSnapshotRow {
   geohash5: string;

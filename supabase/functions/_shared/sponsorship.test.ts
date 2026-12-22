@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { pickAuthHeader, pickThreshold } from './sponsorship.ts';
 
 Deno.test('pickAuthHeader: api_key uses x-api-key', () => {

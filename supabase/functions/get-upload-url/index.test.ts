@@ -8,7 +8,7 @@
  * Happy-path signing requires a real R2 + a real Supabase JWT; that flow is
  * skipped here and covered by the nightly smoke runs.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 function withEnv(): void {

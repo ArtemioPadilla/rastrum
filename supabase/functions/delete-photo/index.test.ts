@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 
 // delete-photo checks env vars before auth and returns 500 if any are
 // missing — pin all three to local fixtures before import so the
