@@ -37,3 +37,18 @@ test('home: recent observations that could not be read are not "nothing yet"', a
   await expect(block).toBeHidden();
   await expect(page.locator('.hr-empty')).toBeVisible();
 });
+
+test('home: an observer of the month that could not be read is not "coming soon"', async ({ authedPage: page }) => {
+  const down = { re: /^featured_observers$/ as RegExp | null };
+  await backend(page, down);
+  await page.goto('/en/');
+  const block = page.locator('#odm-load-error');
+  await expect(block).toBeVisible();
+  await expect(page.locator('#odm-empty')).toBeHidden();
+  await expect(page.locator('#odm-skeleton')).toBeHidden();
+  await expect(page.locator('#observador-del-mes')).not.toContainText(LEAK);
+  down.re = null;
+  await block.getByRole('button').click();
+  await expect(block).toBeHidden();
+  await expect(page.locator('#odm-empty')).toBeVisible();
+});
