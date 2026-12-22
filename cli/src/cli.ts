@@ -8,7 +8,8 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { walkMedia, classifyExt, type MediaEntry } from './walker.js';
 import { readExif } from './exif.js';
-import { ApiClient, putBytes, type ApiClientOpts } from './api-client.js';
+import { clearPhotoLocation } from './media-location.js';
+import { ApiClient, putBytes, uploadWithSizeFallback, type ApiClientOpts } from './api-client.js';
 import { isAlreadyUploaded, loadLog, recordEntry, saveLog, summary, type ImportLog } from './log.js';
 
 export interface RunOpts {
@@ -86,27 +87,36 @@ async function processOne(
   const ext = entry.ext.replace(/^\./, '');
   const contentType = ext2contentType(entry.ext);
 
-  // 1. Get presigned URL.
+  // 1. Read the file (its size is signed into the upload URL).
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await readFile(entry.path));
+    // The published file must not say more than the observation's own point.
+    clearPhotoLocation(bytes);
+  } catch (err) {
+    recordEntry(log, entry.path, { status: 'failed', error: `read: ${(err as Error).message}` });
+    logLine(`FAIL   ${entry.path}  (read: ${(err as Error).message})`);
+    return;
+  }
+
+  // 2–3. Get a presigned URL (size signed) and PUT the bytes, with one
+  //      retry without a signed size if R2 refuses it.
   let presigned;
+  let stage = 'upload-url';
   try {
-    presigned = await client.uploadUrl(ext, contentType);
+    presigned = await uploadWithSizeFallback(
+      (size) => { stage = 'upload-url'; return client.uploadUrl(ext, contentType, size); },
+      (url) => { stage = 'put'; return putBytes(url, bytes, contentType); },
+      bytes.byteLength,
+      (msg) => logLine(`WARN   ${entry.path}  (${msg})`),
+    );
   } catch (err) {
-    recordEntry(log, entry.path, { status: 'failed', error: `upload-url: ${(err as Error).message}` });
-    logLine(`FAIL   ${entry.path}  (upload-url: ${(err as Error).message})`);
+    recordEntry(log, entry.path, { status: 'failed', error: `${stage}: ${(err as Error).message}` });
+    logLine(`FAIL   ${entry.path}  (${stage}: ${(err as Error).message})`);
     return;
   }
 
-  // 2. PUT bytes.
-  try {
-    const bytes = await readFile(entry.path);
-    await putBytes(presigned.upload_url, new Uint8Array(bytes), contentType);
-  } catch (err) {
-    recordEntry(log, entry.path, { status: 'failed', error: `put: ${(err as Error).message}` });
-    logLine(`FAIL   ${entry.path}  (put: ${(err as Error).message})`);
-    return;
-  }
-
-  // 3. Create observation. The auto-tagging trigger from M29 will set
+  // 4. Create observation. The auto-tagging trigger from M29 will set
   //    project_id when the lat/lng falls inside a registered polygon.
   let obsId: string | undefined;
   try {
@@ -129,7 +139,7 @@ async function processOne(
     return;
   }
 
-  // 4. Optional identify pass.
+  // 5. Optional identify pass.
   if (!opts.skipIdentify) {
     try {
       const id = await client.identify({
