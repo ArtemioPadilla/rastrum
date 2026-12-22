@@ -90,6 +90,8 @@ interface KWorld {
   /** Open-Meteo answers 503 to this many calls, then normally */
   failFirst?: number;
   rpcByTrigger?: Record<string, boolean>;
+  /** per user, per trigger answers of notification_prefs_get (default true) */
+  rpcByUser?: Record<string, Record<string, boolean>>;
   deviceTz?: string;
   profileTz?: string;
   /** day3_nudge rows already in kairos_subscriptions; runs append to it */
@@ -159,6 +161,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     if (table === 'rpc/notification_prefs_get') {
       const args = await req.json();
       rpcCalls.push(args);
+      if (w.rpcByUser) return ok(w.rpcByUser[args.p_uid]?.[args.p_trigger] ?? true);
       if (w.rpcByTrigger) return ok(w.rpcByTrigger[args.p_trigger] ?? true);
       if (w.rpc === 'error') return new Response(JSON.stringify({ code: 'PGRST202', message: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
       return ok(w.rpc ?? true);
@@ -391,8 +394,9 @@ Deno.test('kairos-fire: an Open-Meteo failure is a 502 and no rain prompt, not a
   const r = await runKairos({ subs, rain: 'error', rpc: true });
   assertEquals(r.status, 502);
   assertEquals(r.meteoCalls.length, 2);
-  // Golden hour, due in this run only, still goes out.
-  assertEquals(r.rpcCalls.map((c) => c.p_trigger), ['kairos_golden_hour']);
+  // The after-rain toggle is read before the rain; golden hour, due in this
+  // run only, still goes out.
+  assertEquals(r.rpcCalls.map((c) => c.p_trigger), ['after_rain', 'kairos_golden_hour']);
   assertEquals([r.body.rain_failed, r.body.rain_unknown], [1, 1]);
   assertEquals(r.snapshots.inserted, []);
   assertEquals(r.errors.map((e) => e.code), ['weather_fetch_failed']);
@@ -459,4 +463,21 @@ Deno.test('kairos-fire: a failed last-points read is reported, and no rain promp
   const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 9, rpc: true, failLastPoints: true }, new Date('2026-12-21T16:00:00Z'));
   assertEquals([r.sent, r.meteoCalls], [[], []]);
   assertEquals(r.errors.map((e) => e.code), ['last_points_failed']);
+});
+
+Deno.test('kairos-fire: people who turned after-rain off are not asked about and do not use the cap', async () => {
+  const subs = [
+    { user_id: 'off', kind: 'after_rain', last_sent_at: null },
+    { user_id: 'off', kind: 'golden_hour', last_sent_at: null },
+    { user_id: 'on', kind: 'after_rain', last_sent_at: null },
+  ];
+  const points: Record<string, [number, number]> = { off: [-103.35, 20.67], on: [-99.13, 19.43] };
+  const r = await runKairos({ subs, points, rain: 0, rpcByTrigger: { after_rain: true, kairos_golden_hour: true }, maxCells: 1 });
+  // With everyone on, both cells count.
+  assertEquals(r.body.rain_cells, 2);
+  const r2 = await runKairos({ subs, points, rain: 0, rpcByUser: { off: { after_rain: false } }, maxCells: 1 });
+  assertEquals(r2.body.rain_cells, 1);
+  assertEquals([r2.meteoCalls, r2.body.rain_capped, r2.body.pref_off], [['19.4'], 0, 1]);
+  // Each toggle is read once per run.
+  assertEquals(r2.rpcCalls.filter((c) => c.p_uid === 'off' && c.p_trigger === 'after_rain').length, 1);
 });
