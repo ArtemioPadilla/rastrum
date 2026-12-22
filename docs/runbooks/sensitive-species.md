@@ -70,6 +70,20 @@ then carries down to its observations. There is no console action for it.
   2010 norm and its 2019 list. Its own list applies from that date until
   SEMARNAT publishes one by agreement. Add it as a second `source` before
   then (see *Updating* below).
+- **The 2026 list (not yet used by the app):**
+  `docs/specs/infra/reference/nom059-2026.csv`, generated from the DOF page
+  by `scripts/nom059-from-dof.py` (`python3 -I`, standard library; GBIF
+  answers cached in a JSON file so a second run is offline). 2,759 listings
+  (Pr 1,170, A 943, P 599, E 47). Its header records the source, the page
+  hash, both dates and the one-day doubt about 2027-06-19 (Transitorio
+  PRIMERO).
+- **What changed, for a person to review:**
+  `docs/specs/infra/reference/nom059-2019-to-2026.md`, from
+  `npx --yes tsx scripts/compare-nom059.ts`. It sorts every listing into
+  one group: same name (unchanged, up, down), confirmed rename (and
+  through what), real addition, real removal, or not sure. The sums at the
+  top add up to both totals. `tests/unit/nom059-2026.test.ts` fails when
+  the file is out of date.
 - **File:** `docs/specs/infra/reference/nom059-anexo-iii-2019.csv`, with its
   provenance in the header lines. Columns `group`…`synonyms` are as
   published; the source groups all plants under one heading, so their
