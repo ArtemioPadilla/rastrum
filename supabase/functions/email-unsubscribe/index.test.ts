@@ -25,6 +25,12 @@ async function withEnv<T>(env: Record<string, string | undefined>, fn: (updates:
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(req.url);
+    if (url.pathname === '/rest/v1/users' && req.method === 'GET') {
+      const id = url.searchParams.get('id')?.replace(/^eq\./, '');
+      return new Response(JSON.stringify(id === UID ? [{ notification_prefs: { push: { streak_reminder: false }, email: { badge_unlock: true } } }] : []), {
+        status: 200, headers: { 'content-type': 'application/json' },
+      });
+    }
     if (url.pathname === '/rest/v1/users' && req.method === 'PATCH') {
       updates.push(`${url.searchParams.get('id')} ${await req.text()}`);
       return new Response(null, { status: 204 });
@@ -64,7 +70,8 @@ Deno.test('email-unsubscribe: a valid token turns the digest off for that user o
     const res = await handler(post({ uid: UID, token }));
     assertEquals(res.status, 200);
     assertEquals(await res.json(), { ok: true });
-    assertEquals(updates, [`eq.${UID} {"email_notifications_enabled":false}`]);
+    // Only the weekly-digest toggle turns off; other preferences are kept.
+    assertEquals(updates, [`eq.${UID} {"notification_prefs":{"push":{"streak_reminder":false},"email":{"badge_unlock":true,"weekly_digest":false}}}`]);
   });
 });
 

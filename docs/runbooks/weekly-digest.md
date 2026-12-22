@@ -128,12 +128,12 @@ While off: `{ "sent": 0, "disabled": "flag_off" }` or
    (`supabase/functions/_shared/unsubscribe-token.ts`).
 3. The page asks the reader to confirm (mail scanners open links, so opening
    it changes nothing), then POSTs `{ uid, token }` to `email-unsubscribe`.
-4. `email-unsubscribe` verifies the HMAC and sets
-   `email_notifications_enabled = false`. The page shows the result; a GET to
-   the function only redirects to the page.
-
-Nothing turns the digest back on yet: the settings toggle writes
-`notification_prefs.weekly_digest`, which the digest does not read.
+4. `email-unsubscribe` verifies the HMAC and turns off the "Weekly digest"
+   email toggle (`notification_prefs.email.weekly_digest = false`), the same
+   switch Profile → Notifications shows, so the user can turn it back on
+   there. The page shows the result; a GET to the function only redirects to
+   the page. `email_notifications_enabled` stays a master switch for all
+   email (only operators change it).
 
 ---
 

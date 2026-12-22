@@ -4252,7 +4252,7 @@
   "unsubscribe": {
     "page_title": "Cancelar suscripción",
     "heading": "¿Dejar de recibir el resumen semanal por correo?",
-    "body": "Dejarás de recibir el resumen semanal de Rastrum por correo. Tu cuenta y tus observaciones no cambian.",
+    "body": "Dejarás de recibir el resumen semanal de Rastrum por correo. Tu cuenta y tus observaciones no cambian, y puedes volver a activarlo en tus ajustes de notificaciones.",
     "confirm": "Cancelar suscripción",
     "working": "Cancelando…",
     "done_heading": "Te diste de baja",

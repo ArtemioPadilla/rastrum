@@ -26,17 +26,21 @@ describe('localWeekdayHour', () => {
 
 describe('isDigestDue', () => {
   const mx = 'America/Mexico_City';
-  it('is due only on Monday at 14:00 local', () => {
+  it('is due from Monday 14:00 local until Monday ends (a failed hour is retried)', () => {
     expect(isDigestDue(at('2026-12-21T20:00:00Z'), mx, null)).toBe(true);   // Mon 14:00 MX
-    expect(isDigestDue(at('2026-12-21T21:00:00Z'), mx, null)).toBe(false);  // Mon 15:00 MX
+    expect(isDigestDue(at('2026-12-21T21:00:00Z'), mx, null)).toBe(true);   // Mon 15:00 MX, not yet sent
+    expect(isDigestDue(at('2026-12-22T05:00:00Z'), mx, null)).toBe(true);   // Mon 23:00 MX
+    expect(isDigestDue(at('2026-12-22T06:00:00Z'), mx, null)).toBe(false);  // Tue 00:00 MX
     expect(isDigestDue(at('2026-12-22T20:00:00Z'), mx, null)).toBe(false);  // Tue 14:00 MX
     expect(isDigestDue(at('2026-12-21T14:00:00Z'), mx, null)).toBe(false);  // Mon 08:00 MX
-    // Every hour of a week: due exactly once.
-    let due = 0;
+    // Every hour of a week, recording each send: sent exactly once.
+    let last: string | null = null;
+    let sends = 0;
     for (let h = 0; h < 24 * 7; h++) {
-      if (isDigestDue(new Date(Date.UTC(2026, 11, 20) + h * 3600_000), mx, null)) due++;
+      const t = new Date(Date.UTC(2026, 11, 20) + h * 3600_000);
+      if (isDigestDue(t, mx, last)) { sends++; last = t.toISOString(); }
     }
-    expect(due).toBe(1);
+    expect(sends).toBe(1);
   });
 
   it('never twice within six days', () => {

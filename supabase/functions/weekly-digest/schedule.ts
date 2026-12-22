@@ -1,8 +1,9 @@
 /**
  * When a user's weekly digest is due. The cron runs hourly; a user gets the
- * digest once a week, on Monday at 14:00 in their own time zone (UTC when
- * unknown or invalid), and never twice within six days, so a missed or
- * repeated hour cannot double-send. Pure (Intl only), so vitest can import it.
+ * digest once a week, from Monday 14:00 in their own time zone (UTC when
+ * unknown or invalid) until that Monday ends, so a failed or missed hour is
+ * retried at the next one; and never twice within six days, so a repeated
+ * hour cannot double-send. Pure (Intl only), so vitest can import it.
  */
 
 /** 0 = Sunday … 6 = Saturday, in the user's local time. */
@@ -25,7 +26,7 @@ export function localWeekdayHour(now: Date, timeZone: string | null): { weekday:
 
 export function isDigestDue(now: Date, timeZone: string | null, lastSentAt: string | null): boolean {
   const { weekday, hour } = localWeekdayHour(now, timeZone);
-  if (weekday !== DIGEST_WEEKDAY || hour !== DIGEST_LOCAL_HOUR) return false;
+  if (weekday !== DIGEST_WEEKDAY || hour < DIGEST_LOCAL_HOUR) return false;
   if (!lastSentAt) return true;
   const last = Date.parse(lastSentAt);
   if (!Number.isFinite(last)) return true;
