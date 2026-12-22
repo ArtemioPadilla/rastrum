@@ -4048,3 +4048,118 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Reports reach a moderator: who reads a report, and how one is closed.
+-- policy:public.reports.reports_owner_read
+-- policy:public.reports.reports_mod_read
+-- policy:public.reports.reports_admin_read
+-- The console flag queue reads reports with the reporter's username as a
+-- moderator or admin; the reporter reads their own; anyone else, signed in
+-- or not, reads none. Clients cannot change a report's status: the admin
+-- Edge Function does it with the service role and writes an audit row.
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('d3000000-0000-0000-0000-0000000000a1', 'rep-reporter@test.rastrum'),
+    ('d3000000-0000-0000-0000-0000000000a2', 'rep-other@test.rastrum'),
+    ('d3000000-0000-0000-0000-0000000000a3', 'rep-mod@test.rastrum'),
+    ('d3000000-0000-0000-0000-0000000000a4', 'rep-admin@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('d3000000-0000-0000-0000-0000000000a1', 'rep_reporter'),
+    ('d3000000-0000-0000-0000-0000000000a2', 'rep_other'),
+    ('d3000000-0000-0000-0000-0000000000a3', 'rep_mod'),
+    ('d3000000-0000-0000-0000-0000000000a4', 'rep_admin')
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username;
+  INSERT INTO public.user_roles (user_id, role) VALUES
+    ('d3000000-0000-0000-0000-0000000000a3', 'moderator'),
+    ('d3000000-0000-0000-0000-0000000000a4', 'admin')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.reports (id, reporter_id, target_type, target_id, reason, note) VALUES
+    ('d3000000-0000-0000-0001-000000000001', 'd3000000-0000-0000-0000-0000000000a1', 'user',
+     'd3000000-0000-0000-0000-0000000000a2', 'harassment', 'private note');
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- The reporter reads their own report.
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [reports-1]: the reporter cannot read their own report';
+  END IF;
+END $$;
+
+-- Another signed-in user (here the reported one) reads nothing.
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 0 THEN
+    RAISE EXCEPTION 'FAIL [reports-2]: a user who is not the reporter or a moderator reads a report';
+  END IF;
+END $$;
+
+-- A moderator and an admin read it with the reporter's username, as the
+-- flag queue does, and cannot change its status directly.
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a3';
+DO $$
+DECLARE v_name text;
+BEGIN
+  SELECT u.username INTO v_name
+    FROM public.reports r JOIN public.users u ON u.id = r.reporter_id
+   WHERE r.id = 'd3000000-0000-0000-0001-000000000001';
+  IF v_name IS DISTINCT FROM 'rep_reporter' THEN
+    RAISE EXCEPTION 'FAIL [reports-3]: a moderator cannot read the report and its reporter (got %)', v_name;
+  END IF;
+  BEGIN
+    UPDATE public.reports SET status = 'resolved' WHERE id = 'd3000000-0000-0000-0001-000000000001';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a4';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [reports-3]: an admin cannot read a report';
+  END IF;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF (SELECT status FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 'open' THEN
+    RAISE EXCEPTION 'FAIL [reports-3]: a moderator changed a report''s status without the admin function';
+  END IF;
+END $$;
+
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports) <> 0 THEN
+    RAISE EXCEPTION 'FAIL [reports-2]: anon reads reports';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- What the admin function does for report.resolve: the status change and
+-- its audit row. It runs as the service role, which bypasses RLS in
+-- Supabase; the CI stub's service_role does not, so this runs as the owner.
+DO $$
+BEGIN
+  UPDATE public.reports SET status = 'resolved' WHERE id = 'd3000000-0000-0000-0001-000000000001';
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason)
+  VALUES ('d3000000-0000-0000-0000-0000000000a3', 'report_resolved', 'report', 'd3000000-0000-0000-0001-000000000001', 'handled in test');
+  IF (SELECT status FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 'resolved' THEN
+    RAISE EXCEPTION 'FAIL [reports-4]: the service role could not resolve a report';
+  END IF;
+END $$;
+
+ROLLBACK;
