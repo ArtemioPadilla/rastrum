@@ -950,6 +950,8 @@ DECLARE
     'sponsor_public', 'created_at', 'updated_at'];
   v_sponsor_pools_update CONSTANT text[] := ARRAY[
     'status'];
+  v_sponsor_pools_insert CONSTANT text[] := ARRAY[
+    'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
   -- percentile pair.
   v_no_client_select CONSTANT text[] := ARRAY[
@@ -965,7 +967,8 @@ BEGIN
       ('observations',  'SELECT', 'anon, authenticated', v_obs_select),
       ('users',         'UPDATE', 'authenticated',       v_users_update),
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
-      ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update)
+      ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
+      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
     ) AS t(tbl, priv, roles, cols)
   LOOP
     CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
@@ -3715,6 +3718,62 @@ CREATE POLICY follows_followee_update ON public.follows FOR UPDATE
 DROP POLICY IF EXISTS follows_owner_delete ON public.follows;
 CREATE POLICY follows_owner_delete ON public.follows FOR DELETE
   USING (follower_id = auth.uid() OR followee_id = auth.uid());
+
+-- Approval is the followee's to give. Every client write runs as the
+-- signed-in user (the follow Edge Function forwards the caller's JWT), and
+-- RLS lets a follower insert or update their own row, so the rules live
+-- here: a follower's edge that needs approval (collaborator tier, or a
+-- private profile) is stored as pending whatever the request says, the
+-- followee may only accept or keep it, and neither side may move an edge to
+-- another pair of users. Writes without a JWT (service_role, cron, admin)
+-- are left alone.
+CREATE OR REPLACE FUNCTION public.follows_approval_guard()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_needs_approval boolean;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND (NEW.follower_id IS DISTINCT FROM OLD.follower_id
+                           OR NEW.followee_id IS DISTINCT FROM OLD.followee_id) THEN
+    RAISE EXCEPTION 'follows: an edge cannot be moved to other users'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND v_uid = OLD.followee_id AND v_uid <> OLD.follower_id THEN
+    IF NEW.tier IS DISTINCT FROM OLD.tier
+       OR NEW.requested_at IS DISTINCT FROM OLD.requested_at THEN
+      RAISE EXCEPTION 'follows: the followee may only accept a request'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  SELECT NEW.tier = 'collaborator'
+         OR coalesce(u.profile_privacy ->> 'profile', 'signed_in') = 'private'
+    INTO v_needs_approval
+    FROM public.users u
+   WHERE u.id = NEW.followee_id;
+
+  IF coalesce(v_needs_approval, NEW.tier = 'collaborator')
+     AND NEW.status = 'accepted'
+     AND NOT (TG_OP = 'UPDATE' AND OLD.status = 'accepted' AND OLD.tier = NEW.tier) THEN
+    NEW.status := 'pending';
+    NEW.accepted_at := NULL;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS follows_approval_guard ON public.follows;
+CREATE TRIGGER follows_approval_guard
+  BEFORE INSERT OR UPDATE ON public.follows
+  FOR EACH ROW EXECUTE FUNCTION public.follows_approval_guard();
 
 -- 2) Counters on users
 ALTER TABLE public.users
@@ -7086,6 +7145,9 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'user.merge';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'pool_approve';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- 2. function_errors — acknowledge audit fields.
 -- The Errors tab (/console/errors/) lets admins triage and acknowledge
@@ -7291,7 +7353,7 @@ CREATE POLICY pool_consumption_self_read ON public.pool_consumption
 -- No table-level UPDATE/DELETE for authenticated: owners may change only
 -- status (column grant further down), and a table-level grant here would
 -- re-open what the early narrowing closed for the rest of the apply.
-GRANT SELECT, INSERT                 ON public.sponsor_pools     TO authenticated;
+GRANT SELECT                         ON public.sponsor_pools     TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sponsor_pools     TO service_role;
 GRANT SELECT                         ON public.pool_consumption  TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_consumption  TO service_role;
@@ -9206,6 +9268,74 @@ CREATE POLICY sponsor_pools_owner_update ON public.sponsor_pools
   FOR UPDATE TO authenticated
   USING (sponsor_id = auth.uid() AND deleted_at IS NULL)
   WITH CHECK (sponsor_id = auth.uid() AND deleted_at IS NULL);
+
+-- New pools wait for an admin. A pool serves other users' photos and
+-- coordinates to its sponsor's credential, and consume_pool_slot() picks
+-- the oldest active pool first, so a client creates a pool as 'pending'
+-- with the server's timestamps and usage; the admin pool.approve action
+-- moves it to 'active'. Clients can name only the columns in the INSERT
+-- column grant (end of file), and this trigger resets the rest for any
+-- caller with a JWT. The status guard above already keeps a client from
+-- moving a pool out of 'pending'.
+ALTER TABLE public.sponsor_pools DROP CONSTRAINT IF EXISTS sponsor_pools_status_check;
+ALTER TABLE public.sponsor_pools ADD CONSTRAINT sponsor_pools_status_check
+  CHECK (status IN ('pending', 'active', 'paused', 'exhausted'));
+
+CREATE OR REPLACE FUNCTION public.sponsor_pools_client_insert_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF auth.uid() IS NOT NULL OR current_user IN ('authenticated', 'anon') THEN
+    NEW.status     := 'pending';
+    NEW.used       := 0;
+    NEW.created_at := now();
+    NEW.updated_at := now();
+    NEW.deleted_at := NULL;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_pools_client_insert_guard ON public.sponsor_pools;
+CREATE TRIGGER sponsor_pools_client_insert_guard
+  BEFORE INSERT ON public.sponsor_pools
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_client_insert_guard();
+
+-- Where a sponsor credential may send photos, per credential kind. Bedrock
+-- and Vertex take a region spliced into the official hostname, so only a
+-- bare region name passes; OpenAI and Azure take a full https URL on the
+-- provider's own domain; the other kinds ignore the field. Mirrors
+-- ENDPOINT_PATTERNS in supabase/functions/_shared/vision-provider.ts
+-- (kept in step by tests/unit/vision-endpoint-allowlist.test.ts). Checked
+-- by a trigger when a credential is created or its endpoint or kind
+-- changes, not as a CHECK: a CHECK would also refuse revoking or testing an
+-- older credential whose endpoint no longer passes. buildProvider() refuses
+-- such a credential at use.
+CREATE OR REPLACE FUNCTION public.ai_endpoint_allowed(p_kind text, p_endpoint text)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p_endpoint IS NULL OR p_endpoint = '' OR coalesce(CASE p_kind
+    WHEN 'bedrock'        THEN p_endpoint ~ '^[a-z]{2}(-gov)?-[a-z]+-[0-9]{1,2}$'
+    WHEN 'vertex_ai'      THEN p_endpoint ~ '^[a-z]+-[a-z]+[0-9]{1,2}$'
+    WHEN 'openai_api_key' THEN p_endpoint ~ '^https://api\.openai\.com/v1/[A-Za-z0-9/_.-]*$'
+    WHEN 'azure_openai'   THEN p_endpoint ~ '^https://[a-z0-9][a-z0-9-]{0,62}\.(openai\.azure\.com|cognitiveservices\.azure\.com)/[A-Za-z0-9/_.~%=&?-]*$'
+    ELSE false
+  END, false);
+$$;
+
+ALTER TABLE public.sponsor_credentials DROP CONSTRAINT IF EXISTS sponsor_credentials_endpoint_allowed;
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_endpoint_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NOT public.ai_endpoint_allowed(NEW.kind::text, NEW.endpoint) THEN
+    RAISE EXCEPTION 'sponsor_credentials: endpoint not allowed for credential kind %', NEW.kind
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_endpoint_guard ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_endpoint_guard
+  BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
@@ -14355,10 +14485,15 @@ GRANT SELECT (
   created_at, updated_at
 ) ON public.sponsorships TO anon, authenticated;
 
--- sponsor_pools: clients may only change status (pause/resume); every
--- other write goes through the sponsorships Edge Function as service_role.
--- After the blanket table grant near the top, which re-grants on each apply.
-REVOKE UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;
+-- sponsor_pools: clients may create a pool naming only these columns (status,
+-- usage and timestamps are the server's; see sponsor_pools_client_insert_guard)
+-- and may only change status (pause/resume); every other write goes through
+-- the sponsorships Edge Function as service_role. After the blanket table
+-- grant near the top, which re-grants on each apply.
+REVOKE INSERT, UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;
+GRANT INSERT (
+  sponsor_id, credential_id, total_cap, preferred_model, daily_user_cap, monthly_reset
+) ON public.sponsor_pools TO authenticated;
 GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════

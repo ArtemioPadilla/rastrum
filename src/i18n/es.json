@@ -1797,6 +1797,7 @@
       "edit_title": "Editar pool",
       "delete": "Eliminar",
       "delete_confirm": "¿Eliminar este pool? El historial se conserva pero el pool dejará de servir nuevas identificaciones.",
+      "pending_approval": "En revisión: un admin de Rastrum revisa los pools nuevos antes de que atiendan a nadie.",
       "beneficiaries": "Beneficiarios",
       "beneficiaries_title": "Beneficiarios del pool (últimos 30 días)",
       "beneficiaries_empty": "Nadie ha consumido de este pool en los últimos 30 días.",

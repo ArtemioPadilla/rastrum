@@ -1797,6 +1797,7 @@
       "edit_title": "Edit pool",
       "delete": "Delete",
       "delete_confirm": "Delete this pool? Pool history will be preserved but the pool stops serving new identifications.",
+      "pending_approval": "Awaiting approval: a Rastrum admin reviews new pools before they serve anyone.",
       "beneficiaries": "Beneficiaries",
       "beneficiaries_title": "Pool beneficiaries (last 30 days)",
       "beneficiaries_empty": "No one has consumed from this pool in the last 30 days.",

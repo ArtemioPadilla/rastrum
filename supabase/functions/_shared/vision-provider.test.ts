@@ -10,7 +10,7 @@ Deno.test('buildProvider — exhaustive switch handles every kind without throwi
       kind,
       secret: kind === 'bedrock' || kind === 'vertex_ai' ? '{"accessKeyId":"x","secretAccessKey":"y"}' : 'x',
       model: 'm',
-      endpoint: kind === 'azure_openai' ? 'https://x/' : null,
+      endpoint: kind === 'azure_openai' ? 'https://x.openai.azure.com/' : null,
     });
     if (typeof provider.identify !== 'function') {
       throw new Error(`expected identify() method on ${kind} provider`);
