@@ -29,6 +29,16 @@ describe('posthog.astro', () => {
   it('keeps events anonymous and out of cookies', () => {
     expect(snippet).toMatch(/person_profiles:\s*'never'/);
     expect(snippet).toMatch(/persistence:\s*'localStorage'/);
+    // URL queries/fragments can name an observation or a user.
+    expect(snippet).toMatch(/before_send:\s*beforeSend/);
+    // The flags request sends the entry URL outside before_send.
+    expect(snippet).toMatch(/advanced_disable_flags:\s*true/);
+  });
+
+  it('withdrawal leaves no PostHog storage and keeps the SDK opted out', () => {
+    const stop = snippet.slice(snippet.indexOf('function stop()'));
+    expect(stop).toContain('clearPosthogStorage()');
+    expect(stop).toMatch(/opt_out_capturing_by_default:\s*true/);
   });
 
   it('opts out and resets (in that order: reset, then opt out) when consent is withdrawn', () => {

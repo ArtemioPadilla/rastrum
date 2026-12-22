@@ -41,7 +41,14 @@ with no session replay and no cookies, and a way to withdraw. So:
   Settings → Privacy). Withdrawal dispatches `rastrum:consent-updated` with
   `accepted: false`; `posthog.astro` then calls `reset()` and
   `opt_out_capturing()` (in that order: `reset()` would clear an earlier
-  opt-out). Giving consent again starts PostHog without a reload.
+  opt-out), stops persistence, defaults the loaded SDK to opted out and
+  deletes every `ph_*` / `__ph_*` key. Giving consent again starts PostHog
+  without a reload.
+- `before_send` cuts the query and fragment from every URL in an event
+  (`$current_url`, `$referrer`, autocapture hrefs, exception messages):
+  `/share/obs/?id=…` and `?username=…` would point at a person. Feature
+  flags are off (`advanced_disable_flags`): they are unused and their
+  request sends the entry URL outside `before_send`.
 - Edge Functions send nothing to PostHog.
 
 Pinned by `tests/unit/analytics-privacy-contract.test.ts` and, in a browser,

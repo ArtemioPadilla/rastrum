@@ -10,6 +10,7 @@
  * ever reach a real project). Skips when the build has no PostHog.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { gunzipSync } from 'node:zlib';
 
 const HOST = 'https://posthog.e2e.invalid';
 
@@ -29,7 +30,14 @@ const RECORDING_ON = {
   autocaptureExceptions: false,
 };
 
-async function mockPosthog(page: Page, sdk: string, requests: string[]) {
+/** Event bodies the SDK sent, decoded (gzip or plain). */
+function decode(body: Buffer | null): string {
+  if (!body?.length) return '';
+  try { return body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body).toString('utf8') : body.toString('utf8'); }
+  catch { return body.toString('latin1'); }
+}
+
+async function mockPosthog(page: Page, sdk: string, requests: string[], bodies: string[] = []) {
   // The SDK's bot filter also reads navigator.webdriver, which Playwright sets.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'webdriver', { get: () => false });
@@ -37,6 +45,7 @@ async function mockPosthog(page: Page, sdk: string, requests: string[]) {
   await page.route(`${HOST}/**`, (route) => {
     const url = route.request().url();
     requests.push(url);
+    if (route.request().method() === 'POST') bodies.push(decode(route.request().postDataBuffer()));
     if (url.includes('/static/array.js')) {
       return route.fulfill({ status: 200, contentType: 'application/javascript', body: sdk });
     }
@@ -80,6 +89,29 @@ test('with consent, analytics run but never load the session recorder', async ({
   expect(cookies.filter((c) => /^ph_|posthog/i.test(c.name))).toEqual([]);
 });
 
+test('event URLs carry no query or fragment (no observation id, no username)', async ({ page, request }) => {
+  const html = await (await request.get('/en/')).text();
+  test.skip(!html.includes('posthog.e2e.invalid'), 'build has no e2e PostHog host');
+  const sdk = await (await request.get(SDK)).text();
+
+  const requests: string[] = [];
+  const bodies: string[] = [];
+  await mockPosthog(page, sdk, requests, bodies);
+  await page.addInitScript(() => localStorage.setItem('rastrum_analytics_consent', 'true'));
+  const OBS = '11111111-2222-3333-4444-555555555555';
+  await page.goto(`/share/obs/?id=${OBS}#photo-2`);
+  await expect.poll(() => bodies.some((b) => b.includes('$pageview')), { timeout: 15_000 }).toBe(true);
+  await page.evaluate(() => (window as unknown as { posthog: { capture(e: string, p: object): void } })
+    .posthog.capture('e2e_probe', { link: `${location.origin}/en/profile/u/?username=jane#top` }));
+  await expect.poll(() => bodies.some((b) => b.includes('e2e_probe')), { timeout: 15_000 }).toBe(true);
+
+  const all = bodies.join('\n');
+  expect(all).toContain('/share/obs/');
+  expect(all).not.toContain(OBS);
+  expect(all).not.toContain('username=jane');
+  expect(all).not.toContain('#photo-2');
+});
+
 test('withdrawing consent stops capture and clears the PostHog id', async ({ page, request }) => {
   const html = await (await request.get('/en/')).text();
   test.skip(!html.includes('posthog.e2e.invalid'), 'build has no e2e PostHog host');
@@ -107,6 +139,10 @@ test('withdrawing consent stops capture and clears the PostHog id', async ({ pag
   });
   expect(state.optedOut).toBe(true);
   expect(state.id).not.toBe(idBefore);
+  // Nothing of PostHog's is left in this browser.
+  const leftover = () => page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)]
+    .filter((k) => k.startsWith('ph_') || k.startsWith('__ph_')));
+  expect(await leftover()).toEqual([]);
 
   const before = requests.length;
   await page.evaluate(() => (window as unknown as { posthog: { capture(e: string): void } }).posthog.capture('e2e_after_withdrawal'));
@@ -118,4 +154,5 @@ test('withdrawing consent stops capture and clears the PostHog id', async ({ pag
   await page.reload();
   await page.waitForTimeout(2_000);
   expect(requests.slice(reqsAtReload).filter((u) => u.includes('/static/array.js'))).toEqual([]);
+  expect(await leftover()).toEqual([]);
 });

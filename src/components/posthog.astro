@@ -29,10 +29,41 @@
     const consent = localStorage.getItem('rastrum_analytics_consent');
     const hasConsent = consent === 'true';
 
+    // Events must not point at a person: a URL's query and fragment can carry
+    // an observation id (/share/obs/?id=…) or a username (?username=…), so
+    // they are cut from every URL in an event before it is sent ($current_url,
+    // $referrer, autocapture hrefs, exception messages, …).
+    const URL_WITH_QUERY = /((?:https?:\/\/[^\s"'<>?#]+)|(?:\/[A-Za-z0-9._~%\/-]*))[?#][^\s"'<>]*/g;
+    function stripQueries(value, depth) {
+      if (typeof value === 'string') return value.replace(URL_WITH_QUERY, '$1');
+      if (depth > 6 || value === null || typeof value !== 'object') return value;
+      if (Array.isArray(value)) return value.map((v) => stripQueries(v, depth + 1));
+      const out = {};
+      for (const k of Object.keys(value)) out[k] = stripQueries(value[k], depth + 1);
+      return out;
+    }
+    function beforeSend(event) {
+      if (event && event.properties) event.properties = stripQueries(event.properties, 0);
+      return event;
+    }
+
+    // Withdrawal leaves nothing of PostHog's in this browser.
+    function clearPosthogStorage() {
+      try {
+        for (const k of Object.keys(localStorage)) {
+          if (k.startsWith('ph_') || k.startsWith('__ph_')) localStorage.removeItem(k);
+        }
+        for (const k of Object.keys(sessionStorage)) {
+          if (k.startsWith('ph_') || k.startsWith('__ph_')) sessionStorage.removeItem(k);
+        }
+      } catch { /* storage blocked */ }
+    }
+
     function start() {
       // An earlier withdrawal is persisted by PostHog as an opt-out; consent
       // given again lifts it (no '$opt_in' event is sent).
       if (window.posthog && window.posthog.__loaded) {
+        window.posthog.set_config({ disable_persistence: false, opt_out_capturing_by_default: false });
         window.posthog.opt_in_capturing({ captureEventName: false });
         return;
       }
@@ -47,6 +78,10 @@
         disable_session_recording: true,
         session_recording: { maskAllInputs: true, maskTextSelector: '*' },
         disable_surveys: true,
+        // Feature flags are not used; their request sends the entry URL
+        // (with its query) outside before_send.
+        advanced_disable_flags: true,
+        before_send: beforeSend,
       });
       posthog.opt_in_capturing({ captureEventName: false });
     }
@@ -58,6 +93,12 @@
       // clear an opt-out recorded before it.
       ph.reset();
       ph.opt_out_capturing();
+      // reset() writes a fresh id back; stop persisting and delete it, so
+      // nothing of PostHog's is left in this browser.
+      // With its storage gone the opt-out record goes too, so the loaded SDK
+      // must default to opted out.
+      ph.set_config({ disable_persistence: true, opt_out_capturing_by_default: true });
+      clearPosthogStorage();
     }
 
     if (!dnt && hasConsent) start();
