@@ -116,6 +116,7 @@ high-level system view.
 | [`themes.md`](themes.md) | Seasonal + regional theme variants (`monarca` / `lluvias` / `secas` / `default`) — auto-resolution, manual override, and how to add a new season. |
 | [`ci-smoke-checks.md`](ci-smoke-checks.md) | `infra/smoke-model-assets.sh` post-deploy + nightly probe. |
 | [`ops-alerts.md`](ops-alerts.md) | Keepalive for scheduled workflows, `ops-alert` issues on unattended-job failure, Dependabot + auto-merge setup. |
+| [`rollback.md`](rollback.md) | Going back after a bad merge: site, Edge Functions (revert, or a branch deploy of one function), schema (forward-fix only; never replay an older schema file), with the rehearsals done and what was not run. |
 | [`schema-drift.md`](schema-drift.md) | Production objects missing from `supabase-schema.sql` (the hand-applied #867 migration, adopted 2026-12-21), how drift broke db-apply, the db-validate drift simulation and sentinel guards, and how to find drift. |
 | [`ef-serving-layer-recovery.md`](ef-serving-layer-recovery.md) | Edge Function 404 despite ACTIVE — Supabase serving-layer drop, the CLI `No change found` no-op trap, bundle-hash-bust recovery + post-deploy runtime gate. |
 | [`sw-cache.md`](sw-cache.md) | Service-worker cache layout, invalidation, debugging stale assets. |
