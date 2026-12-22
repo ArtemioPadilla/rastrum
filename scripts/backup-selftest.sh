@@ -16,7 +16,10 @@ done
 bash scripts/backup-db.sh dump "$base/backup_src" "$dir/b"
 grep -qx $'backup_fixture.rows\t300' "$dir/b/tables.tsv" || { echo "FAIL: an unlisted schema was left out"; exit 1; }
 grep -qx $'auth.users\t50' "$dir/b/tables.tsv" || { echo "FAIL: accounts were left out"; exit 1; }
-if pg_restore -f - "$dir/b/database.dump" | grep -q 'must-not-be-in-a-backup'; then echo "FAIL: a session or vault row is in the dump"; exit 1; fi
+# To a file, then grep: piped under pipefail, grep -q's early exit on a match
+# kills pg_restore with SIGPIPE and the check reads as "not found".
+pg_restore -f "$dir/plain.sql" "$dir/b/database.dump"
+if grep -q 'must-not-be-in-a-backup' "$dir/plain.sql"; then echo "FAIL: a session or vault row is in the dump"; exit 1; fi
 
 fresh backup_dst
 bash scripts/backup-db.sh verify "$dir/b" "$base/backup_dst"

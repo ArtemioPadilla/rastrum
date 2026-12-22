@@ -16,7 +16,7 @@ CODE=$(echo "$RESPONSE" | tail -n 1)
 if [ "$CODE" != "400" ]; then
   echo "FAIL: expected 400, got $CODE"; echo "$BODY"; exit 1
 fi
-if ! echo "$BODY" | grep -q "unrecognized_secret_prefix"; then
+if ! grep -q "unrecognized_secret_prefix" <<< "$BODY"; then
   echo "FAIL: expected unrecognized_secret_prefix"; echo "$BODY"; exit 1
 fi
 echo "PASS: invalid secret rejected"
