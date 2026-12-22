@@ -1,0 +1,12 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import UnsubscribeView from '../../components/UnsubscribeView.astro';
+import { t } from '../../i18n/utils';
+
+const lang = 'es';
+const tr = t(lang);
+---
+
+<BaseLayout title={`${tr.unsubscribe.page_title} — Rastrum`} description="Deja de recibir el resumen semanal de Rastrum por correo." lang={lang}>
+  <UnsubscribeView lang={lang} />
+</BaseLayout>

@@ -45,7 +45,8 @@ high-level system view.
 | [`range-outlier-alert.md`](range-outlier-alert.md) | M35 — submit-time outlier alert, `taxon_range_index`, weekly `refresh-taxon-ranges` cron, modal copy. |
 | [`vision-providers-secrets.md`](vision-providers-secrets.md) | M32 — `vision-providers-smoke.yml` workflow: which secrets the six providers need and where to set them. |
 | [`taxonomy-references.md`](taxonomy-references.md) | Authoritative taxonomy sources for Mexico (CONABIO/GBIF/NOM-059/CITES) and how Rastrum reconciles them (#347). |
-| [`conservation-status-etl.md`](conservation-status-etl.md) | `refresh-conservation-status` EF + `backfill-conservation-status.mjs` — NOM-059/IUCN/CITES ingestion (#550). |
+| [`conservation-status-etl.md`](conservation-status-etl.md) | `refresh-conservation-status` EF + `backfill-conservation-status.mjs` — IUCN category through GBIF (#550). |
+| [`sensitive-species.md`](sensitive-species.md) | Automatic location levels for species at risk: the NOM-059 list (source, licence, how to update), the level mapping, and how levels reach observations. |
 
 ## Observation flow (Modules 02 / 03)
 

@@ -16,6 +16,10 @@ export const expertAppApproveHandler: ActionHandler<Payload> = {
     const row = app as { id: string; user_id: string; status: string; taxa: string[] };
     if (row.status === 'approved') return { before: app, after: app, target: { type: 'expert_application', id: row.id }, result: { idempotent: true } };
     const now = new Date().toISOString();
+    // The user first: if this fails the application stays pending, so a
+    // retry is not short-circuited by the idempotent 'approved' return above.
+    const { error: userErr } = await admin.from('users').update({ is_expert: true }).eq('id', row.user_id);
+    if (userErr) throw new Error(`expert_app.approve user: ${userErr.message}`);
     const { data: after, error: upErr } = await admin.from('expert_applications')
       .update({ status: 'approved', reviewer_id: actor.id, reviewed_at: now }).eq('id', row.id).select('*').single();
     if (upErr) throw new Error(`expert_app.approve update: ${upErr.message}`);
@@ -24,7 +28,6 @@ export const expertAppApproveHandler: ActionHandler<Payload> = {
         row.taxa.map(t => ({ user_id: row.user_id, taxon: t, taxon_count: 0, approved_at: now })),
         { onConflict: 'user_id,taxon', ignoreDuplicates: true });
     }
-    await admin.from('users').update({ is_expert: true }).eq('id', row.user_id);
     return { before: app, after, target: { type: 'expert_application', id: row.id }, result: { user_id: row.user_id, taxa: row.taxa } };
   },
 };

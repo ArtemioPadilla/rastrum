@@ -111,6 +111,12 @@ describe('fetchWeather cache TTL logic', () => {
     expect(result.temperature_c).toBe(18);
   });
 
+  it('sends the weather service a rounded point', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({ ok: true, json: async () => ({}) } as Response);
+    await fetchWeather(19.43261, -99.13321);
+    expect(String(fetchSpy.mock.calls.at(-1)?.[0])).toContain('latitude=19.4&longitude=-99.1&');
+  });
+
   it('returns null kind on fetch failure', async () => {
     vi.spyOn(global, 'fetch').mockRejectedValueOnce(new Error('network error'));
     const result = await fetchWeather(0, 0);

@@ -11,6 +11,7 @@
 import { getDB, type ObservationRecord } from './db';
 import { getSupabase, getCachedSession, getCachedUser } from './supabase';
 import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './upload';
+import { withoutLocation } from './media-location';
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
@@ -20,6 +21,7 @@ import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
 import { saveOwnObservation } from './observation-write';
 import { errorMessage } from './error-message';
+import { lookupTaxonId } from './taxon-lookup';
 
 export interface SyncResult {
   synced: number;
@@ -56,6 +58,8 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         // Resize failed (older browser?) — fall back to the original blob
       }
     }
+    // The canvas drops all metadata; originals (HEIC, video) keep theirs.
+    if (payload === b.blob) payload = await withoutLocation(b.blob);
     const ext = mime === 'image/jpeg' ? '.jpg' : '';
     const key = `observations/${record.id}/${b.id}${ext}`;
     let url: string;
@@ -114,6 +118,24 @@ async function syncOne(record: ObservationRecord): Promise<void> {
 
   if (observerRef.kind !== 'user') return;
 
+  // The identification this sync will persist from the client, if any
+  // (step 4.5). Its taxon goes in with the observation so the taxon's
+  // level applies from the first write; a failed lookup fails this sync
+  // attempt (retried later) rather than writing the row without it.
+  const clientId = obs.identification;
+  const hasIdentification = clientId.scientificName || (clientId.confidence > 0 && clientId.source !== 'human');
+  // #582: never persist identifications whose source produces non-binomial
+  // scientific names. EfficientNet writes English ImageNet labels into
+  // scientific_name which corrupts taxa rows + DwC exports. Treat as a
+  // hint only — fall through to the server cascade for a real ID.
+  const NON_BINOMIAL_SOURCES = new Set(['onnx_efficientnet_lite0']);
+  const persistsClientId = !!hasIdentification
+    && !NON_BINOMIAL_SOURCES.has(clientId.source ?? '')
+    && (clientId.status === 'accepted' || clientId.status === 'needs_review');
+  const primaryTaxonId = persistsClientId
+    ? await lookupTaxonId(supabase, clientId.scientificName)
+    : null;
+
   const serverRow = {
     id:              obs.id,
     observer_id:     observerRef.id,
@@ -138,8 +160,9 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     sync_status:     'synced' as const,
     app_version:     obs.appVersion,
     device_os:       obs.deviceOs,
+    ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
   };
-  await saveOwnObservation(supabase, serverRow);
+  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id'] });
 
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —
@@ -262,16 +285,9 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   //      Fix #343: also persist identifications with status 'needs_review',
   //      and accept pipeline results that have confidence > 0 even when
   //      scientificName is still empty (partial results with common names).
-  const clientId = obs.identification;
-  const hasIdentification = clientId.scientificName || (clientId.confidence > 0 && clientId.source !== 'human');
-  // #582: never persist identifications whose source produces non-binomial
-  // scientific names. EfficientNet writes English ImageNet labels into
-  // scientific_name which corrupts taxa rows + DwC exports. Treat as a
-  // hint only — fall through to the server cascade for a real ID.
-  const NON_BINOMIAL_SOURCES = new Set(['onnx_efficientnet_lite0']);
   if (hasIdentification && NON_BINOMIAL_SOURCES.has(clientId.source ?? '')) {
     console.warn('[rastrum] skipping non-binomial source persist:', clientId.source);
-  } else if (hasIdentification && (clientId.status === 'accepted' || clientId.status === 'needs_review')) {
+  } else if (persistsClientId) {
     const supabase = getSupabase();
 
     // taxa rows are written by service_role only — RLS denies client writes

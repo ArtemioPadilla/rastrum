@@ -16,6 +16,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
+import { signUnsubscribeToken } from '../_shared/unsubscribe-token.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { checkResendBudget, emailErrorCode, recordResendSends } from '../_shared/email-budget.ts';
 
@@ -91,14 +92,24 @@ function buildShareUrl(shareToken: string | null, obsId: string): string {
 // Main handler
 // ---------------------------------------------------------------------------
 
-serve(withErrorReporting('weekly-digest', async (req) => {
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
+  // Every digest must carry a working unsubscribe link: without the secret,
+  // send nothing (before any query). 200, not an error: the hourly cron
+  // would otherwise raise an ops alert every hour while the digest is off
+  // on purpose.
+  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
+  if (!unsubscribeSecret) {
+    return new Response(JSON.stringify({ sent: 0, disabled: 'unsubscribe_secret_missing' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
-
   if (!url || !role) {
     return new Response(JSON.stringify({ error: 'Function not configured' }), { status: 500 });
   }
@@ -209,28 +220,8 @@ serve(withErrorReporting('weekly-digest', async (req) => {
         new_species_week: newSpeciesWeek ?? 0,
       };
 
-      // ── Build HMAC token for unsubscribe link ─────────────────────────────
-      const encoder = new TextEncoder();
-      const keyData = encoder.encode(unsubscribeSecret);
-      const msgData = encoder.encode(u.id + 'weekly-digest');
-      let unsubToken = 'PLACEHOLDER';
-      if (unsubscribeSecret) {
-        try {
-          const cryptoKey = await crypto.subtle.importKey(
-            'raw',
-            keyData,
-            { name: 'HMAC', hash: 'SHA-256' },
-            false,
-            ['sign']
-          );
-          const sig = await crypto.subtle.sign('HMAC', cryptoKey, msgData);
-          unsubToken = Array.from(new Uint8Array(sig))
-            .map((b) => b.toString(16).padStart(2, '0'))
-            .join('');
-        } catch {
-          // crypto unavailable — leave PLACEHOLDER
-        }
-      }
+      // ── Unsubscribe token (the footer link carries uid + token) ───────────
+      const unsubToken = await signUnsubscribeToken(u.id, unsubscribeSecret);
 
       // ── Render & send ─────────────────────────────────────────────────────
       const digestUser: DigestUser = {
@@ -301,7 +292,9 @@ serve(withErrorReporting('weekly-digest', async (req) => {
     }),
     { headers: { 'content-type': 'application/json' } }
   );
-}));
+}
+
+serve(withErrorReporting('weekly-digest', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

@@ -44,6 +44,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
+import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -138,6 +139,9 @@ export const TOOLS: Tool[] = [
       },
     },
     async handler(args, ctx) {
+      // The taxon goes in with the row so its location level applies from
+      // the first write; a failed lookup throws before anything is written.
+      const primaryTaxonId = await lookupTaxonId(ctx.supabase, args.scientific_name);
       const { data: obs, error } = await ctx.supabase
         .from('observations')
         .insert({
@@ -149,6 +153,7 @@ export const TOOLS: Tool[] = [
           evidence_type: args.evidence_type ?? 'direct_sighting',
           app_version:   'mcp/v1',
           sync_status:   'synced',
+          ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
         })
         .select('id, observed_at, created_at')
         .single();
