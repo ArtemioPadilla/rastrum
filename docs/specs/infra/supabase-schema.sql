@@ -1606,70 +1606,6 @@ DROP POLICY IF EXISTS streaks_self_read ON public.user_streaks;
 CREATE POLICY streaks_self_read ON public.user_streaks FOR SELECT
   USING ((SELECT auth.uid()) = user_id);
 
--- Recompute streak for one user. Called by the nightly Edge Function.
--- A "qualifying day" = at least one synced observation whose primary
--- identification has confidence >= 0.4 and is not flagged needs_review.
-CREATE OR REPLACE FUNCTION public.recompute_streak(p_user_id uuid)
-RETURNS void AS $$
-DECLARE
-  qualifying_days date[];
-  cur integer := 0;
-  longest integer := 0;
-  prev date;
-  d date;
-  last_q date;
-  uses_grace boolean := false;
-BEGIN
-  SELECT array_agg(DISTINCT (observed_at AT TIME ZONE 'UTC')::date ORDER BY (observed_at AT TIME ZONE 'UTC')::date DESC)
-  INTO qualifying_days
-  FROM public.observations o
-  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
-  WHERE o.observer_id = p_user_id
-    AND o.sync_status = 'synced'
-    AND COALESCE(i.confidence, 0) >= 0.4;
-
-  IF qualifying_days IS NULL THEN
-    INSERT INTO public.user_streaks (user_id, current_days, longest_days, updated_at)
-    VALUES (p_user_id, 0, 0, now())
-    ON CONFLICT (user_id) DO UPDATE SET current_days = 0, updated_at = now();
-    RETURN;
-  END IF;
-
-  last_q := qualifying_days[1];
-  prev := last_q;
-  cur := 1;
-  longest := 1;
-  -- iterate desc-sorted days, allowing one grace miss in any 30-day window
-  FOR i IN 2..array_length(qualifying_days, 1) LOOP
-    d := qualifying_days[i];
-    IF prev - d = 1 THEN
-      cur := cur + 1;
-    ELSIF prev - d = 2 AND NOT uses_grace AND (CURRENT_DATE - prev) <= 30 THEN
-      cur := cur + 1;
-      uses_grace := true;
-    ELSE
-      EXIT;
-    END IF;
-    IF cur > longest THEN longest := cur; END IF;
-    prev := d;
-  END LOOP;
-
-  -- If today's not in the list and yesterday was the most recent, streak is still alive
-  IF (CURRENT_DATE - last_q) > 1 THEN
-    cur := 0;
-  END IF;
-
-  INSERT INTO public.user_streaks (user_id, current_days, longest_days, last_qualifying_day, grace_used_at, updated_at)
-  VALUES (p_user_id, cur, GREATEST(longest, cur), last_q, CASE WHEN uses_grace THEN now() END, now())
-  ON CONFLICT (user_id) DO UPDATE
-    SET current_days = EXCLUDED.current_days,
-        longest_days = GREATEST(public.user_streaks.longest_days, EXCLUDED.current_days, EXCLUDED.longest_days),
-        last_qualifying_day = EXCLUDED.last_qualifying_day,
-        grace_used_at = EXCLUDED.grace_used_at,
-        updated_at = now();
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
 -- ============================================================
 -- BIOBLITZ EVENTS (v1.0 — module 08)
 -- ============================================================
@@ -1825,7 +1761,6 @@ GRANT EXECUTE ON FUNCTION public.badge_eligible_kingdom_first(text)            T
 GRANT EXECUTE ON FUNCTION public.badge_eligible_rg_count(text,text,integer)    TO service_role;
 GRANT EXECUTE ON FUNCTION public.badge_eligible_species_count(integer)         TO service_role;
 GRANT EXECUTE ON FUNCTION public.badge_eligible_kingdom_diversity(integer)     TO service_role;
-GRANT EXECUTE ON FUNCTION public.recompute_streak(uuid)                        TO service_role;
 
 -- ─────────────────────────────────────────────────────────────────────
 -- Streak / diversity / easter-egg predicates (#701)
@@ -2826,145 +2761,6 @@ BEGIN
         refreshed_at = EXCLUDED.refreshed_at;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- ============================================================
--- award_karma: insert a karma_events row + update users/user_expertise.
---   p_outcome ∈ ('win', 'loss')
---   p_confidence ∈ (0.5, 0.7, 0.9)  → confidence_factor (0.4, 0.7, 1.0)
--- ============================================================
-CREATE OR REPLACE FUNCTION public.award_karma(
-  p_user_id        uuid,
-  p_observation_id uuid,
-  p_taxon_id       uuid,
-  p_outcome        text,
-  p_confidence     numeric DEFAULT 0.7
-)
-RETURNS numeric AS $$
-DECLARE
-  v_rarity         public.taxon_rarity;
-  v_obs_path       uuid[];
-  v_matched_taxon  uuid;
-  v_matched_rank   integer;
-  v_streak_mult    numeric := 1.0;
-  v_expertise_mult numeric := 1.0;
-  v_conf_factor    numeric;
-  v_grace          boolean;
-  v_user           public.users;
-  v_delta          numeric;
-  v_penalty_rarity numeric;
-BEGIN
-  -- Confidence → factor.
-  v_conf_factor := CASE
-    WHEN p_confidence >= 0.85 THEN 1.0
-    WHEN p_confidence >= 0.65 THEN 0.7
-    ELSE                            0.4
-  END;
-
-  -- Rarity. Falls back to 1.0× if not yet materialized.
-  SELECT * INTO v_rarity FROM public.taxon_rarity WHERE taxon_id = p_taxon_id;
-  IF NOT FOUND THEN
-    v_rarity.multiplier := 1.0;
-    v_rarity.bucket     := 1;
-  END IF;
-
-  -- Observation taxon's lineage = self || ancestors.
-  SELECT array_prepend(t.id, t.ancestor_path)
-    INTO v_obs_path
-    FROM public.taxa t
-   WHERE t.id = p_taxon_id;
-
-  -- User's most-specific expertise that is in the observation lineage.
-  SELECT ue.taxon_id, array_position(v_obs_path, ue.taxon_id)
-    INTO v_matched_taxon, v_matched_rank
-    FROM public.user_expertise ue
-   WHERE ue.user_id = p_user_id
-     AND ue.taxon_id = ANY(v_obs_path)
-   ORDER BY array_position(v_obs_path, ue.taxon_id) ASC
-   LIMIT 1;
-
-  -- Verified expert in the matched ancestor → multiplier bump.
-  IF v_matched_taxon IS NOT NULL THEN
-    SELECT 1.5
-      INTO v_expertise_mult
-      FROM public.user_expertise
-     WHERE user_id = p_user_id
-       AND taxon_id = v_matched_taxon
-       AND verified_at IS NOT NULL;
-    IF v_expertise_mult IS NULL THEN v_expertise_mult := 1.0; END IF;
-  END IF;
-
-  -- Streak multiplier (reads existing user_streaks).
-  SELECT CASE
-           WHEN current_streak >= 30 THEN 1.5
-           WHEN current_streak >=  7 THEN 1.2
-           ELSE                            1.0
-         END
-    INTO v_streak_mult
-    FROM public.user_streaks
-   WHERE user_id = p_user_id;
-  IF v_streak_mult IS NULL THEN v_streak_mult := 1.0; END IF;
-
-  -- Grace check.
-  SELECT * INTO v_user FROM public.users WHERE id = p_user_id;
-  v_grace := (v_user.grace_until IS NOT NULL
-              AND v_user.grace_until > now()
-              AND COALESCE(v_user.vote_count, 0) < 20);
-
-  -- Delta computation.
-  IF p_outcome = 'win' THEN
-    v_delta := 5 * v_rarity.multiplier * v_streak_mult * v_expertise_mult * v_conf_factor;
-  ELSIF p_outcome = 'loss' THEN
-    IF v_grace THEN
-      v_delta := 0;
-    ELSE
-      v_penalty_rarity := LEAST(v_rarity.multiplier, 2.0);
-      v_delta := -2 * v_penalty_rarity * v_conf_factor;
-    END IF;
-  ELSE
-    RAISE EXCEPTION 'award_karma: invalid p_outcome %', p_outcome;
-  END IF;
-
-  -- Insert ledger row.
-  INSERT INTO public.karma_events
-    (user_id, observation_id, taxon_id, delta, reason,
-     rarity_bucket, expertise_rank)
-  VALUES
-    (p_user_id, p_observation_id, p_taxon_id, v_delta,
-     CASE WHEN p_outcome = 'win' THEN 'consensus_win' ELSE 'consensus_loss' END,
-     v_rarity.bucket, v_matched_rank);
-
-  -- Update user totals + vote counter.
-  UPDATE public.users
-     SET karma_total      = karma_total + v_delta,
-         karma_updated_at = now(),
-         vote_count       = COALESCE(vote_count, 0) + 1
-   WHERE id = p_user_id;
-
-  -- Wins also accrue per-taxon expertise on the matched ancestor (or
-  -- on the kingdom of the observation if no expertise existed yet).
-  IF p_outcome = 'win' AND v_delta > 0 THEN
-    IF v_matched_taxon IS NOT NULL THEN
-      UPDATE public.user_expertise
-         SET score = score + v_delta,
-             updated_at = now()
-       WHERE user_id = p_user_id AND taxon_id = v_matched_taxon;
-    ELSE
-      INSERT INTO public.user_expertise (user_id, taxon_id, score)
-      SELECT p_user_id,
-             COALESCE(v_obs_path[array_length(v_obs_path, 1)], p_taxon_id),
-             v_delta
-      ON CONFLICT (user_id, taxon_id) DO UPDATE
-         SET score = public.user_expertise.score + EXCLUDED.score,
-             updated_at = now();
-    END IF;
-  END IF;
-
-  RETURN v_delta;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER
-   SET search_path = public, extensions, pg_temp;
-
-GRANT EXECUTE ON FUNCTION public.award_karma(uuid, uuid, uuid, text, numeric) TO service_role;
 
 -- ============================================================
 -- recompute_consensus — replaced to (a) keep existing weighted
@@ -5727,55 +5523,6 @@ SELECT observation_id, kind, COUNT(*)::int AS count
 
 GRANT SELECT ON public.observation_reaction_summary TO anon, authenticated;
 
--- 8) recompute_user_stats() — called by the nightly Edge Function.
--- supabase-js cannot execute multi-statement CTE+UPDATE, so the aggregate
--- lives in a SECURITY DEFINER function. Restricted to service_role to keep
--- it off the public surface; the cron-only Edge Function uses the
--- auto-injected SUPABASE_SERVICE_ROLE_KEY to invoke it via db.rpc(...).
-CREATE OR REPLACE FUNCTION public.recompute_user_stats()
-RETURNS integer
-LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = public AS $$
-DECLARE
-  v_count integer;
-BEGIN
-  WITH stats AS (
-    SELECT
-      o.observer_id AS uid,
-      COUNT(*)::int                                                            AS obs_total,
-      COUNT(DISTINCT i.taxon_id)::int                                          AS species_total,
-      COUNT(*) FILTER (WHERE o.observed_at >= now() - interval '7 days')::int  AS obs_7d,
-      COUNT(*) FILTER (WHERE o.observed_at >= now() - interval '30 days')::int AS obs_30d,
-      -- Public points of public rows only (users.centroid_geog is readable
-      -- by signed-in users).
-      ST_Centroid(ST_Collect(o.location_public::geometry) FILTER (
-        WHERE NOT o.hidden AND o.location_public IS NOT NULL))::geography      AS centroid
-    FROM public.observations o
-    LEFT JOIN public.identifications i
-      ON i.observation_id = o.id AND i.is_primary = true
-    WHERE o.sync_status = 'synced'
-      AND o.location IS NOT NULL
-    GROUP BY o.observer_id
-  )
-  UPDATE public.users u
-  SET
-    observation_count = COALESCE(s.obs_total, 0),
-    species_count     = COALESCE(s.species_total, 0),
-    obs_count_7d      = COALESCE(s.obs_7d, 0),
-    obs_count_30d     = COALESCE(s.obs_30d, 0),
-    centroid_geog     = s.centroid,
-    country_code      = COALESCE(u.country_code, public.normalize_country_code(u.region_primary))
-  FROM stats s
-  WHERE u.id = s.uid;
-
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  RETURN v_count;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.recompute_user_stats() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.recompute_user_stats() TO service_role;
-
 -- 9) Nearby helper — authenticated only. Reads the centroid view
 -- (which is not granted to anon), so the SQL-layer privacy gate
 -- fires regardless of the UI sign-in check. SECURITY INVOKER:
@@ -7821,64 +7568,6 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.sponsor_pools     TO service_role
 GRANT SELECT                         ON public.pool_consumption  TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_consumption  TO service_role;
 
--- ── Pool resolution + atomic consume RPC ────────────────────────────
--- Picks the next pool slot the caller can draw from. Returns the pool
--- + credential to use, atomically increments `used` + the per-user
--- daily counter, and respects daily_user_cap. Service-role only —
--- the identify EF wraps it with the rest of the identification work.
-CREATE OR REPLACE FUNCTION public.consume_pool_slot(p_user_id uuid)
-RETURNS TABLE (pool_id uuid, credential_id uuid, preferred_model text)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_today    date := current_date;
-  v_used_today integer;
-  v_pool_id  uuid;
-  v_cred_id  uuid;
-  v_model    text;
-  v_cap      integer;
-BEGIN
-  -- Lock the chosen pool row to make the (used + cap) check + increment atomic.
-  SELECT sp.id, sp.credential_id, sp.preferred_model, sp.daily_user_cap
-    INTO v_pool_id, v_cred_id, v_model, v_cap
-    FROM public.sponsor_pools sp
-   WHERE sp.status = 'active' AND sp.used < sp.total_cap
-   ORDER BY sp.created_at ASC
-   FOR UPDATE SKIP LOCKED
-   LIMIT 1;
-  IF v_pool_id IS NULL THEN
-    RETURN;  -- no pool available
-  END IF;
-
-  -- Enforce per-user daily cap.
-  SELECT COALESCE(count, 0) INTO v_used_today
-    FROM public.pool_consumption
-   WHERE user_id = p_user_id AND day = v_today;
-  IF v_used_today >= v_cap THEN
-    RETURN;  -- caller hit daily limit
-  END IF;
-
-  -- Atomic increments.
-  UPDATE public.sponsor_pools SET used = used + 1, updated_at = now()
-   WHERE id = v_pool_id;
-
-  INSERT INTO public.pool_consumption (user_id, day, count)
-       VALUES (p_user_id, v_today, 1)
-  ON CONFLICT (user_id, day) DO UPDATE SET count = pool_consumption.count + 1;
-
-  -- Mark exhausted if we just filled it.
-  UPDATE public.sponsor_pools SET status = 'exhausted'
-   WHERE id = v_pool_id AND used >= total_cap AND status = 'active';
-
-  RETURN QUERY SELECT v_pool_id, v_cred_id, v_model;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.consume_pool_slot(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.consume_pool_slot(uuid) TO service_role;
-
 -- ── Pool donation karma — +20 on INSERT to sponsor_pools ────────────
 -- Awards pool_donation karma to the sponsor when they create a new pool.
 -- pool_donation karma is paid once per sponsor (lifetime), however many
@@ -8996,23 +8685,7 @@ LANGUAGE sql STABLE SECURITY DEFINER AS $$
   SELECT NULL::text, NULL::bigint WHERE false;
 $$;
 
--- Daily usage for a pool. Original broken body — kept here so the schema
--- replays in order against a fresh DB (pool_usage_daily is declared later
--- in the file). The FIXED body that joins pool_usage_daily + sponsor_pools
--- and filters by caller ownership lives at the bottom of the file in the
--- 2026-05-07 trailer; CREATE OR REPLACE FUNCTION is idempotent and the
--- last definition wins, so consumers get the corrected behavior.
-CREATE OR REPLACE FUNCTION public.pool_daily_usage(p_pool_id uuid)
-RETURNS TABLE(usage_date date, calls bigint)
-LANGUAGE sql STABLE SECURITY DEFINER AS $$
-  SELECT pc.day AS usage_date, pc.count::bigint AS calls
-  FROM public.pool_consumption pc
-  WHERE pc.day >= date_trunc('month', now())::date
-  ORDER BY pc.day;
-$$;
-
 GRANT EXECUTE ON FUNCTION public.pool_top_taxa(uuid) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.pool_daily_usage(uuid) TO authenticated;
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Wire dead karma reasons: observation_synced + first_in_rastrum.
@@ -9677,70 +9350,6 @@ GRANT EXECUTE ON FUNCTION public.touch_user_activity() TO authenticated;
 
 -- 2026-05-04: trigger db-apply to deploy upsert_primary_identification (#618)
 
--- ── 2026-05-07: Claude availability check for the client capability banner ──
--- The ObserveView2 banner used to gate `runners.claude` on `hasAnthropicKey()`
--- only — i.e. a BYO key in the browser. That hid the fact that an active
--- beneficiary sponsorship or any active platform pool with capacity also
--- unlocks Claude Vision (server-side resolution in the identify EF).
---
--- `sponsor_pools` RLS is owner-only, so the client can't introspect "is
--- there any pool I could draw from?" directly. This SECURITY DEFINER
--- function reports the two server-side eligibility flags + the caller's
--- pool consumption today, in one round-trip. Service-role-equivalent
--- privilege via the function — but it never returns row-level data, only
--- aggregate booleans + counts scoped to the caller.
-CREATE OR REPLACE FUNCTION public.claude_eligibility()
-RETURNS TABLE (
-  has_sponsor    boolean,
-  has_pool       boolean,
-  pool_used_today integer,
-  pool_cap_today  integer
-)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_uid uuid := auth.uid();
-BEGIN
-  IF v_uid IS NULL THEN
-    RETURN QUERY SELECT false, false, 0, 0;
-    RETURN;
-  END IF;
-
-  RETURN QUERY
-  SELECT
-    EXISTS (
-      SELECT 1
-        FROM public.sponsorships s
-        JOIN public.sponsor_credentials c ON c.id = s.credential_id
-       WHERE s.beneficiary_id = v_uid
-         AND s.status = 'active'
-         AND c.revoked_at IS NULL
-    ) AS has_sponsor,
-    EXISTS (
-      SELECT 1
-        FROM public.sponsor_pools sp
-        JOIN public.sponsor_credentials c ON c.id = sp.credential_id
-       WHERE sp.status = 'active'
-         AND sp.used   < sp.total_cap
-         AND c.revoked_at IS NULL
-    ) AS has_pool,
-    COALESCE(
-      (SELECT count FROM public.pool_consumption
-        WHERE user_id = v_uid AND day = current_date),
-      0
-    ) AS pool_used_today,
-    COALESCE(
-      (SELECT MIN(daily_user_cap) FROM public.sponsor_pools
-        WHERE status = 'active' AND used < total_cap),
-      0
-    ) AS pool_cap_today;
-END $$;
-
-REVOKE ALL ON FUNCTION public.claude_eligibility() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.claude_eligibility() TO authenticated;
-
 -- ── 2026-05-07: Per-pool daily usage aggregate for the donor dashboard ─────
 -- pool_consumption is keyed by (user_id, day) — used for daily-cap enforcement
 -- and for the consumer-facing "you used N/M today" indicator. It deliberately
@@ -9772,62 +9381,6 @@ CREATE POLICY pool_usage_daily_owner_read ON public.pool_usage_daily
 
 GRANT SELECT                         ON public.pool_usage_daily TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_usage_daily TO service_role;
-
--- Updated consume_pool_slot: now also bumps the per-pool daily aggregate.
--- Same return type as before — no DROP needed.
-CREATE OR REPLACE FUNCTION public.consume_pool_slot(p_user_id uuid)
-RETURNS TABLE (pool_id uuid, credential_id uuid, preferred_model text)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_today    date := current_date;
-  v_used_today integer;
-  v_pool_id  uuid;
-  v_cred_id  uuid;
-  v_model    text;
-  v_cap      integer;
-BEGIN
-  SELECT sp.id, sp.credential_id, sp.preferred_model, sp.daily_user_cap
-    INTO v_pool_id, v_cred_id, v_model, v_cap
-    FROM public.sponsor_pools sp
-   WHERE sp.status = 'active' AND sp.used < sp.total_cap
-   ORDER BY sp.created_at ASC
-   FOR UPDATE SKIP LOCKED
-   LIMIT 1;
-  IF v_pool_id IS NULL THEN
-    RETURN;
-  END IF;
-
-  SELECT COALESCE(count, 0) INTO v_used_today
-    FROM public.pool_consumption
-   WHERE user_id = p_user_id AND day = v_today;
-  IF v_used_today >= v_cap THEN
-    RETURN;
-  END IF;
-
-  UPDATE public.sponsor_pools SET used = used + 1, updated_at = now()
-   WHERE id = v_pool_id;
-
-  INSERT INTO public.pool_consumption (user_id, day, count)
-       VALUES (p_user_id, v_today, 1)
-  ON CONFLICT (user_id, day) DO UPDATE SET count = pool_consumption.count + 1;
-
-  -- Per-pool daily aggregate for the donor dashboard.
-  INSERT INTO public.pool_usage_daily (pool_id, day, count)
-       VALUES (v_pool_id, v_today, 1)
-  ON CONFLICT (pool_id, day) DO UPDATE SET count = pool_usage_daily.count + 1;
-
-  UPDATE public.sponsor_pools SET status = 'exhausted'
-   WHERE id = v_pool_id AND used >= total_cap AND status = 'active';
-
-  RETURN QUERY SELECT v_pool_id, v_cred_id, v_model;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.consume_pool_slot(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.consume_pool_slot(uuid) TO service_role;
 
 -- mv_platform_stats: 4 platform-health counters surfaced on the Especies
 -- hero. Refreshed hourly via pg_cron. Single-row MV; UNIQUE index on
@@ -9966,11 +9519,8 @@ $$;
 
 GRANT EXECUTE ON FUNCTION public.suggest_pokedex_target(uuid) TO authenticated;
 
--- ── 2026-05-07: pool_daily_usage final body (overrides earlier stub) ──
--- Earlier in this file the function is declared with a placeholder body
--- so the schema replays top-to-bottom on a fresh DB (pool_usage_daily is
--- created in this same trailer block). This trailing CREATE OR REPLACE
--- supplies the real body — same function signature, idempotent.
+-- ── 2026-05-07: pool_daily_usage ─────────────────────────────────────
+-- Daily calls on one pool over the last 30 days, for the pool's sponsor only.
 CREATE OR REPLACE FUNCTION public.pool_daily_usage(p_pool_id uuid)
 RETURNS TABLE(usage_date date, calls bigint)
 LANGUAGE sql STABLE SECURITY DEFINER AS $$
@@ -10222,9 +9772,19 @@ $$;
 REVOKE ALL ON FUNCTION public.pool_beneficiaries(uuid, date) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.pool_beneficiaries(uuid, date) TO authenticated;
 
--- Re-create claude_eligibility so that soft-deleted pools no longer
--- contribute to has_pool / pool_cap_today. Same signature, same return
--- type — the body is the only change.
+-- ── 2026-05-07: Claude availability check for the client capability banner ──
+-- The ObserveView2 banner used to gate `runners.claude` on `hasAnthropicKey()`
+-- only — i.e. a BYO key in the browser. That hid the fact that an active
+-- beneficiary sponsorship or any active platform pool with capacity also
+-- unlocks Claude Vision (server-side resolution in the identify EF).
+--
+-- `sponsor_pools` RLS is owner-only, so the client can't introspect "is
+-- there any pool I could draw from?" directly. This SECURITY DEFINER
+-- function reports the two server-side eligibility flags + the caller's
+-- pool consumption today, in one round-trip. Service-role-equivalent
+-- privilege via the function — but it never returns row-level data, only
+-- aggregate booleans + counts scoped to the caller. Soft-deleted pools
+-- do not count.
 CREATE OR REPLACE FUNCTION public.claude_eligibility()
 RETURNS TABLE (
   has_sponsor    boolean,
@@ -10546,110 +10106,7 @@ GRANT EXECUTE ON FUNCTION public.region_species_pool_size(text)
 -- anonymous callers, true/false for authenticated callers based on
 -- whether they themselves have a primary ID for that taxon.
 -- =====================================================================
-CREATE OR REPLACE FUNCTION public.probable_taxa_at(
-  p_lat   numeric,
-  p_lng   numeric,
-  p_month int,
-  p_limit int DEFAULT 10
-)
-RETURNS TABLE (
-  taxon_id               uuid,
-  scientific_name        text,
-  common_name_es         text,
-  common_name_en         text,
-  slug                   text,
-  thumbnail_url          text,
-  n_obs                  int,
-  last_seen_distance_km  numeric,
-  has_observed_by_viewer boolean
-)
-LANGUAGE plpgsql
-STABLE
-SECURITY INVOKER
-SET search_path = public
-AS $$
-DECLARE
-  v_point   geography;
-  v_viewer  uuid;
-  v_months  int[];
-BEGIN
-  IF p_lat IS NULL OR p_lng IS NULL OR p_month IS NULL THEN
-    RETURN;
-  END IF;
-  IF p_lat < -90 OR p_lat > 90 OR p_lng < -180 OR p_lng > 180 THEN
-    RETURN;
-  END IF;
-  IF p_month < 1 OR p_month > 12 THEN
-    RETURN;
-  END IF;
-
-  IF p_limit IS NULL OR p_limit <= 0 THEN
-    p_limit := 10;
-  ELSIF p_limit > 50 THEN
-    p_limit := 50;
-  END IF;
-
-  v_point  := ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography;
-  v_viewer := auth.uid();
-
-  -- Wrap month window (±1) at year boundaries: month 1 → {12,1,2}.
-  v_months := ARRAY[
-    ((p_month - 2 + 12) % 12) + 1,
-    p_month,
-    (p_month % 12) + 1
-  ]::int[];
-
-  RETURN QUERY
-  WITH nearby AS (
-    SELECT
-      i.taxon_id,
-      -- 2026-06 audit F1: location_public, not location — this function is
-      -- SECURITY INVOKER and anon/authenticated no longer hold SELECT on
-      -- the precise column. Coarsened coords are fine for a 50 km aggregate.
-      ST_Distance(o.location_public, v_point) AS distance_m,
-      o.observer_id
-    FROM public.observations o
-    JOIN public.identifications i
-      ON i.observation_id = o.id AND i.is_primary = true
-    WHERE o.location_public IS NOT NULL
-      AND i.taxon_id IS NOT NULL
-      AND ST_DWithin(o.location_public, v_point, 50000)
-      AND EXTRACT(MONTH FROM o.observed_at AT TIME ZONE 'UTC')::int = ANY(v_months)
-      AND (i.is_research_grade = true OR o.primary_taxon_id IS NOT NULL)
-  ),
-  ranked AS (
-    SELECT
-      n.taxon_id,
-      COUNT(*)::int                  AS n_obs,
-      MIN(n.distance_m) / 1000.0     AS last_seen_distance_km,
-      bool_or(n.observer_id = v_viewer) AS observed_by_viewer
-    FROM nearby n
-    GROUP BY n.taxon_id
-    ORDER BY COUNT(*) DESC, MIN(n.distance_m) ASC
-    LIMIT p_limit
-  )
-  SELECT
-    t.id                        AS taxon_id,
-    t.scientific_name,
-    t.common_name_es,
-    t.common_name_en,
-    t.slug,
-    th.thumbnail_url,
-    r.n_obs,
-    ROUND(r.last_seen_distance_km::numeric, 1) AS last_seen_distance_km,
-    CASE WHEN v_viewer IS NULL THEN NULL ELSE COALESCE(r.observed_by_viewer, false) END
-                                AS has_observed_by_viewer
-  FROM ranked r
-  JOIN public.taxa t   ON t.id = r.taxon_id
-  LEFT JOIN public.taxa_thumbnails th ON th.taxon_id = t.id
-  WHERE t.taxon_rank = 'species'
-  ORDER BY r.n_obs DESC, r.last_seen_distance_km ASC;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.probable_taxa_at(numeric, numeric, int, int) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.probable_taxa_at(numeric, numeric, int, int)
-  TO anon, authenticated;
+-- The function itself is defined after probable_taxa_cache, which it reads first.
 -- ============================================================
 -- M08 — "tú vs. observador MX promedio" percentile cards (#744)
 -- ============================================================
