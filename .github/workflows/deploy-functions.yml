@@ -149,8 +149,9 @@ jobs:
             else
               echo "→ last complete deploy: ${BASE:0:7}"
               CHANGED=$(git diff --name-only "$BASE" "$HEAD")
-              if grep -qE '^(\.github/workflows/deploy-functions\.yml|supabase/functions/_)' <<<"$CHANGED"; then
-                echo "→ workflow or _shared changed; deploying all functions"
+              # deno.json (versions) and deno.lock (hashes) go into every bundle.
+              if grep -qE '^(\.github/workflows/deploy-functions\.yml|supabase/functions/_|supabase/functions/deno\.(json|lock)$)' <<<"$CHANGED"; then
+                echo "→ workflow, _shared or dependencies changed; deploying all functions"
                 FNS="$ALL_FNS"
               else
                 # A deleted function's directory is gone; only deploy what exists.
@@ -261,6 +262,13 @@ jobs:
           # is left.
           : > "$RUNNER_TEMP/deployed"
           failed=""
+          # The CLI bundles in Docker, which applies supabase/functions/
+          # deno.json and checks deno.lock. Without Docker it falls back to
+          # bundling on the server, so stop instead.
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::Docker is not running; not deploying without the local bundler"
+            exit 1
+          fi
           # Two categories of functions skip JWT verification at the Edge layer:
           #
           # 1. Cron-only (from classify step) — called by pg_cron with the

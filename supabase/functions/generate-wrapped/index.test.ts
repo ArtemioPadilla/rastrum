@@ -13,7 +13,7 @@
  * skipped here.
  */
 
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 Deno.test('generate-wrapped: no Authorization → 401', async () => {

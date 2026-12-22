@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 
 // supabase-js refuses to instantiate with undefined URL/key; the
 // dispatcher constructs the client at the top of every request, so

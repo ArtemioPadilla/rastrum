@@ -3,7 +3,7 @@
  * Supabase (auth + PostgREST) and Anthropic. Asserts the artefact: whether
  * upsert_primary_identification was called.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 import { GUEST_LIMIT_PER_HOUR } from './anon-limit-policy.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';

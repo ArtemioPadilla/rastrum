@@ -9,7 +9,7 @@
  *
  * Happy-path (real Supabase + OpenMeteo call) is skipped.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 import { setErrorSinkClientForTests } from '../_shared/error-reporter.ts';
 
