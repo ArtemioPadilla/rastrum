@@ -12086,6 +12086,23 @@ ORDER BY geohash5, recorded_at DESC;
 
 GRANT SELECT ON public.recent_rainfall_12h TO service_role;
 
+-- kairos-fire: each subscriber's latest located observation, one row per
+-- user however many observations there are (idx_obs_observer). The precise
+-- point stays server-side: kairos-fire only sends the coarse cell out.
+CREATE OR REPLACE FUNCTION public.kairos_last_points(p_user_ids uuid[])
+RETURNS TABLE (observer_id uuid, location geography)
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT ON (o.observer_id) o.observer_id, o.location
+    FROM public.observations o
+   WHERE o.observer_id = ANY(p_user_ids)
+     AND o.location IS NOT NULL
+   ORDER BY o.observer_id, o.observed_at DESC, o.id DESC;
+$$;
+REVOKE EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) TO service_role;
+
 
 -- migration_windows: catalog of seasonal windows when notable taxa migrate.
 CREATE TABLE IF NOT EXISTS public.migration_windows (

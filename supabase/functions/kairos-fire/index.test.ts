@@ -86,6 +86,7 @@ interface KWorld {
   /** last-observation point per user ([lng, lat]); default: Mexico City */
   points?: Record<string, [number, number]>;
   maxCells?: number;
+  failLastPoints?: boolean;
   /** Open-Meteo answers 503 to this many calls, then normally */
   failFirst?: number;
   rpcByTrigger?: Record<string, boolean>;
@@ -105,6 +106,17 @@ const KIND_CHECK = [...SCHEMA.matchAll(/ADD CONSTRAINT kairos_subscriptions_kind
 const ALLOWED_KINDS = new Set([...KIND_CHECK.matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1]));
 
 const UID = 'u1';
+
+/** EWKB hex of a 4326 point ([lng, lat]), little-endian. */
+function ewkbHex([lng, lat]: [number, number]): string {
+  const b = new DataView(new ArrayBuffer(25));
+  b.setUint8(0, 1);
+  b.setUint32(1, 0x20000001, true);
+  b.setUint32(5, 4326, true);
+  b.setFloat64(9, lng, true);
+  b.setFloat64(17, lat, true);
+  return [...new Uint8Array(b.buffer)].map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
 // A moment inside the golden-hour prompt window at the fallback location.
 const SUNSET = computeSunset(19.4326, -99.1332, new Date('2026-12-21T18:00:00Z'))!;
 const GOLDEN = new Date(SUNSET.getTime() - 20 * 60_000);
@@ -116,6 +128,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
   /** record:<uid> / send:<endpoint>, in order */
   const log: string[] = [];
   w.day3Records ??= [];
+  const lastPointCalls: string[][] = [];
   const snapshots = { reads: [] as string[], inserted: [] as Array<{ geohash5: string; precipitation_mm: number }>, pruned: [] as string[] };
   const meteoCalls: string[] = [];
   const weatherFetch = (input: RequestInfo | URL) => {
@@ -184,10 +197,13 @@ async function runKairos(w: KWorld, now = GOLDEN) {
       const ids = (u.searchParams.get('user_id') ?? '').replace(/^in\.\(|\)$/g, '').split(',').map((x) => x.replace(/"/g, ''));
       return ok(ids.map(push));
     }
-    if (table === 'observations') {
-      const ids = (u.searchParams.get('observer_id') ?? '').replace(/^in\.\(|\)$/g, '').split(',').map((x) => x.replace(/"/g, ''));
+    if (table === 'rpc/kairos_last_points') {
+      const { p_user_ids: ids } = await req.json() as { p_user_ids: string[] };
+      lastPointCalls.push(ids);
+      if (w.failLastPoints) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      // A geography comes back as EWKB hex, as PostgREST returns it.
       return ok(ids.filter((id) => !(w.noLocation ?? []).includes(id)).map((id) => ({
-        observer_id: id, location: { type: 'Point', coordinates: w.points?.[id] ?? [-99.1332, 19.4326] }, observed_at: '2026-12-20T00:00:00Z',
+        observer_id: id, location: ewkbHex(w.points?.[id] ?? [-99.1332, 19.4326]),
       })));
     }
     if (table === 'weather_snapshots' && req.method === 'DELETE') { snapshots.pruned.push(u.searchParams.get('recorded_at') ?? ''); return new Response(null, { status: 204 }); }
@@ -207,7 +223,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
       new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }),
       { send: send as never, now: () => now, weatherFetch: weatherFetch as typeof fetch, maxCells: w.maxCells, retryDelayMs: 1 },
     );
-    return { status: res.status, body: await res.json(), sent, payloads, rpcCalls, errors, log, snapshots, meteoCalls };
+    return { status: res.status, body: await res.json(), sent, payloads, rpcCalls, errors, log, snapshots, meteoCalls, lastPointCalls };
   } finally {
     globalThis.fetch = original;
     setErrorSinkClientForTests(undefined);
@@ -427,4 +443,20 @@ Deno.test('kairos-fire: one failed Open-Meteo call is retried; a good retry is a
   assertEquals(r.meteoCalls.length, 2);
   assertEquals(r.sent, [`https://push.test/${UID}`]);
   assertEquals([r.body.rain_failed, r.errors.length], [0, 0]);
+});
+
+Deno.test('kairos-fire: last points come one per subscriber from the RPC, read from EWKB hex', async () => {
+  const subs = Array.from({ length: 600 }, (_, i) => ({ user_id: `u${i}`, kind: 'after_rain', last_sent_at: null }));
+  const points: Record<string, [number, number]> = { u599: [-103.35, 20.67] };
+  const r = await runKairos({ subs, points, rain: 0, rpc: true, maxCells: 5 }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals(r.lastPointCalls.length, 1);
+  assertEquals(r.lastPointCalls[0].length, 600);
+  // u599 (the last) still has its own place: its cell is asked for.
+  assertEquals(r.meteoCalls.join(',').split(',').sort(), ['19.4', '20.6']);
+});
+
+Deno.test('kairos-fire: a failed last-points read is reported, and no rain prompt goes out', async () => {
+  const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 9, rpc: true, failLastPoints: true }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals([r.sent, r.meteoCalls], [[], []]);
+  assertEquals(r.errors.map((e) => e.code), ['last_points_failed']);
 });

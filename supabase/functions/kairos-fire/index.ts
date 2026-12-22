@@ -39,6 +39,7 @@ import { computeSunset, inGoldenHourPromptWindow, tzLocalDate } from '../_shared
 import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '../_shared/web-push.ts';
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { rainCellKey, rainfallForCells, type RainLookup } from '../_shared/weather.ts';
+import { readPoint, type LngLat } from '../_shared/geo.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
 
@@ -72,10 +73,10 @@ interface PushSub {
   tz: string;
 }
 
-interface ObsRow {
+interface LastPointRow {
   observer_id: string;
-  location: { coordinates?: [number, number] } | null;
-  observed_at: string;
+  /** EWKB hex, as PostgREST returns a geography (read with readPoint) */
+  location: unknown;
 }
 
 const FALLBACK_LAT = 19.4326;
@@ -323,18 +324,15 @@ export async function handler(
     pushesByUser.set(p.user_id, list);
   });
 
-  const { data: lastObs } = await db
-    .from('observations')
-    .select('observer_id, location, observed_at')
-    .in('observer_id', userIds)
-    .not('location', 'is', null)
-    .order('observed_at', { ascending: false })
-    .limit(500)
-    .returns<ObsRow[]>();
-  const lastObsByUser = new Map<string, ObsRow>();
-  (lastObs ?? []).forEach(o => {
-    if (!lastObsByUser.has(o.observer_id)) lastObsByUser.set(o.observer_id, o);
-  });
+  // One latest located observation per subscriber, however many there are.
+  const { data: lastPoints, error: lastPointsErr } = await db
+    .rpc('kairos_last_points', { p_user_ids: userIds })
+    .returns<LastPointRow[]>();
+  const lastPointByUser = new Map<string, LngLat>();
+  for (const row of lastPoints ?? []) {
+    const p = readPoint(row.location);
+    if (p) lastPointByUser.set(row.observer_id, p);
+  }
 
   const privateKey = await importVapidPrivateKey(vapidPriv, vapidPub);
 
@@ -345,8 +343,8 @@ export async function handler(
     lastSentByUser.set(sub.user_id, sub.last_sent_at && (!prev || sub.last_sent_at > prev) ? sub.last_sent_at : prev);
   }
   const cellOf = (userId: string): string | null => {
-    const c = lastObsByUser.get(userId)?.location?.coordinates;
-    return c ? rainCellKey({ lat: c[1], lng: c[0] }) : null;
+    const p = lastPointByUser.get(userId);
+    return p ? rainCellKey(p) : null;
   };
   // Rain is asked only for cells where an answer could produce a prompt today.
   const rainCells = new Set<string>();
@@ -374,10 +372,9 @@ export async function handler(
     const userPushes = pushesByUser.get(userId);
     if (!userPushes?.length) continue;
 
-    const obs = lastObsByUser.get(userId);
-    const coords = obs?.location?.coordinates;
-    const lat = coords ? coords[1] : FALLBACK_LAT;
-    const lng = coords ? coords[0] : FALLBACK_LNG;
+    const point = lastPointByUser.get(userId);
+    const lat = point ? point.lat : FALLBACK_LAT;
+    const lng = point ? point.lng : FALLBACK_LNG;
     const tz = userPushes[0].tz || FALLBACK_TZ;
 
     const lastSentAt = lastSentByUser.get(userId) ?? null;
@@ -460,6 +457,9 @@ export async function handler(
   }
   if (rain.capped > 0) {
     await recordFunctionError('kairos-fire', 'rain_cells_capped', { severity: 'warn', context: { cells: rain.capped } });
+  }
+  if (lastPointsErr) {
+    await recordFunctionError('kairos-fire', 'last_points_failed', { severity: 'error', context: { users: userIds.length } });
   }
   if (rain.cacheErrors > 0) {
     await recordFunctionError('kairos-fire', 'weather_cache_failed', { severity: 'warn', context: { count: rain.cacheErrors } });

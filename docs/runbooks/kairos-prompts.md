@@ -240,6 +240,9 @@ DELETE FROM public.push_subscriptions;
 
 ## After-rain trigger — operator notes
 
+- **Place.** Each subscriber's latest located observation, from
+  `kairos_last_points()` (one row per user; service role only). Golden hour
+  uses it too, with Mexico City as the fallback.
 - **Source.** kairos-fire asks Open-Meteo's forecast API (`past_hours=12`,
   hourly `precipitation`) for the coarse cell of each after-rain
   subscriber's last observation (`coarsePoint`, 0.2°; the key is
