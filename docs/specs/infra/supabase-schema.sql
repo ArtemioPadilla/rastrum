@@ -3154,8 +3154,9 @@ REVOKE EXECUTE ON FUNCTION public.member_names(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, service_role;
 
 -- Console search by username or name, for staff only (an empty result for
--- anyone else): the ids, which the console then reads as usual.
-CREATE OR REPLACE FUNCTION public.find_members(p_query text, p_limit int DEFAULT 50)
+-- anyone else): the ids, which the console then reads as usual. At least 3
+-- characters, at most 25 ids. The search text is not stored or logged.
+CREATE OR REPLACE FUNCTION public.find_members(p_query text, p_limit int DEFAULT 25)
 RETURNS TABLE (id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
@@ -3166,10 +3167,11 @@ AS $$
   SELECT u.id
     FROM public.users u, q
    WHERE auth.uid() IS NOT NULL
+     AND length(btrim(coalesce(p_query, ''))) >= 3
      AND (public.has_role(auth.uid(), 'admin') OR public.has_role(auth.uid(), 'moderator'))
      AND (u.username ILIKE q.pat OR u.display_name ILIKE q.pat)
    ORDER BY u.username
-   LIMIT greatest(1, least(coalesce(p_limit, 50), 200));
+   LIMIT greatest(1, least(coalesce(p_limit, 25), 25));
 $$;
 REVOKE EXECUTE ON FUNCTION public.find_members(text, int) FROM PUBLIC, anon;
 GRANT  EXECUTE ON FUNCTION public.find_members(text, int) TO authenticated, service_role;

@@ -93,18 +93,32 @@ DECLARE n int;
 BEGIN
   PERFORM set_config('request.jwt.claim.sub', p_sub, true);
   EXECUTE format('SET LOCAL ROLE %I', p_role);
-  SELECT count(*) INTO n FROM public.find_members(p_q, 50) f
+  SELECT count(*) INTO n FROM public.find_members(p_q, 100) f
    WHERE f.id::text LIKE 'a7000000-%';
   RESET ROLE;
   RETURN n;
 END $$;
+-- Thirty more members, to see the cap.
+INSERT INTO auth.users (id, email)
+SELECT ('a7000000-0000-0000-0000-0000000001' || lpad(g::text, 2, '0'))::uuid, 'mn-bulk-' || g || '@example.test'
+  FROM generate_series(1, 30) g ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id, username)
+SELECT ('a7000000-0000-0000-0000-0000000001' || lpad(g::text, 2, '0'))::uuid, 'mnbulk_' || g
+  FROM generate_series(1, 30) g ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username;
 DO $$
 BEGIN
   IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'Private Na') <> 1 THEN
     RAISE EXCEPTION 'FAIL [member-names]: an admin cannot find a member by a private name';
   END IF;
+  IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mnbulk') <> 25 THEN
+    RAISE EXCEPTION 'FAIL [member-names]: find_members() is not capped at 25 ids';
+  END IF;
   IF pg_temp.found('a7000000-0000-0000-0000-0000000000c2', 'authenticated', 'mn_') <> 7 THEN
     RAISE EXCEPTION 'FAIL [member-names]: a moderator cannot find members by username';
+  END IF;
+  IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mn') <> 0
+     OR pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', '  m  ') <> 0 THEN
+    RAISE EXCEPTION 'FAIL [member-names]: find_members() answered a query shorter than 3 characters';
   END IF;
   IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mn\_%') <> 0
      OR pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', '%') <> 0 THEN

@@ -44,8 +44,9 @@ export async function withMemberNames<T>(
 }
 
 /** Console search by username or name (find_members(), staff only): the ids
- *  of up to `limit` members, for a `.in('id', …)` filter. */
-export async function findMemberIds(query: string, limit = 50): Promise<string[]> {
+ *  of up to `limit` (at most 25) members, for a `.in('id', …)` filter.
+ *  Shorter than 3 characters, the answer is empty. */
+export async function findMemberIds(query: string, limit = 25): Promise<string[]> {
   const { data, error } = await getSupabase().rpc('find_members', { p_query: query, p_limit: limit });
   if (error) throw error;
   return ((data ?? []) as Array<{ id: string }>).map((r) => r.id);

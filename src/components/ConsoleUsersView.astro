@@ -169,7 +169,7 @@ const tr = t(lang);
       // By username or name: names follow each person's setting, which
       // find_members() applies (console staff see them all).
       let found: string[];
-      try { found = await findMemberIds(q.trim(), 50); } catch (e) {
+      try { found = await findMemberIds(q.trim(), 25); } catch (e) {
         hide('users-list-loading');
         const el = document.getElementById('users-error')!;
         el.textContent = (e as { message?: string }).message ?? String(e);
@@ -395,7 +395,9 @@ const tr = t(lang);
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       const q = (ev.target as HTMLInputElement).value;
-      writeFilterState({ q });
+      // The text can be someone's name: it stays in the box, not in the
+      // address bar or the browser's history.
+      writeFilterState({});
       loadUsers(q);
     }, 300);
   });
