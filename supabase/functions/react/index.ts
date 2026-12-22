@@ -16,9 +16,9 @@ const TARGETS = {
   identification: { table: 'identification_reactions', col: 'identification_id'},
 } as const;
 
-const KIND_BY_TARGET: Record<keyof typeof TARGETS, ReadonlyArray<string>> = {
+export const KIND_BY_TARGET: Record<keyof typeof TARGETS, ReadonlyArray<string>> = {
   observation:    ['fave', 'agree_id', 'needs_id', 'confirm_id', 'helpful'],
-  photo:          ['fave', 'helpful'],
+  photo:          ['fave', 'helpful', 'best_shot'],
   identification: ['agree_id', 'disagree_id', 'helpful'],
 };
 

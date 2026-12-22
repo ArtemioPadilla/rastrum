@@ -4391,3 +4391,221 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Comments and reactions are written only where the writer may see the
+-- observation, and never across a block (either way).
+--   * The observer may comment on and react to their own observation,
+--     hidden or not.
+--   * Anyone else: a synced, visible, public observation only; not a
+--     hidden, unsynced, fully obscured or observations-private one, and not
+--     when either has blocked the other. The same for its photos and
+--     identifications.
+-- policy:public.observation_comments.comments_authenticated_insert
+-- policy:public.observation_reactions.obsreact_write
+-- policy:public.photo_reactions.photoreact_write
+-- policy:public.identification_reactions.idreact_write
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('e7000000-0000-0000-0000-0000000000a1', 'rx-owner@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a2', 'rx-viewer@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a3', 'rx-private@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a4', 'rx-blocker@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a5', 'rx-blocked@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('e7000000-0000-0000-0000-0000000000a1', 'rx_owner'),
+    ('e7000000-0000-0000-0000-0000000000a2', 'rx_viewer'),
+    ('e7000000-0000-0000-0000-0000000000a3', 'rx_private'),
+    ('e7000000-0000-0000-0000-0000000000a4', 'rx_blocker'),
+    ('e7000000-0000-0000-0000-0000000000a5', 'rx_blocked')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET profile_privacy = jsonb_build_object('observations', 'private')
+   WHERE id = 'e7000000-0000-0000-0000-0000000000a3';
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level) VALUES
+    ('e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d002', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d003', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'full'),
+    ('e7000000-0000-0000-0000-00000000d004', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'pending', 'none'),
+    ('e7000000-0000-0000-0000-00000000d005', 'e7000000-0000-0000-0000-0000000000a3', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d006', 'e7000000-0000-0000-0000-0000000000a4', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d007', 'e7000000-0000-0000-0000-0000000000a5', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none');
+  UPDATE public.observations SET hidden = true, hidden_reason = 'test', hidden_at = now()
+   WHERE id = 'e7000000-0000-0000-0000-00000000d002';
+  -- Some obscure_level triggers recompute it; pin the cases under test.
+  UPDATE public.observations SET obscure_level = 'full' WHERE id = 'e7000000-0000-0000-0000-00000000d003';
+  INSERT INTO public.media_files (id, observation_id, media_type, url) VALUES
+    ('e7000000-0000-0000-0000-00000000f001', 'e7000000-0000-0000-0000-00000000d001', 'photo', 'https://media.example/rx1.jpg'),
+    ('e7000000-0000-0000-0000-00000000f002', 'e7000000-0000-0000-0000-00000000d002', 'photo', 'https://media.example/rx2.jpg'),
+    ('e7000000-0000-0000-0000-00000000f006', 'e7000000-0000-0000-0000-00000000d006', 'photo', 'https://media.example/rx6.jpg');
+  INSERT INTO public.identifications (id, observation_id, scientific_name, confidence, source, is_primary) VALUES
+    ('e7000000-0000-0000-0000-00000000b001', 'e7000000-0000-0000-0000-00000000d001', 'Testus visibilis', 0.9, 'human', true),
+    ('e7000000-0000-0000-0000-00000000b002', 'e7000000-0000-0000-0000-00000000d002', 'Testus occultus', 0.9, 'human', true),
+    ('e7000000-0000-0000-0000-00000000b006', 'e7000000-0000-0000-0000-00000000d006', 'Testus bloqueus', 0.9, 'human', true);
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level) VALUES
+    ('e7000000-0000-0000-0000-00000000d008', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced', 'none');
+  INSERT INTO public.observation_comments (id, observation_id, author_id, body) VALUES
+    ('e7000000-0000-0000-0000-00000000c001', 'e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a1', 'by the observer'),
+    ('e7000000-0000-0000-0000-00000000c004', 'e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a4', 'by someone who blocked the viewer'),
+    ('e7000000-0000-0000-0000-00000000c008', 'e7000000-0000-0000-0000-00000000d008', 'e7000000-0000-0000-0000-0000000000a1', 'on another observation');
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES
+    ('e7000000-0000-0000-0000-0000000000a4', 'e7000000-0000-0000-0000-0000000000a2'),
+    ('e7000000-0000-0000-0000-0000000000a2', 'e7000000-0000-0000-0000-0000000000a5');
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'e7000000-0000-0000-0000-00000000d003') <> 'full'
+     OR (SELECT hidden FROM public.observations WHERE id = 'e7000000-0000-0000-0000-00000000d002') IS NOT TRUE THEN
+    RAISE EXCEPTION 'SETUP [rx]: fixtures did not take';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'e7000000-0000-0000-0000-0000000000a2';
+DO $$
+DECLARE
+  me CONSTANT uuid := 'e7000000-0000-0000-0000-0000000000a2';
+  refused text[] := ARRAY[
+    'e7000000-0000-0000-0000-00000000d002',  -- hidden
+    'e7000000-0000-0000-0000-00000000d003',  -- fully obscured
+    'e7000000-0000-0000-0000-00000000d004',  -- not synced
+    'e7000000-0000-0000-0000-00000000d005',  -- observations private
+    'e7000000-0000-0000-0000-00000000d006',  -- its observer blocked me
+    'e7000000-0000-0000-0000-00000000d007'   -- I blocked its observer
+  ];
+  obs text;
+BEGIN
+  -- Test rx-1: allowed on a public observation, its photo and its identification.
+  INSERT INTO public.observation_comments (observation_id, author_id, body)
+  VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'nice');
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'fave');
+  INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000f001', me, 'fave');
+  INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000b001', me, 'agree_id');
+
+  -- Test rx-2: refused on every observation I may not engage with.
+  FOREACH obs IN ARRAY refused LOOP
+    BEGIN
+      INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (obs::uuid, me, 'x');
+      RAISE EXCEPTION 'FAIL [rx-2]: commented on %', obs;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+      INSERT INTO public.observation_reactions (observation_id, user_id, kind) VALUES (obs::uuid, me, 'fave');
+      RAISE EXCEPTION 'FAIL [rx-2]: reacted to %', obs;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Test rx-3: refused on the photo and identification of a hidden
+  -- observation and of a blocker's observation.
+  BEGIN
+    INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000f002', me, 'fave');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to a photo of a hidden observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000f006', me, 'fave');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to a photo of someone who blocked me';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000b002', me, 'agree_id');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to an identification on a hidden observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000b006', me, 'agree_id');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to an identification of someone who blocked me';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test rx-4: still only as myself.
+  BEGIN
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a1', 'helpful');
+    RAISE EXCEPTION 'FAIL [rx-4]: reacted as someone else';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Tests rx-6 / rx-7: a reply needs no block with the comment's author and
+-- stays on that comment's observation; a comment cannot be moved, and its
+-- author can still edit and delete it.
+-- policy:public.observation_comments.comments_self_update
+DO $$
+DECLARE
+  me CONSTANT uuid := 'e7000000-0000-0000-0000-0000000000a2';
+  mine uuid;
+  n int;
+BEGIN
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id)
+  VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'a reply', 'e7000000-0000-0000-0000-00000000c001')
+  RETURNING id INTO mine;
+  BEGIN
+    INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id)
+    VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'x', 'e7000000-0000-0000-0000-00000000c004');
+    RAISE EXCEPTION 'FAIL [rx-6]: replied to someone who blocked me';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id)
+    VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'x', 'e7000000-0000-0000-0000-00000000c008');
+    RAISE EXCEPTION 'FAIL [rx-6]: replied to a comment on another observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET observation_id = 'e7000000-0000-0000-0000-00000000d006' WHERE id = mine;
+    RAISE EXCEPTION 'FAIL [rx-7]: moved my comment to another observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET parent_id = 'e7000000-0000-0000-0000-00000000c004' WHERE id = mine;
+    RAISE EXCEPTION 'FAIL [rx-7]: re-parented my comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.observation_comments SET body = 'edited', edited_at = now() WHERE id = mine;
+  UPDATE public.observation_comments SET deleted_at = now() WHERE id = mine;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [rx-7]: could not delete my own comment'; END IF;
+END $$;
+
+-- Test rx-5: the observer may comment on and react to their own hidden,
+-- fully obscured or unsynced observation.
+SET LOCAL "request.jwt.claim.sub" = 'e7000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  me CONSTANT uuid := 'e7000000-0000-0000-0000-0000000000a1';
+BEGIN
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES
+    ('e7000000-0000-0000-0000-00000000d002', me, 'mine'),
+    ('e7000000-0000-0000-0000-00000000d003', me, 'mine'),
+    ('e7000000-0000-0000-0000-00000000d004', me, 'mine');
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000d002', me, 'fave');
+  INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000f002', me, 'fave');
+  INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000b002', me, 'helpful');
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.observation_comments WHERE author_id = 'e7000000-0000-0000-0000-0000000000a2') <> 2
+     OR (SELECT count(*) FROM public.observation_reactions WHERE user_id = 'e7000000-0000-0000-0000-0000000000a2') <> 1
+     OR (SELECT count(*) FROM public.photo_reactions WHERE user_id = 'e7000000-0000-0000-0000-0000000000a2') <> 1
+     OR (SELECT count(*) FROM public.identification_reactions WHERE user_id = 'e7000000-0000-0000-0000-0000000000a2') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [rx-1]: the allowed writes were not all stored, or a refused one was';
+  END IF;
+END $$;
+
+ROLLBACK;
