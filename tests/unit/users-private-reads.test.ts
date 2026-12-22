@@ -11,7 +11,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS } from '../../src/lib/my-profile';
+import { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS, MY_TABLE_COLUMNS } from '../../src/lib/my-profile';
 
 const ROOT = join(__dirname, '../..');
 const PRIVATE = new Set(MY_PRIVATE_COLUMNS.split(',').map((c) => c.trim()));
@@ -48,7 +48,7 @@ function privateReads(src: string, named: Record<string, string>): string[] {
 }
 
 describe('private users columns', () => {
-  const named = { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS };
+  const named = { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS, MY_TABLE_COLUMNS };
 
   it('are read only through getMyProfile() (get_my_profile())', () => {
     const bad: string[] = [];
