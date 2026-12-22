@@ -62,6 +62,9 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
+  import {
+    matchesExploreFilters, EMPTY_EXPLORE_FILTERS, type ExploreFilters, type MapPointProps,
+  } from '../lib/explore-filters';
   import { escapeHtml } from '../lib/escape';
   import {
     decideTileSource,
@@ -292,6 +295,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           audioUrl,
           videoUrl,
           date: dateStr,
+          observed_on: observedAt ? new Date(observedAt).toISOString().slice(0, 10) : null,
           observed_month: observedMonth,
           pending: false,
         },
@@ -347,49 +351,11 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 
     const allFeatures = features;
     let activeMonth: number | null = null;
-    let activeFilters: { taxon: string; dateFrom: string; dateTo: string; observer: string } = {
-      taxon: '', dateFrom: '', dateTo: '', observer: '',
-    };
+    let activeFilters: ExploreFilters = { ...EMPTY_EXPLORE_FILTERS };
 
     function applyAllFilters(): void {
-      const { taxon, dateFrom, dateTo, observer } = activeFilters;
-      const taxonLc   = taxon.toLowerCase();
-      const fromMs    = dateFrom ? Date.parse(dateFrom) : null;
-      const toMs      = dateTo   ? Date.parse(dateTo)   : null;
-      const observerLc = observer.startsWith('@') ? observer.slice(1).toLowerCase() : observer.toLowerCase();
-
-      const filtered = allFeatures.filter((f) => {
-        const props = f.properties as Record<string, unknown>;
-
-        // Month filter (from TimeSlider)
-        if (activeMonth !== null) {
-          const m = props.observed_month;
-          if (typeof m !== 'number' || m !== activeMonth) return false;
-        }
-
-        // Taxon filter
-        if (taxonLc) {
-          const species = (props.species as string ?? '').toLowerCase();
-          if (!species.includes(taxonLc)) return false;
-        }
-
-        // Date range filter
-        if (fromMs !== null || toMs !== null) {
-          const date = props.date as string | undefined;
-          const ms = date ? Date.parse(date) : null;
-          if (ms === null) return false;
-          if (fromMs !== null && ms < fromMs) return false;
-          if (toMs   !== null && ms > toMs  ) return false;
-        }
-
-        // Observer filter (matches handle stored in properties.observer_handle if present)
-        if (observerLc) {
-          const handle = (props.observer_handle as string ?? '').toLowerCase();
-          if (!handle.includes(observerLc)) return false;
-        }
-
-        return true;
-      });
+      const filtered = allFeatures.filter((f) =>
+        matchesExploreFilters(f.properties as MapPointProps, activeFilters, activeMonth));
 
       const src = map.getSource('observations') as maplibregl.GeoJSONSource | undefined;
       src?.setData({ type: 'FeatureCollection', features: filtered });
@@ -412,7 +378,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 
     // ── Explore filter bar (issue #670) ────────────────────────────────────
     document.addEventListener('rastrum:explore-filter-changed', (ev) => {
-      const detail = (ev as CustomEvent<{ taxon: string; dateFrom: string; dateTo: string; observer: string }>).detail;
+      const detail = (ev as CustomEvent<ExploreFilters>).detail;
       if (detail) activeFilters = { ...detail };
       applyAllFilters();
     });
