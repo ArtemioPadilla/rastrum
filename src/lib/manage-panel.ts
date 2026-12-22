@@ -701,7 +701,13 @@ export async function wireManagePanelLocation(
   // PostgREST returns it as { coordinates: [lng, lat] }.
   const loc = obs.location as { coordinates?: [number, number] } | null | undefined;
   const coords = loc?.coordinates;
-  if (Array.isArray(coords) && coords.length >= 2) {
+  if (obs.location_unavailable === true) {
+    // The exact point could not be read. Offering the public (coarsened)
+    // point here would let an unchanged save overwrite the exact one, so
+    // the editor starts empty and says why.
+    const coordsEl = document.querySelector<HTMLElement>('[data-loc-coords]');
+    if (coordsEl) coordsEl.textContent = (t(lang) as { common: { load_error: string } }).common.load_error;
+  } else if (Array.isArray(coords) && coords.length >= 2) {
     const lng = coords[0];
     const lat = coords[1];
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
