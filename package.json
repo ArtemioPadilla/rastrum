@@ -63,6 +63,7 @@
     "@tauri-apps/cli": "^2",
     "@types/geojson": "^7946.0.16",
     "@vitest/coverage-v8": "^5.1.2",
+    "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
     "jsdom": "^31.3.0",
     "satori": "^0.67.1",
