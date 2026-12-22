@@ -100,9 +100,9 @@ Each per-entity view follows an identical recipe:
      lang })`.
    - `init()` gate: `getSession()` then `getUserRoles()` — show
      `<prefix>-not-auth` if not admin.
-   - `init().catch(err => browserSetupFailed('<prefix>', err, init))`:
-     a failed setup shows the translated load error with "Try again",
-     never the error's text.
+   - `init().catch(err => browserSetupFailed('<prefix>', err))`:
+     a failed setup shows the translated load error with "Try again"
+     (which reloads the page), never the error's text.
    - Every word the page shows comes from the frontmatter: headings and
      filter labels via the `filters` / `columns` props (the script's
      `FilterSpec` / `ColumnSpec` carry no label), placeholders as one of

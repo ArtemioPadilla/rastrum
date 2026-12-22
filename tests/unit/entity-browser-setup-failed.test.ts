@@ -33,6 +33,20 @@ describe('browserSetupFailed', () => {
     expect(el.classList.contains('hidden')).toBe(true);
   });
 
+  it('by default "Try again" reloads the page (no second browser on the same table)', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    try {
+      const el = mount();
+      browserSetupFailed('x', new Error(LEAK));
+      el.querySelector('button')!.click();
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a retry that fails again shows the error again', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const el = mount();

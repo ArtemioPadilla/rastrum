@@ -680,10 +680,19 @@ function showBrowserError(el: HTMLElement | null, retry: () => Promise<void>): v
   el.classList.remove('hidden');
 }
 
-/** A browser page whose setup (sign-in, roles, first load) threw: say so, log the code, offer "Try again". */
-export function browserSetupFailed(prefix: string, err: unknown, retry: () => Promise<void>): void {
+/**
+ * A browser page whose setup (sign-in, roles, first load) threw: say so, log
+ * the code, offer "Try again". By default that reloads the page (the filters
+ * are in the address): running the setup again in place could wire a second
+ * browser onto the same table.
+ */
+export function browserSetupFailed(prefix: string, err: unknown, retry: () => Promise<void> = reloadPage): void {
   document.getElementById(`${prefix}-skeleton`)?.classList.add('hidden');
   logLoadFailure(`${prefix} setup`, err);
   showBrowserError(document.getElementById(`${prefix}-error`), () =>
     retry().catch((e: unknown) => browserSetupFailed(prefix, e, retry)));
+}
+
+async function reloadPage(): Promise<void> {
+  window.location.reload();
 }

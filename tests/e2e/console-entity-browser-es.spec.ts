@@ -37,6 +37,10 @@ test('follows browser (es): pagination, placeholders and the row toggle are in S
   const toggle = page.locator('[data-toggle-row]').first();
   await expect(toggle).toHaveAttribute('aria-label', 'Expandir fila');
   await expect(page.locator('#fol-rows')).not.toContainText(/\bof\b|Page/);
+  // The error line is outside the shell, so a setup that fails before the
+  // shell shows still says so.
+  expect(await page.locator('#fol-shell #fol-error').count()).toBe(0);
+  await expect(page.locator('#fol-error')).toHaveCount(1);
 });
 
 test('follows browser (en): the same line in English', async ({ adminPage: page }) => {
