@@ -28,3 +28,51 @@ const tr = t(lang);
   data-dismiss-label={tr.toast.dismiss}
 >
 </div>
+
+<!--
+  While a bottom panel marked data-toast-floor is open (the consent banner,
+  a micro-survey), toasts start above it: its real height, in any language
+  and text size, sets --toast-floor, which .toast-offset reads. Inline and
+  import-free: it is on every page.
+-->
+<script is:inline>
+  (function () {
+    var root = document.documentElement;
+    var GAP = 8;
+    function update() {
+      var floor = 0;
+      document.querySelectorAll('[data-toast-floor]').forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        if (r.height > 0 && r.top < window.innerHeight) floor = Math.max(floor, window.innerHeight - r.top + GAP);
+      });
+      if (floor > 0) root.style.setProperty('--toast-floor', Math.ceil(floor) + 'px');
+      else root.style.removeProperty('--toast-floor');
+    }
+    var queued = false;
+    function schedule() {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(function () { queued = false; update(); });
+    }
+    function start() {
+      // A panel moves with the page as well as with its own size and
+      // classes (the signed-in bottom bar raises the consent banner), so
+      // any class or state change in the page measures again, once a frame.
+      // Inline styles only on the panels themselves: maps restyle their
+      // markers on every frame of a pan.
+      var resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+      var own = new MutationObserver(schedule);
+      document.querySelectorAll('[data-toast-floor]').forEach(function (el) {
+        if (resize) resize.observe(el);
+        own.observe(el, { attributes: true, attributeFilter: ['style'] });
+      });
+      new MutationObserver(schedule).observe(document.body, {
+        subtree: true, attributes: true, attributeFilter: ['class', 'data-collapsed', 'hidden'],
+      });
+      window.addEventListener('resize', schedule);
+      update();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+  })();
+</script>

@@ -22,7 +22,7 @@ describe('.toast-offset clears the camera button', () => {
     const ring = Number(fab.match(/\bring-(\d+)\b/)![1]) / 16; // px -> rem
     const fabTop = barHeight + rise + ring;
 
-    const offset = Number(toastRule().match(/bottom:\s*calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom\)\)/)![1]);
+    const offset = Number(toastRule().match(/bottom:[^;]*?calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom\)\)/)![1]);
     expect(offset).toBeGreaterThan(fabTop);
   });
 
