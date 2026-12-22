@@ -116,13 +116,13 @@ BEGIN
   IF pg_temp.found('a7000000-0000-0000-0000-0000000000c2', 'authenticated', 'mn_') <> 7 THEN
     RAISE EXCEPTION 'FAIL [member-names]: a moderator cannot find members by username';
   END IF;
-  IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'm') <> 0
-     OR pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', '  m  ') <> 0
+  IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mn') <> 0
+     OR pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', '  mn  ') <> 0
      OR pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', '') <> 0 THEN
-    RAISE EXCEPTION 'FAIL [member-names]: find_members() answered a query shorter than 2 characters';
+    RAISE EXCEPTION 'FAIL [member-names]: find_members() answered a query shorter than 3 characters';
   END IF;
-  IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mn') = 0 THEN
-    RAISE EXCEPTION 'FAIL [member-names]: find_members() refused a 2-character query';
+  IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mnb') = 0 THEN
+    RAISE EXCEPTION 'FAIL [member-names]: find_members() refused a 3-character query';
   END IF;
   IF pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', 'mn\_%') <> 0
      OR pg_temp.found('a7000000-0000-0000-0000-0000000000c1', 'authenticated', '%') <> 0 THEN
