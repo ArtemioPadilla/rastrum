@@ -2714,6 +2714,7 @@
       "byo_keys_subtitle": "Your own keys for paid identifiers — never sent to our servers, only forwarded per-request to the provider.",
       "plantnet_key_label": "PlantNet API Key",
       "anthropic_key_label": "Anthropic API Key",
+      "key_save": "Save",
       "key_saved": "Saved",
       "key_clear": "Clear",
       "notifications_title": "Notifications",

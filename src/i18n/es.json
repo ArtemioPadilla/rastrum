@@ -2714,6 +2714,7 @@
       "byo_keys_subtitle": "Tus propias claves para identificadores de pago — nunca se envían a nuestros servidores, solo se reenvían por solicitud al proveedor.",
       "plantnet_key_label": "Clave API de PlantNet",
       "anthropic_key_label": "Clave API de Anthropic",
+      "key_save": "Guardar",
       "key_saved": "Guardado",
       "key_clear": "Borrar",
       "notifications_title": "Notificaciones",
