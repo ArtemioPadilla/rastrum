@@ -361,6 +361,29 @@ BEGIN
 END $$;
 ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
 
+-- ────────────────────────────────────────────────────────────────────────────
+-- kairos-fire records the one-time day-3 nudge as kind 'day3_nudge' before it
+-- sends it. The kind CHECK once rejected that row (the error was ignored and
+-- the nudge went out again every 15 minutes).
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  uid CONSTANT uuid := 'dddddddd-0000-0000-0000-000000000003';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (uid, 'day3@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES (uid, 'day3_nudge_test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in, last_sent_at)
+  VALUES (uid, 'day3_nudge', false, now())
+  ON CONFLICT (user_id, kind) DO UPDATE SET last_sent_at = EXCLUDED.last_sent_at;
+  ASSERT (SELECT count(*) FROM public.kairos_subscriptions WHERE user_id = uid AND kind = 'day3_nudge') = 1,
+    'day3_nudge row should be accepted by kairos_subscriptions_kind_check';
+  BEGIN
+    INSERT INTO public.kairos_subscriptions (user_id, kind) VALUES (uid, 'not_a_kind');
+    RAISE EXCEPTION 'kairos_subscriptions accepted an unknown kind';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+
 ROLLBACK;
 
 \echo 'edge-function-rpcs.sql: all assertions passed'
