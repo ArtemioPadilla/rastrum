@@ -1,35 +1,68 @@
 #!/usr/bin/env bash
-# Checks that a database holds every badge key defined in
-# docs/specs/infra/seed-badges.sql. The keys come from the seed itself, so
-# adding a badge to the file is enough.
+# Checks that a database holds every row a seed file under
+# docs/specs/infra/ defines. The keys come from the seed itself, so adding a
+# row to the file is enough. db-apply.yml and db-validate.yml loop over
+# `--names`, so a new seed needs only a case below.
 #
-#   scripts/check-badge-seed.sh --list            print the seed's keys
-#   scripts/check-badge-seed.sh <db-url>          every key is present
-#   scripts/check-badge-seed.sh --exact <db-url>  ... and nothing else (a
-#                                                 fresh database seeded only
-#                                                 from the file)
+#   scripts/check-seed.sh --names                    the seeds, one per line
+#   scripts/check-seed.sh <seed> --file              its SQL file
+#   scripts/check-seed.sh <seed> --list              its keys
+#   scripts/check-seed.sh <seed> <db-url>            every key is present
+#   scripts/check-seed.sh <seed> --exact <db-url>    ... and nothing else (a
+#                                                    fresh database seeded
+#                                                    only from the file)
 #
-# Prints counts and badge keys only.
+# Prints counts and keys only.
 set -euo pipefail
 
-SEED="${SEED_FILE:-docs/specs/infra/seed-badges.sql}"
+NAMES="badges taxon-traits"
+
+if [ "${1:-}" = "--names" ]; then printf '%s\n' $NAMES; exit 0; fi
+seed="${1:?usage: check-seed.sh --names | <seed> [--file | --list | [--exact] <db-url>]}"; shift
+
+# FILE: the seed. KEY: sed -E expression printing one key per row line.
+# ROW: a pattern each row has exactly once (cross-checks KEY). TABLE and
+# KEY_SQL: where the rows land. GAP_SQL (optional): keys that should have
+# been carried further and were not.
+case "$seed" in
+  badges)
+    FILE=docs/specs/infra/seed-badges.sql
+    KEY="s/^\('([a-z0-9_]+)'.*/\1/p"
+    ROW="'\{\"type\":"
+    TABLE=public.badges
+    KEY_SQL="key"
+    GAP_SQL=""
+    ;;
+  taxon-traits)
+    FILE=docs/specs/infra/taxon-traits-seed.sql
+    KEY="s/^[[:space:]]*\('([^']+)', '(en|es)', ARRAY\[.*/\1\/\2/p"
+    ROW="ARRAY\["
+    TABLE=public.taxon_traits_curated
+    KEY_SQL="scientific_name || '/' || lang"
+    # A curated entry whose taxon exists must be in taxon_traits.
+    GAP_SQL="SELECT c.scientific_name || '/' || c.lang FROM public.taxon_traits_curated c
+               JOIN public.taxa t ON t.scientific_name = c.scientific_name
+              WHERE NOT EXISTS (SELECT 1 FROM public.taxon_traits x WHERE x.taxon_id = t.id AND x.lang = c.lang)"
+    ;;
+  *) echo "::error::unknown seed: $seed (known: $NAMES)" >&2; exit 2 ;;
+esac
+FILE="${SEED_FILE:-$FILE}"
+
+case "${1:-}" in --file) echo "$FILE"; exit 0 ;; esac
 
 # Only the INSERT's VALUES list, up to its ON CONFLICT: statements after it
-# (the hidden flag, a rule fix from docs/runbooks/badges.md) add no badges.
-values=$(sed '/^ON CONFLICT/q' "$SEED")
-# One row per badge: a line that opens a VALUES tuple with the quoted key.
-keys=$(grep -oE "^\('[a-z0-9_]+'" <<<"$values" | cut -c3- | tr -d "'" | sort)
-# Every row carries one rule_json literal; the two counts must agree, or the
-# key pattern above missed a row.
-rules=$(grep -cE "'\{\"type\":" <<<"$values" || true)
+# (a flag update, a rule fix) add no rows.
+values=$(sed '/^ON CONFLICT/q' "$FILE")
+keys=$(sed -nE "$KEY" <<<"$values" | sort)
+rows=$(grep -cE "$ROW" <<<"$values" || true)
 nkeys=$(grep -c . <<<"$keys" || true)
-if [ "$nkeys" -eq 0 ] || [ "$nkeys" != "$rules" ]; then
-  echo "::error::seed parse: $nkeys keys but $rules rule literals in $SEED" >&2
+if [ "$nkeys" -eq 0 ] || [ "$nkeys" != "$rows" ]; then
+  echo "::error::$seed: read $nkeys keys but $rows rows in $FILE" >&2
   exit 2
 fi
 dups=$(uniq -d <<<"$keys")
 if [ -n "$dups" ]; then
-  echo "::error::duplicate keys in $SEED: $(echo $dups)" >&2
+  echo "::error::$seed: duplicate keys in $FILE: $(echo $dups)" >&2
   exit 2
 fi
 
@@ -38,34 +71,39 @@ case "${1:-}" in
   --list) printf '%s\n' "$keys"; exit 0 ;;
   --exact) exact=true; shift ;;
 esac
-db="${1:?usage: check-badge-seed.sh [--list | [--exact] <db-url>]}"
+db="${1:?usage: check-seed.sh <seed> [--exact] <db-url>}"
 
-csv=$(paste -sd, <<<"$keys")
-out=$(psql "$db" -v ON_ERROR_STOP=1 -At -F '|' -v keys="$csv" <<'SQL'
-WITH want AS (SELECT unnest(string_to_array(:'keys', ',')) AS key)
+out=$(psql "$db" -v ON_ERROR_STOP=1 -At -F '|' -v keys="$keys" <<SQL
+WITH want AS (SELECT unnest(string_to_array(:'keys', E'\n')) AS key),
+     have AS (SELECT $KEY_SQL AS key FROM $TABLE)
 SELECT
   (SELECT count(*) FROM want),
-  (SELECT count(*) FROM public.badges),
-  (SELECT coalesce(string_agg(w.key, ' ' ORDER BY w.key), '')
-     FROM want w WHERE NOT EXISTS (SELECT 1 FROM public.badges b WHERE b.key = w.key)),
-  (SELECT coalesce(string_agg(b.key, ' ' ORDER BY b.key), '')
-     FROM public.badges b WHERE b.key NOT IN (SELECT key FROM want));
+  (SELECT count(*) FROM have),
+  (SELECT coalesce(string_agg(w.key, ', ' ORDER BY w.key), '')
+     FROM want w WHERE w.key NOT IN (SELECT key FROM have)),
+  (SELECT coalesce(string_agg(h.key, ', ' ORDER BY h.key), '')
+     FROM have h WHERE h.key NOT IN (SELECT key FROM want)),
+  (SELECT coalesce(string_agg(g, ', ' ORDER BY g), '') FROM (${GAP_SQL:-SELECT NULL::text WHERE false}) gap(g));
 SQL
 )
-IFS='|' read -r want have missing extra <<<"$out"
-echo "badges in seed: $want, in database: $have"
+IFS='|' read -r want have missing extra gap <<<"$out"
+echo "$seed: $want in the seed, $have in $TABLE"
 status=0
 if [ -n "$missing" ]; then
-  echo "::error::badges missing from the database: $missing"
+  echo "::error::$seed: missing from the database: $missing"
   status=1
 fi
 if [ -n "$extra" ]; then
   if $exact; then
-    echo "::error::badges in the database but not in the seed: $extra"
+    echo "::error::$seed: in the database but not in the seed: $extra"
     status=1
   else
-    echo "badges in the database but not in the seed: $extra"
+    echo "$seed: in the database but not in the seed: $extra"
   fi
 fi
-[ "$status" -eq 0 ] && echo "every seed badge is present"
+if [ -n "$gap" ]; then
+  echo "::error::$seed: not carried into place: $gap"
+  status=1
+fi
+[ "$status" -eq 0 ] && echo "$seed: every row is present"
 exit "$status"
