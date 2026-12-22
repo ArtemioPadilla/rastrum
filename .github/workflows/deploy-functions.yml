@@ -184,6 +184,7 @@ jobs:
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           RESEND_API_KEY:       ${{ secrets.RESEND_API_KEY }}
           OPERATOR_EMAIL:       ${{ secrets.OPERATOR_EMAIL }}
+          UNSUBSCRIBE_SECRET:   ${{ secrets.UNSUBSCRIBE_SECRET }}
         run: |
           set -e
 
@@ -230,6 +231,9 @@ jobs:
           # Module 26 — report function emails the operator via Resend
           push_secret RESEND_API_KEY        "${RESEND_API_KEY:-}"
           push_secret OPERATOR_EMAIL        "${OPERATOR_EMAIL:-}"
+          # Email unsubscribe links (weekly-digest signs, email-unsubscribe
+          # verifies). Unset: both refuse (503), nothing is sent.
+          push_secret UNSUBSCRIBE_SECRET    "${UNSUBSCRIBE_SECRET:-}"
 
       - name: Classify functions (cron vs standard)
         id: classify
@@ -266,10 +270,14 @@ jobs:
           #                  calls auth.getUser(), returns 401 itself. Edge
           #                  verify_jwt gated the OPTIONS preflight before code
           #                  ran → browser "Failed to fetch" (#1093).
+          #    email-unsubscribe — the reader is not signed in: verifies the
+          #                  HMAC token itself; no UNSUBSCRIBE_SECRET → 503.
+          #    stripe-webhook — Stripe cannot send a JWT: verifies the
+          #                  Stripe-Signature itself; no secret → 503.
           #
           # Module 26 functions (follow / react / report) DO verify JWT.
           CRON_ONLY="${{ steps.classify.outputs.cron_only }}"
-          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error"
+          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error email-unsubscribe stripe-webhook"
           for fn in ${{ steps.targets.outputs.fns }}; do
             EXTRA_FLAGS=""
             if echo " $CRON_ONLY " | grep -q " $fn "; then

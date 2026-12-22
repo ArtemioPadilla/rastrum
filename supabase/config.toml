@@ -98,6 +98,19 @@ verify_jwt = false
 enabled = true
 verify_jwt = false
 
+# email-unsubscribe is opened from an email by a reader who is not signed in;
+# it verifies the HMAC token in the request and fails closed without
+# UNSUBSCRIBE_SECRET. stripe-webhook is called by Stripe, which cannot send a
+# JWT; it verifies the Stripe-Signature header and fails closed without
+# STRIPE_WEBHOOK_SECRET. Both are in OTHER_NO_JWT in deploy-functions.yml.
+[functions.email-unsubscribe]
+enabled = true
+verify_jwt = false
+
+[functions.stripe-webhook]
+enabled = true
+verify_jwt = false
+
 # Parity with deploy-functions.yml (deploy flag wins in prod; both sites
 # kept in sync, enforced by tests/unit/edge-function-jwt-parity.test.ts).
 # Cron-only (CRON_ONLY): pg_cron calls them with X-Cron-Secret and no JWT;

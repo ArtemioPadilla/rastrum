@@ -4204,5 +4204,17 @@
     "method_body": "Counts come from what an anonymous visitor can read, at the time this page was built. AI accuracy comes from the weekly snapshot of the ai_accuracy view; see the algorithms page.",
     "algorithms_link": "About Rastrum’s algorithms",
     "about_link": "All public metrics"
+  },
+  "unsubscribe": {
+    "page_title": "Unsubscribe",
+    "heading": "Stop the weekly email digest?",
+    "body": "You will stop receiving Rastrum's weekly email digest. Your account and observations are not affected, and you can turn emails back on in your notification settings.",
+    "confirm": "Unsubscribe",
+    "working": "Unsubscribing…",
+    "done_heading": "You've been unsubscribed",
+    "done_body": "You will no longer receive the weekly email digest.",
+    "invalid": "This link is not valid. Please use the link from your most recent email.",
+    "error": "Something went wrong. Please try again in a moment.",
+    "manage": "Notification settings"
   }
 }
