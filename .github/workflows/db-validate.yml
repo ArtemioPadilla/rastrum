@@ -74,6 +74,7 @@ jobs:
         # Locally we stub both so the schema can apply.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-supabase-stub.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-default-privileges.sql
 
       - name: Apply supabase-schema.sql (first pass)
         run: |
@@ -536,6 +537,24 @@ jobs:
               | psql "$DATABASE_URL" -v ON_ERROR_STOP=1
           fi
 
+      - name: Apply every seed twice and check its keys
+        # db-apply.yml applies the seeds after the schema on every relevant
+        # push; applying each twice here proves it parses and is replay-safe.
+        # --exact: the ephemeral DB holds only seeded rows, so the key
+        # count read from each file must match its table exactly.
+        run: |
+          set -euo pipefail
+          for s in $(bash scripts/check-seed.sh --names); do
+            f=$(bash scripts/check-seed.sh "$s" --file)
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f" > /dev/null
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f" > /dev/null
+            bash scripts/check-seed.sh "$s" --exact "$DATABASE_URL"
+          done
+
+      - name: Run seed regression suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/seeds.sql
+
       - name: Sentinel verify on the ephemeral DB
         # Single source of truth in scripts/db-sentinel.sql — same script
         # the production db-apply workflow runs. Adding a new module's
@@ -596,6 +615,22 @@ jobs:
       - name: Run chat-function regression suite
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/chat.sql
+
+      - name: Run social-graph regression suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/social-rls.sql
+
+      - name: Run species-list regression suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/species-lists.sql
+
+      - name: Run job-heartbeats suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/job-heartbeats.sql
+
+      - name: Run NOM-059 lists-by-date suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/nom059-by-date.sql
 
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert
@@ -697,6 +732,7 @@ jobs:
       - name: Apply the schema
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-supabase-stub.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-default-privileges.sql > /dev/null
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
             -c 'CREATE SCHEMA IF NOT EXISTS ci_tools' \
@@ -727,3 +763,16 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -f scripts/client-schema-catalog.sql > "$RUNNER_TEMP/catalog.json"
           node scripts/check-client-schema-contract.mjs "$RUNNER_TEMP/catalog.json"
+
+      # Last: it adds fixture rows. ops-heartbeat runs the same query in
+      # production (scripts/sql/heartbeat-stale-artefacts.sql).
+      - name: Stale-artefact heartbeat query
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f tests/sql/heartbeat-stale-artefacts-fixture.sql > /dev/null
+          got=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -f scripts/sql/heartbeat-stale-artefacts.sql | cut -d' ' -f1 | xargs)
+          want="admin-health-digest-weekly enrich-environment-nightly gc_orphan_media plantnet-quota-daily refresh-taxon-rarity-nightly"
+          if [ "$got" != "$want" ]; then
+            echo "::error::stale-artefact query: got [$got], want [$want]"
+            exit 1
+          fi
+          echo "stale-artefact query: ok"

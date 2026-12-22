@@ -149,8 +149,9 @@ jobs:
             else
               echo "→ last complete deploy: ${BASE:0:7}"
               CHANGED=$(git diff --name-only "$BASE" "$HEAD")
-              if grep -qE '^(\.github/workflows/deploy-functions\.yml|supabase/functions/_)' <<<"$CHANGED"; then
-                echo "→ workflow or _shared changed; deploying all functions"
+              # deno.json (versions) and deno.lock (hashes) go into every bundle.
+              if grep -qE '^(\.github/workflows/deploy-functions\.yml|supabase/functions/_|supabase/functions/deno\.(json|lock)$)' <<<"$CHANGED"; then
+                echo "→ workflow, _shared or dependencies changed; deploying all functions"
                 FNS="$ALL_FNS"
               else
                 # A deleted function's directory is gone; only deploy what exists.
@@ -261,6 +262,13 @@ jobs:
           # is left.
           : > "$RUNNER_TEMP/deployed"
           failed=""
+          # The CLI bundles in Docker, which applies supabase/functions/
+          # deno.json (and its local _vendor files). Without Docker it falls back to
+          # bundling on the server, so stop instead.
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::Docker is not running; not deploying without the local bundler"
+            exit 1
+          fi
           # Two categories of functions skip JWT verification at the Edge layer:
           #
           # 1. Cron-only (from classify step) — called by pg_cron with the
@@ -284,10 +292,13 @@ jobs:
           #                  ran → browser "Failed to fetch" (#1093).
           #    email-unsubscribe — the reader is not signed in: verifies the
           #                  HMAC token itself; no UNSUBSCRIBE_SECRET → 503.
+          #    enrich-environment — self-gates: a user JWT via auth.getUser
+          #                  (owner only) for sync, X-Cron-Secret for the
+          #                  nightly batch, which sends no bearer.
           #
           # Module 26 functions (follow / react / report) DO verify JWT.
           CRON_ONLY="${{ steps.classify.outputs.cron_only }}"
-          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error email-unsubscribe"
+          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error email-unsubscribe enrich-environment"
           for fn in ${{ steps.targets.outputs.fns }}; do
             EXTRA_FLAGS=""
             if grep -q " $fn " <<<" $CRON_ONLY "; then

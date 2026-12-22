@@ -1,8 +1,9 @@
 /**
  * user-merge handler — merge two accounts belonging to the same person.
  *
- * Marked as irreversible: the two-person-rule gate (PR14) fires before
- * execute() is called when enforce_two_person_irreversible is true.
+ * Marked as irreversible and listed in IRREVERSIBLE_OPS: while
+ * enforce_two_person_irreversible is on, the dispatcher refuses a direct
+ * call and the merge runs only through proposal.create + proposal.approve.
  *
  * The heavy FK-rewrite logic lives in the merge_user_accounts() SECURITY
  * DEFINER RPC (see supabase-schema.sql) so all table touches run in one
@@ -13,8 +14,8 @@
  * Irreversible: true
  */
 
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { z } from 'https://esm.sh/zod@3.23.8';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
 import type { Actor } from '../_shared/auth.ts';
 import type { ActionHandler, ActionResult } from './role-grant.ts';
 

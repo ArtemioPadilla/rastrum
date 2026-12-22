@@ -52,9 +52,13 @@ workflow syncs it to the Edge Functions (an empty value leaves the stored
 one alone). Or set it directly in Supabase Dashboard → **Project Settings →
 Edge Functions → Secrets**.
 
-Without it, `weekly-digest` sends nothing and answers 200
-`{ "sent": 0, "disabled": "unsubscribe_secret_missing" }` (so the hourly
-cron does not raise an alert), and `email-unsubscribe` answers 503.
+Without it (or without `RESEND_API_KEY`), `weekly-digest` with the flag on
+sends nothing and answers 503
+`{ "sent": 0, "error": "not_configured", "missing": ["UNSUBSCRIBE_SECRET"] }`,
+which the ops heartbeat reports; with the flag off it answers 200
+`{ "sent": 0, "disabled": "flag_off" }` whatever is configured, so the
+hourly cron raises no alert while the digest is off on purpose.
+`email-unsubscribe` answers 503 without the secret.
 
 ---
 
@@ -114,8 +118,8 @@ Expected response (outside a recipient's Monday 14:00 nobody is due):
 { "total_eligible": 12, "sent": 12, "failed": 0 }
 ```
 
-While off: `{ "sent": 0, "disabled": "flag_off" }` or
-`{ "sent": 0, "disabled": "unsubscribe_secret_missing" }`.
+While off: `{ "sent": 0, "disabled": "flag_off" }` (200). On but missing a
+secret: 503 `{ "sent": 0, "error": "not_configured", "missing": [...] }`.
 
 ---
 

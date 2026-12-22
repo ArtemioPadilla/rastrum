@@ -30,8 +30,8 @@
  *   PLANTNET_API_KEY        PlantNet v2 API (optional — no-op if unset)
  *   SUPABASE_SERVICE_ROLE_KEY  Write-path for identifications rows + sponsorship lookups
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   resolveSponsorship,
   decryptCredential,
@@ -139,6 +139,7 @@ type CascadeAttempt = {
 };
 
 import { isPlantLikeHint } from './_helpers.ts';
+import { buildCredentialChain, tryCredentialChain, type CredSupplier } from './credential-chain.ts';
 import { CASCADE_ONLY, decideIdentificationWrite, timingSafeEqual, type ObserverLookup } from './write-auth.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -205,7 +206,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 // ─────────────── runner: PlantNet ───────────────
 
 async function callPlantNet(
-  imageBytes: Uint8Array,
+  imageBytes: Uint8Array<ArrayBuffer>,
   clientKey?: string,
   signal?: AbortSignal,
 ): Promise<IDResult | null> {
@@ -604,7 +605,7 @@ export async function handler(req: Request): Promise<Response> {
   // image_url. Both paths can throw (malformed base64, non-OK fetch); a
   // bad image is a client/input problem, not a server fault — return a
   // clean 422 JSON instead of an opaque 500 so the caller can show why.
-  let imageBytes: Uint8Array;
+  let imageBytes: Uint8Array<ArrayBuffer>;
   try {
     if (body.image_data) {
       const base64 = body.image_data.replace(/^data:[^;]+;base64,/, '');
@@ -765,69 +766,41 @@ export async function handler(req: Request): Promise<Response> {
     }
   };
 
-  // Build the ordered chain. Personal cred is already resolved; BYO is
-  // trivial; sponsorship and pool are async lazy suppliers.
-  // We use a discriminated union so TypeScript can distinguish sync vs async.
-  type CredSupplier =
-    | { kind: 'resolved'; value: CredentialWithMeta | null }
-    | { kind: 'sync';     fn: () => CredentialWithMeta | null }
-    | { kind: 'async';    fn: () => Promise<CredentialWithMeta | null> };
+  const credChain = buildCredentialChain<CredentialWithMeta>({
+    personal: personalCred,
+    byo: byoSupplier,
+    sponsorship: sponsorshipSupplier,
+    pool: poolSupplier,
+  });
 
-  const credChain: CredSupplier[] = [
-    { kind: 'resolved', value: personalCred },
-    { kind: 'sync',     fn: byoSupplier },
-    { kind: 'async',    fn: sponsorshipSupplier },
-    { kind: 'async',    fn: poolSupplier },
-  ];
-
-  /**
-   * Try each credential supplier in order. On 401, log a structured
-   * warning (no secret) and continue to the next. Returns the first
-   * successful result plus which credential won.
-   */
-  async function callClaudeWithFallback(
+  function callClaudeWithFallback(
     imgBytes: Uint8Array,
     mime: string,
     context: Omit<ClaudeContext, 'credential' | 'resolvedCredential'>,
-    chain: CredSupplier[],
+    chain: CredSupplier<CredentialWithMeta>[],
   ): Promise<{ result: IDResult | null; winner: CredentialWithMeta | null }> {
-    for (const supplier of chain) {
-      let meta: CredentialWithMeta | null;
-      if (supplier.kind === 'resolved') {
-        meta = supplier.value;
-      } else if (supplier.kind === 'sync') {
-        meta = supplier.fn();
-      } else {
-        meta = await supplier.fn();
-      }
-      if (!meta) continue;
-
-      try {
-        const r = await callClaudeHaiku(imgBytes, mime, {
-          ...context,
-          credential: { secret: meta.cred.secret, kind: meta.cred.kind as CredentialKind },
-          resolvedCredential: meta.cred,
-        });
-        return { result: r, winner: meta };
-      } catch (err) {
-        if (err instanceof CredentialUnauthorizedError) {
-          console.warn(`[identify] credential 401 on label=${meta.label} kind=${meta.cred.kind} — falling through to next (user_id=${beneficiaryId ?? 'anon'})`);
-          // Best-effort structured log — never blocks.
-          if (serviceRole && supabaseUrl) {
-            reportFunctionError(
-              db(),
-              'identify',
-              'byo_401_fallthrough',
-              beneficiaryId,
-              { credential_label: meta.label, credential_kind: meta.cred.kind },
-            ).catch(() => {/* swallow — reporter is best-effort */});
-          }
-          continue;
+    return tryCredentialChain(
+      chain,
+      (meta) => callClaudeHaiku(imgBytes, mime, {
+        ...context,
+        credential: { secret: meta.cred.secret, kind: meta.cred.kind as CredentialKind },
+        resolvedCredential: meta.cred,
+      }),
+      (err) => err instanceof CredentialUnauthorizedError,
+      (meta) => {
+        console.warn(`[identify] credential 401 on label=${meta.label} kind=${meta.cred.kind} — falling through to next (user_id=${beneficiaryId ?? 'anon'})`);
+        // Best-effort structured log — never blocks.
+        if (serviceRole && supabaseUrl) {
+          reportFunctionError(
+            db(),
+            'identify',
+            'byo_401_fallthrough',
+            beneficiaryId,
+            { credential_label: meta.label, credential_kind: meta.cred.kind },
+          ).catch(() => {/* swallow — reporter is best-effort */});
         }
-        throw err;
-      }
-    }
-    return { result: null, winner: null };
+      },
+    );
   }
 
   // Snapshot the resolved state after identification so usage recording

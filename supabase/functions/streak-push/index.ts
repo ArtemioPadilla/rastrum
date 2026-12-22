@@ -32,8 +32,8 @@
  * quiet hours from Profile → Notifications. A preference that cannot be
  * read means no push (pref_unknown, one function_errors row per run).
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { countVerdict, localHour, newConsentCounts, pushVerdict, resolveTz, type ConsentRow } from '../_shared/push-consent.ts';
@@ -194,9 +194,11 @@ export async function handler(
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
+  // 503, not 200: a run that cannot send anything must show up in the ops
+  // heartbeat (it alerts on non-2xx) instead of looking like "0 to send".
   if (!vapidPub || !vapidPriv) {
     return new Response(JSON.stringify({ error: 'vapid_unconfigured', sent: 0 }), {
-      status: 200,
+      status: 503,
       headers: { 'content-type': 'application/json' },
     });
   }

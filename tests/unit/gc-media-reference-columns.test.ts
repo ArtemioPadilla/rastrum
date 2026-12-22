@@ -32,6 +32,7 @@ const EXCLUDED: Record<string, string> = {
   'taxa.description_en_source_url': 'external citation for the description',
   'taxa.description_es_source_url': 'external citation for the description',
   'taxon_traits.source_url': 'external citation',
+  'taxon_traits_curated.source_url': 'external citation',
   'migration_windows.source_url': 'external citation',
   'karma_milestones.icon': 'an emoji (seeded in the schema), not a URL',
 };

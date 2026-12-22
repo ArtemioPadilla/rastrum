@@ -10,8 +10,20 @@ import { describe, it, expect } from 'vitest';
 import { readPoint } from '../../supabase/functions/_shared/geo';
 import {
   publicCoordinates,
+  exactCoordinates,
   rowLicense,
   licenseUrl,
+  licenceCode,
+  strictestLicence,
+  handle,
+  isPrivateProfile,
+  identifiedBy,
+  taxonRankTerm,
+  vitality,
+  degreeOfEstablishment,
+  lifeStage,
+  occurrenceReference,
+  LICENCES,
   CELL_DEG,
 } from '../../supabase/functions/export-dwca/occurrence';
 
@@ -87,16 +99,87 @@ describe('publicCoordinates', () => {
 
 describe('license per record', () => {
   it('prefers the observation, then the observer, then the dataset', () => {
-    expect(rowLicense('CC BY-NC 4.0', 'CC0', 'CC0-1.0')).toBe('CC BY-NC 4.0');
-    expect(rowLicense(null, 'CC BY 4.0', 'CC0-1.0')).toBe('CC BY 4.0');
-    expect(rowLicense(null, null, 'CC0-1.0')).toBe('CC0-1.0');
+    expect(rowLicense('CC BY-NC 4.0', 'CC0', 'CC0')).toBe('CC BY-NC 4.0');
+    expect(rowLicense(null, 'CC BY 4.0', 'CC0')).toBe('CC BY 4.0');
+    expect(rowLicense(null, null, 'CC BY 4.0')).toBe('CC BY 4.0');
+    expect(rowLicense('nonsense', null, 'CC0')).toBe('CC0');
   });
 
   it.each([
-    ['CC0', 'https://creativecommons.org/publicdomain/zero/1.0/'],
-    ['CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'],
-    ['CC BY-NC 4.0', 'https://creativecommons.org/licenses/by-nc/4.0/'],
-  ])('%s is published as its URL', (label, url) => {
-    expect(licenseUrl(label)).toBe(url);
+    ['CC0', 'http://creativecommons.org/publicdomain/zero/1.0/legalcode'],
+    ['CC BY 4.0', 'http://creativecommons.org/licenses/by/4.0/legalcode'],
+    ['CC BY-NC 4.0', 'http://creativecommons.org/licenses/by-nc/4.0/legalcode'],
+  ] as const)('%s is published as the URI the IPT manual gives', (code, url) => {
+    expect(licenseUrl(code)).toBe(url);
+    expect(LICENCES[code].uri).toBe(url);
+  });
+
+  it.each([
+    ['CC0', 'CC0'], ['CC0-1.0', 'CC0'], ['https://creativecommons.org/publicdomain/zero/1.0/', 'CC0'],
+    ['CC BY 4.0', 'CC BY 4.0'], ['CC-BY-4.0', 'CC BY 4.0'], ['http://creativecommons.org/licenses/by/4.0/legalcode', 'CC BY 4.0'],
+    ['CC BY-NC 4.0', 'CC BY-NC 4.0'], ['cc-by-nc-4.0', 'CC BY-NC 4.0'],
+    ['GPL', null], ['', null], [null, null],
+  ])('reads %s', (value, code) => {
+    expect(licenceCode(value)).toBe(code);
+  });
+
+  it('the dataset licence is the strictest one', () => {
+    expect(strictestLicence([])).toBe('CC0');
+    expect(strictestLicence(['CC0', 'CC BY 4.0'])).toBe('CC BY 4.0');
+    expect(strictestLicence(['CC BY-NC 4.0', 'CC0', 'CC BY 4.0'])).toBe('CC BY-NC 4.0');
+  });
+});
+
+describe('people', () => {
+  const ana = { username: 'ana', profile_public: true, profile_privacy: { profile: 'public' } };
+
+  it('a private profile is never named', () => {
+    expect(handle(ana)).toBe('ana');
+    expect(handle({ ...ana, profile_public: false })).toBe('');
+    expect(handle({ ...ana, profile_privacy: { profile: 'private' } })).toBe('');
+    expect(handle({ ...ana, profile_privacy: { profile: 'signed_in' } })).toBe(''); // the archive is read signed out
+    expect(handle({ ...ana, profile_privacy: {} })).toBe(''); // a missing facet reads as signed-in only
+    expect(isPrivateProfile({ ...ana, profile_privacy: { profile: 'signed_in' } })).toBe(false);
+    expect(handle(null)).toBe('');
+    expect(isPrivateProfile(null)).toBe(true);
+  });
+
+  it('identifiedBy names a model, else the validator, else the observer', () => {
+    expect(identifiedBy('plantnet', null, ana)).toMatch(/^Pl@ntNet/);
+    expect(identifiedBy('gemini', null, ana)).toMatch(/automated identification/);
+    expect(identifiedBy('some_new_model', null, ana)).toBe('Automated identification');
+    expect(identifiedBy('human', { username: 'beto', profile_public: true, profile_privacy: { profile: 'public' } }, ana)).toBe('beto');
+    expect(identifiedBy('human', { username: 'beto', profile_public: false }, ana)).toBe('');
+    expect(identifiedBy('human', null, ana)).toBe('ana');
+    expect(identifiedBy(null, null, ana)).toBe('');
+  });
+});
+
+describe('vocabularies', () => {
+  it.each([['species', 'species'], ['Genus', 'genus'], ['subspecies', ''], [null, '']])('taxonRank %s', (r, v) => {
+    expect(taxonRankTerm(r)).toBe(v);
+  });
+  it.each([['alive', 'alive'], ['injured', 'alive'], ['dead', 'dead'], ['unknown', ''], [null, '']])('vitality %s', (s, v) => {
+    expect(vitality(s)).toBe(v);
+  });
+  it.each([['wild', ''], ['uncertain', ''], ['cultivated', 'cultivated'], ['captive', 'captive']])('degreeOfEstablishment %s', (m, v) => {
+    expect(degreeOfEstablishment(m)).toBe(v);
+  });
+  it('lifeStage drops unknown', () => {
+    expect(lifeStage('larva')).toBe('larva');
+    expect(lifeStage('unknown')).toBe('');
+  });
+  it('references is the observation page', () => {
+    expect(occurrenceReference('abc')).toBe('https://rastrum.org/share/obs/?id=abc');
+  });
+});
+
+describe('exactCoordinates', () => {
+  it('states an exact point as exact', () => {
+    expect(exactCoordinates({ lat: 19.43, lng: -99.13 }, 6.6)).toEqual({
+      decimalLatitude: 19.43, decimalLongitude: -99.13, coordinateUncertaintyInMeters: 7,
+      dataGeneralizations: '', informationWithheld: '',
+    });
+    expect(exactCoordinates(null, 5).decimalLatitude).toBe('');
   });
 });

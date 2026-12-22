@@ -38,43 +38,45 @@ interface RpcDailyRow {
   calls: number;
 }
 
-/** Shape returned by the pool_unique_users RPC. */
-interface RpcUniqueUsersRow {
-  unique_users: number;
-}
 
 /**
  * Fetch analytics for a single sponsor pool.
  *
  * Accepts a Supabase client so the caller controls auth context and the
- * function stays testable (no singleton import).
+ * function stays testable (no singleton import). Null when there is no such
+ * pool; a read that fails throws, so the dashboard can say so instead of
+ * showing zeros.
  */
 export async function fetchPoolAnalytics(
   supabase: SupabaseClient,
   poolId: string,
 ): Promise<PoolAnalytics | null> {
   // Pool metadata
-  const { data: pool } = await supabase
+  const { data: pool, error: poolError } = await supabase
     .from('sponsor_pools')
     .select('id, total_cap, used')
     .eq('id', poolId)
-    .single();
-
+    .maybeSingle();
+  if (poolError) throw poolError;
   if (!pool) return null;
 
   const typedPool = pool as { id: string; total_cap: number; used: number };
 
   // Top taxa detected via this pool
-  const { data: taxa } = await supabase.rpc('pool_top_taxa', { p_pool_id: poolId });
+  const { data: taxa, error: taxaError } = await supabase.rpc('pool_top_taxa', { p_pool_id: poolId });
+  if (taxaError) throw taxaError;
 
   // Daily usage histogram
-  const { data: daily } = await supabase.rpc('pool_daily_usage', { p_pool_id: poolId });
+  const { data: daily, error: dailyError } = await supabase.rpc('pool_daily_usage', { p_pool_id: poolId });
+  if (dailyError) throw dailyError;
 
-  // Unique beneficiary count
-  const { data: usersData } = await supabase.rpc('pool_unique_users', { p_pool_id: poolId });
-
-  const uniqueUsersRow = (usersData as RpcUniqueUsersRow[] | null)?.[0];
-  const uniqueUsers = uniqueUsersRow?.unique_users ?? 0;
+  // Unique beneficiaries since the pool began: pool_beneficiaries returns
+  // one row per user, and only to the pool's sponsor.
+  const { data: usersData, error: usersError } = await supabase.rpc('pool_beneficiaries', {
+    p_pool_id: poolId, p_since: '2000-01-01',
+  });
+  if (usersError) throw usersError;
+  const uniqueUsers = (usersData as unknown[] | null)?.length ?? 0;
 
   const topTaxa: PoolAnalytics['topTaxa'] = ((taxa as RpcTaxaRow[] | null) ?? [])
     .slice(0, 10)

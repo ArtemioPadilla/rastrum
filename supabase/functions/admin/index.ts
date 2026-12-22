@@ -10,8 +10,8 @@
  *
  * Reason field is mandatory; minimum 5 chars enforced here.
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
 import { verifyJwtAndLoadRoles, requireRole, HttpError } from './_shared/auth.ts';
 import { insertAuditRow } from './_shared/audit.ts';
 import { checkRateLimit } from './_shared/rate-limit.ts';
@@ -122,16 +122,19 @@ export async function handler(req: Request): Promise<Response> {
       .eq('key', 'enforce_two_person_irreversible')
       .maybeSingle();
     const flagEnabled = Boolean((flagRow as { value?: boolean } | null)?.value);
-    const enforcement = checkIrreversibleEnforcement(action, payload, flagEnabled);
+    // A request from the console is never the second leg of a proposal
+    // (proposal.approve runs the inner handler itself), so a client-sent
+    // _via_proposal is dropped before the gate reads it.
+    const cleanPayload = stripViaProposal(payload);
+    const enforcement = checkIrreversibleEnforcement(action, cleanPayload, flagEnabled);
     if (!enforcement.allowed) {
       return json({ error: enforcement.reason, code: enforcement.code }, 403, req);
     }
 
     // Strip the internal-only marker before validating against the
     // handler's Zod schema — the schema may reject unknown keys.
-    const cleanPayload = stripViaProposal(payload);
     const parsed = handler.payloadSchema.safeParse(cleanPayload);
-    if (!parsed.success) return json({ error: 'invalid payload', issues: parsed.error.issues }, 400);
+    if (!parsed.success) return json({ error: 'invalid payload', issues: parsed.error.issues }, 400, req);
 
     const result = await handler.execute(admin, parsed.data, actor, reason);
 

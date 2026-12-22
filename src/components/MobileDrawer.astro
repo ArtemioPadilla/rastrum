@@ -31,6 +31,7 @@ const chatPath           = getLocalizedPath(lang, routes.chat[locale] + '/');
 const exploreMapPath        = getLocalizedPath(lang, routes.exploreMap[locale] + '/');
 const exploreRecentPath     = getLocalizedPath(lang, routes.exploreRecent[locale] + '/');
 const exploreSpeciesPath    = getLocalizedPath(lang, routes.exploreSpecies[locale] + '/');
+const speciesGuidePath      = getLocalizedPath(lang, routes.species[locale] + '/');
 const exploreValidatePath   = getLocalizedPath(lang, routes.exploreValidate[locale] + '/');
 const projectsPath          = getLocalizedPath(lang, routes.projects[locale] + '/');
 const communityObserversBase    = getLocalizedPath(lang, routes.communityObservers[locale] + '/');
@@ -95,6 +96,7 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
       <a href={exploreRecentPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.nav.explore_dropdown.recent}</a>
       <a href={watchlistPath}      class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.nav.explore_dropdown.watchlist}</a>
       <a href={exploreSpeciesPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.nav.explore_dropdown.species}</a>
+      <a href={speciesGuidePath}   class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.nav.explore_dropdown.species_guide}</a>
       <a href={exploreValidatePath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{validateLabel}</a>
       <a href={projectsPath}        class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{projectsLabel}</a>
 
@@ -253,6 +255,12 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
   })();
 
   signOutBtn?.addEventListener('click', async () => {
+    // Observations not uploaded yet would be lost if this browser's data is
+    // cleared after signing out: ask first (default: stay signed in).
+    const goAhead = await import('../lib/unsynced')
+      .then((m) => m.confirmSignOutWithUnsynced((document.documentElement.lang === 'es' ? 'es' : 'en')))
+      .catch(() => true);
+    if (!goAhead) return;
     try { await signOut(); } catch { /* dead refresh token — fall through to local cleanup */ }
     try {
       window.posthog?.reset();

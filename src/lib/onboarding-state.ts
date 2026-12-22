@@ -43,6 +43,8 @@ export const LEGACY_KEYS = {
 
 export type PrivacyPreset = 'open_scientist' | 'researcher' | 'private_observer';
 
+export interface FirstObsWelcome { obs: string; at: string; shown: boolean }
+
 export interface UserOnboardingState {
   version: 1;
   /** ISO timestamp when the main OnboardingTour completed. */
@@ -72,6 +74,13 @@ export interface UserOnboardingState {
   /** Whether the identify-mode migration notice has been shown. */
   identifyModeNoticeShown: boolean;
   /**
+   * The first-observation welcome, per account (keyed by user id) so two
+   * people on one device each get their own, and never each other's.
+   * `obs` is the account's first synced observation, `at` when this device
+   * saw it sync, `shown` whether the welcome was shown or let go.
+   */
+  firstObsWelcomes: Record<string, FirstObsWelcome>;
+  /**
    * Viewer opted to see sensitive observation photos (graphic content or
    * dead organisms) without the blur placeholder (#1221). Default false.
    */
@@ -92,6 +101,7 @@ function defaultState(): UserOnboardingState {
     pwaInstalled: false,
     guidesSeen: {},
     identifyModeNoticeShown: false,
+    firstObsWelcomes: {},
     showSensitiveMedia: false,
   };
 }
@@ -219,14 +229,33 @@ export function getOnboardingState(): UserOnboardingState {
   return cached;
 }
 
+/**
+ * Merges welcome entries: an account's first record stays (its `obs` is the
+ * one that was first), and `shown` once true stays true. Every write merges
+ * with what storage holds now, so a tab holding an older copy can neither
+ * drop an entry another tab added nor bring back a welcome already shown.
+ */
+function mergeWelcomes(...maps: Array<Record<string, FirstObsWelcome> | undefined>): Record<string, FirstObsWelcome> {
+  const out: Record<string, FirstObsWelcome> = {};
+  for (const m of maps) {
+    for (const [uid, e] of Object.entries(m ?? {})) {
+      const prev = out[uid];
+      out[uid] = prev ? { ...prev, shown: prev.shown || e.shown } : { ...e };
+    }
+  }
+  return out;
+}
+
 export function setOnboardingState(patch: Partial<UserOnboardingState>): UserOnboardingState {
   const current = getOnboardingState();
+  const stored = readStored();
   const next: UserOnboardingState = {
     ...current,
     ...patch,
     guidesSeen: patch.guidesSeen
       ? { ...current.guidesSeen, ...patch.guidesSeen }
       : current.guidesSeen,
+    firstObsWelcomes: mergeWelcomes(stored?.firstObsWelcomes, current.firstObsWelcomes, patch.firstObsWelcomes),
     version: 1,
   };
   cached = next;
@@ -254,6 +283,25 @@ export function markFirstObsSynced(at: Date = new Date()): UserOnboardingState {
   const current = getOnboardingState();
   if (current.firstObsSyncedAt) return current;
   return setOnboardingState({ firstObsSyncedAt: at.toISOString() });
+}
+
+/** Records an account's first synced observation, once per account. */
+export function recordFirstObservation(userId: string, obsId: string, at: Date = new Date()): UserOnboardingState {
+  if (firstObsWelcomeFor(userId)) return getOnboardingState();
+  return setOnboardingState({ firstObsWelcomes: { [userId]: { obs: obsId, at: at.toISOString(), shown: false } } });
+}
+
+/** This account's welcome entry, if any, as storage holds it now (another tab may have changed it). */
+export function firstObsWelcomeFor(userId: string): FirstObsWelcome | null {
+  const all = mergeWelcomes(readStored()?.firstObsWelcomes, getOnboardingState().firstObsWelcomes);
+  return all[userId] ?? null;
+}
+
+/** The welcome was shown, or will never be: it does not come back. */
+export function markFirstObsWelcomeDone(userId: string): UserOnboardingState {
+  const entry = firstObsWelcomeFor(userId);
+  if (!entry || entry.shown) return getOnboardingState();
+  return setOnboardingState({ firstObsWelcomes: { [userId]: { ...entry, shown: true } } });
 }
 
 export function setPrivacyPreset(preset: PrivacyPreset): UserOnboardingState {

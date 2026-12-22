@@ -22,6 +22,13 @@
 --                          days of the oldest. Nothing finer: the digest is
 --                          public and the community small, so a type or a
 --                          weekly count could point at the reported person.
+--   funnel                 accounts as of the end of the digest week: how
+--                          many joined, recorded a first observation, and
+--                          recorded another at least 24 hours after it
+--                          (24 hours, not another date: one evening in
+--                          Mexico spans two UTC dates). "recent" is the
+--                          same for those who joined in the 28 days before
+--                          that moment.
 WITH bounds AS (
   SELECT (:'week_start')::date AS w0
 ),
@@ -88,6 +95,30 @@ rep AS (
     'waiting', (SELECT count(*) FROM waiting),
     'oldest_waiting_days', (SELECT floor(extract(epoch FROM (now() - min(created_at))) / 86400)::int FROM waiting)
   ) AS doc
+),
+member AS (
+  SELECT u.joined_at >= w.t1 - interval '28 days' AS recent,
+         count(o.id) > 0 AS observed,
+         coalesce(max(o.created_at) - min(o.created_at) >= interval '24 hours', false) AS came_back
+    FROM public.users u
+    JOIN weeks w ON w.k = 0
+    LEFT JOIN public.observations o
+      ON o.observer_id = u.id AND o.sync_status = 'synced' AND o.created_at < w.t1
+   WHERE u.joined_at < w.t1
+   GROUP BY u.id, u.joined_at, w.t1
+),
+funnel AS (
+  SELECT json_build_object(
+    'all', json_build_object(
+      'joined', count(*),
+      'observed', count(*) FILTER (WHERE observed),
+      'came_back', count(*) FILTER (WHERE came_back)),
+    'recent', json_build_object(
+      'joined', count(*) FILTER (WHERE recent),
+      'observed', count(*) FILTER (WHERE recent AND observed),
+      'came_back', count(*) FILTER (WHERE recent AND came_back))
+  ) AS doc
+    FROM member
 )
 SELECT json_build_object(
   'weeks', (SELECT json_agg(json_build_object(
@@ -100,5 +131,6 @@ SELECT json_build_object(
   'ids_by_source_kingdom', coalesce((SELECT json_agg(json_build_object('source', source, 'kingdom', kingdom, 'n', n)) FROM ids), '[]'::json),
   'ai_accuracy_week', (SELECT iso_week::text FROM acc_week),
   'ai_accuracy', coalesce((SELECT json_agg(json_build_object('source', source, 'n', n, 'n_exact', n_exact, 'exact_rate', exact_rate)) FROM acc), '[]'::json),
-  'reports', (SELECT doc FROM rep)
+  'reports', (SELECT doc FROM rep),
+  'funnel', (SELECT doc FROM funnel)
 );

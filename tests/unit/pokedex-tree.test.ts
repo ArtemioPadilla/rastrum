@@ -4,58 +4,15 @@
  * Tests the tree-building helper that groups observed DexRows into
  * a Kingdom → … → Species hierarchy.
  *
- * We re-implement the logic from PokedexView (extracting pure functions
- * from the script block). The tests cover: grouping by kingdom, correct
- * observation counts, sorting by observed count, and leaf nodes.
+ * buildObservedTree comes from src/lib/pokedex-tree.ts, which PokedexView
+ * imports. The tests cover grouping by kingdom, observation counts and leaf
+ * nodes.
  */
 import { describe, it, expect } from 'vitest';
 
-// ── Re-implement buildObservedTree from PokedexView.astro ─────────────────
+import { buildObservedTree } from '../../src/lib/pokedex-tree';
 
-type DexRow = {
-  taxon_id: string;
-  scientific_name: string;
-  kingdom: string | null;
-  obs_count: number;
-};
-
-type TreeNodeState = {
-  name: string;
-  rank: string;
-  observed: number;
-  total: number;
-  children: TreeNodeState[];
-};
-
-type NodeMap = Map<string, { observed: number; children: NodeMap; rank: string }>;
-
-function toNode(name: string, data: { observed: number; children: NodeMap; rank: string }): TreeNodeState {
-  const children = Array.from(data.children.entries()).map(([n, d]) => toNode(n, d));
-  return { name, rank: data.rank, observed: data.observed, total: children.length || 1, children };
-}
-
-function buildObservedTree(rows: DexRow[]): TreeNodeState {
-  const root: NodeMap = new Map();
-  for (const r of rows) {
-    const path: Array<{ rank: string; name: string }> = [];
-    if (r.kingdom) path.push({ rank: 'Kingdom', name: r.kingdom });
-    path.push({ rank: 'Species', name: r.scientific_name });
-
-    let cur = root;
-    for (const step of path) {
-      if (!cur.has(step.name)) {
-        cur.set(step.name, { observed: 0, children: new Map(), rank: step.rank });
-      }
-      const node = cur.get(step.name)!;
-      node.observed += r.obs_count ?? 1;
-      cur = node.children;
-    }
-  }
-
-  const children = Array.from(root.entries()).map(([n, d]) => toNode(n, d));
-  const totalObs = children.reduce((s, c) => s + c.observed, 0);
-  return { name: 'root', rank: 'root', observed: totalObs, total: children.length, children };
-}
+type DexRow = { taxon_id: string; scientific_name: string; kingdom: string | null; obs_count: number };
 
 function row(over: Partial<DexRow>): DexRow {
   return {
@@ -149,5 +106,17 @@ describe('#707 — Pokédex taxonomic tree', () => {
     // Map-based deduplication: same name → merged into one node
     expect(animalia.children).toHaveLength(1);
     expect(animalia.children[0].observed).toBe(5); // 2 + 3
+  });
+});
+
+describe('#707 — node totals', () => {
+  it('a species counts as 1, a kingdom as its number of species', () => {
+    const tree = buildObservedTree([
+      row({ scientific_name: 'Aa a', kingdom: 'Plantae' }),
+      row({ scientific_name: 'Bb b', kingdom: 'Plantae', obs_count: 4 }),
+    ]);
+    const plantae = tree.children[0];
+    expect(plantae.total).toBe(2);
+    expect(plantae.children.map((c) => c.total)).toEqual([1, 1]);
   });
 });

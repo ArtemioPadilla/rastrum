@@ -81,6 +81,8 @@ export function inQuietHours(prefs: unknown, tz: string, now: Date): boolean {
 /**
  * The verdict for one push. `row` is the person's users row (undefined when
  * it could not be read); `deviceTz` is the push subscription's timezone.
+ * `known` is a triggerAllowed() answer already read this run, so the RPC is
+ * not called twice.
  */
 export async function pushVerdict(
   db: RpcClient,
@@ -89,10 +91,11 @@ export async function pushVerdict(
   row: ConsentRow | undefined,
   deviceTz: string | null | undefined,
   now: Date,
+  known?: boolean | null,
 ): Promise<PushVerdict> {
   if (!row) return 'unknown';
   if (inQuietHours(row.notification_prefs, resolveTz(deviceTz, row.timezone), now)) return 'quiet';
-  const allowed = await triggerAllowed(db, userId, trigger);
+  const allowed = known !== undefined ? known : await triggerAllowed(db, userId, trigger);
   if (allowed === null) return 'unknown';
   return allowed ? 'send' : 'off';
 }

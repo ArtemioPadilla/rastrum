@@ -1,4 +1,4 @@
-import { z } from 'https://esm.sh/zod@3.23.8';
+import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
 import { insertAuditRow } from '../_shared/audit.ts';
 import { assertProposalApprovable } from '../_shared/proposal-guards.ts';
@@ -16,6 +16,7 @@ const ACTION_BY_AUDIT_OP: Record<string, string> = {
   user_ban:         'user.ban',
   observation_hide: 'observation.hide',
   badge_revoke:     'badge.revoke',
+  'user.merge':     'user.merge',
 };
 
 export const proposalApproveHandler: ActionHandler<Payload> = {

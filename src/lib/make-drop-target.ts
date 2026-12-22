@@ -32,6 +32,19 @@ export interface DropTargetOptions {
 }
 
 /**
+ * Drops empty entries (Android Chrome's DataTransfer can hold them) and,
+ * when `accept` is set, files whose MIME type matches none of its prefixes.
+ */
+export function filterDroppedFiles(
+  files: ReadonlyArray<File | null | undefined>,
+  accept: string[] = [],
+): File[] {
+  const present = files.filter((f): f is File => Boolean(f));
+  if (!accept.length) return present;
+  return present.filter((f) => accept.some((mime) => (f.type ?? '').startsWith(mime)));
+}
+
+/**
  * Wire drag-and-drop behaviour onto `element`.
  *
  * @param element  The DOM element to use as a drop target.
@@ -63,12 +76,6 @@ export function makeDropTarget(
     element.classList.remove(activeClass);
   }
 
-  function filterFiles(files: File[]): File[] {
-    if (!accept.length) return files;
-    return files.filter((f) =>
-      accept.some((mime) => f.type.startsWith(mime)),
-    );
-  }
 
   function onDragEnter(e: DragEvent): void {
     e.preventDefault();
@@ -89,7 +96,7 @@ export function makeDropTarget(
   function onDrop(e: DragEvent): void {
     e.preventDefault();
     hideOverlay();
-    const files = filterFiles(Array.from(e.dataTransfer?.files ?? []));
+    const files = filterDroppedFiles(Array.from(e.dataTransfer?.files ?? []), accept);
     if (files.length) onFiles(files);
   }
 

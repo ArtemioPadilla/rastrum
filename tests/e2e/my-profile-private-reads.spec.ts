@@ -28,7 +28,7 @@ const PUBLIC_ROW = {
 const PRIVATE_ROW = {
   id: USER_ID, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
   preferred_lang: 'en', observer_license: 'CC0', streak_digest_opt_in: false,
-  notification_prefs: { push: { streak_reminder: false } }, timezone: 'America/Mexico_City',
+  notification_prefs: { email: { weekly_digest: false } }, timezone: 'America/Mexico_City',
   birthday: '1990-01-02', country_code_source: 'user', surprises_opt_in: false,
   last_observation_defaults: {}, onboarding_completed_at: '2026-01-02T00:00:00Z',
   dismissed_privacy_intro_at: '2026-01-02T00:00:00Z',
@@ -99,9 +99,10 @@ test('if get_my_profile() fails, nothing falls back to reading private columns f
 test('if get_my_profile() fails, Notifications cannot save over the stored toggles', async ({ authedPage: page }) => {
   const m = await mockBackend(page, { rpcLive: false });
   await page.goto('/en/profile/notifications/');
-  const toggle = page.locator('button.notif-toggle[data-channel="push"][data-trigger="streak_reminder"]');
-  await expect(toggle).toBeDisabled();
-  await toggle.click({ force: true });
+  await expect(page.locator('#rastrum-toast-container')).toContainText("Couldn't load your preferences");
+  const toggles = page.locator('button.notif-toggle');
+  for (const toggle of await toggles.all()) await expect(toggle).toBeDisabled();
+  await page.locator('button.notif-toggle[data-trigger="weekly_digest"]').click({ force: true });
   await page.waitForTimeout(800); // past the 500 ms save debounce
   expect(m.writes).toEqual([]);
 });
@@ -109,7 +110,7 @@ test('if get_my_profile() fails, Notifications cannot save over the stored toggl
 test('Notifications shows the stored toggles from get_my_profile()', async ({ authedPage: page }) => {
   const m = await mockBackend(page, { rpcLive: true });
   await page.goto('/en/profile/notifications/');
-  await expect(page.locator('button.notif-toggle[data-channel="push"][data-trigger="streak_reminder"]')).toHaveAttribute('aria-checked', 'false');
-  await expect(page.locator('button.notif-toggle[data-channel="push"][data-trigger="after_rain"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('button.notif-toggle[data-channel="email"][data-trigger="weekly_digest"]')).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('button.notif-toggle[data-channel="inbox"][data-trigger="validator_thanks"]')).toHaveAttribute('aria-checked', 'true');
   expect(m.rpcCount()).toBeGreaterThan(0);
 });

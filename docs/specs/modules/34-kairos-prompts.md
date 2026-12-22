@@ -49,8 +49,8 @@ Function:
    ∈ [sunset - 30 min, sunset - 15 min].
 5. If `last_sent_at`'s tz-local date equals today's tz-local date,
    skip (one-per-day cap).
-6. Sends a payload-less Web Push to each of the user's
-   `push_subscriptions` endpoints.
+6. Sends an encrypted Web Push (title, body, url) to each of the
+   user's `push_subscriptions` endpoints.
 7. On any successful send, updates `last_sent_at = now()`.
 
 The EF is deployed `--no-verify-jwt` and gated by `X-Cron-Secret`
@@ -58,30 +58,30 @@ The EF is deployed `--no-verify-jwt` and gated by `X-Cron-Secret`
 
 ## Push body
 
-Payload-less. The Service Worker (`public/sw.js`) infers the topic
+`kairos-fire` sends `{ title, body, url }` encrypted per RFC 8291
+(`Content-Encoding: aes128gcm`, VAPID per RFC 8292), from
+`supabase/functions/_shared/web-push.ts`. The service worker
+(`public/sw.js`) shows that title and body and opens that url.
+`tests/unit/web-push-encrypt.test.ts` checks the encryption against the
+RFC 8291 appendix A test vector and decrypts it as a browser does.
+
+`streak-push` sends no payload. The service worker then picks the copy
 from the device's local hour:
 
 - `16:00 - 21:00` local → kairos golden-hour copy
-- everything else      → streak reminder copy (legacy 8 PM trigger)
+- everything else      → streak reminder copy
 
 Both copies are bilingual (≤ 80 chars). Tapping the kairos
 notification opens `/observe`; tapping the streak notification
 opens `/profile/notifications/`.
 
-This heuristic is intentionally simple. If we add more kairos
-kinds (after-rain, lunar) we'll switch to RFC 8291 encrypted
-payloads — tracked separately.
-
 ## UI
 
 `/profile/notifications` (EN) and `/perfil/notificaciones` (ES) —
-bound to `routes.profileNotifications`. Sections:
-
-- **Field-time prompts (kairos)** — toggle for golden_hour.
-- **Streak reminders** — existing section, moved here for grouping.
-
-The Preferences settings tab still hosts the streak toggle and
-links to `/profile/notifications/` for the kairos toggle.
+bound to `routes.profileNotifications`. One switch per alert that is
+really sent (streak, golden hour, after rain, lunar events, day-3 nudge),
+on only when it will arrive; email, inbox and quiet hours below. The
+Preferences settings tab links here. Rules: `docs/runbooks/push-consent.md`.
 
 ## Tests
 
@@ -95,5 +95,4 @@ links to `/profile/notifications/` for the kairos toggle.
 - After-rain trigger (uses `precipitation_24h_mm` + lat/lng radar lookup).
 - Migration window trigger (eBird hotspot peaks per region).
 - Lunar event trigger (full moon, eclipse — uses existing lunar phase math).
-- Encrypted payloads (RFC 8291) so we can carry topic + place name in the push.
 - Per-place name in copy ("Atardecer en Tlacolula 18:30 — …").

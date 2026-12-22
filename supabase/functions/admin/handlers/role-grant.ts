@@ -1,5 +1,5 @@
-import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { z } from 'https://esm.sh/zod@3.23.8';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
 import type { Actor, UserRole } from '../_shared/auth.ts';
 import type { AuditOp } from '../_shared/audit.ts';
 
@@ -14,6 +14,8 @@ export interface ActionHandler<TPayload = unknown> {
   op: AuditOp;
   requiredRole: UserRole;
   payloadSchema: z.ZodType<TPayload>;
+  /** Gated by the two-person rule: the action must be in IRREVERSIBLE_OPS (tested). */
+  irreversible?: boolean;
   execute: (admin: SupabaseClient, payload: TPayload, actor: Actor, reason: string) => Promise<ActionResult>;
 }
 

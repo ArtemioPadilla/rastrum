@@ -1,4 +1,4 @@
-import { z } from 'https://esm.sh/zod@3.23.8';
+import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
 import { isIrreversibleOp } from '../_shared/irreversible.ts';
 
@@ -6,7 +6,7 @@ const Payload = z.object({
   targetOp:   z.string().min(1),
   targetType: z.string().min(1),
   targetId:   z.string().min(1),
-  payload:    z.record(z.unknown()),
+  payload:    z.record(z.string(), z.unknown()),
   reason:     z.string().min(5),
 });
 type Payload = z.infer<typeof Payload>;
@@ -19,6 +19,7 @@ const AUDIT_OP_BY_ACTION: Record<string, string> = {
   'user.ban':         'user_ban',
   'observation.hide': 'observation_hide',
   'badge.revoke':     'badge_revoke',
+  'user.merge':       'user.merge',
 };
 
 export const proposalCreateHandler: ActionHandler<Payload> = {

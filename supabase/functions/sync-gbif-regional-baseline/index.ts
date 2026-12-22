@@ -10,8 +10,8 @@
  *
  * Issue #802.
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
@@ -28,7 +28,16 @@ const KINGDOMS = [
 const GBIF_BASE = 'https://api.gbif.org/v1';
 const RATE_LIMIT_MS = 200; // 5 req/s = 200 ms between requests
 
-export async function handler(req: Request): Promise<Response> {
+/**
+ * 200 when every country/kingdom row was refreshed, 207 when some failed,
+ * 502 when none was: a run that wrote nothing must not look like success
+ * (the ops heartbeat counts non-2xx answers).
+ */
+export async function handler(
+  req: Request,
+  opts: { sleep?: (ms: number) => Promise<void> } = {},
+): Promise<Response> {
+  const pause = opts.sleep ?? sleep;
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -36,7 +45,7 @@ export async function handler(req: Request): Promise<Response> {
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !role) return new Response('Function not configured', { status: 500 });
 
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
 
   let totalUpserted = 0;
   const errors: string[] = [];
@@ -46,7 +55,7 @@ export async function handler(req: Request): Promise<Response> {
       try {
         // GBIF species count by country + kingdom
         // Uses the GBIF occurrence summary endpoint for a lightweight count.
-        await sleep(RATE_LIMIT_MS);
+        await pause(RATE_LIMIT_MS);
 
         const resp = await fetch(
           `${GBIF_BASE}/occurrence/search?country=${country}&kingdomKey=${kingdom.key}&facet=speciesKey&facetLimit=1&limit=0`,
@@ -91,13 +100,14 @@ export async function handler(req: Request): Promise<Response> {
     }
   }
 
+  const status = errors.length === 0 ? 200 : totalUpserted === 0 ? 502 : 207;
   return new Response(
     JSON.stringify({ upserted: totalUpserted, errors }),
-    { headers: { 'content-type': 'application/json' }, status: errors.length > 0 ? 207 : 200 },
+    { headers: { 'content-type': 'application/json' }, status },
   );
 }
 
-serve(withErrorReporting('sync-gbif-regional-baseline', handler));
+serve(withErrorReporting('sync-gbif-regional-baseline', (req) => handler(req)));
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));

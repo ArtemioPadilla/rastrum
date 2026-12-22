@@ -10,6 +10,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -37,13 +41,21 @@ jobs:
         # pitfall" and PR #825.
         run: npm run check:define-vars
 
+      - name: Static pages do not read the request
+        # The site is built static: Astro.url.searchParams, Astro.request and
+        # Astro.cookies are empty at build time. Read ?params in the browser
+        # (src/lib/page-params.ts).
+        run: npm run check:static-request-reads
+
       - name: Unit tests (Vitest)
         run: npm test
 
       - name: Coverage floor (#1174)
         # Re-runs the unit suite with v8 coverage, parses
-        # coverage/coverage-summary.json, compares against
-        # tests/coverage-floor.txt, fails when current < floor.
+        # coverage/coverage-summary.json and checks it against the
+        # coverage-lines ratchet in tests/ratchets.json (scripts/ratchet.mjs):
+        # fails when lower, and when higher by more than the margin, with
+        # the new value to record.
         # The json-summary reporter is wired into vitest.config.ts's
         # coverage.reporter array — do NOT pass --reporter=json-summary
         # to vitest itself (that's the *test* reporter, not the
@@ -52,32 +64,87 @@ jobs:
           set -euo pipefail
           npm run test:coverage 2>&1 | tail -5
           CURRENT=$(jq -r '.total.lines.pct' coverage/coverage-summary.json)
-          FLOOR=$(grep -v '^#' tests/coverage-floor.txt | tail -n1)
-          DELTA=$(awk -v c="$CURRENT" -v f="$FLOOR" 'BEGIN{printf "%.2f", c-f}')
-          {
-            echo "## Coverage report"
-            echo ""
-            echo "Lines coverage: ${CURRENT}% (floor: ${FLOOR}%, delta: ${DELTA}%)"
-            echo ""
-            echo "| current | floor | delta |"
-            echo "|---:|---:|---:|"
-            echo "| ${CURRENT}% | ${FLOOR}% | ${DELTA}% |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          awk -v c="$CURRENT" -v f="$FLOOR" 'BEGIN{exit (c<f)?1:0}'
+          echo "## Coverage report" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/ratchet.mjs value coverage-lines "$CURRENT"
 
-      - name: Setup Deno
+      - name: Setup Deno 2 (Edge Function lock)
+        # The deploy bundler (edge-runtime, Deno 2) reads
+        # supabase/functions/deno.json. Pinned so the lock format cannot
+        # change under us.
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
-          deno-version: v1.x
+          deno-version: v2.9.9
 
-      - name: Edge Function contract tests (Deno)
-        # --no-check because EF files import from `npm:` and remote URLs
-        # whose types we don't ship locally; typechecking them would force
-        # network fetches at test time. The contract tests assert
-        # request-shape behaviour at the handler boundary — type
-        # correctness is enforced by tsc on the PWA side and by deploy
-        # smoke on the EF side (issue #1031 Tier 1a).
+      - name: Edge Function vendored packages match a fresh build
+        # supabase/functions/_vendor/*.js|ts are built from the npm versions in
+        # its package-lock.json; nobody edits them by hand.
+        run: node scripts/build-functions-vendor.mjs --check
+
+      - name: Edge Function lock is current (frozen)
+        # Fails when deno.json or an import changed without
+        # `scripts/functions-deps.sh lock`, or a locked module changed upstream
+        # (deno.land std, and the npm packages deno check reads types from).
+        run: scripts/functions-deps.sh check
+
+      - name: Every Edge Function loads
+        # Imports each function's index.ts with the server calls stubbed and
+        # no network permission: every import resolves and top-level code
+        # runs without throwing.
+        run: scripts/functions-deps.sh boot
+
+      - name: Edge Function tests (Deno 2)
+        # Every *.test.ts under supabase/functions (each function, _shared,
+        # _vendor) on the Deno the functions are deployed with, so a new test
+        # file runs without touching this file and a red one blocks the merge
+        # (verify is a required check). The tests stand in for Supabase and
+        # the providers with fake fetches; --allow-net is limited to the local
+        # listeners some entry points open on import, so a test that would
+        # reach a real host fails instead. *.flaky.test.ts is quarantined
+        # (docs/qa-policy.md). --no-check: type checking is the next step.
+        # The command is package.json's test:functions.
         run: npm run test:functions
+
+      - name: Edge Function type check (Deno 2)
+        # deno check of every function entry point (and so _shared/) on the
+        # Deno the functions deploy with: the tests above run with --no-check,
+        # and a type error here is a crash there (docs/silent-failure-patterns.md
+        # row 24). One log per function in the job summary.
+        env:
+          NO_COLOR: '1'
+        run: |
+          set +e
+          failed=()
+          # deno.json with the types lock (npm packages deno check reads types from).
+          cfg=$(scripts/functions-deps.sh types-config)
+          for f in supabase/functions/*/index.ts; do
+            fn=$(basename "$(dirname "$f")")
+            case "$fn" in _*) continue ;; esac
+            if deno check --quiet --config "$cfg" "$f" > "check-$fn.log" 2>&1; then
+              echo "ok   $fn"
+            else
+              failed+=("$fn")
+              echo "::group::FAIL $fn"
+              head -n 80 "check-$fn.log"
+              echo "::endgroup::"
+            fi
+          done
+          {
+            echo "## deno check (Deno $(deno --version | head -n1 | cut -d' ' -f2))"
+            if [ "${#failed[@]}" -eq 0 ]; then
+              echo "All functions type-check."
+            else
+              echo "Failing (${#failed[@]}): ${failed[*]}"
+              for fn in "${failed[@]}"; do
+                echo "<details><summary>$fn</summary>"
+                echo; echo '```'; head -n 80 "check-$fn.log"; echo '```'
+                echo "</details>"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::deno check fails for ${#failed[@]} Edge Functions: ${failed[*]}"
+            exit 1
+          fi
 
       - name: CLI build + tests (cli/, M30)
         # Skipped if cli/ is missing on the branch; otherwise installs,
@@ -152,7 +219,10 @@ jobs:
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "_See [\`.size-limit.md\`](../blob/main/.size-limit.md) for per-route rationale and override convention._" >> $GITHUB_STEP_SUMMARY
-          exit "$gate_status"
+          if [ "$gate_status" -ne 0 ]; then exit "$gate_status"; fi
+          # A bundle well under its budget fails too, with the new budget to
+          # record in tests/ratchets.json, so the saving is kept.
+          node scripts/ratchet.mjs size-limit size-limit.json
 
   workflow-lint:
     # actionlint blocks (a broken workflow is a silent failure waiting to
@@ -196,73 +266,6 @@ jobs:
             tail -n 200 zizmor.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-  deno-check:
-    # S14: Supabase Edge Functions run on Deno 2, but CI only runs their
-    # tests with Deno 1.x and --no-check. This type-checks every function
-    # entry point (and so _shared/) with Deno 2. Not a required check.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Deno 2
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
-        with:
-          deno-version: v2.x
-
-      - name: deno test kairos-fire
-        # Runs the function's own tests against a fake PostgREST (the fake
-        # rejects kinds the schema's CHECK does not allow). --no-check: type
-        # checking is the report-only step below.
-        env:
-          NO_COLOR: '1'
-        run: deno test --no-check --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
-
-      - name: deno check supabase/functions (report-only)
-        # Report-only until the functions that fail today are fixed (lane L2
-        # owns them; list in PR #1238). Then drop continue-on-error so a new
-        # Deno 2 type error fails this job.
-        continue-on-error: true
-        env:
-          NO_COLOR: '1'
-        run: |
-          set +e
-          failed=()
-          for f in supabase/functions/*/index.ts; do
-            fn=$(basename "$(dirname "$f")")
-            case "$fn" in _*) continue ;; esac
-            if deno check --quiet "$f" > "check-$fn.log" 2>&1; then
-              echo "ok   $fn"
-            else
-              failed+=("$fn")
-              echo "::group::FAIL $fn"
-              head -n 80 "check-$fn.log"
-              echo "::endgroup::"
-            fi
-          done
-          {
-            echo "## deno check (Deno $(deno --version | head -n1 | cut -d' ' -f2))"
-            if [ "${#failed[@]}" -eq 0 ]; then
-              echo "All functions type-check."
-            else
-              echo "Failing (${#failed[@]}): ${failed[*]}"
-              for fn in "${failed[@]}"; do
-                echo "<details><summary>$fn</summary>"
-                echo; echo '```'; head -n 80 "check-$fn.log"; echo '```'
-                echo "</details>"
-              done
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "${#failed[@]}" -gt 0 ]; then
-            echo "::warning::deno check fails for ${#failed[@]} Edge Functions: ${failed[*]}"
-            exit 1
-          fi
 
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:

@@ -202,21 +202,50 @@ describe('syncOutbox', () => {
     expect(serverMedia(id)).toHaveLength(1);
   });
 
-  it('a failed identification write still syncs the observation and queues the server identification', async () => {
+  it("a failed identification write is retried: the person's name is saved, not replaced by a machine guess", async () => {
     const id = await queue({
       identification: {
         scientificName: 'Quercus rugosa', commonNameEs: null, commonNameEn: 'netleaf oak', taxonId: null,
         confidence: 0.82, source: 'plantnet', status: 'accepted',
       },
     });
+    const off = be.on((req) => (req.path === '/rest/v1/rpc/upsert_primary_identification'
+      ? { status: 500, body: { message: 'boom' } } : undefined));
+
+    // The observation is on the server; the row stays in the outbox.
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 0, failed: 1 });
+    expect(serverObs(id)).toHaveLength(1);
+    expect((await db.observations.get(id))?.sync_status).toBe('error');
+    expect(await db.idQueue.get(id)).toBeUndefined();
+
+    off();
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    expect(serverObs(id)).toHaveLength(1);
+    expect(be.tables.identifications).toEqual([
+      expect.objectContaining({ observation_id: id, scientific_name: 'Quercus rugosa', source: 'plantnet' }),
+    ]);
+    expect(await db.idQueue.get(id)).toBeUndefined();
+  });
+
+  it('once the retries are spent, the observation syncs and the server identifies it', async () => {
+    const id = await queue({
+      identification: {
+        scientificName: 'Quercus rugosa', commonNameEs: null, commonNameEn: null, taxonId: null,
+        confidence: 0.82, source: 'plantnet', status: 'accepted',
+      },
+    });
     be.on((req) => (req.path === '/rest/v1/rpc/upsert_primary_identification'
       ? { status: 500, body: { message: 'boom' } } : undefined));
 
-    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    let flushes = 0;
+    let done = false;
+    while (!done && flushes < 10) {
+      flushes++;
+      done = (await sync.syncOutbox()).synced === 1;
+    }
+    expect(flushes).toBe(sync.CLIENT_ID_RETRIES + 1);
     expect(serverObs(id)).toHaveLength(1);
     expect((await db.observations.get(id))?.sync_status).toBe('synced');
-    expect(be.calls('POST', '/rest/v1/rpc/upsert_primary_identification').length).toBeGreaterThanOrEqual(1);
-    expect(be.tables.identifications).toHaveLength(0);
     expect(await db.idQueue.get(id)).toBeTruthy();
   });
 

@@ -1,6 +1,7 @@
 ---
 import type { Locale } from '../../i18n/utils';
 import { t } from '../../i18n/utils';
+import LoadError from '../LoadError.astro';
 
 interface Props {
   lang: Locale;
@@ -32,6 +33,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
   <p data-state="empty" class="hidden text-xs text-zinc-600 dark:text-zinc-300 italic py-4">
     {lang === 'es' ? 'Sin datos suficientes.' : 'Not enough data yet.'}
   </p>
+  <LoadError id="profile-taxonomic-donut-load-error" lang={lang} />
 
   <div class="flex items-center gap-4">
     <svg data-donut width="140" height="140" viewBox="0 0 140 140" role="img" aria-label={heading} class="shrink-0"></svg>
@@ -41,6 +43,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
 
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../../lib/load-error';
   import { arcPath, donutFromCounts } from '../../lib/profile-widgets';
 
   const PALETTE: Record<string, string> = {
@@ -68,10 +71,18 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
       if (!user) return;
       userId = user.id;
     }
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('profile_taxonomic_donut')
       .select('kingdom, obs_count, species_count')
       .eq('user_id', userId);
+    const loadErrEl = el.querySelector<HTMLElement>('[data-load-error]');
+    if (error) {
+      // Not the empty state: the read failed. "Try again" re-runs this widget.
+      logLoadFailure('taxonomic donut', error);
+      showLoadError(loadErrEl, () => hydrate(el));
+      return;
+    }
+    hideLoadError(loadErrEl);
     const rows = (data ?? []) as Array<{ kingdom: string; obs_count: number; species_count: number }>;
     if (!rows.length) {
       empty?.classList.remove('hidden');

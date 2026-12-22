@@ -7,7 +7,7 @@
  *
  * See docs/specs/modules/14-user-api-tokens.md
  */
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const corsHeaders = {
@@ -82,6 +82,12 @@ export async function handler(req: Request): Promise<Response> {
     const invalidScopes = scopes.filter((s: string) => !ALLOWED_SCOPES.includes(s));
     if (invalidScopes.length > 0) {
       return json({ error: `Invalid scopes: ${invalidScopes.join(', ')}` }, 400);
+    }
+    // The admin scope is offered to admins only; a failed role check refuses.
+    if (scopes.includes('admin')) {
+      const { data: isAdmin, error: roleErr } = await supabase.rpc('has_role', { uid: user.id, r: 'admin' });
+      if (roleErr) return json({ error: 'Could not check the admin role' }, 503);
+      if (isAdmin !== true) return json({ error: 'The admin scope is offered to admins only' }, 403);
     }
 
     const raw = generateToken();

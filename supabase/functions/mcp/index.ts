@@ -41,7 +41,7 @@
  *
  * Tokens are issued at https://rastrum.org/profile/tokens.
  */
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
@@ -73,7 +73,7 @@ interface Tool {
 }
 
 interface ToolCtx {
-  supabase: ReturnType<typeof createClient>;
+  supabase: SupabaseClient;
   user_id: string;
 }
 
@@ -344,9 +344,17 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The user_api_tokens columns verifyToken reads. */
+interface TokenRow {
+  id: string;
+  user_id: string;
+  scopes: string[] | null;
+  expires_at: string | null;
+}
+
 async function verifyToken(
   token: string,
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
 ): Promise<{ user_id: string; scopes: string[] } | null> {
   const hash = await sha256(token);
   const { data, error } = await supabase
@@ -354,7 +362,7 @@ async function verifyToken(
     .select('id, user_id, scopes, expires_at')
     .eq('token_hash', hash)
     .is('revoked_at', null)
-    .maybeSingle();
+    .maybeSingle<TokenRow>();
   if (error || !data) return null;
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || data.scopes.length === 0) return null;

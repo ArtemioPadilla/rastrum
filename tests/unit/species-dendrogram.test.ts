@@ -6,36 +6,10 @@
  * This file tests the layout math independently of the DOM/SVG.
  */
 import { describe, it, expect } from 'vitest';
-import { buildTaxonomicTree, taxonomicDepth, type TaxonNode, type TaxonInput } from '../../src/lib/species-display';
+import { buildTaxonomicTree, radialLayout, taxonomicDepth, type TaxonInput, type TaxonNode, type RadialNode } from '../../src/lib/species-display';
 
-// ── Re-implement the layout helpers from ExploreSpeciesView ──────────────
-
-type RadialNode = TaxonNode & { _angle: number; _depth: number };
-
-function assignRadialLayout(tree: TaxonNode): { leaves: RadialNode[]; maxDepth: number } {
-  const leaves: RadialNode[] = [];
-  function collectLeaves(n: TaxonNode) {
-    if (!n.children.length) leaves.push(n as RadialNode);
-    else n.children.forEach(collectLeaves);
-  }
-  collectLeaves(tree);
-
-  const TOTAL = Math.max(1, leaves.length);
-  leaves.forEach((leaf, i) => { leaf._angle = (i / TOTAL) * 2 * Math.PI; });
-
-  function assignAngles(n: TaxonNode, depth: number): number {
-    const rn = n as RadialNode;
-    rn._depth = depth;
-    if (!n.children.length) return rn._angle;
-    const childAngles = n.children.map(c => assignAngles(c, depth + 1));
-    rn._angle = (childAngles[0] + childAngles[childAngles.length - 1]) / 2;
-    return rn._angle;
-  }
-  assignAngles(tree, 0);
-
-  const maxDepth = taxonomicDepth(tree);
-  return { leaves, maxDepth };
-}
+// Layout: radialLayout from src/lib/species-display.ts (ExploreSpeciesView's radial dendrogram).
+const assignRadialLayout = radialLayout;
 
 function taxon(over: Partial<TaxonInput> = {}): TaxonInput {
   return {
@@ -145,4 +119,11 @@ describe('#681 — radial dendrogram layout', () => {
     const species = findByName(tree, 'Aratinga canicularis') as RadialNode | null;
     expect(species?._depth).toBe(7);
   });
+
+  it('spaces leaves evenly round the full circle', () => {
+    const tree = buildTaxonomicTree(['a', 'b', 'c', 'd'].map((g) => taxon({ id: g, scientific_name: `${g.toUpperCase()}us x`, genus: `${g.toUpperCase()}us` })));
+    const { leaves } = assignRadialLayout(tree);
+    expect(leaves.map((l) => l._angle)).toEqual([0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2]);
+  });
 });
+

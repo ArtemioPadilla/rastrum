@@ -2,7 +2,6 @@
 import BaseLayout from '../../../../layouts/BaseLayout.astro';
 import SettingsShell from '../../../../components/SettingsShell.astro';
 import ProfileEditForm from '../../../../components/ProfileEditForm.astro';
-import StreakRemindersSection from '../../../../components/StreakRemindersSection.astro';
 import SurprisesPrefsSection from '../../../../components/SurprisesPrefsSection.astro';
 import SensitiveMediaPrefsSection from '../../../../components/SensitiveMediaPrefsSection.astro';
 import PrivacyMatrix from '../../../../components/PrivacyMatrix.astro';
@@ -105,20 +104,20 @@ const mcpUrl = 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/mcp';
               <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1" for="plantnet-key">
                 {settings.preferences.plantnet_key_label}
               </label>
-              <div class="flex gap-2">
-                <input id="plantnet-key" type="password" autocomplete="off" class="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" placeholder="2b10…" />
-                <button id="plantnet-save" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-2 text-xs font-semibold text-white">{settings.preferences.key_saved}</button>
-                <button id="plantnet-clear" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">{settings.preferences.key_clear}</button>
+              <div class="flex flex-wrap gap-2">
+                <input id="plantnet-key" type="password" autocomplete="off" class="flex-1 min-w-0 basis-40 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" placeholder="2b10…" />
+                <button id="plantnet-save" type="button" data-label-save={settings.preferences.key_save} data-label-saved={settings.preferences.key_saved} class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-2 text-xs font-semibold text-white">{settings.preferences.key_save}</button>
+                <button id="plantnet-clear" type="button" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">{settings.preferences.key_clear}</button>
               </div>
             </div>
             <div>
               <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1" for="anthropic-key">
                 {settings.preferences.anthropic_key_label}
               </label>
-              <div class="flex gap-2">
-                <input id="anthropic-key" type="password" autocomplete="off" class="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" placeholder="sk-ant-…" />
-                <button id="anthropic-save" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-2 text-xs font-semibold text-white">{settings.preferences.key_saved}</button>
-                <button id="anthropic-clear" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">{settings.preferences.key_clear}</button>
+              <div class="flex flex-wrap gap-2">
+                <input id="anthropic-key" type="password" autocomplete="off" class="flex-1 min-w-0 basis-40 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" placeholder="sk-ant-…" />
+                <button id="anthropic-save" type="button" data-label-save={settings.preferences.key_save} data-label-saved={settings.preferences.key_saved} class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-2 text-xs font-semibold text-white">{settings.preferences.key_save}</button>
+                <button id="anthropic-clear" type="button" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">{settings.preferences.key_clear}</button>
               </div>
             </div>
           </div>
@@ -141,15 +140,13 @@ const mcpUrl = 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/mcp';
           </label>
         </section>
 
-        <!-- Notifications -->
-        <section>
-          <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-3">{settings.preferences.notifications_title}</h2>
-          <StreakRemindersSection lang={lang} />
-          <p class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">
-            <a href="/es/perfil/notificaciones/" class="text-emerald-700 dark:text-emerald-400 hover:underline">
-              Sugerencias de campo (kairos) →
-            </a>
-          </p>
+        <!-- Notifications: every switch lives on one page -->
+        <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-5">
+          <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-1">{settings.preferences.notifications_title}</h2>
+          <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-3">{tr.notifications.prefs.settings_link_hint}</p>
+          <a href="/es/perfil/notificaciones/" class="text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline">
+            {tr.notifications.prefs.settings_link} →
+          </a>
         </section>
 
         <!-- Sorpresas de campo (recompensas variables, opt-in, tope 1/día) -->
@@ -271,9 +268,20 @@ const mcpUrl = 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/mcp';
       if (existing) anthropicInput.value = existing;
     }
 
+    // "Saved" only once a key is saved, for a moment; the button says "Save".
+    const flashSaved = (id: string) => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.textContent = btn.dataset.labelSaved ?? '';
+      window.setTimeout(() => { btn.textContent = btn.dataset.labelSave ?? ''; }, 2000);
+    };
+
     document.getElementById('plantnet-save')?.addEventListener('click', () => {
       const val = plantnetInput?.value.trim();
-      if (val) setKey('plantnet', 'plantnet', val);
+      if (val) {
+        setKey('plantnet', 'plantnet', val);
+        flashSaved('plantnet-save');
+      }
     });
     document.getElementById('plantnet-clear')?.addEventListener('click', () => {
       clearKey('plantnet', 'plantnet');
@@ -284,6 +292,7 @@ const mcpUrl = 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/mcp';
       if (val) {
         setKey('claude_haiku', 'anthropic', val);
         setKey('claude_sonnet', 'anthropic', val);
+        flashSaved('anthropic-save');
       }
     });
     document.getElementById('anthropic-clear')?.addEventListener('click', () => {

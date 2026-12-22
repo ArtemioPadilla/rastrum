@@ -11,11 +11,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chownSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseDbSection, parseGcSection, renderDigest, findPii } from '../../scripts/lib/maintainer-digest';
+import { parseDbSection, parseGcSection, parsePlantnetSection, plantnetLine, renderDigest, findPii } from '../../scripts/lib/maintainer-digest';
 
 const ROOT = join(__dirname, '../..');
 const MAIN = join(ROOT, 'scripts/sql/maintainer-digest.sql');
 const GC = join(ROOT, 'scripts/sql/maintainer-digest-gc.sql');
+const PLANTNET = join(ROOT, 'scripts/sql/maintainer-digest-plantnet.sql');
 
 function pgBin(): string | null {
   const base = '/usr/lib/postgresql';
@@ -93,6 +94,15 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     );
     // The server runs in a non-UTC zone on purpose: week bounds must be UTC.
     timed('fixtures', () => psql(['-c', `
+      CREATE TABLE public.users (id text PRIMARY KEY, joined_at timestamptz NOT NULL);
+      INSERT INTO public.users VALUES
+        ('u1','2026-10-01T10:00Z'),            -- observed in W49 and W51: came back
+        ('u2','2026-11-23T00:00:00Z'),         -- first moment of the 28 days; o3 only (o5 is after the week, o4 not synced)
+        ('u3','2026-11-22T23:59:59Z'),         -- one second before the 28 days; observed in W47 and W51
+        ('u4','2026-10-30T10:00Z'),            -- two observations 23 h 59 min apart, on two UTC dates: did not come back
+        ('u5','2026-12-20T23:59:59Z'),         -- joined, nothing recorded
+        ('u6','2026-10-30T10:00Z'),            -- two observations exactly 24 h apart: came back
+        ('u7','2026-12-21T00:00:00Z');         -- joined after the week
       CREATE TABLE public.taxa (id text PRIMARY KEY, taxon_rank text NOT NULL, kingdom text);
       CREATE TABLE public.observations (id text PRIMARY KEY, observer_id text NOT NULL, sync_status text NOT NULL,
         created_at timestamptz NOT NULL, primary_taxon_id text);
@@ -124,7 +134,12 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
         ('o4','u2','pending','2026-12-16T10:00Z','fern'),        -- not synced: ignored everywhere
         ('o5','u2','synced','2026-12-21T00:00:00Z','fern'),      -- W52: outside the week
         ('o6','u3','synced','2026-12-14T00:00:00Z','quercus'),   -- W51 (first second), genus: not a species
-        ('o7','u3','synced','2026-11-17T08:00Z',NULL);            -- W47
+        ('o7','u3','synced','2026-11-17T08:00Z',NULL),            -- W47
+        -- before the five weeks: only the funnel reads these
+        ('o8','u4','synced','2026-11-01T10:00Z',NULL),
+        ('o9','u4','synced','2026-11-02T09:59Z',NULL),
+        ('o10','u6','synced','2026-11-01T10:00Z',NULL),
+        ('o11','u6','synced','2026-11-02T10:00Z',NULL);
       INSERT INTO public.identifications VALUES
         ('o2','oak','plantnet',true,true,'2026-12-15T10:00Z'),
         ('o3','puma','claude_haiku',true,false,'2026-12-20T12:00Z'),
@@ -138,6 +153,13 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
         ('2026-12-13T03:00Z','all',9,0,'{"mode":"delete","trash":{"purged":1}}'),
         ('2026-12-20T03:00Z','all',4,1,'{"mode":"delete","trash":{"purged":2},"orphans":{"observations/":{"deleted":4}}}'),
         ('2026-12-21T03:00Z','observations/',99,0,'not json');
+      CREATE TABLE public.plantnet_benchmark_runs (run_at timestamptz NOT NULL, status text NOT NULL, reason text,
+        n int, unavailable int, top1_species int, top1_genus int, top5_species int, no_answer int,
+        median_conf_right numeric(4,3), median_conf_wrong numeric(4,3));
+      INSERT INTO public.plantnet_benchmark_runs VALUES
+        (now() - interval '10 days', 'measured', NULL, 30, 0, 20, 25, 27, 1, 0.81, 0.33),
+        (now() - interval '3 days 1 hour', 'measured', NULL, 34, 1, 24, 28, 30, 2, 0.8, 0.31),
+        (now() - interval '1 day', 'skipped', 'quota_low', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     `]));
   }, STARTUP_TIMEOUT_MS);
 
@@ -184,20 +206,41 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     expect(JSON.stringify(r)).not.toMatch(/private words|harassment|u9|c1|r1/);
   });
 
+  it('counts sign-up, first observation and coming back as of the end of the week', () => {
+    expect(run().funnel).toEqual({
+      all: { joined: 6, observed: 5, came_back: 3 },
+      recent: { joined: 2, observed: 1, came_back: 0 },
+    });
+    // Four weeks earlier: nothing that happened later is counted.
+    const earlier = JSON.parse(psql(['-v', 'week_start=2026-11-16', '-f', MAIN]));
+    expect(earlier.funnel).toEqual({
+      all: { joined: 4, observed: 3, came_back: 1 },
+      recent: { joined: 3, observed: 3, came_back: 1 },
+    });
+  });
+
   it('returns only counts from the latest full gc report', () => {
     const gc = JSON.parse(psql(['-f', GC]));
     expect(Object.keys(gc).sort()).toEqual(['errors', 'mode', 'moved', 'purged', 'run_at']);
     expect(parseGcSection(gc)).toEqual({ run_date: '2026-12-20', mode: 'delete', moved: 4, purged: 2, errors: 1 });
   });
 
+  it('reads the latest measured PlantNet benchmark with its age, and a newer skip', () => {
+    const b = parsePlantnetSection(JSON.parse(psql(['-f', PLANTNET])));
+    expect(b?.measured).toMatchObject({ age_days: 3, n: 34, unavailable: 1, top1_species: 24, top1_genus: 28, top5_species: 30, no_answer: 2, median_conf_right: 0.8 });
+    expect(b?.latest).toMatchObject({ status: 'skipped', reason: 'quota_low' });
+    expect(plantnetLine(b)).toMatch(/^- PlantNet benchmark \(labelled plant photos, \d{4}-\d{2}-\d{2}, 3 d ago\): top-1 species 24\/34, genus 28\/34, top-5 30\/34, no answer 2; median confidence right 0\.80 \/ wrong 0\.31; 1 photos unavailable; latest run \d{4}-\d{2}-\d{2}: skipped \(quota_low\)$/);
+  });
+
   it('feeds a clean digest end to end', () => {
     const db = parseDbSection(run());
     expect(db.weeks).not.toBeNull();
     const { body } = renderDigest({
-      week_start: '2026-12-14', ...db, ops_alerts: null, failed_runs: null, heartbeat: null, schema_drift: null,
-      gc: null, pages_deploys: null, owner_prs: null, claude_prs: null, stale_dependabot: null,
+      week_start: '2026-12-14', ...db, ops_alerts: null, failed_runs: null, heartbeat: null, schema_drift: null, backup: null,
+      gc: null, plantnet: null, pages_deploys: null, owner_prs: null, claude_prs: null, stale_dependabot: null,
     });
     expect(body).toContain('| New observations | 3 | 0 | +3 | 0.5 |');
+    expect(body).toContain('| Created an account | 6 | 2 |');
     expect(findPii(body)).toEqual([]);
   });
 

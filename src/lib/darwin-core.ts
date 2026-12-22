@@ -1,126 +1,47 @@
 /**
- * Darwin Core CSV export — see docs/specs/modules/06-darwin-core.md.
+ * Darwin Core CSV export of a person's own observations — see
+ * docs/specs/modules/06-darwin-core.md.
  *
- * v0.1 ships the minimum DwC field set sufficient for GBIF ingestion:
- * occurrenceID, basisOfRecord, eventDate, decimalLatitude/Longitude,
- * coordinateUncertaintyInMeters, scientificName, taxonRank, kingdom,
- * license, rightsHolder, identifiedBy, informationWithheld.
- *
- * DwC-A (ZIP with meta.xml / eml.xml + extensions) lands in v0.5.
+ * Each row is built by the same code as the GBIF archive (occurrenceRow in
+ * supabase/functions/export-dwca/archive.ts, re-exported by ./dwca), so the
+ * two never disagree on a term, a licence or a name. The difference: this
+ * is the observer's own file, so every one of their synced observations is
+ * in it, and on request (`exactLocations`) sensitive ones carry the exact
+ * point instead of the public one, stated as exact.
  */
 import { unparse } from 'papaparse';
+import {
+  OCCURRENCE_COLUMNS,
+  exactCoordinates,
+  occurrenceRow,
+  rowLicense,
+  type OccurrenceColumn,
+  type OccurrenceRow,
+  type SourceObservation,
+} from './dwca';
 
-export interface DwCInput {
-  id: string;
-  observed_at: string;
-  lat: number;
-  lng: number;
-  accuracy_m: number | null;
-  obscure_level: string;
-  scientific_name: string | null;
-  confidence: number | null;
-  id_source: string | null;
-  kingdom: string | null;
-  state_province: string | null;
-  habitat: string | null;
-  observer_display_name: string | null;
-  observer_license: string;
-  life_stage?: string | null;
-  vital_status?: string | null;
+export type DwCRecord = OccurrenceRow;
+
+export interface DwCInput extends SourceObservation {
+  /** The observer's own exact point (get_own_observation_locations), only fetched when asked for. */
+  exact?: { lat: number; lng: number } | null;
 }
 
-export interface DwCRecord {
-  occurrenceID: string;
-  basisOfRecord: 'HumanObservation' | 'MachineObservation';
-  eventDate: string;
-  decimalLatitude: number;
-  decimalLongitude: number;
-  geodeticDatum: 'WGS84';
-  coordinateUncertaintyInMeters: number;
-  scientificName: string;
-  taxonRank: string;
-  kingdom: string;
-  identificationQualifier: string;
-  identifiedBy: string;
-  occurrenceStatus: 'present' | 'dead' | 'injured' | 'unknown';
-  lifeStage?: string;
-  license: string;
-  rightsHolder: string;
-  stateProvince: string;
-  habitat: string;
-  informationWithheld: string;
-  dataGeneralizations: string;
-}
+export const DWC_COLUMNS: OccurrenceColumn[] = OCCURRENCE_COLUMNS;
 
-// Stable column order. GBIF tolerates reordering but consumers prefer consistency.
-export const DWC_COLUMNS: (keyof DwCRecord)[] = [
-  'occurrenceID','basisOfRecord','eventDate',
-  'decimalLatitude','decimalLongitude','geodeticDatum','coordinateUncertaintyInMeters',
-  'scientificName','taxonRank','kingdom',
-  'identificationQualifier','identifiedBy','occurrenceStatus',
-  'lifeStage',
-  'license','rightsHolder','stateProvince','habitat',
-  'informationWithheld','dataGeneralizations',
-];
+/** The schema default for users.observer_license. */
+const DEFAULT_LICENCE = 'CC BY 4.0' as const;
 
-function formatIdentifiedBy(source: string | null): string {
-  switch (source) {
-    case 'plantnet':     return 'PlantNet AI v2';
-    case 'claude_haiku': return 'Rastrum AI (Claude Haiku 4.5)';
-    case 'claude_sonnet':return 'Rastrum AI (Claude Sonnet)';
-    case 'onnx_offline': return 'Rastrum AI (on-device)';
-    case 'human':        return 'Observer';
-    default:             return 'Unknown';
+export function toDwCRecord(input: DwCInput, exactLocations = false): DwCRecord {
+  // The observer's own file: their own username goes in whatever their
+  // profile's privacy (it is their attribution); other people stay as the archive names them.
+  const own = input.users ? { ...input.users, profile_public: true, profile_privacy: { profile: 'public' } } : null;
+  const row = occurrenceRow({ ...input, users: own }, rowLicense(input.license, input.users?.observer_license, DEFAULT_LICENCE));
+  if (exactLocations && (input.obscure_level ?? 'none') !== 'none') {
+    const c = exactCoordinates(input.exact ?? null, input.accuracy_m);
+    Object.assign(row, c, { geodeticDatum: c.decimalLatitude === '' ? '' : 'EPSG:4326' });
   }
-}
-
-/**
- * Map vital_status to DwC occurrenceStatus.
- * alive → present, dead → dead, injured → injured, null/unknown → unknown
- */
-function mapVitalStatus(status: string | null | undefined): 'present' | 'dead' | 'injured' | 'unknown' {
-  switch (status) {
-    case 'alive':   return 'present';
-    case 'dead':    return 'dead';
-    case 'injured': return 'injured';
-    default:        return 'unknown';
-  }
-}
-
-export function toDwCRecord(input: DwCInput): DwCRecord {
-  const isObscured = input.obscure_level && input.obscure_level !== 'none';
-  const uncertainty =
-    input.obscure_level === '0.2deg' ? 22_200 :
-    input.obscure_level === '0.1deg' ? 11_100 :
-    input.obscure_level === '5km'    ?  5_000 :
-    input.obscure_level === 'full'   ? 100_000 :
-    (input.accuracy_m ?? 30);
-
-  const qualifier =
-    input.confidence != null && input.confidence < 0.7 ? 'cf.' : '';
-
-  return {
-    occurrenceID: input.id,
-    basisOfRecord: 'HumanObservation',
-    eventDate: input.observed_at,
-    decimalLatitude: input.lat,
-    decimalLongitude: input.lng,
-    geodeticDatum: 'WGS84',
-    coordinateUncertaintyInMeters: uncertainty,
-    scientificName: input.scientific_name ?? '',
-    taxonRank: 'species',
-    kingdom: input.kingdom ?? '',
-    identificationQualifier: qualifier,
-    identifiedBy: formatIdentifiedBy(input.id_source),
-    occurrenceStatus: mapVitalStatus(input.vital_status),
-    lifeStage: input.life_stage ?? undefined,
-    license: input.observer_license,
-    rightsHolder: input.observer_display_name ?? '',
-    stateProvince: input.state_province ?? '',
-    habitat: input.habitat?.replace(/_/g, ' ') ?? '',
-    informationWithheld: isObscured ? `Precise location withheld: sensitive species (${input.obscure_level})` : '',
-    dataGeneralizations: isObscured ? `Coordinates rounded to grid cell (${input.obscure_level})` : '',
-  };
+  return row;
 }
 
 export function toCSV(rows: DwCRecord[]): string {
@@ -140,21 +61,22 @@ export function downloadCSV(csv: string, filename: string): void {
 // ───────────────────── Institutional export presets ─────────────────────
 //
 // CONABIO SNIB and CONANP both ingest Darwin Core but use a tighter column
-// subset and Spanish header aliases. We export the same data with the column
-// list reshaped — observers and researchers don't need to remap manually.
+// subset. Both keep the generalization terms, so a file of public points
+// still says which ones are generalized.
 
-export const SNIB_COLUMNS: (keyof DwCRecord)[] = [
+export const SNIB_COLUMNS: OccurrenceColumn[] = [
   'occurrenceID','eventDate','decimalLatitude','decimalLongitude',
   'coordinateUncertaintyInMeters','scientificName','kingdom',
-  'identificationQualifier','identifiedBy','occurrenceStatus',
+  'identificationQualifier','identifiedBy','recordedBy','occurrenceStatus',
   'lifeStage',
   'license','rightsHolder','stateProvince','habitat',
+  'informationWithheld','dataGeneralizations',
 ];
 
-export const CONANP_COLUMNS: (keyof DwCRecord)[] = [
+export const CONANP_COLUMNS: OccurrenceColumn[] = [
   'occurrenceID','eventDate','decimalLatitude','decimalLongitude',
   'coordinateUncertaintyInMeters','scientificName','kingdom','habitat',
-  'informationWithheld',
+  'informationWithheld','dataGeneralizations',
 ];
 
 /** SNIB preset: subset columns + ASCII filename. */

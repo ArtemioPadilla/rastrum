@@ -61,6 +61,13 @@
 --   v16 (2026-12-22): added 'research-grade-recheck-daily' (04:41 UTC), plain
 --                     SQL: promotions held back by the validator account-age
 --                     bar happen once the account comes of age.
+--   v17 (2026-12-22): added 'enrich-environment-nightly' (02:47 UTC): moon and
+--                     weather for up to 50 observations still missing them.
+--   v18 (2026-12-22): added 'github-scheduler-watch-daily' (09:37 UTC), plain
+--                     SQL: tells admins in the app when GitHub's scheduler
+--                     stops running ops-heartbeat.
+--   v19 (2026-12-22): added 'nom059-lists-daily' (06:13 UTC), plain SQL: the
+--                     NOM-059 list in force by date (2027-06-19 switch).
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -251,6 +258,22 @@ BEGIN
     );
   $body$, v_base || '/kairos-fire'));
 
+  -- 13b. enrich-environment-nightly — 02:47 UTC
+  --     Fills moon and weather for up to 50 synced observations still
+  --     missing them (one Open-Meteo request per coarse cell and date).
+  --     Rows that keep failing drop out after 5 attempts
+  --     (environment_enrichment_attempts). 502 when Open-Meteo is down.
+  PERFORM cron.unschedule('enrich-environment-nightly')
+    FROM cron.job WHERE jobname = 'enrich-environment-nightly';
+  PERFORM cron.schedule('enrich-environment-nightly', '47 2 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{"batch":true}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/enrich-environment'));
+
   -- 14. recompute-taxa-cache-nightly — 03:20 UTC (#803)
   --     Rebuilds probable_taxa_cache per geohash5 cell via the
   --     recompute_probable_taxa_cache() RPC. 03:20 keeps it clear of the
@@ -321,6 +344,31 @@ BEGIN
     $$ SELECT public.recheck_pending_research_grade(); $$
   );
 
+  -- 18. github-scheduler-watch-daily — 09:37 UTC
+  --     Plain SQL: Supabase's clock watching GitHub's. If ops-heartbeat.yml
+  --     has not written its job_heartbeats row for 24 h, admins get one
+  --     in-app notification per outage (docs/runbooks/ops-alerts.md).
+  PERFORM cron.unschedule('github-scheduler-watch-daily')
+    FROM cron.job WHERE jobname = 'github-scheduler-watch-daily';
+  PERFORM cron.schedule(
+    'github-scheduler-watch-daily',
+    '37 9 * * *',
+    $$ SELECT public.check_github_scheduler_heartbeat(); $$
+  );
+
+  -- 19. nom059-lists-daily — 06:13 UTC (00:13 in Mexico City)
+  --     Plain SQL: the category shown follows the NOM-059 list in force
+  --     that day, and a published list hides locations before its date
+  --     (nom059_apply_lists, docs/runbooks/sensitive-species.md). Just
+  --     after midnight in Mexico, so 2027-06-19 switches on the day.
+  PERFORM cron.unschedule('nom059-lists-daily')
+    FROM cron.job WHERE jobname = 'nom059-lists-daily';
+  PERFORM cron.schedule(
+    'nom059-lists-daily',
+    '13 6 * * *',
+    $$ SELECT public.nom059_apply_lists(); $$
+  );
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -338,7 +386,9 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'recompute-taxa-cache-nightly',
                   'ai-accuracy-weekly',
                   'sync-gbif-regional-baseline-nightly',
-                  'weekly-validator-thanks', 'research-grade-recheck-daily')
+                  'weekly-validator-thanks', 'research-grade-recheck-daily',
+                  'enrich-environment-nightly', 'github-scheduler-watch-daily',
+                  'nom059-lists-daily')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.

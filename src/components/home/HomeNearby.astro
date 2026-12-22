@@ -80,6 +80,10 @@ const shareBase = '/share/obs/';
 </section>
 
 <script>
+  import {
+    getCachedUserLocation, setCachedUserLocation, haversineKm, USER_LOCATION_TTL_MS,
+  } from '../../lib/user-location';
+  import { nearbyDisplayName, renderNearbyCard, type NearbyRow } from '../../lib/home-nearby';
   import { getSupabase } from '../../lib/supabase';
   import { blurredOverlayHtml, fetchSensitiveFlags, getSensitiveViewer } from '../../lib/sensitive-media-client';
   import type { SensitiveFlags, SensitiveViewer } from '../../lib/sensitive-media';
@@ -90,116 +94,28 @@ const shareBase = '/share/obs/';
 
   type Lang = 'en' | 'es';
 
-  const LOCATION_KEY = 'rastrum.user_location';
-  const LOCATION_TTL_MS = 5 * 60 * 1000; // 5 minutes
-
-  interface CachedLocation {
-    lat: number;
-    lng: number;
-    ts: number;
-  }
-
-  interface NearbyRow {
-    id: string;
-    scientific_name: string | null;
-    common_name_en: string | null;
-    common_name_es: string | null;
-    photo_url: string | null;
-    observed_at: string;
-    distance_m: number;
-  }
-
-  function escape(s: string): string {
-    const m: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-    return s.replace(/[&<>"']/g, c => m[c]);
-  }
-
-  function getCachedLocation(): CachedLocation | null {
-    try {
-      const raw = sessionStorage.getItem(LOCATION_KEY);
-      if (!raw) return null;
-      const loc: CachedLocation = JSON.parse(raw);
-      if (Date.now() - loc.ts > LOCATION_TTL_MS) return null;
-      return loc;
-    } catch {
-      return null;
-    }
-  }
-
-  function setCachedLocation(lat: number, lng: number): void {
-    try {
-      sessionStorage.setItem(LOCATION_KEY, JSON.stringify({ lat, lng, ts: Date.now() }));
-    } catch { /* quota exceeded — ignore */ }
-  }
-
   async function getLocation(): Promise<{ lat: number; lng: number }> {
-    const cached = getCachedLocation();
+    const cached = getCachedUserLocation();
     if (cached) return cached;
     const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
       navigator.geolocation.getCurrentPosition(resolve, reject, {
         timeout: 8000,
-        maximumAge: LOCATION_TTL_MS,
+        maximumAge: USER_LOCATION_TTL_MS,
       });
     });
     const { latitude: lat, longitude: lng } = pos.coords;
-    setCachedLocation(lat, lng);
+    setCachedUserLocation(lat, lng);
     return { lat, lng };
   }
 
-  /**
-   * Haversine distance in km between two WGS84 coordinates.
-   * Used as a client-side fallback when the DB does not return distance_m.
-   */
-  function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-    const R = 6371;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLng = ((lng2 - lng1) * Math.PI) / 180;
-    const a =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  }
-
-  function renderCard(
-    row: NearbyRow,
-    lang: Lang,
-    shareBase: string,
-    labelKmAway: string,
-  ): string {
-    const displayName =
-      (lang === 'es'
-        ? row.common_name_es ?? row.common_name_en
-        : row.common_name_en ?? row.common_name_es) ?? row.scientific_name ?? '';
-    const distKm = row.distance_m > 0 ? (row.distance_m / 1000).toFixed(1) : null;
-    const distLabel = distKm
-      ? labelKmAway.replace('{{dist}}', distKm)
-      : '';
+  function cardHtml(row: NearbyRow, lang: Lang, shareBase: string, labelKmAway: string): string {
     const blur = row.photo_url
       ? blurredOverlayHtml(sensitiveFlags.get(row.id) ?? {}, sensitiveViewer, {
-          src: row.photo_url, alt: displayName, imgClass: 'w-full h-full object-cover', key: row.id,
+          src: row.photo_url, alt: nearbyDisplayName(row, lang), imgClass: 'w-full h-full object-cover', key: row.id,
           overlayClass: 'absolute inset-x-px top-px aspect-square rounded-t-xl overflow-hidden',
         })
       : null;
-    const imgHtml = blur
-      ? blur.slot
-      : row.photo_url
-      ? `<img src="${escape(row.photo_url)}" alt="${escape(displayName)}" loading="lazy" class="w-full h-full object-cover" />`
-      : '';
-    const href = `${shareBase}?id=${escape(row.id)}`;
-    return `<li class="relative">
-      <a href="${href}" class="block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-emerald-400 dark:hover:border-emerald-600 transition-colors">
-        <div class="aspect-square w-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-          ${imgHtml}
-        </div>
-        <div class="p-2">
-          <p class="text-xs italic font-semibold text-zinc-900 dark:text-zinc-100 truncate">${escape(displayName)}</p>
-          ${distLabel ? `<p class="text-[11px] text-emerald-700 dark:text-emerald-400 mt-0.5">${escape(distLabel)}</p>` : ''}
-        </div>
-      </a>
-      ${blur ? blur.overlay : ''}
-    </li>`;
+    return renderNearbyCard(row, lang, shareBase, labelKmAway, blur);
   }
 
   async function loadNearby(
@@ -288,7 +204,7 @@ const shareBase = '/share/obs/';
       getSensitiveViewer(),
     ]);
     listEl.innerHTML = rows
-      .map(r => renderCard(r, lang, shareBase, labelKmAway))
+      .map(r => cardHtml(r, lang, shareBase, labelKmAway))
       .join('');
   }
 
@@ -312,7 +228,7 @@ const shareBase = '/share/obs/';
     // PBI 1.3: never call getCurrentPosition on load. Honour a cached
     // location from a prior session (sessionStorage, 5-min TTL) without
     // prompting; otherwise wait for the user to click the CTA.
-    const cached = getCachedLocation();
+    const cached = getCachedUserLocation();
     if (cached) {
       ctaBtn?.classList.add('hidden');
       loadNearby(root, cached.lat, cached.lng).catch(() => {});

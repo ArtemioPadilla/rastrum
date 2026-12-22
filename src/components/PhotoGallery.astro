@@ -176,7 +176,8 @@ const hasMany = photos.length > 1;
 
   // `sensitive` is set by the page only when this viewer must not see the
   // photo yet (#1221); the image URL is then never assigned to an <img>.
-  type Photo = { id: string; url: string; thumbnail_url?: string | null; caption?: string | null; sensitive?: SensitiveReason };
+  // `hero_url` is a smaller copy for the main spot; the viewer opens `url`.
+  type Photo = { id: string; url: string; hero_url?: string; thumbnail_url?: string | null; caption?: string | null; sensitive?: SensitiveReason };
 
   document.querySelectorAll<HTMLElement>('[data-photo-gallery]').forEach((root) => {
     const heroBtn = root.querySelector<HTMLButtonElement>('[data-photo-hero]');
@@ -200,7 +201,7 @@ const hasMany = photos.length > 1;
 
     function readInitial(): Photo[] {
       const out: Photo[] = [];
-      const heroSrc = heroImg?.getAttribute('src') ?? '';
+      const heroSrc = heroImg?.getAttribute('src') ? heroImg.dataset.fullSrc || heroImg.getAttribute('src')! : '';
       if (heroImg && heroSrc) out.push({ id: heroImg.dataset.photoId || '0', url: heroSrc, caption: heroImg.alt || null });
       root.querySelectorAll<HTMLButtonElement>('[data-photo-thumb]').forEach((btn) => {
         const img = btn.querySelector<HTMLImageElement>('img');
@@ -224,7 +225,7 @@ const hasMany = photos.length > 1;
       heroBlur?.classList.toggle('hidden', !heroHidden);
       if (heroBlur) heroBlur.innerHTML = heroHidden ? placeholder(photos[0], 'full', 'w-full h-full') : '';
       thumbs?.classList.toggle('hidden', photos.length < 2);
-      if (has && heroImg && !heroHidden) { heroImg.src = photos[0].url; heroImg.alt = photos[0].caption ?? ''; heroImg.dataset.photoId = photos[0].id; }
+      if (has && heroImg && !heroHidden) { heroImg.dataset.fullSrc = photos[0].url; heroImg.src = photos[0].hero_url ?? photos[0].url; heroImg.alt = photos[0].caption ?? ''; heroImg.dataset.photoId = photos[0].id; }
       else if (heroImg) { heroImg.removeAttribute('src'); heroImg.alt = ''; }
       if (heroBtn && has) heroBtn.setAttribute('aria-label', fmtPhotoLabel(1, photos.length));
       if (thumbs) {
@@ -262,6 +263,12 @@ const hasMany = photos.length > 1;
     function close(): void { lb!.classList.add('hidden'); lb!.classList.remove('flex'); document.body.style.overflow = ''; }
     function go(d: number): void { if (photos.length === 0) return; idx = (idx + d + photos.length) % photos.length; paint(); }
 
+    heroImg?.addEventListener('error', () => {
+      const first = photos[0];
+      if (!first?.hero_url || heroImg.getAttribute('src') !== first.hero_url) return;
+      delete first.hero_url;
+      heroImg.src = first.url;
+    });
     heroBtn?.addEventListener('click', () => open(0));
     root.addEventListener('click', (e) => {
       const t = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-photo-thumb]');

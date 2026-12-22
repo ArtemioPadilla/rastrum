@@ -54,6 +54,13 @@ const weathers = WEATHERS;
     </a>
   </div>
 
+  <!-- Species page → observe (?species=…): a reminder here, a question in the
+       post-form. Never pre-fills the identification on its own. -->
+  <div id="obs2-suggested-banner" class="hidden rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 p-4 flex items-start gap-3" data-template={tr.observe.suggested.banner}>
+    <p class="text-sm text-emerald-900 dark:text-emerald-100 flex-1"></p>
+    <button type="button" class="text-sm font-semibold text-emerald-800 dark:text-emerald-300 underline">{tr.observe.suggested.remove}</button>
+  </div>
+
   <!-- Resume in-progress banner -->
   <div id="obs2-resume-banner" class="hidden rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-4 flex items-center gap-3">
     <span class="text-amber-700 dark:text-amber-300 text-sm flex-1">
@@ -157,6 +164,10 @@ const weathers = WEATHERS;
       <!-- "Why this species?" (issue #736) — relocated inside the card's
            audit disclosure (#1125 C-4). Hidden until "ver traza" opens. -->
       <WhyThisSpecies lang={lang} />
+      <div id="obs2-suggested-confirm" class="hidden mt-3" data-question={tr.observe.suggested.question} data-confirmed={tr.observe.suggested.confirmed}>
+        <p role="status" class="text-sm text-emerald-900 dark:text-emerald-100"></p>
+        <button type="button" class="mt-2 min-h-[40px] rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white">{tr.observe.suggested.yes}</button>
+      </div>
       <!-- Manual entry — on-demand only; revealed by the card's
            "✎ No, es otra…" action or the WhyThisSpecies report button. -->
       <div id="obs2-id-manual" class="mt-2 hidden">
@@ -354,8 +365,10 @@ const weathers = WEATHERS;
 import type { PipelineFile, PipelineNode, PipelineState } from '../lib/pipeline-engine';
 import {
   triageFile, buildGraph, savePipelineState, loadPipelineState,
+  pipelineCanResume, skipPipeline,
 } from '../lib/pipeline-engine';
 import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
+import { identifyFailedMessage, saveFailedMessage } from '../lib/sync-notices';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
 import { SYNC_EVENTS, type SyncRowDetail } from '../lib/sync-events';
 import { getObservationDefaults, setObservationDefaults } from '../lib/observation-defaults';
@@ -366,6 +379,7 @@ import { buildCardViewModel } from '../lib/observe-card-vm';
 import { renderProgressiveCardHtml, type CardStrings } from '../lib/observe-card-render';
 import { t } from '../i18n/utils';
 import { resolveIdentificationSource } from '../lib/identification-source';
+import { parseSuggestedSpecies, withoutSuggestedSpecies, type SuggestedSpecies } from '../lib/observe-species-param';
 
 // ── State ──────────────────────────────────────────────────────────────────
 const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
@@ -711,6 +725,57 @@ if (identifyMode) {
   // skipSaveBtn removed (#942 PR7)
 }
 
+// ── Suggested species (?species=…, from a species page) ───────────────────
+const suggestedBanner = document.getElementById('obs2-suggested-banner');
+const suggestedConfirm = document.getElementById('obs2-suggested-confirm');
+let suggestedSpecies = parseSuggestedSpecies(window.location.search);
+
+function suggestedLabel(s: SuggestedSpecies): string {
+  return s.commonName ? `${s.commonName} (${s.scientificName})` : s.scientificName;
+}
+
+function paintSuggestedSpecies(confirmed = false) {
+  suggestedBanner?.classList.toggle('hidden', !suggestedSpecies);
+  suggestedConfirm?.classList.toggle('hidden', !suggestedSpecies);
+  if (!suggestedSpecies) return;
+  const label = suggestedLabel(suggestedSpecies);
+  const bannerText = suggestedBanner?.querySelector('p');
+  if (bannerText) bannerText.textContent = (suggestedBanner?.dataset.template ?? '').replace('{species}', () => label);
+  const question = suggestedConfirm?.querySelector('p');
+  if (question) {
+    const template = confirmed ? suggestedConfirm?.dataset.confirmed : suggestedConfirm?.dataset.question;
+    question.textContent = (template ?? '').replace('{species}', () => label);
+  }
+  suggestedConfirm?.querySelector('button')?.classList.toggle('hidden', confirmed);
+}
+
+function clearSuggestedSpecies() {
+  suggestedSpecies = null;
+  history.replaceState(history.state, '', withoutSuggestedSpecies(window.location.href));
+  paintSuggestedSpecies();
+}
+
+suggestedBanner?.querySelector('button')?.addEventListener('click', () => {
+  const input = document.getElementById('obs2-taxon-input') as HTMLInputElement | null;
+  if (input && input.value === suggestedSpecies?.scientificName) input.value = bestResult?.scientific_name ?? '';
+  clearSuggestedSpecies();
+});
+suggestedConfirm?.querySelector('button')?.addEventListener('click', () => {
+  const input = document.getElementById('obs2-taxon-input') as HTMLInputElement | null;
+  if (!suggestedSpecies || !input) return;
+  if (bestResult?.scientific_name === suggestedSpecies.scientificName) {
+    observerAffirmed = true;
+    observerAffirmedTaxon = suggestedSpecies.scientificName;
+    redispatchCardVm();
+  }
+  input.value = suggestedSpecies.scientificName;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  document.getElementById('obs2-id-manual')?.classList.remove('hidden');
+  paintSuggestedSpecies(true);
+});
+document.getElementById('obs2-taxon-input')?.addEventListener('input', () => paintSuggestedSpecies());
+paintSuggestedSpecies();
+
 // ── Guided first observation (demo mode) ──────────────────────────────────
 // Triggered by ?onb=demo from the onboarding tour. Pre-loads a sample image,
 // auto-fires the existing files-dropped event (so the unmodified cascade
@@ -748,7 +813,7 @@ const idCard          = document.getElementById('obs2-id-card');
 (async () => {
   try {
     const db = await loadPipelineState('__latest__');
-    if (db && db.status !== 'done' && db.status !== 'failed') {
+    if (db && pipelineCanResume(db.status)) {
       resumeBanner?.classList.remove('hidden');
       document.getElementById('obs2-resume-btn')?.addEventListener('click', () => {
         resumePipeline(db);
@@ -1041,7 +1106,8 @@ async function runPipeline(state: PipelineState) {
         }
       }
     } catch (err) {
-      setNodeState(state, node.id, 'failed', undefined, (err as Error).message);
+      // The stepper shows this under the node: a plain sentence, not the error.
+      setNodeState(state, node.id, 'failed', undefined, identifyFailedMessage(err));
     }
   }
 
@@ -1270,8 +1336,7 @@ window.addEventListener('rastrum:why-this-species-report', () => {
 // ── Identify mode: skip save ──────────────────────────────────────────────
 // Pipeline escape hatch: "Skip identification and continue"
 pipelineSkipBtn?.addEventListener('click', () => {
-  if (pipelineState.status === 'processing') {
-    pipelineState.status = 'failed';
+  if (skipPipeline(pipelineState)) {
     void savePipelineState(pipelineState).catch(() => {});
   }
   pipelineEscape?.classList.add('hidden');
@@ -1492,7 +1557,8 @@ postForm?.addEventListener('submit', async (e) => {
     setTimeout(() => { toastEl.style.opacity = '0'; setTimeout(() => toastEl.remove(), 300); }, 3000);
   } catch (err) {
     if (errorEl) {
-      errorEl.textContent = (err as Error).message ?? (isEs ? 'Error al guardar' : 'Error saving');
+      // The form keeps everything entered; the sentence says why when it can.
+      errorEl.textContent = saveFailedMessage(err);
       errorEl.classList.remove('hidden');
     }
     if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
@@ -1522,6 +1588,7 @@ document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   pipelineSection?.classList.add('hidden');
   postForm?.classList.add('hidden');
   successEl?.classList.add('hidden');
+  clearSuggestedSpecies();
   // Reset id card: clear taxon input, restore label, re-hide manual entry
   const taxonReset = document.getElementById('obs2-taxon-input') as HTMLInputElement | null;
   if (taxonReset) taxonReset.value = '';
@@ -1538,7 +1605,7 @@ async function resumePipeline(state: PipelineState) {
   updatePipelineUI();
   startGPS();
 
-  if (state.status !== 'done' && state.status !== 'failed') {
+  if (pipelineCanResume(state.status)) {
     // #783: same try/catch as files-dropped handler — always show post-form
     // on pipeline error so the user can still save manually.
     // #786: don't retry when prior status is 'failed' — a persistent

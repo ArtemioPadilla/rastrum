@@ -48,6 +48,7 @@ const exploreMapPath = getLocalizedPath(lang, routes.exploreMap[locale] + '/');
 const exploreRecentPath = getLocalizedPath(lang, routes.exploreRecent[locale] + '/');
 const exploreWatchlistPath = getLocalizedPath(lang, routes.exploreWatchlist[locale] + '/');
 const exploreSpeciesPath = getLocalizedPath(lang, routes.exploreSpecies[locale] + '/');
+const speciesGuidePath = getLocalizedPath(lang, routes.species[locale] + '/');
 const exploreValidatePath = getLocalizedPath(lang, routes.exploreValidate[locale] + '/');
 const projectsPath = getLocalizedPath(lang, routes.projects[locale] + '/');
 
@@ -87,6 +88,7 @@ const exploreColumns = [
       { key: 'exploreRecent',    label: tr.nav.explore_dropdown.recent,    href: exploreRecentPath },
       { key: 'exploreWatchlist', label: tr.nav.explore_dropdown.watchlist, href: exploreWatchlistPath },
       { key: 'exploreSpecies',   label: tr.nav.explore_dropdown.species,   href: exploreSpeciesPath },
+      { key: 'species',          label: tr.nav.explore_dropdown.species_guide, href: speciesGuidePath },
       { key: 'exploreValidate',  label: validateLabel,                     href: exploreValidatePath },
       { key: 'projects',         label: em.projects ?? (lang === 'es' ? 'Proyectos' : 'Projects'), href: projectsPath },
     ],
@@ -431,6 +433,12 @@ const docColumns = [
   avatarBtn?.addEventListener('click', (e) => { e.stopPropagation(); avatarMenu?.classList.toggle('hidden'); });
   document.addEventListener('click', () => avatarMenu?.classList.add('hidden'));
   signOutBtn?.addEventListener('click', async () => {
+    // Observations not uploaded yet would be lost if this browser's data is
+    // cleared after signing out: ask first (default: stay signed in).
+    const goAhead = await import('../lib/unsynced')
+      .then((m) => m.confirmSignOutWithUnsynced((document.documentElement.lang === 'es' ? 'es' : 'en')))
+      .catch(() => true);
+    if (!goAhead) return;
     try { await signOut(); } catch { /* dead refresh token — fall through to local cleanup */ }
     try {
       window.posthog?.reset();

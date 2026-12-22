@@ -35,6 +35,8 @@ const eh = (tr as unknown as { explore_species_hero: Record<string, string> }).e
 // Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
 const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/`;
+const guideUrl = lang === 'es' ? '/es/especies/' : '/en/species/';
+const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
 ---
 
 <section
@@ -45,7 +47,6 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   data-label-search-placeholder={page.search_placeholder}
   data-label-back={page.back_to_index}
   data-label-empty={page.empty}
-  data-label-detail-empty={page.detail_empty}
   data-label-error={page.error}
   data-label-obs-count-one={page.obs_count_one}
   data-label-obs-count-other={page.obs_count_other}
@@ -78,6 +79,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   <EspeciesHero lang={lang} featured={null} stats={{ totalSpecies: null, totalObservers: null, totalObs: null, newSpeciesThisWeek: null }} />
   <FilterChips lang={lang} />
   <div id="es-hero-data" class="hidden" data-loaded="false"></div>
+  <p class="mb-4 text-sm"><a href={guideUrl} class="inline-block py-1 text-emerald-800 dark:text-emerald-400 underline">{page.guide_link}</a></p>
     <!-- M34: View switcher tabs -->
     <div id="es-view-tabs" class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800 mb-4" role="tablist">
       <button id="es-tab-grid" data-view="grid" role="tab" aria-selected="true"
@@ -232,6 +234,15 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       </section>
     </article>
 
+    <div class="es-d-empty hidden mt-4 rounded-lg border border-zinc-200 dark:border-zinc-700 p-6 text-center">
+      <p class="text-zinc-800 dark:text-zinc-200"><i class="es-d-empty-sci"></i></p>
+      <p class="mt-1 text-sm text-zinc-700 dark:text-zinc-300">{page.detail_empty}</p>
+      <div class="mt-4 flex flex-wrap justify-center gap-3">
+        <a href={observeBase} class="es-d-empty-observe inline-flex min-h-[40px] items-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">{page.detail_empty_cta}</a>
+        <a href={guideUrl} class="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-sm text-zinc-900 dark:text-zinc-100">{page.guide_link}</a>
+      </div>
+    </div>
+
     <p class="es-d-error hidden mt-4 rounded-lg border border-red-300 dark:border-red-800 p-4 text-center text-sm text-red-700 dark:text-red-400"></p>
     <LoadError id="es-d-load-error" lang={lang} class="mt-4" />
   </div>
@@ -249,9 +260,13 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { logLoadFailure, waitForRetry } from '../lib/load-error';
+  import { parseSuggestedSpecies } from '../lib/observe-species-param';
   import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
   import { parseChips, parseSort, buildSpeciesUrl, type ChipsState, type SortMode } from '../lib/species-filters';
-  import { deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, type TaxonNode } from '../lib/species-display';
+  import {
+    deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, collectCladeTaxonIds, radialLayout,
+    estimateLabelWidth, truncateLabel, type TaxonNode, type RadialNode,
+  } from '../lib/species-display';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
 
@@ -658,7 +673,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     const radialSubPanelSunburst = document.getElementById('es-radial-sub-panel-sunburst');
     const radialSubPanelDendro   = document.getElementById('es-radial-sub-panel-dendro');
     const activeSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-emerald-700','bg-emerald-700','text-white'];
-    const inactiveSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600 dark:text-zinc-400','dark:text-zinc-300'];
+    const inactiveSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600','dark:text-zinc-300'];
     function switchRadialSub(sub: string) {
       radialSubBtns?.forEach(btn => {
         const active = btn.dataset.radialSub === sub;
@@ -851,17 +866,6 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     };
 
     // ── M34: Sunburst ──────────────────────────────────────────
-    // #463: Collect all leaf taxon IDs under a TaxonNode (for clade filtering).
-    function collectCladeTaxonIds(node: TaxonNode): Set<string> {
-      const ids = new Set<string>();
-      function walk(n: TaxonNode) {
-        if (n.taxonId) ids.add(n.taxonId);
-        n.children.forEach(walk);
-      }
-      walk(node);
-      return ids;
-    }
-
     let sunburstInitialized = false;
     function initSunburst() {
       if (sunburstInitialized || allTaxa.length === 0) return;
@@ -917,21 +921,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       // fall back to a per-character-class width table when OffscreenCanvas is
       // unavailable (SSR, old browsers). The table is calibrated for system-ui at
       // the font-size we render (TEXT_FONT SVG user units).
-      //
-      // Character classes (as fraction of em):
-      //   wide  (W M w m)   ≈ 0.78
-      //   mid   (A-Z excl.)  ≈ 0.68
-      //   narrow (i l r t f j . , : ;) ≈ 0.40
-      //   space              ≈ 0.28
-      //   default            ≈ 0.62
-      const _WIDE   = new Set([..."WMwm"]);
-      const _NARROW = new Set([..."ilrtfj.,:; "]);
-      function _charW(c: string): number {
-        if (_WIDE.has(c))   return 0.78;
-        if (_NARROW.has(c)) return c === ' ' ? 0.28 : 0.40;
-        if (c >= 'A' && c <= 'Z') return 0.68;
-        return 0.62;
-      }
+      // (estimateLabelWidth, src/lib/species-display.ts).
       // Returns estimated text width in SVG user units for a string rendered at TEXT_FONT em.
       // null = not yet tried; false = unavailable; OffscreenCanvasRenderingContext2D = ready
       let _offCtx: OffscreenCanvasRenderingContext2D | null | false = null;
@@ -949,10 +939,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
           _offCtx.font = `${leafParam ? 'italic ' : ''}600 ${PX}px system-ui`;
           return (_offCtx.measureText(s).width / PX) * TEXT_FONT;
         }
-        // Fallback: sum per-character estimates
-        let w = 0;
-        for (const c of s) w += _charW(c) * TEXT_FONT;
-        return w;
+        return estimateLabelWidth(s, TEXT_FONT);
       }
       const TEXT_RADIAL_FRAC   = 0.85;  // label must fit in this fraction of the ring
       const TEXT_MIN_SWEEP_RAD = 0.18;  // ~10° — below this, label is illegible
@@ -960,16 +947,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
         if (sweep < TEXT_MIN_SWEEP_RAD) return;
         const ringW = r1 - r0;
         const budget = ringW * TEXT_RADIAL_FRAC;
-        // Binary-search the truncation point using proper measurement.
-        let label = name;
-        if (measureLabelWidth(name, isLeaf) > budget) {
-          let lo = 1, hi = name.length - 1;
-          while (lo < hi) {
-            const mid = (lo + hi + 1) >> 1;
-            if (measureLabelWidth(name.slice(0, mid) + '…', isLeaf) <= budget) lo = mid; else hi = mid - 1;
-          }
-          label = lo >= 1 ? name.slice(0, lo) + '…' : '…';
-        }
+        const label = truncateLabel(name, budget, (s) => measureLabelWidth(s, isLeaf));
 
         const r = (r0 + r1) / 2;
         const midAngleDeg = midAngle * 180 / Math.PI;
@@ -1077,30 +1055,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       if (!svgEl) return;
 
       const tree = buildTaxonomicTree(allTaxa);
-      const maxDepth = Math.max(1, taxonomicDepth(tree));
-
-      // Collect and number leaves for angle assignment.
-      type RadialNode = TaxonNode & { _angle: number; _depth: number };
-      const leaves: RadialNode[] = [];
-      function collectLeaves(n: TaxonNode) {
-        if (!n.children.length) leaves.push(n as RadialNode);
-        else n.children.forEach(collectLeaves);
-      }
-      collectLeaves(tree);
-      const TOTAL = Math.max(1, leaves.length);
-
-      // Assign angles to leaves and propagate to parents.
-      // Parent angle = average of first and last child angle.
-      leaves.forEach((leaf, i) => { leaf._angle = (i / TOTAL) * 2 * Math.PI; });
-      function assignAngles(n: TaxonNode, depth: number): number {
-        const rn = n as RadialNode;
-        rn._depth = depth;
-        if (!n.children.length) return rn._angle;
-        const childAngles = n.children.map(c => assignAngles(c, depth + 1));
-        rn._angle = (childAngles[0] + childAngles[childAngles.length - 1]) / 2;
-        return rn._angle;
-      }
-      assignAngles(tree, 0);
+      const { leaves, maxDepth } = radialLayout(tree);
 
       // Layout constants (SVG user units; viewBox is square).
       const SIZE = 600;      // viewBox width & height
@@ -1399,11 +1354,14 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     }
 
     if (!taxon) {
-      const detailEmpty = root.dataset.labelDetailEmpty ?? 'Species not found.';
-      if (errEl) {
-        errEl.textContent = detailEmpty;
-        errEl.classList.remove('hidden');
+      root.querySelector('.es-detail article')?.classList.add('hidden');
+      const sci = root.querySelector<HTMLElement>('.es-d-empty-sci');
+      if (sci) sci.textContent = slug;
+      const observe = root.querySelector<HTMLAnchorElement>('.es-d-empty-observe');
+      if (observe && parseSuggestedSpecies(`?${new URLSearchParams({ species: slug })}`)) {
+        observe.href += `?${new URLSearchParams({ species: slug })}`;
       }
+      root.querySelector('.es-d-empty')?.classList.remove('hidden');
       return;
     }
 

@@ -1,7 +1,8 @@
 name: Scheduled scans
 
 # Scheduled entry point for the two workflows that also back required PR
-# checks (CodeQL → `Analyze (…)`, Lighthouse CI → `audit`). Keeping their
+# checks (CodeQL → `Analyze (…)`, Lighthouse CI → `audit`), plus the weekly
+# advisory check of the Edge Functions' vendored packages. Keeping their
 # schedules here means GitHub's 60-day inactivity rule can only ever disable
 # this file, never the PR checks. keepalive.yml re-enables it regardless.
 
@@ -20,6 +21,24 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/codeql.yml
+
+  # npm advisories in the packages built into the Edge Functions
+  # (supabase/functions/_vendor). Dependabot opens no version PRs there, so
+  # a high or critical advisory fails this job and ops-alert opens an issue.
+  # Prints package names and advisory titles only.
+  vendor-advisories:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * 1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: npm audit (high and critical, runtime packages only)
+        working-directory: supabase/functions/_vendor
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
 
   lighthouse:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '13 6 * * *'

@@ -12,6 +12,10 @@ on:
   # and calls this file.
   workflow_call: {}
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
@@ -36,6 +40,12 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
+          # Third-party packages built from npm for the Edge Functions
+          # (scripts/build-functions-vendor.mjs): not our code, and their
+          # findings belong upstream. Only this directory is skipped.
+          config: |
+            paths-ignore:
+              - supabase/functions/_vendor
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

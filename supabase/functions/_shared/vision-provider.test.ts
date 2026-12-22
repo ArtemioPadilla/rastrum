@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals, assertRejects } from '@std/assert';
 import { bedrockModelId, buildProvider, parseModelJson, parseBedrockSecret, toVisionResult, CredentialUnauthorizedError } from './vision-provider.ts';
 import type { ResolvedCredential, VisionInput } from './vision-provider.ts';
 import { defaultModelFor, detectKind } from './vision-validate.ts';

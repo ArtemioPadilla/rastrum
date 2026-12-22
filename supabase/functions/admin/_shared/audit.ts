@@ -2,10 +2,11 @@
  * insertAuditRow — single-purpose helper that writes to public.admin_audit
  * using the service-role client passed in by the caller.
  */
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 export type AuditOp =
   | 'role_grant' | 'role_revoke'
+  | 'user.merge'
   | 'user_ban' | 'user_unban' | 'user_delete'
   | 'observation_hide' | 'observation_unhide'
   | 'observation_obscure' | 'observation_force_unobscure'

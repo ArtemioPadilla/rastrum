@@ -10,6 +10,7 @@
  * (expert_app.approve / expert_app.reject).
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -40,6 +41,8 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
     </h1>
     <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{tr.expert.apply_subtitle}</p>
   </header>
+
+  <LoadError id="expert-load-error" lang={lang} />
 
   <div
     id="expert-signin"
@@ -176,6 +179,7 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type ProfileRow = { is_expert: boolean | null };
 
@@ -187,10 +191,12 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
       p_uid: userId, p_privilege: 'expert_application',
     });
     if (error || allowed !== false) return true;
-    const [{ data: threshold }, { data: me }] = await Promise.all([
+    const [{ data: threshold, error: thresholdError }, { data: me, error: meError }] = await Promise.all([
       supabase.from('karma_thresholds').select('min_karma').eq('privilege', 'expert_application').maybeSingle<{ min_karma: number }>(),
       supabase.from('users').select('karma_total').eq('id', userId).maybeSingle<{ karma_total: number | null }>(),
     ]);
+    // Not "you need 0, you have 0": the numbers have to have loaded.
+    if (thresholdError || meError) throw thresholdError ?? meError;
     const box = document.getElementById('expert-karma');
     const text = document.getElementById('expert-karma-text');
     if (text && box) {
@@ -220,11 +226,12 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
       return;
     }
 
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('users')
       .select('is_expert')
       .eq('id', user.id)
       .maybeSingle<ProfileRow>();
+    if (profileError) throw profileError;
 
     if (profile?.is_expert) {
       show('expert-already');
@@ -233,13 +240,17 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
 
     // Check for an existing pending application — show "already submitted"
     // state instead of a fresh form so users can't double-submit.
-    const { data: existing } = await supabase
+    // limit(1), not maybeSingle(): two pending rows (a double submit) are
+    // still "already submitted", not an error.
+    const { data: existing, error: existingError } = await supabase
       .from('expert_applications')
       .select('id, status')
       .eq('user_id', user.id)
       .eq('status', 'pending')
-      .maybeSingle();
-    if (existing) {
+      .limit(1);
+    // Without this answer the form could be sent twice.
+    if (existingError) throw existingError;
+    if (existing && existing.length > 0) {
       show('expert-pending');
       return;
     }
@@ -298,7 +309,7 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
         // 42P01 = relation does not exist → schema not applied yet
         if (error.code === '42P01') {
           show('expert-unavailable');
-        } else if (error.code === '42501' && !(await mayApply(supabase, user.id))) {
+        } else if (error.code === '42501' && !(await mayApply(supabase, user.id).catch(() => true))) {
           // The karma requirement changed or was not met: explain it.
           hide('expert-form');
         } else {
@@ -311,7 +322,14 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
     });
   }
 
-  init().catch(() => {
-    show('expert-signin');
-  });
+  // A failure here is not "sign in": the person may well be signed in.
+  function start() {
+    const errEl = document.getElementById('expert-load-error');
+    hideLoadError(errEl);
+    init().catch((err) => {
+      logLoadFailure('expert application', err);
+      showLoadError(errEl, start);
+    });
+  }
+  start();
 </script>

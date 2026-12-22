@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure } from '../../src/lib/load-error';
+import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure, downloadFailureKind } from '../../src/lib/load-error';
 
 function block(): HTMLElement {
   document.body.innerHTML = `
@@ -87,12 +87,115 @@ describe('<LoadError> strings', () => {
   });
 });
 
-// Visitors never see a database message on the explore pages: the old
-// code put `error.message` into the page.
-describe('explore pages show no raw error text', () => {
-  it.each(['src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro'])('%s', (f) => {
+// Visitors never see a database message: these pages used to put
+// `error.message` (or a "{error}" template filled with it) on screen.
+const RAW_MESSAGE = /(?:textContent\s*=|innerHTML\s*=|set\w*Error\(|setNodeState\(|showToast\(|\.replace\(\s*'\{error\}')[^;\n]*(?:\b(?:e|err|error|\w+Err|result\.error)\??\.message\b|\)\??\.message\b|errorMessage\(|res\.last_error)/;
+
+describe('pages show no raw error text', () => {
+  it.each([
+    'src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro',
+    'src/components/Comments.astro', 'src/components/SuggestIdModal.astro', 'src/components/MyObservationsView.astro',
+    'src/components/ReactionStrip.astro', 'src/lib/manage-panel.ts', 'src/lib/share-obs/page.ts',
+    'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
+    'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
+    'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
+    'src/components/PlaceCompareView.astro',
+    'src/components/home/HomeRecent.astro',
+    'src/components/ProfileView.astro',
+    'src/components/profile/ProfileActivityTimeline.astro',
+    'src/components/profile/ProfileBadgesGrid.astro',
+    'src/components/profile/ProfileObservationMap.astro',
+    'src/components/profile/ProfileTaxonomicDonut.astro',
+    'src/components/profile/ProfileTopSpeciesGrid.astro',
+    'src/components/ProfileBasicForm.astro',
+    'src/components/ProfileEditForm.astro',
+    'src/components/ObserveView2.astro', 'src/components/ObservationForm.astro', 'src/components/QuickObserveSheet.astro',
+    'src/components/ProfileSecurityForm.astro', 'src/components/profile/ProfileKarmaSection.astro',
+    'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
+    'src/components/SpeciesListsView.astro',
+    'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
+  ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
-    expect(src).not.toMatch(/textContent\s*=\s*\(?\s*(?:e|err|error)\b[^;\n]*\.message/);
-    expect(src).toMatch(/<LoadError /);
+    const bad = src.split('\n').map((l, i) => [i + 1, l] as const).filter(([, l]) => RAW_MESSAGE.test(l));
+    expect(bad).toEqual([]);
+  });
+
+  it('the pattern catches the forms that were there', () => {
+    for (const line of [
+      "status.textContent = error.message;",
+      "errEl.textContent = (e as { message?: string })?.message ?? errLabel;",
+      "composerError.textContent = error?.message ?? 'Error';",
+      "setError(error.message);",
+      "showToast(tpl.replace('{error}', res.last_error), 'err');",
+      "errEl.textContent = errorMessage(err);",
+      "setAiError(errorMessage(err));",
+      "setNodeState(state, node.id, 'failed', undefined, (err as Error).message);",
+      "showToast({ message: (err as Error).message, variant: 'error' });",
+      "list.innerHTML = `<li>${escapeHtml(errorMessage(e))}</li>`;",
+    ]) {
+      expect(RAW_MESSAGE.test(line), line).toBe(true);
+    }
+  });
+});
+
+describe('<LoadError> is used where loads can fail', () => {
+  it.each([
+    'src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro',
+    'src/components/Comments.astro', 'src/components/MyObservationsView.astro',
+    'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
+    'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
+    'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
+    'src/components/PlaceCompareView.astro',
+    'src/components/home/HomeRecent.astro',
+    'src/components/ProfileView.astro',
+    'src/components/profile/ProfileActivityTimeline.astro',
+    'src/components/profile/ProfileBadgesGrid.astro',
+    'src/components/profile/ProfileObservationMap.astro',
+    'src/components/profile/ProfileTaxonomicDonut.astro',
+    'src/components/profile/ProfileTopSpeciesGrid.astro',
+    'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
+    'src/components/SpeciesListsView.astro',
+    'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
+  ])('%s', (f) => {
+    expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);
+  });
+});
+
+// classList.add/remove throw on a token with a space, which stopped the
+// reaction strip from ever wiring its buttons.
+describe('ReactionStrip class lists hold single tokens', () => {
+  it('PRESSED_CLASSES and IDLE_CLASSES', () => {
+    const src = readFileSync('src/components/ReactionStrip.astro', 'utf8');
+    for (const name of ['PRESSED_CLASSES', 'IDLE_CLASSES']) {
+      const body = src.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))?.[1];
+      expect(body, name).toBeTruthy();
+      const tokens = [...body!.matchAll(/'([^']*)'/g)].map((m) => m[1]);
+      expect(tokens.length, name).toBeGreaterThan(0);
+      expect(tokens.filter((t) => /\s/.test(t)), name).toEqual([]);
+    }
+  });
+});
+
+describe('the place comparison is one page in two languages', () => {
+  it.each(['src/pages/en/explore/places/compare/index.astro', 'src/pages/es/explorar/lugares/comparar/index.astro'])('%s', (f) => {
+    const src = readFileSync(f, 'utf8');
+    expect(src).toMatch(/<PlaceCompareView lang="(en|es)" \/>/);
+    expect(src).not.toMatch(/<script/);
+  });
+});
+
+describe('downloadFailureKind', () => {
+  it.each([
+    [new Error('Download cancelled'), 'cancelled'],
+    [Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }), 'cancelled'],
+    [new Error('WebGPU not available — local AI unavailable on this browser.'), 'no_webgpu'],
+    [new Error('Cache API is not available in this browser.'), 'no_storage'],
+    [new Error('Offline map URL is not configured. Set PUBLIC_PMTILES_MX_URL to …'), 'unavailable'],
+    [new Error('BirdNET weights URL is not configured. Set …'), 'unavailable'],
+    [new Error('Failed to fetch https://example.test/x.onnx: HTTP 503'), 'other'],
+    [new TypeError('Failed to fetch'), 'other'],
+    [null, 'other'],
+  ])('%s → %s', (err, kind) => {
+    expect(downloadFailureKind(err)).toBe(kind);
   });
 });

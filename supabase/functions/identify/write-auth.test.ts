@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { decideIdentificationWrite, timingSafeEqual, type ObserverLookup, type WriteAuthInput } from './write-auth.ts';
 
 const OBS = '11111111-1111-1111-1111-111111111111';

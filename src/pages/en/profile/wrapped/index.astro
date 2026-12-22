@@ -2,19 +2,19 @@
 import BaseLayout from '../../../../layouts/BaseLayout.astro';
 
 const lang = 'en';
-const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toString();
+// Static page: ?year= is read in the browser (src/lib/page-params.ts).
 ---
 
 <BaseLayout
-  title={`Your ${year} in Rastrum · Wrapped`}
-  description={`Review your ${year} biodiversity year — species seen, habitats visited, and more.`}
+  title="Your year in Rastrum · Wrapped"
+  description="Review your biodiversity year — species seen, habitats visited, and more."
   lang={lang}
 >
-  <main class="min-h-screen bg-zinc-950 text-white" data-lang={lang} data-year={year} id="wrapped-root">
+  <div class="min-h-screen bg-zinc-950 text-white" data-lang={lang} data-title-template="Your {year} in Rastrum · Wrapped" id="wrapped-root">
     <!-- Loading -->
     <div id="wrapped-loading" class="flex flex-col items-center justify-center min-h-screen gap-4">
       <div class="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
-      <p class="text-zinc-400 text-sm">Loading your {year} Wrapped…</p>
+      <p class="text-zinc-400 text-sm">Loading your Wrapped…</p>
     </div>
 
     <!-- Cards (scroll-snap) -->
@@ -23,7 +23,7 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
       <!-- Card 1: Hero -->
       <section class="snap-start flex flex-col items-center justify-center min-h-screen p-8 text-center bg-gradient-to-b from-emerald-950 to-zinc-950">
         <p class="text-emerald-400 text-sm font-semibold uppercase tracking-widest mb-2">Rastrum Wrapped</p>
-        <h1 class="text-5xl font-extrabold mb-4">Your {year}</h1>
+        <h1 class="text-5xl font-extrabold mb-4">Your <span data-wrapped-year></span></h1>
         <p class="text-zinc-400 mb-8">A year of biodiversity, in numbers.</p>
         <div class="flex gap-8">
           <div class="text-center">
@@ -102,15 +102,16 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
     <div id="wrapped-error" class="hidden flex flex-col items-center justify-center min-h-screen gap-4 text-center p-8">
       <div class="text-5xl">😔</div>
       <h2 class="text-xl font-bold">Could not load your Wrapped</h2>
-      <p class="text-zinc-400 text-sm">Make sure you're signed in and have observations for {year}.</p>
+      <p class="text-zinc-400 text-sm">Make sure you're signed in and have observations for <span data-wrapped-year></span>.</p>
       <a href="/en/profile/" class="text-emerald-400 hover:underline text-sm">← Back to profile</a>
     </div>
-  </main>
+  </div>
 </BaseLayout>
 
 <script>
   import {getCachedSession, getCachedUser, getSupabase} from '../../../../lib/supabase';
   import { escapeHtml } from '../../../../lib/escape';
+  import { yearParam } from '../../../../lib/page-params';
 
   interface WrappedPayload {
     year: number;
@@ -129,7 +130,9 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
   }
 
   const root = document.getElementById('wrapped-root');
-  const year = root?.dataset.year ?? new Date().getFullYear().toString();
+  const year = String(yearParam('year', 2020));
+  document.querySelectorAll('[data-wrapped-year]').forEach((el) => { el.textContent = year; });
+  if (root?.dataset.titleTemplate) document.title = root.dataset.titleTemplate.replace('{year}', year);
   const loadingEl = document.getElementById('wrapped-loading');
   const cardsEl   = document.getElementById('wrapped-cards');
   const errorEl   = document.getElementById('wrapped-error');
@@ -221,7 +224,7 @@ const year = Astro.url.searchParams.get('year') ?? new Date().getFullYear().toSt
       const link = document.getElementById('w-top-photo-link') as HTMLAnchorElement | null;
       const noPhoto = document.getElementById('w-no-photo');
       if (img) img.src = d.top_photo_url;
-      if (link) { link.href = `/en/observations/${d.top_photo_obs_id}/`; show(link); }
+      if (link) { link.href = `/share/obs/?id=${encodeURIComponent(d.top_photo_obs_id ?? "")}`; show(link); }
       hide(noPhoto);
     }
 

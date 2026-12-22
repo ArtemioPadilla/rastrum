@@ -15,9 +15,9 @@
  *   4. tokensRemaining is floored to an integer.
  */
 
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { checkRateLimit } from './rate-limit.ts';
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 function makeAdmin(
   rpcResult: { data: unknown; error: unknown },

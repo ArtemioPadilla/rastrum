@@ -47,7 +47,7 @@ Example: `rst_a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4`
 | `identify` | Call photo ID pipeline |
 | `export` | Export Darwin Core / CONANP CSV |
 | `read_all` | Read public observations (no write) |
-| `admin` | Reserved — not user-grantable |
+| `admin` | Offered to admins only: the tokens function checks `has_role(uid, 'admin')` on create, and the tokens page shows it to admins only |
 
 ---
 
@@ -187,7 +187,7 @@ List own observations (paginated).
 ```
 
 ### GET /functions/v1/api/export?format=darwin_core
-Export observations as Darwin Core CSV.
+Export observations as Darwin Core CSV. The coordinates are the token owner's own, exact, also for sensitive species: the file is for the owner, not for publishing (the GBIF archive is `export-dwca`, see `docs/gbif-ipt.md`).
 
 ---
 

@@ -11,9 +11,11 @@ interface TaxonProps {
   lang: 'en' | 'es';
   scientificName: string;
   commonName?: string | null;
+  otherNames?: string[];
   rank: string;
   parent?: { name: string; rank: string } | null;
   gbifKey: number;
+  image?: { url: string; page: string; author: string; licence: string; licenceUrl: string } | null;
 }
 
 type Props = OrganizationProps | WebSiteProps | BreadcrumbProps | TaxonProps;
@@ -68,12 +70,22 @@ if (props.type === 'organization') {
     '@id': props.url,
     url: props.url,
     name: props.scientificName,
-    ...(props.commonName ? { alternateName: props.commonName } : {}),
+    ...(props.commonName ? { alternateName: props.otherNames?.length ? [props.commonName, ...props.otherNames] : props.commonName } : {}),
     inLanguage: props.lang,
     taxonRank: props.rank,
     ...(props.parent ? { parentTaxon: { '@type': 'Taxon', name: props.parent.name, taxonRank: props.parent.rank } } : {}),
     identifier: { '@type': 'PropertyValue', propertyID: 'GBIF taxonKey', value: String(props.gbifKey) },
     sameAs: gbifUrl,
+    ...(props.image ? {
+      image: {
+        '@type': 'ImageObject',
+        contentUrl: props.image.url,
+        license: props.image.licenceUrl,
+        acquireLicensePage: props.image.page,
+        creditText: `${props.image.author} / iNaturalist (${props.image.licence})`,
+        creator: { '@type': 'Person', name: props.image.author },
+      },
+    } : {}),
   };
 }
 

@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 
 // The JSON-RPC dispatcher constructs a service-role supabase client at
 // the top of every POST request; pin env before import so the client

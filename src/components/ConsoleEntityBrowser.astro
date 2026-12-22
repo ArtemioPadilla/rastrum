@@ -93,7 +93,7 @@ const labelAny = (eb?.anyOption as string) ?? '— any —';
       </div>
     </form>
 
-    <p id={`${prefix}-error`} class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
+    <p id={`${prefix}-error`} data-load-error={tr.common.load_error} data-retry={tr.common.retry} class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
 
     <div id={`${prefix}-skeleton`} class="space-y-2" aria-busy="true" aria-label={labelLoading}>
       <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>

@@ -17,8 +17,8 @@
  *   SELECT cron.schedule('weekly-digest', '0 * * * *', $$...$$);
  */
 
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
@@ -75,25 +75,13 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
-  // Every digest must carry a working unsubscribe link: without the secret,
-  // send nothing (before any query). 200, not an error: the hourly cron
-  // would otherwise raise an ops alert every hour while the digest is off
-  // on purpose.
-  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
-  if (!unsubscribeSecret) {
-    return new Response(JSON.stringify({ sent: 0, disabled: 'unsubscribe_secret_missing' }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !role) {
     return new Response(JSON.stringify({ error: 'Function not configured' }), { status: 500 });
   }
 
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
 
   // Off until the owner turns it on (Console → Feature flags → weeklyDigest).
   // Checked before any recipient query or send.
@@ -104,6 +92,23 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
     return new Response(JSON.stringify({ error: 'flag_read_failed' }), { status: 500 });
   }
   if ((flag as { value?: boolean } | null)?.value !== true) return ok({ sent: 0, disabled: 'flag_off' });
+
+  // On, but unable to send: every digest must carry a working unsubscribe
+  // link, and without the Resend key every send is skipped. Send nothing,
+  // before any recipient query, and answer 503 so the ops heartbeat (which
+  // alerts on non-2xx) sees it. Off by the flag stays 200 above: the hourly
+  // cron must not alert while the digest is off on purpose.
+  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
+  const missing = [
+    ...(unsubscribeSecret ? [] : ['UNSUBSCRIBE_SECRET']),
+    ...(Deno.env.get('RESEND_API_KEY') ? [] : ['RESEND_API_KEY']),
+  ];
+  if (missing.length > 0) {
+    return new Response(JSON.stringify({ sent: 0, error: 'not_configured', missing }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
 
   // Recipients: email on, the digest toggle in notification settings on,
   // inactive for 7 days (digest_recipients). Due now: Monday 14:00 their

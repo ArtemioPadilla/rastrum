@@ -11,7 +11,7 @@
  * they need a real Supabase project + Vault. See `Deno.test.ignore` below.
  */
 
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 Deno.test('sponsorships: OPTIONS preflight returns 204 with CORS', async () => {

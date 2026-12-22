@@ -22,7 +22,35 @@ question: may we send this person this push now?
 | Golden hour | kairos-fire | `kairos_golden_hour` |
 | After rain | kairos-fire | `after_rain` |
 | Lunar event | kairos-fire | `lunar_event` |
-| Day-3 nudge | kairos-fire | `day3_nudge` (no toggle on the page yet: on unless set to false) |
+| Day-3 nudge | kairos-fire | `day3_nudge` (shown only while it can still come: under 4 days old, no observation) |
+
+## What the page shows (`src/lib/push-alerts.ts`)
+
+A switch is on only when that alert will arrive. Three things must hold:
+
+1. the person has at least one device in `push_subscriptions` (any device:
+   alerts go to all of them);
+2. the opt-in the Edge Function reads: `users.streak_digest_opt_in` for the
+   streak, a `kairos_subscriptions` row with `opt_in = true` for golden hour,
+   after rain and lunar events, nothing for the day-3 nudge;
+3. `notification_prefs.push.<key>` is not `false`.
+
+Turning one on subscribes this browser first, then writes the opt-in.
+Turning one off writes only its own opt-in: the device stays subscribed for
+the others. "Stop getting them here" and signing out remove this device
+only; signing out everywhere removes them all.
+
+- `push_subscriptions` has no UPDATE policy, so a device is stored with
+  delete + insert. An upsert is refused by RLS as soon as the row exists.
+- The day a new alert is really sent, add its toggle; nothing goes on the
+  page before (`tests/unit/notification-toggles-parity.test.ts` checks both
+  directions). Until 2026-12-22 the page offered migration windows, badges,
+  comments, followers and accepted identifications, which nothing sends, and
+  after-rain and lunar alerts, which nobody could subscribe to.
+- `streak_digest_opt_in` was also written by a "weekly email" checkbox of
+  the profile form. The weekly email reads `notification_prefs.email.
+  weekly_digest`, so the checkbox is gone; the first device a person adds
+  clears the flag unless the streak is what they turned on.
 
 ## Streak reminders and timezones
 

@@ -24,10 +24,11 @@
  *   SUPABASE_SERVICE_ROLE_KEY (bypass RLS for the DELETE — we do
  *                              the ownership check ourselves above)
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
+import { DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { r2Client } from '../_shared/r2-client.ts';
 import {
   KeyCheckError, likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,
 } from '../_shared/r2-media-keys.ts';
@@ -168,13 +169,9 @@ export async function handler(req: Request): Promise<Response> {
 
   // Delete from R2. DeleteObjectsCommand handles up to 1000 keys per
   // call; way more than any observation will have.
-  const r2 = new S3Client({
-    region: 'auto',
-    endpoint: r2Endpoint,
-    credentials: {
-      accessKeyId: env('R2_ACCESS_KEY_ID')!,
-      secretAccessKey: env('R2_SECRET_ACCESS_KEY')!,
-    },
+  const r2 = r2Client(r2Endpoint, {
+    accessKeyId: env('R2_ACCESS_KEY_ID')!,
+    secretAccessKey: env('R2_SECRET_ACCESS_KEY')!,
   });
   let r2Deleted = 0;
   let r2Errors: Array<{ Key?: string; Code?: string; Message?: string }> = [];

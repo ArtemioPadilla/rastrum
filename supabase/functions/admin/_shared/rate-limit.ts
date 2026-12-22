@@ -16,7 +16,7 @@
  * Defaults: 30 tokens, refill 0.5/s (= 30 req/min sustained).
  * Write actions cost 3; read actions cost 1 (enforced in the dispatcher).
  */
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 export interface RateLimitResult {
   allowed: boolean;
