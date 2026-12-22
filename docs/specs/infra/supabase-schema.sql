@@ -9515,6 +9515,9 @@ LANGUAGE sql STABLE SECURITY DEFINER AS $$
    ORDER BY pud.day;
 $$;
 
+REVOKE ALL ON FUNCTION public.pool_daily_usage(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.pool_daily_usage(uuid) TO authenticated;
+
 -- ============================================================
 -- M32 / #468: Pool management — soft-delete + per-pool per-user usage
 -- ============================================================
