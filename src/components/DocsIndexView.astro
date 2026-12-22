@@ -1,6 +1,7 @@
 ---
 /** The docs landing page, the same in both languages. */
 import { t, getDocPath, docPages } from '../i18n/utils';
+import { isDocListed } from '../lib/hidden-features';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -50,7 +51,7 @@ const icons: Record<string, string> = {
 
   <!-- Section cards -->
   <div class="not-prose grid sm:grid-cols-2 gap-4">
-    {docPages.map(page => (
+    {docPages.filter(isDocListed).map(page => (
       <a href={getDocPath(lang, page)}
         class="group p-5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500/40 transition-all block">
         <div class="flex items-center gap-2 mb-2">

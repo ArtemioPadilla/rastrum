@@ -18,7 +18,7 @@ re-discovering it the hard way.
 | 3 | A nightly production smoke exists | "Smoke Test – Nightly" ran `playwright test tests/smoke/` with the main config, whose `testDir` is `tests/e2e`: 0 tests found, job red every night since 2026-06-05, nobody looking. The three smoke tests themselves pass against production. | 2026-06 (#1215), re-checked 2026-12-19 with `playwright test --list` | #1215 ports its assertions into `tests/e2e/smoke.spec.ts` and deletes the duplicate workflow (pending merge); `Nightly Smoke Test` failures open an `ops-alert` issue. |
 | 4 | A red X in the Actions tab | Failing scheduled jobs (row 3, `db-advisor-smoke` every Monday, `WDPA Import`) were visible only to someone who opened the Actions tab. | 2026-12-19 | `ops-alert.yml`: one self-closing issue per failing workflow, plus a 6-hourly reconcile in case the event never arrives. |
 | 5 | The docs said alerts existed | `docs/runbooks/ci-smoke-checks.md` promised that nightly failures open `smoke-test` issues and that the model-asset smoke runs nightly. Neither was true. | 2026-12-19 | Runbook corrected; the issues it promised now exist (`ops-alert`). |
-| 6 | `WDPA Import` is configured | It downloads a hard-coded monthly release URL (`…May2026…`), which now answers 404. A literal that encodes a date goes stale without any code change. | 2026-12-19, `curl` | `wdpa-release.ts` probed `WDPA_<Mon><YYYY>_Public_shp.zip` from this month backwards and fails with the names it tried if none answers 200 (tested); `WDPA_RELEASE` overrides. `ops-alert` still watches the run. Retired 2026-12-22 with its source; the CONANP import reads the link from the page (`tests/unit/conanp.test.ts`). |
+| 6 | `WDPA Import` is configured | It downloads a hard-coded monthly release URL (`…May2026…`), which now answers 404. A literal that encodes a date goes stale without any code change. | 2026-12-19, `curl` | `wdpa-release.ts` probed `WDPA_<Mon><YYYY>_Public_shp.zip` from this month backwards and fails with the names it tried if none answers 200 (tested); `WDPA_RELEASE` overrides. `ops-alert` still watches the run. Retired 2026-12-22 with its source; CONANP's areas are kept in `data/conanp/` with their date, and an edition over 400 days old fails the run (`tests/unit/conanp.test.ts`). |
 | 7 | Sync failures are reported to the server | `sendSyncErrorBeacon()` in `src/lib/sync.ts` posts with `navigator.sendBeacon`, which cannot send an `Authorization` header. `sync-error` is not in `deploy-functions.yml`'s no-JWT lists, so the Supabase gateway answers 401 before the function runs, though its own header says "anonymous OK". An anonymous POST answers 401 today. Client errors from the field never arrive. | 2026-12-19, live POST | Fixed in #1258: `sync-error` is in `deploy-functions.yml`'s `OTHER_NO_JWT` list and hardened for anonymous calls (8 KB cap, strict schema, 30/h per caller through `anon_rate_limit` with a keyed IP hash, CORS limited to rastrum.org); `supabase/functions/sync-error/index.test.ts`. |
 | 8 | Shared observation links have a preview card | The `share-card` function returns its OG HTML from `*.supabase.co`, which serves HTML as `text/plain` with `x-content-type-options: nosniff`. `cloudflare-workers/og-card/wrangler.toml` routes `og.rastrum.org/*` to a `src/index.ts` that does not exist, and that host does not resolve. | 2026-12-19, `curl -I` | **None yet.** See R1 in `docs/autonomy-audit-2026-12-19.md`. |
 | 9 | New issues are triaged | `triage.yml` is green, but each of the last 4 issues (#1190, #1192, #1203, #1221) got its fallback comment "Could not auto-classify this issue" instead of labels. The cause is not diagnosed yet. | 2026-12-19, issue comments API; cause found 2026-12-20 | The classifier ran `gh models run … 2>/dev/null`; `gh models` is a gh extension hosted runners do not ship (most likely cause; the run logs had expired). `triage.yml` now uses `actions/ai-inference` and, when it falls back, posts the comment and then **fails** with the reason; `Triage issue` is watched by `ops-alert`. Rule: never `2>/dev/null` a call whose failure you then turn into a default. |
@@ -78,11 +78,12 @@ less than it should; the fix belongs in the job, not in a monitor:
   and `kairos-fire` (VAPID), `plantnet-monitor` (PlantNet key),
   `weekly-digest` (unsubscribe secret, mail key).
 
-Jobs that do nothing at all, for the owner to switch off or repair:
-`vertex_token_expiry_monitor` (every 10 minutes; reads a column nothing
-writes), `ai_errors_log_cleanup` (deletes from a table nothing writes),
-`recompute-taxa-rarity` (already run inside `recompute_user_stats()`), and
-`weekly-digest` while its flag stays off (an hourly no-op).
+Jobs that did nothing at all, now unscheduled by name on every cron apply
+(`cron-schedules.sql`, `tests/unit/cron-retired-jobs.test.ts`):
+`vertex_token_expiry_monitor` (every 10 minutes; read a column nothing
+writes), `ai_errors_log_cleanup` (deleted from a table nothing writes) and
+`recompute-taxa-rarity` (already run inside `recompute_user_stats()`).
+Still for the owner: `weekly-digest` while its flag stays off (an hourly no-op).
 
 ## What catches these
 

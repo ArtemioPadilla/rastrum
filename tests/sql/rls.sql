@@ -2132,6 +2132,131 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- Claude subscription tokens (kind oauth_token) are kept but no longer used:
+-- resolve_sponsorship() and consume_pool_slot() skip them as if absent and
+-- fall through to an API-key credential when there is one.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  sub_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000001';
+  key_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000002';
+  member      CONSTANT uuid := 'cf000000-0000-0000-0000-000000000003';
+  lone        CONSTANT uuid := 'cf000000-0000-0000-0000-000000000004';
+  c_sub CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c1';
+  c_key CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c2';
+  got_cred uuid;
+  got_pool uuid;
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (sub_sponsor, 'oat-sub@test.rastrum'), (key_sponsor, 'oat-key@test.rastrum'),
+    (member, 'oat-member@test.rastrum'), (lone, 'oat-lone@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (sub_sponsor, 'rls_oat_sub', 'Sub'), (key_sponsor, 'rls_oat_key', 'Key'),
+    (member, 'rls_oat_member', 'Member'), (lone, 'rls_oat_lone', 'Lone')
+    ON CONFLICT (id) DO NOTHING;
+  -- Test oat-0: no new subscription token, and no credential turned into one.
+  BEGIN
+    INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id)
+      VALUES (sub_sponsor, 'anthropic', 'oauth_token', 'new-subscription', gen_random_uuid());
+    RAISE EXCEPTION 'FAIL [oat-0]: a subscription token was stored';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_key, key_sponsor, 'anthropic', 'api_key', 'key', gen_random_uuid());
+  BEGIN
+    UPDATE public.sponsor_credentials SET kind = 'oauth_token' WHERE id = c_key;
+    RAISE EXCEPTION 'FAIL [oat-0]: a credential was turned into a subscription token';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- One stored before the change (the guard is lifted only to set it up).
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid());
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  -- A stored one can still be updated (only a change to that kind is refused).
+  UPDATE public.sponsor_credentials SET label = 'subscription' WHERE id = c_sub;
+
+  -- Test oat-1: the subscription-token sponsorship ranks first, yet the
+  -- API-key one is resolved.
+  INSERT INTO public.sponsorships (sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap, priority) VALUES
+    (sub_sponsor, member, c_sub, 'anthropic', 100, 1),
+    (key_sponsor, member, c_key, 'anthropic', 100, 2),
+    (sub_sponsor, lone,   c_sub, 'anthropic', 100, 1);
+  SELECT credential_id INTO got_cred FROM public.resolve_sponsorship(member, 'anthropic');
+  IF got_cred IS DISTINCT FROM c_key THEN
+    RAISE EXCEPTION 'FAIL [oat-1]: resolve_sponsorship gave %, expected the API-key credential', got_cred;
+  END IF;
+
+  -- Test oat-2: only a subscription-token sponsorship -> nothing resolved.
+  SELECT count(*) INTO n FROM public.resolve_sponsorship(lone, 'anthropic');
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-2]: resolve_sponsorship resolved a subscription token';
+  END IF;
+
+  -- Test oat-3: the older pool on a subscription token is skipped, and its
+  -- counters are untouched; the API-key pool serves.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap, status, created_at) VALUES
+    ('cf000000-0000-0000-0000-0000000000a1', sub_sponsor, c_sub, 100, 'active', now() - interval '2 days'),
+    ('cf000000-0000-0000-0000-0000000000a2', key_sponsor, c_key, 100, 'active', now() - interval '1 day');
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS DISTINCT FROM 'cf000000-0000-0000-0000-0000000000a2'::uuid THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: consume_pool_slot gave pool %, expected the API-key pool', got_pool;
+  END IF;
+  SELECT used INTO n FROM public.sponsor_pools WHERE id = 'cf000000-0000-0000-0000-0000000000a1';
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: the subscription-token pool was charged';
+  END IF;
+
+  -- Test oat-4: only the subscription-token pool left -> no slot.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = 'cf000000-0000-0000-0000-0000000000a2';
+  got_pool := NULL;
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [oat-4]: consume_pool_slot handed out a subscription-token pool';
+  END IF;
+
+  -- Test oat-5: the stored credential itself is kept.
+  SELECT count(*) INTO n FROM public.sponsor_credentials WHERE id = c_sub AND revoked_at IS NULL;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [oat-5]: the subscription-token credential was changed';
+  END IF;
+END $$;
+
+-- Test oat-6: claude_eligibility() does not count a subscription-token
+-- sponsorship or pool (only those are left for 'lone').
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cf000000-0000-0000-0000-000000000004';
+DO $$
+DECLARE
+  e record;
+BEGIN
+  SELECT * INTO e FROM public.claude_eligibility();
+  IF e.has_sponsor OR e.has_pool THEN
+    RAISE EXCEPTION 'FAIL [oat-6]: claude_eligibility counted a subscription token (sponsor %, pool %)', e.has_sponsor, e.has_pool;
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test oat-7: a stored one can still be revoked by a write that names its
+-- kind unchanged, and rotated to an API key.
+DO $$
+BEGIN
+  UPDATE public.sponsor_credentials SET kind = 'oauth_token', revoked_at = now()
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+  UPDATE public.sponsor_credentials SET kind = 'api_key', revoked_at = NULL
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- taxa enrichment columns (enrich-taxon): the Wikipedia attribution for each
 -- description and the retry timestamp exist, and anon can read the
 -- attribution, because signed-out species pages must show it.
@@ -5304,5 +5429,138 @@ BEGIN
     IF got IS DISTINCT FROM r.want THEN bad := bad || format('%s: flagged=%s, want %s', r.label, got, r.want); END IF;
   END LOOP;
   IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [material-edit-1]: %', bad; END IF;
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- karma-gates: suggesting a species and applying to be an expert need no
+-- karma (threshold 0), even for someone whose karma went below zero. A
+-- threshold an operator raises above 0 still gates. With no minimum, an
+-- applicant writes only the form's columns, has one pending application at
+-- a time and at most 3 in 30 days.
+-- policy:public.identifications.id_validator_insert
+-- policy:public.expert_applications.expert_apps_insert_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg-owner@example.test'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg-neg@example.test'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg-busy@example.test'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg-some@example.test'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg-zero@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg_owner'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg_neg'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg_busy'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg_some'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg_zero')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET karma_total = -5 WHERE id = 'a4000000-0000-0000-0000-0000000000b2';
+  UPDATE public.users SET karma_total = 20 WHERE id = 'a4000000-0000-0000-0000-0000000000d4';
+  UPDATE public.users SET karma_total = 0  WHERE id IN ('a4000000-0000-0000-0000-0000000000c3', 'a4000000-0000-0000-0000-0000000000e5');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- kg_busy was turned down three times this month.
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, status, created_at)
+  SELECT 'a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Earlier try', 'rejected', now() - make_interval(days => g)
+    FROM generate_series(1, 3) g;
+
+  SELECT count(*) INTO n FROM public.karma_thresholds
+   WHERE privilege IN ('validation_suggest', 'expert_application') AND min_karma = 0;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL [karma-gates]: % of the 2 thresholds are 0', n; END IF;
+END $$;
+
+-- Below zero karma: may still suggest and apply, once, and only as an applicant.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  st text;
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+          'a4000000-0000-0000-0000-0000000000b2', now());
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials, status, reviewer_id, reviewed_at)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Self-approved', 'approved',
+            'a4000000-0000-0000-0000-0000000000a1', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: an applicant wrote the review columns';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, institution, orcid)
+  VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Field ornithologist', 'UNAM', '0000-0002-1825-0097');
+  SELECT status INTO st FROM public.expert_applications WHERE user_id = 'a4000000-0000-0000-0000-0000000000b2';
+  IF st IS DISTINCT FROM 'pending' THEN RAISE EXCEPTION 'FAIL [karma-gates]: new application is %, expected pending', st; END IF;
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Fungi'], 'A second one');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a second pending application was accepted';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+END $$;
+
+-- Three this month already: refused.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Fourth try');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a fourth application in 30 days was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Signed out: neither.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Signed out');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor applied';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+    VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+            'a4000000-0000-0000-0000-0000000000e5', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor suggested';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An operator raises the expert threshold to 10: 0 karma is refused, 20 is not.
+UPDATE public.karma_thresholds SET min_karma = 10 WHERE privilege = 'expert_application';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000e5';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Below a raised threshold');
+    RAISE EXCEPTION 'FAIL [karma-gates]: applied below a raised threshold';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000d4';
+DO $$
+BEGIN
+  INSERT INTO public.expert_applications (user_id, taxa, credentials)
+  VALUES ('a4000000-0000-0000-0000-0000000000d4', ARRAY['Aves'], 'Above a raised threshold');
 END $$;
 ROLLBACK;

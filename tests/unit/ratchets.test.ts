@@ -32,6 +32,10 @@ describe('judge', () => {
     expect(judge(bundle, 40)).toBe('ok');
     expect(judge(bundle, 36)).toBe('ok');
     expect(judge(bundle, 35.9)).toBe('better');
+    // 50 B more are the hashed chunk names, not code.
+    const noisy = { ...bundle, value: 39.3, noise: 0.05 };
+    expect(judge(noisy, 39.35)).toBe('ok');
+    expect(judge(noisy, 39.36)).toBe('worse');
   });
 });
 
@@ -101,6 +105,6 @@ describe('tests/ratchets.json', () => {
     expect(read('lighthouserc.cjs')).toContain("ratchets['lighthouse-accessibility']");
     expect(read('.size-limit.cjs')).toContain('tests/ratchets.json');
     expect(ratchets['coverage-lines']).toBeDefined();
-    expect(Object.keys(ratchets).filter((k) => k.startsWith('bundle-')).every((k) => ratchets[k].size_limit_name && ratchets[k].route)).toBe(true);
+    expect(Object.keys(ratchets).filter((k) => k.startsWith('bundle-')).every((k) => ratchets[k].size_limit_name && ratchets[k].route && ratchets[k].noise === 0.05)).toBe(true);
   });
 });

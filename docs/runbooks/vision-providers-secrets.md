@@ -15,7 +15,7 @@ least one provider ran AND all providers that ran returned `FAIL`.
 | Secret name | Provider | Value format | Where to get it |
 |---|---|---|---|
 | `VISION_PROVIDERS_TEST_ANTHROPIC_API_KEY` | Anthropic (direct — api_key path) | `sk-ant-api03-…` | [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) → Create key |
-| `VISION_PROVIDERS_TEST_ANTHROPIC_OAT` | Anthropic (direct — oauth_token path) | `sk-ant-oat01-…` | [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) → OAuth Application Token (optional; falls back to API key path if absent) |
+| `VISION_PROVIDERS_TEST_ANTHROPIC_OAT` | Anthropic (direct — oauth_token path) | `sk-ant-oat01-…` | Optional and no longer needed: sponsorships do not accept or use Claude subscription tokens. Leave unset. |
 | `VISION_PROVIDERS_TEST_BEDROCK_JSON` | AWS Bedrock | JSON: `{"region":"us-east-1","accessKeyId":"AKIA…","secretAccessKey":"…","sessionToken":"…optional…"}` | AWS IAM → create user with `AmazonBedrockFullAccess` → Access Keys. `sessionToken` only needed for assumed-role credentials. |
 | `VISION_PROVIDERS_TEST_OPENAI_API_KEY` | OpenAI | `sk-…` | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) → Create new secret key |
 | `VISION_PROVIDERS_TEST_AZURE_OPENAI_KEY` | Azure OpenAI (key) | Hex string, e.g. `a1b2c3…` | Azure Portal → your Azure OpenAI resource → Keys and Endpoint → KEY 1 |

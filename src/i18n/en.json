@@ -1796,10 +1796,12 @@
     "creds_load_failed": "Could not load credentials.",
     "add_credential_first": "Add a credential first.",
     "three_strike_msg": "Three-strike: revoke and recreate.",
+    "subscription_token_refused": "Claude subscription tokens (sk-ant-oat…) cannot be used here. Add an Anthropic API key (sk-ant-api03-…).",
+    "subscription_token_stored": "Subscription token: no longer used. Rotate it to an API key to keep sponsoring.",
     "report_dialog_unavailable": "Report dialog unavailable — please reload the page.",
     "credential_label": "Label",
     "credential_label_help": "A friendly name to recognize this credential later.",
-    "credential_secret": "API key or long-lived token",
+    "credential_secret": "API key",
     "secret_help": "Stored encrypted in Supabase Vault. Decrypted only at call time inside the Edge Function. Never logged.",
     "validate_btn": "Save & validate",
     "test_btn": "Test",
@@ -1810,7 +1812,6 @@
     "test_not_supported": "Not testable for this provider — will validate on first use",
     "test_paste_first": "Paste a key first",
     "kind_api_key": "API key",
-    "kind_oauth_token": "Long-lived token (OAuth)",
     "rotate_btn": "Rotate",
     "revoke_btn": "Revoke",
     "validated_at": "Validated {when}",
@@ -2229,7 +2230,7 @@
     "what_body": "Rastrum lets community members share their AI provider credentials so everyone can identify species — even without their own API key.",
     "sponsor_heading": "Become a sponsor",
     "sponsor_body": "Go to Profile → Sponsorships, add your API credential, then invite beneficiaries or donate to a platform pool.",
-    "sponsor_step_1": "Go to Profile → AI Sponsoring and add an Anthropic credential (API key sk-ant-api03-… or long-lived token sk-ant-oat01-…).",
+    "sponsor_step_1": "Go to Profile → AI Sponsoring and add an Anthropic API key (sk-ant-api03-…).",
     "sponsor_step_2": "The credential is stored encrypted in Supabase Vault. Only the Rastrum Edge Function can decrypt it at call time. Never appears in logs or in the browser.",
     "sponsor_step_3": "Add your friends by username, set a monthly cap (default 200 calls/month, max 10,000), and pick a priority if you have multiple credentials.",
     "sponsor_step_4": "When a friend identifies a photo, Rastrum uses your credential automatically. You earn social karma for sharing.",
@@ -2246,7 +2247,7 @@
     "privacy_mutual_optin": "For the relationship to be publicly visible, both parties have to opt-in.",
     "cost_heading": "Cost estimates",
     "cost_body": "Costs depend on the model. Claude Haiku 4.5 costs ~$0.30 per 100 calls. See the model picker for current estimates.",
-    "cost_detail": "Identifications count against your Anthropic quota, not against Rastrum. If you use a long-lived token (OAT) against your Pro/Max subscription, calls are effectively free within your plan.",
+    "cost_detail": "Identifications count against your Anthropic quota, not against Rastrum.",
     "rules_heading": "Usage rules",
     "rule_byo_wins": "BYO always wins",
     "rule_byo_wins_detail": "If a user configures their own API key, that's used first. Sponsorship only applies when there's no BYO.",
@@ -2418,12 +2419,12 @@
     },
     "places": {
       "title": "Places",
-      "subtitle": "Browse protected areas, H3 zones, and community places on Rastrum.",
+      "subtitle": "Browse protected areas, map zones, and community places on Rastrum.",
       "search_placeholder": "Search by name…",
       "filter_label": "Place type",
       "filter_all": "All types",
       "filter_protected_area": "Protected areas",
-      "filter_h3_cell": "H3 zones",
+      "filter_h3_cell": "Map zones",
       "filter_custom": "Custom",
       "filter_community": "Community",
       "empty": "No places match your search.",
@@ -2431,7 +2432,7 @@
       "obs_count": "{count} obs",
       "species_count": "{count} spp",
       "type_protected_area": "Protected area",
-      "type_h3_cell": "H3 zone",
+      "type_h3_cell": "Map zone",
       "type_custom": "Custom",
       "type_community": "Community",
       "prev": "Previous",
@@ -3954,7 +3955,9 @@
       "next": "Next",
       "start": "Get started"
     },
-    "audit_empty": "No audit entries match the current filters."
+    "audit_empty": "No audit entries match the current filters.",
+    "more_pages": "More pages",
+    "kb_help_more": "More pages"
   },
   "projects": {
     "title": "Projects",
@@ -4520,5 +4523,15 @@
       "long": "the List of Species at Risk of NOM-059-SEMARNAT-2026 (DOF, 21 December 2026)",
       "source": "Mexico's NOM-059-SEMARNAT-2026 list"
     }
+  },
+  "hidden_features": {
+    "donations_closed": "Rastrum no longer takes new donations of AI identifications from one person to another. Sponsorships that already exist keep working, and the people in them can still view, pause or revoke them here.",
+    "pools_closed": "Rastrum no longer takes new donations to the community pool. Pools that already exist keep working until they are used up, and their donors can still pause them here.",
+    "own_key_only": "You can still use a saved key for your own identifications.",
+    "saved_keys_label": "Keys saved on the server and existing sponsorships:",
+    "saved_keys_link": "Manage",
+    "sponsoring_subtitle": "Your AI keys saved on the server, and the sponsorships and pools you already have.",
+    "pool_cap_no_raise": "The total can be lowered, not raised: Rastrum no longer takes new donations to the pool.",
+    "personal_not_set": "Key saved. To use it for your own identifications, tick “Use for my own identifications” on it."
   }
 }

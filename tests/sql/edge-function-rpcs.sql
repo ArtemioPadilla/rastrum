@@ -4,6 +4,7 @@
 -- (tests/unit/edge-function-rpcs-exist.test.ts):
 --   badge_eligible_country_diversity  (award-badges, Globetrotter #867)
 --   refresh_materialized_view_safely  (recompute-user-stats, #713)
+--   badge_eligible_birthday_observation (award-badges, Birthday Naturalist #869)
 -- and for observations.country_code (#867, adopted): country_code_at() and
 -- the fill_observation_country_code trigger.
 --
@@ -845,6 +846,67 @@ BEGIN
   ASSERT has_function_privilege('service_role', 'public.environment_backfill_queue(integer)', 'EXECUTE');
   ASSERT NOT has_table_privilege('authenticated', 'public.environment_enrichment_attempts', 'SELECT');
   ASSERT NOT has_table_privilege('anon', 'public.environment_enrichment_attempts', 'SELECT');
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 5. badge_eligible_birthday_observation (award-badges, Birthday Naturalist
+--    #869): birthday month and day equal today in the user's timezone, and a
+--    synced observation dated today in that timezone. Kiritimati (UTC+14) and
+--    Pago Pago (UTC-11) are 25 h apart, so their dates never match: a
+--    birthday set to Kiritimati's date is today only for the Kiritimati user.
+--    Birthdays use 2000, a leap year, so 29 February can be built.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u_kiri    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000001';
+  u_pago    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000002';
+  u_pending CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000003';
+  u_noday   CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000004';
+  u_late    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000005';
+  u_none    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000006';
+  u_month   CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000007';
+  kiri_today CONSTANT date := (now() AT TIME ZONE 'Pacific/Kiritimati')::date;
+  got uuid[];
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (u_kiri, 'bd-kiri@test.rastrum'), (u_pago, 'bd-pago@test.rastrum'),
+    (u_pending, 'bd-pending@test.rastrum'), (u_noday, 'bd-noday@test.rastrum'),
+    (u_late, 'bd-late@test.rastrum'), (u_none, 'bd-none@test.rastrum'),
+    (u_month, 'bd-month@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, birthday, timezone) VALUES
+    (u_kiri,    'bd_kiri',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    (u_pago,    'bd_pago',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Pago_Pago'),
+    (u_pending, 'bd_pending', make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    (u_noday,   'bd_noday',   NULL,                                                                                  'Pacific/Kiritimati'),
+    (u_late,    'bd_late',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    (u_none,    'bd_none',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    -- Same day, another month (January or March: both have 31 days).
+    (u_month,   'bd_month',   make_date(2000, CASE WHEN extract(month FROM kiri_today) = 1 THEN 3 ELSE 1 END, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati')
+  ON CONFLICT (id) DO UPDATE SET birthday = EXCLUDED.birthday, timezone = EXCLUDED.timezone;
+
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_kiri,    now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced'),
+    (u_pago,    now(), ST_SetSRID(ST_MakePoint(-170.7, -14.3), 4326), 'synced'),
+    (u_pending, now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'pending'),
+    (u_noday,   now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced'),
+    (u_late,    now() - interval '2 days', ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced'),
+    (u_month,   now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced');
+
+  SELECT array_agg(u ORDER BY u) INTO got
+    FROM public.badge_eligible_birthday_observation() u
+   WHERE u::text LIKE 'ed9e0005-%';
+  ASSERT got = ARRAY[u_kiri],
+    format('birthday_observation: only the user whose birthday is today in their own timezone, with a synced sighting today there; got %s', got);
+
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_birthday_observation(u_kiri) u) = ARRAY[u_kiri],
+    'birthday_observation(p_user_id): the user asked about, when eligible';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_birthday_observation(u_pago)),
+    'birthday_observation(p_user_id): nobody, when that user is not eligible';
+
+  ASSERT NOT has_function_privilege('anon', 'public.badge_eligible_birthday_observation(uuid)', 'EXECUTE')
+     AND NOT has_function_privilege('authenticated', 'public.badge_eligible_birthday_observation(uuid)', 'EXECUTE'),
+    'birthday_observation: not callable by clients (it reads private birthdays)';
 END $$;
 
 ROLLBACK;

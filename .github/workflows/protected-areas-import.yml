@@ -1,11 +1,17 @@
 name: Protected Areas Import
 
-# Mexico's federal protected areas from CONANP's open data into
-# public.places, monthly. CONANP publishes new editions at no fixed date; a
-# month without one changes nothing. Terms, rules and what to do when it
-# fails: docs/runbooks/protected-areas.md.
+# Loads Mexico's federal protected areas (data/conanp/, from CONANP's open
+# data) into public.places when that data changes, and every three months to
+# confirm nothing drifted and that the edition is not too old. CONANP's
+# server does not answer GitHub's runners, so new editions are brought with
+# scripts/fetch-conanp.ts. docs/runbooks/protected-areas.md.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'data/conanp/**'
+      - 'scripts/sql/import-conanp.sql'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -14,7 +20,7 @@ on:
         required: false
         default: true
   schedule:
-    - cron: '17 9 2 * *'
+    - cron: '17 9 2 1,4,7,10 *'
 
 permissions:
   contents: read
@@ -23,34 +29,19 @@ concurrency:
   group: protected-areas-import
   cancel-in-progress: false
 
-env:
-  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
-  ONNXRUNTIME_NODE_INSTALL: skip
-
 jobs:
   import:
-    # GDAL 3.8 from the 24.04 archive is the version the import was tested with.
     runs-on: ubuntu-24.04
-    # Measured locally: 8 s for the whole import (a 6 MB file, 232 areas).
+    # Measured locally: under 10 s for the whole load (232 areas).
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install GDAL (ogr2ogr)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gdal-bin unzip
-          ogr2ogr --version
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: npm
-
-      - name: Install Node dependencies
-        run: npm ci
 
       - name: Import
         env:

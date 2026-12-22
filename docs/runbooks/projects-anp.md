@@ -1,5 +1,7 @@
 # Projects (M29) — runbook
 
+> **Frozen:** bug fixes only, no new work.
+
 ## Apply schema
 
 ```bash

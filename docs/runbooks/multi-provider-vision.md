@@ -28,9 +28,18 @@ operators.
 
 ### Anthropic direct (existing path, no change)
 
-`kind = 'api_key'` or `'oauth_token'`. Secret is the literal API
-key / OAT. `preferred_model` defaults to `claude-haiku-4-5` (the
-direct API accepts the shorthand).
+`kind = 'api_key'`. Secret is the literal API key (`sk-ant-api03-…`).
+`preferred_model` defaults to `claude-haiku-4-5` (the direct API
+accepts the shorthand).
+
+Claude subscription tokens (`kind = 'oauth_token'`, `sk-ant-oat…`) are
+not accepted any more: the sponsorships function refuses them on create,
+validate, rotate, test and when a sponsorship or request uses one
+(`subscription_token_not_accepted`), and pool approval refuses a pool on
+one. Rows already stored are kept but not used: `resolve_sponsorship()`,
+`consume_pool_slot()` and identify's personal-credential lookup skip them
+as if absent. The owner can rotate one to an API key from Profile → AI
+Sponsoring.
 
 ### AWS Bedrock
 
@@ -96,9 +105,10 @@ shape:
 
 **Legacy (operator-mints-offline) path still works:** when the
 secret looks like `ya29.…` instead of JSON, the provider uses it
-as-is. Operators on this path own rotation themselves; the
-`vertex_token_expiry_monitor` cron (PR #207) emails 5 minutes
-before expiry to give them a chance to refresh.
+as-is. Operators on this path own rotation themselves: nothing
+records when such a token expires, so nothing warns before it does
+(the `vertex_token_expiry_monitor` cron from PR #207 read an expiry
+column nothing writes, and is unscheduled).
 
 `preferred_model` is the full model resource path:
 

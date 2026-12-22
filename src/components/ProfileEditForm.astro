@@ -1,5 +1,6 @@
 ---
 import { t, routes } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 import DownloadChooser from "./DownloadChooser.astro";
 
 interface Props {
@@ -280,7 +281,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       <summary class="cursor-pointer text-sm font-semibold text-zinc-700 dark:text-zinc-300 select-none">{isEs ? 'Identificación · Avanzado' : 'Identification · Advanced'}</summary>
       <div class="mt-3">
     <div class="mb-6">
-      <ul id="identifier-list" class="space-y-2">
+      <ul id="identifier-list" class="space-y-2" data-subscription-refused={tr.sponsoring.subscription_token_refused}>
         <li class="text-sm text-zinc-600 dark:text-zinc-300 italic">{lang === 'es' ? 'Cargando…' : 'Loading…'}</li>
       </ul>
     </div>
@@ -289,9 +290,11 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
     <!-- Cross-link to sponsorships surface (issue #656) -->
     <aside class="mb-6 border-l-2 border-emerald-300 dark:border-emerald-700/60 pl-3 py-1 text-xs text-zinc-600 dark:text-zinc-400">
-      {crosslink.from_ai_label}{' '}
+      {/* While sponsoring others is hidden (src/lib/hidden-features.ts), the
+          link says what the page still holds instead of inviting to sponsor. */}
+      {isHidden('thirdPartySponsorship') ? tr.hidden_features.saved_keys_label : crosslink.from_ai_label}{' '}
       <a href={sponsoringHref} class="font-medium text-emerald-700 dark:text-emerald-400 hover:underline">
-        {crosslink.from_ai_link} →
+        {isHidden('thirdPartySponsorship') ? tr.hidden_features.saved_keys_link : crosslink.from_ai_link} →
       </a>
     </aside>
 
@@ -1827,6 +1830,15 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
         // Validate Anthropic keys before persisting.
         if (id === 'claude_haiku') {
+          // A Claude subscription token is not an API key; identify skips one too.
+          const { isSubscriptionToken } = await import('../lib/subscription-token');
+          if (isSubscriptionToken(value)) {
+            if (statusEl) {
+              statusEl.textContent = `✗ ${list.dataset.subscriptionRefused ?? ''}`;
+              statusEl.className = 'text-[10px] text-red-600 dark:text-red-400';
+            }
+            return;
+          }
           if (statusEl) {
             statusEl.textContent = 'Validating…';
             statusEl.className = 'text-[10px] text-zinc-600 dark:text-zinc-400';

@@ -9,7 +9,43 @@
  * as open data (INEGI agreement 14/III/2022), and Mexico's open data guide
  * asks only that the source be cited. docs/runbooks/protected-areas.md.
  */
+import { readFileSync } from 'node:fs';
+
 export const CONANP_PAGE = 'https://sig.conanp.gob.mx/shape';
+export const AREAS_FILE = 'data/conanp/areas.csv.gz';
+export const EDITION_FILE = 'data/conanp/edition.json';
+
+export interface StoredEdition {
+  source: string;
+  url: string;
+  label: string;
+  /** Of the file as downloaded. */
+  sha256: string;
+  /** The day it was brought, YYYY-MM-DD. */
+  fetched: string;
+  areas: number;
+}
+
+export function readEdition(): StoredEdition {
+  return JSON.parse(readFileSync(EDITION_FILE, 'utf-8')) as StoredEdition;
+}
+
+export const MAX_EDITION_DAYS = 400;
+
+/** What to say when nobody has looked for a new edition in over a year, or null. */
+export function editionProblem(edition: StoredEdition, now: Date): string | null {
+  const days = Math.floor((now.getTime() - Date.parse(edition.fetched)) / 86_400_000);
+  if (days <= MAX_EDITION_DAYS) return null;
+  return `the areas were brought ${days} days ago: run scripts/fetch-conanp.ts (docs/runbooks/protected-areas.md)`;
+}
+
+/** Coordinates to 6 decimals (11 cm). Only inside WKT, the first CSV column. */
+export function roundCoordinates(csv: string): string {
+  return csv
+    .split('\n')
+    .map((line) => line.replace(/^"[A-Z ]+\([^"]*"/, (wkt) => wkt.replace(/-?\d+\.\d+/g, (n) => String(Number(Number(n).toFixed(6))))))
+    .join('\n');
+}
 
 const CARD_TITLE = 'areas naturales protegidas';
 

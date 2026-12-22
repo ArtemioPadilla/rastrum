@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CONSOLE_TABS, tabsForRoles, rolePillsFor } from '../../src/lib/console-tabs';
+import { CONSOLE_TABS, tabsForRoles, rolePillsFor, isListed } from '../../src/lib/console-tabs';
 import type { UserRole } from '../../src/lib/types';
 
 describe('console-tabs', () => {
@@ -69,5 +69,25 @@ describe('console-tabs', () => {
     const phase1 = CONSOLE_TABS.filter(t => t.phase === 1);
     expect(phase1.every(t => !t.stub)).toBe(true);
     expect(phase1.length).toBeGreaterThan(0);
+  });
+
+  // About ten pages in the sidebar for an admin; the rest stay, off the
+  // sidebar, reachable by URL and "More pages" in the ? overlay.
+  it('the sidebar lists what an operator needs', () => {
+    const listed = (role: string) => CONSOLE_TABS.filter(t => t.role === role && isListed(t)).map(t => t.id);
+    expect(listed('admin')).toEqual([
+      'overview', 'users', 'experts', 'observations', 'cron', 'flags', 'audit', 'anomalies', 'health', 'errors', 'features',
+    ]);
+    expect(listed('moderator')).toEqual(['mod-overview', 'mod-flag-queue', 'mod-comments', 'mod-bans', 'mod-appeals']);
+    expect(listed('expert')).toEqual(['exp-overview', 'exp-validation', 'exp-expertise', 'exp-overrides']);
+  });
+
+  it('every tab off the sidebar says why, and keeps its role and route', () => {
+    for (const tab of CONSOLE_TABS.filter(t => !isListed(t))) {
+      expect(tab.hidden || tab.feature, tab.id).toBeTruthy();
+      if (tab.hidden) expect(tab.hidden.trim().length, tab.id).toBeGreaterThan(5);
+      expect(tab.role, tab.id).toMatch(/^(admin|moderator|expert)$/);
+    }
+    expect(CONSOLE_TABS.find(t => t.id === 'expert-applications')?.hidden).toMatch(/Experts/);
   });
 });
