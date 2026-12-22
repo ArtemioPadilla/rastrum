@@ -9,7 +9,7 @@ dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
 fresh() { psql "$admin" -q -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS $1" -c "CREATE DATABASE $1" 2>/dev/null; }
 
 fresh backup_src
-for f in scripts/sql/ci-supabase-stub.sql docs/specs/infra/supabase-schema.sql docs/specs/infra/seed-badges.sql tests/sql/backup-fixture.sql; do
+for f in scripts/sql/ci-supabase-stub.sql docs/specs/infra/supabase-schema.sql docs/specs/infra/seed-badges.sql scripts/sql/backup-fixture.sql; do
   psql "$base/backup_src" -q -v ON_ERROR_STOP=1 -f "$f" > /dev/null 2> "$dir/err" || { grep ERROR "$dir/err"; exit 1; }
 done
 

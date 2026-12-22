@@ -30,7 +30,7 @@ on:
       - scripts/backup-db.sh
       - scripts/backup-selftest.sh
       - scripts/install-backup-tools.sh
-      - tests/sql/backup-fixture.sql
+      - scripts/sql/backup-fixture.sql
 
 permissions:
   contents: read
