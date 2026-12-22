@@ -15,6 +15,7 @@
  */
 import { getSupabase } from './supabase';
 import { escapeHtml } from './escape';
+import { logLoadFailure } from './load-error';
 import { readFilterState, writeFilterState } from './console-filter-state';
 
 export type FilterKind = 'text' | 'select' | 'date' | 'autocomplete' | 'segmented';
@@ -416,12 +417,14 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
     }
 
     for (const [col, fs] of cols.entries()) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from(this.cfg.tableName)
         .select(col)
         .gte('created_at', since)
         .order('created_at', { ascending: false })
         .limit(2000);
+      // The dropdown stays empty; the table still loads.
+      if (error) logLoadFailure(`${this.cfg.prefix} filter options`, error);
 
       const distinct = new Set<string>();
       for (const r of (data ?? []) as unknown as Array<Record<string, unknown>>) {
@@ -528,7 +531,10 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       this.show('rows');
     } catch (err) {
       this.hide('skeleton');
-      this.showError((err as Error).message);
+      // The next load (the same filters again) must recount too.
+      this.st.lastFilterFingerprint = '';
+      logLoadFailure(`${this.cfg.prefix} list`, err);
+      this.showError();
     }
   }
 
@@ -542,10 +548,12 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
         }
       }
       if (ids.size > 0) {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('users')
           .select('id, username, display_name')
           .in('id', [...ids]);
+        // Without names the rows show the ids.
+        if (error) logLoadFailure(`${this.cfg.prefix} usernames`, error);
         for (const u of (data ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
           this.st.ctx.users[u.id] = { username: u.username, display_name: u.display_name };
         }
@@ -559,7 +567,8 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
         }
       }
       if (ids.size > 0) {
-        const { data } = await supabase.from('taxa').select('id, scientific_name').in('id', [...ids]);
+        const { data, error } = await supabase.from('taxa').select('id, scientific_name').in('id', [...ids]);
+        if (error) logLoadFailure(`${this.cfg.prefix} taxon names`, error);
         for (const t of (data ?? []) as Array<{ id: string; scientific_name: string | null }>) {
           this.st.ctx.taxa[t.id] = { scientific_name: t.scientific_name };
         }
@@ -642,11 +651,17 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
     if (next) next.disabled = totalCount !== null && page >= totalPages - 1;
   }
 
-  showError(msg: string): void {
+  /** The translated "couldn't load" sentence (never the database's text), with "Try again". */
+  showError(): void {
     const el = this.$('error');
-    if (el) {
-      el.textContent = msg;
-      el.classList.remove('hidden');
-    }
+    if (!el) return;
+    el.textContent = el.dataset.loadError ?? '';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'ml-2 underline font-medium';
+    retry.textContent = el.dataset.retry ?? '';
+    retry.addEventListener('click', () => { void this.refresh(true); });
+    el.append(' ', retry);
+    el.classList.remove('hidden');
   }
 }

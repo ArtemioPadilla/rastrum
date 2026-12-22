@@ -63,4 +63,20 @@ describe('check-rls-coverage.sh', () => {
     const r = run(schema, '-- policy:public.a.a_read\n-- policy:public.c.same_name\n', 'public.b.b_read  # x\nstorage.objects.same_name  # x\n');
     expect(r.out).not.toContain('storage.objects.same_name (now tested)');
   });
+
+  // Under pipefail, `printf "$long" | grep -q` reports a miss when grep exits
+  // on an early match and printf dies of SIGPIPE: lists of megabytes make that
+  // near certain, so a wrong "untested" here is the regression.
+  it('finds a match at the start of a long list', () => {
+    const longSchema = [
+      'CREATE POLICY aaa_marked ON public.a FOR SELECT USING (true);',
+      'CREATE POLICY aaa_word ON public.a FOR SELECT USING (true);',
+    ].join('\n');
+    const markers = Array.from({ length: 60000 }, (_, i) => `-- policy:public.z.zz_${String(i).padStart(6, '0')}`);
+    const words = Array.from({ length: 300000 }, (_, i) => `w${String(i).padStart(7, '0')}`);
+    const tests = ['-- policy:public.a.aaa_marked', ...markers, 'SELECT aaa_word;', words.join(' ')].join('\n');
+    const r = run(longSchema, tests, '');
+    expect(r.out).toContain('untested-not-allowlisted: 0');
+    expect(r.status).toBe(0);
+  }, 30000);
 });

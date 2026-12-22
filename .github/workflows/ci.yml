@@ -100,9 +100,51 @@ jobs:
         # the providers with fake fetches; --allow-net is limited to the local
         # listeners some entry points open on import, so a test that would
         # reach a real host fails instead. *.flaky.test.ts is quarantined
-        # (docs/qa-policy.md). --no-check: type checking is deno-check's job.
+        # (docs/qa-policy.md). --no-check: type checking is the next step.
         # The command is package.json's test:functions.
         run: npm run test:functions
+
+      - name: Edge Function type check (Deno 2)
+        # deno check of every function entry point (and so _shared/) on the
+        # Deno the functions deploy with: the tests above run with --no-check,
+        # and a type error here is a crash there (docs/silent-failure-patterns.md
+        # row 24). One log per function in the job summary.
+        env:
+          NO_COLOR: '1'
+        run: |
+          set +e
+          failed=()
+          # deno.json with the types lock (npm packages deno check reads types from).
+          cfg=$(scripts/functions-deps.sh types-config)
+          for f in supabase/functions/*/index.ts; do
+            fn=$(basename "$(dirname "$f")")
+            case "$fn" in _*) continue ;; esac
+            if deno check --quiet --config "$cfg" "$f" > "check-$fn.log" 2>&1; then
+              echo "ok   $fn"
+            else
+              failed+=("$fn")
+              echo "::group::FAIL $fn"
+              head -n 80 "check-$fn.log"
+              echo "::endgroup::"
+            fi
+          done
+          {
+            echo "## deno check (Deno $(deno --version | head -n1 | cut -d' ' -f2))"
+            if [ "${#failed[@]}" -eq 0 ]; then
+              echo "All functions type-check."
+            else
+              echo "Failing (${#failed[@]}): ${failed[*]}"
+              for fn in "${failed[@]}"; do
+                echo "<details><summary>$fn</summary>"
+                echo; echo '```'; head -n 80 "check-$fn.log"; echo '```'
+                echo "</details>"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::deno check fails for ${#failed[@]} Edge Functions: ${failed[*]}"
+            exit 1
+          fi
 
       - name: CLI build + tests (cli/, M30)
         # Skipped if cli/ is missing on the branch; otherwise installs,
@@ -224,67 +266,6 @@ jobs:
             tail -n 200 zizmor.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-  deno-check:
-    # S14: type-checks every function entry point (and so _shared/) with
-    # Deno 2. Their tests run in verify ("Edge Function tests (Deno 2)"),
-    # with --no-check. Not a required check.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Deno 2
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
-        with:
-          deno-version: v2.9.9
-
-      - name: deno check supabase/functions (report-only)
-        # Report-only until the functions that fail today are fixed (lane L2
-        # owns them; list in PR #1238). Then drop continue-on-error so a new
-        # Deno 2 type error fails this job.
-        continue-on-error: true
-        env:
-          NO_COLOR: '1'
-        run: |
-          set +e
-          failed=()
-          # deno.json with the types lock (npm packages deno check reads types from).
-          cfg=$(scripts/functions-deps.sh types-config)
-          for f in supabase/functions/*/index.ts; do
-            fn=$(basename "$(dirname "$f")")
-            case "$fn" in _*) continue ;; esac
-            if deno check --quiet --config "$cfg" "$f" > "check-$fn.log" 2>&1; then
-              echo "ok   $fn"
-            else
-              failed+=("$fn")
-              echo "::group::FAIL $fn"
-              head -n 80 "check-$fn.log"
-              echo "::endgroup::"
-            fi
-          done
-          {
-            echo "## deno check (Deno $(deno --version | head -n1 | cut -d' ' -f2))"
-            if [ "${#failed[@]}" -eq 0 ]; then
-              echo "All functions type-check."
-            else
-              echo "Failing (${#failed[@]}): ${failed[*]}"
-              for fn in "${failed[@]}"; do
-                echo "<details><summary>$fn</summary>"
-                echo; echo '```'; head -n 80 "check-$fn.log"; echo '```'
-                echo "</details>"
-              done
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "${#failed[@]}" -gt 0 ]; then
-            echo "::warning::deno check fails for ${#failed[@]} Edge Functions: ${failed[*]}"
-            exit 1
-          fi
 
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:

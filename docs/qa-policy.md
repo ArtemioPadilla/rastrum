@@ -108,7 +108,7 @@ Snapshot as of 2026-05-13 (`main` branch protection):
 | `audit`   | `pr-audit.yml`           | Karma audit (module 23) — schema invariants, link rot, etc. |
 | `test`    | `ci.yml` → `test` job    | Vitest unit suite. |
 | `validate`| `db-validate.yml`        | Idempotent SQL apply twice against Postgres 17 + PostGIS 3.4. Includes the RLS regression suite, schema security invariants, **and the RLS policy-coverage check** (`scripts/check-rls-coverage.sh`) that fails the PR when a new `CREATE POLICY` ships without a paired assertion in `tests/sql/rls.sql` and no entry in `tests/sql/rls-coverage-allowlist.txt` — see issue #1172. |
-| `verify`  | `ci.yml` → `verify` job  | Typecheck, build, search-index drift, `define:vars` check, per-route JS bundle budgets (`bundle-budgets` step — see below), and every Edge Function test on Deno 2 (`npm run test:functions`). |
+| `verify`  | `ci.yml` → `verify` job  | Typecheck, build, search-index drift, `define:vars` check, per-route JS bundle budgets (`bundle-budgets` step — see below), every Edge Function test on Deno 2 (`npm run test:functions`), and `deno check` of every function entry point. |
 | `coverage` | `ci.yml` → `verify` job step "Coverage floor (#1174)" | `npm run test:coverage`; line coverage against the `coverage-lines` ratchet in `tests/ratchets.json`. |
 | `bundle-budgets` | `ci.yml` → `verify` → "Bundle budgets (size-limit)" step | Per-route brotli-compressed JS budgets enforced by `size-limit` (budgets: `tests/ratchets.json`, read by `.size-limit.cjs`; rationale: `.size-limit.md`). Five routes covered v1: home, observe, console, species, chat. Exits non-zero when any route's chunks exceed budget; emits a markdown table to `$GITHUB_STEP_SUMMARY`. |
 | `CodeQL`                       | GitHub default | Security scan parent. |
@@ -167,7 +167,9 @@ The Deno EF contract suite runs in the required `verify` job (step
 "Edge Function tests (Deno 2)", `npm run test:functions`): every
 `*.test.ts` under `supabase/functions`, on the Deno the functions deploy
 with, with network limited to local listeners so no test reaches a real
-host. `deno-check` only type-checks, and is not required.
+host. The next step in `verify`, "Edge Function type check (Deno 2)",
+runs `deno check` on every function entry point and fails the job on any
+type error.
 
 ### Ratchets: coverage, bundle sizes, accessibility
 
