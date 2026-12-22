@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { pageParam, revealByParam, yearParam } from '../../src/lib/page-params';
+import { pageParam, revealByParam, yearParam, isUuidParam } from '../../src/lib/page-params';
 
 describe('pageParam', () => {
   it('reads and trims a parameter, or gives an empty string', () => {
@@ -45,5 +45,16 @@ describe('yearParam', () => {
     expect(yearParam('year', 2020, '?year=24', now)).toBe(2026);
     expect(yearParam('year', 2020, '?year=2024x', now)).toBe(2026);
     expect(yearParam('year', 2020, '', now)).toBe(2026);
+  });
+});
+
+describe('isUuidParam', () => {
+  it('accepts a uuid, in either case, and nothing else', () => {
+    expect(isUuidParam('7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee')).toBe(true);
+    expect(isUuidParam('7B1E0A52-4C1F-4E2A-9D3B-6A8F00C0FFEE')).toBe(true);
+    expect(isUuidParam('sendero-del-rio')).toBe(false);
+    expect(isUuidParam('7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee-x')).toBe(false);
+    expect(isUuidParam('x-7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee')).toBe(false);
+    expect(isUuidParam('')).toBe(false);
   });
 });

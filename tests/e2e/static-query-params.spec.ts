@@ -8,12 +8,12 @@ import { dismissConsent } from './fixtures/journey-helpers';
 
 const VIEWER = '00000000-0000-4000-8000-0000000000e2';
 const TRAIL = {
-  id: 'trail-42', name: 'Sendero del Río', name_es: 'Sendero del Río', created_at: '2026-12-01T00:00:00Z',
+  id: '7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee', name: 'Sendero del Río', name_es: 'Sendero del Río', created_at: '2026-12-01T00:00:00Z',
   visibility: 'public', total_species: 3, total_observations: 5, distance_km: 2.5, waypoints: [],
 };
 const PIT = {
   id: 'p1', slug: 'ojo-de-agua', name: 'Water Eye', name_es: 'Ojo de Agua', lat: 17.06, lng: -96.72,
-  qr_payload: '', trail_id: 'trail-42', created_at: '2026-12-01T00:00:00Z',
+  qr_payload: '', trail_id: '7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee', created_at: '2026-12-01T00:00:00Z',
 };
 const LIST = { id: 'l1', name_en: 'Garden birds', name_es: 'Aves del jardín', description_en: null, description_es: null, visibility: 'public', slug: 'jardin' };
 
@@ -117,7 +117,7 @@ test.describe('PIT landing', () => {
     await page.goto('/es/explorar/pits/?slug=ojo-de-agua');
     await expect(page.getByRole('heading', { level: 1, name: 'Ojo de Agua' })).toBeVisible();
     expect(b.asked.filter((a) => a.startsWith('pits?'))).toHaveLength(1);
-    await expect(page.locator('a[href="/es/explorar/senderos/?slug=trail-42"]')).toHaveCount(1);
+    await expect(page.locator('a[href="/es/explorar/senderos/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee"]')).toHaveCount(1);
   });
 
   test('without one it says so and reads nothing', async ({ page }) => {
@@ -138,10 +138,18 @@ test.describe('PIT landing', () => {
 test.describe('trail', () => {
   test('with ?slug= it shows the trail, not the list', async ({ page }) => {
     const b = await backend(page);
-    await page.goto('/es/explorar/senderos/?slug=trail-42');
+    await page.goto('/es/explorar/senderos/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee');
     await expect(page.locator('#trail-detail-content')).toContainText('Sendero del Río');
     await expect(page.locator('#trails-view-root')).toBeHidden();
     expect(b.asked.filter((a) => a.startsWith('trails?') && !a.includes('id=eq.'))).toEqual([]);
+  });
+
+  test('a slug that is no trail id is "not found", without a read', async ({ page }) => {
+    const b = await backend(page);
+    await page.goto('/es/explorar/senderos/?slug=sendero-del-rio');
+    await expect(page.locator('#trail-detail-error')).toBeVisible();
+    await expect(page.locator('#trail-detail-load-error')).toBeHidden();
+    expect(b.asked.filter((a) => a.startsWith('trails?') && a.includes('id=eq.'))).toEqual([]);
   });
 
   test('without one it shows the list of trails', async ({ page }) => {
@@ -154,7 +162,7 @@ test.describe('trail', () => {
   test('a failed read is a load error', async ({ page }) => {
     const b = await backend(page);
     b.down = true;
-    await page.goto('/en/explore/trails/?slug=trail-42');
+    await page.goto('/en/explore/trails/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee');
     await expect(page.locator('#trail-detail-load-error')).toBeVisible();
     await expect(page.locator('#trail-detail-error')).toBeHidden();
   });
@@ -163,14 +171,14 @@ test.describe('trail', () => {
 test.describe('trail field guide', () => {
   test('links back to its trail', async ({ page }) => {
     await backend(page);
-    await page.goto('/es/explorar/senderos/guia-de-campo/?slug=trail-42');
-    await expect(page.locator('#field-guide-back')).toHaveAttribute('href', '/es/explorar/senderos/?slug=trail-42');
+    await page.goto('/es/explorar/senderos/guia-de-campo/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee');
+    await expect(page.locator('#field-guide-back')).toHaveAttribute('href', '/es/explorar/senderos/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee');
   });
 
   test('a failed read is a load error, not a redirect', async ({ page }) => {
     const b = await backend(page);
     b.down = true;
-    await page.goto('/en/explore/trails/field-guide/?slug=trail-42');
+    await page.goto('/en/explore/trails/field-guide/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee');
     await expect(page.locator('#field-guide-load-error')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/en/explore/trails/field-guide/');
   });

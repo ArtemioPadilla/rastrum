@@ -76,7 +76,7 @@ const td = tr.trail_detail;
 
 <script>
   import { getSupabase } from '../lib/supabase';
-  import { revealByParam } from '../lib/page-params';
+  import { isUuidParam, revealByParam } from '../lib/page-params';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('trail-detail-root');
@@ -104,6 +104,7 @@ const td = tr.trail_detail;
     const errorEl = document.getElementById('trail-detail-error')!;
 
     async function loadTrail(): Promise<void> {
+      if (!isUuidParam(slug)) { showError(); return; }
       const loadErr = document.getElementById('trail-detail-load-error');
       hideLoadError(loadErr);
       loading.classList.remove('hidden');

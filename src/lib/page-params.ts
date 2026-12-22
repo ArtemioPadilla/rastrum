@@ -38,3 +38,10 @@ export function yearParam(name: string, min: number, search?: string, now: Date 
   const year = /^\d{4}$/.test(raw) ? Number(raw) : NaN;
   return year >= min && year <= current ? year : current;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Whether a parameter can name a uuid row; anything else is "not found" without asking the database (which answers 400). */
+export function isUuidParam(value: string): boolean {
+  return UUID.test(value);
+}

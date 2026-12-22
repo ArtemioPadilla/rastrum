@@ -162,7 +162,7 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
 
 </body>
 <script>
-  import { pageParam } from '../lib/page-params';
+  import { isUuidParam, pageParam } from '../lib/page-params';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const slug = pageParam('slug');
@@ -203,7 +203,7 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
   };
 
   async function loadFieldGuide() {
-    if (!slug) { showError(); return; }
+    if (!isUuidParam(slug)) { showError(); return; }
     const loadErr = document.getElementById('field-guide-load-error');
     hideLoadError(loadErr);
     try {
