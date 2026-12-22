@@ -5,9 +5,9 @@
  * ISO week, and closes the previous weeks' digests. Run by
  * .github/workflows/maintainer-digest.yml.
  *
- *   tsx scripts/maintainer-digest.ts --db <json file> --gc <json file> [--dry-run]
+ *   tsx scripts/maintainer-digest.ts --db <json file> --gc <json file> [--plantnet <json file>] [--dry-run]
  *
- * --db / --gc are the outputs of scripts/sql/maintainer-digest{,-gc}.sql; a
+ * --db / --gc / --plantnet are the outputs of scripts/sql/maintainer-digest{,-gc,-plantnet}.sql; a
  * missing or unreadable file renders "no data". Env: GH_TOKEN, REPO
  * (owner/name). With --dry-run the body is written to stdout instead.
  *
@@ -28,6 +28,7 @@ import {
   opsAlertCounts,
   parseDbSection,
   parseGcSection,
+  parsePlantnetSection,
   planIssues,
   previousIsoWeekStart,
   renderDigest,
@@ -173,6 +174,8 @@ async function main(): Promise<number> {
 
   // The gc report is optional: no file or no row is "no data", not a failure.
   const gc = parseGcSection(readJson(arg('--gc')));
+  // Also optional: the line then says "no data".
+  const plantnet = parsePlantnetSection(readJson(arg('--plantnet')));
 
   const gh = makeGitHub(repo, token);
   const g = await collectGitHub(gh, from, to, now, failed);
@@ -190,6 +193,7 @@ async function main(): Promise<number> {
     heartbeat: g.heartbeat,
     schema_drift: g.drift,
     gc,
+    plantnet,
     pages_deploys: g.deploys,
     owner_prs: g.prs?.owner_prs ?? null,
     claude_prs: g.prs?.claude_prs ?? null,

@@ -75,6 +75,27 @@ export interface GcReport {
   errors: number | null;
 }
 
+/** The PlantNet benchmark (scripts/sql/maintainer-digest-plantnet.sql). */
+export interface PlantnetBench {
+  measured: {
+    run_date: string;
+    age_days: number;
+    reason: string | null;
+    n: number;
+    unavailable: number | null;
+    top1_species: number;
+    top1_genus: number;
+    top5_species: number;
+    no_answer: number;
+    median_conf_right: number | null;
+    median_conf_wrong: number | null;
+  } | null;
+  latest: { run_date: string; status: 'measured' | 'skipped' | 'failed'; reason: string | null } | null;
+}
+
+/** Without a measured run for this many days, the line says the benchmark stopped. */
+export const PLANTNET_STALE_DAYS = 21;
+
 export interface RunCounts {
   success: number;
   failure: number;
@@ -143,6 +164,7 @@ export interface DigestInput {
   /** Latest non-PR run of the schema drift report; 'none' when it never ran. */
   schema_drift: LatestRun | 'none' | null;
   gc: GcReport | null;
+  plantnet: PlantnetBench | null;
   pages_deploys: RunCounts | null;
   owner_prs: PrRef[] | null;
   /** The owner's PRs opened from a claude/ branch (lane work awaiting review). */
@@ -273,6 +295,63 @@ export function parseGcSection(raw: unknown): GcReport | null {
   if (date === null) return null;
   const mode = raw.mode === 'delete' || raw.mode === 'dry_run' ? raw.mode : 'unknown';
   return { run_date: date, mode, moved: cleanCount(raw.moved), purged: cleanCount(raw.purged), errors: cleanCount(raw.errors) };
+}
+
+const REASON_RE = /^[a-z0-9_]{1,40}$/;
+const cleanReason = (v: unknown): string | null => (typeof v === 'string' && REASON_RE.test(v) ? v : null);
+
+/** Parses the PlantNet benchmark document, or null when it is malformed (a missing run is not). */
+export function parsePlantnetSection(raw: unknown): PlantnetBench | null {
+  if (!isObj(raw) || !('measured' in raw) || !('latest' in raw)) return null;
+  let measured: PlantnetBench['measured'] = null;
+  if (raw.measured !== null) {
+    const m = raw.measured;
+    if (!isObj(m)) return null;
+    const date = cleanIsoDate(m.run_date);
+    const age = cleanCount(m.age_days);
+    const n = cleanCount(m.n);
+    const t1 = cleanCount(m.top1_species), g1 = cleanCount(m.top1_genus), t5 = cleanCount(m.top5_species), na = cleanCount(m.no_answer);
+    if (date === null || age === null || n === null || t1 === null || g1 === null || t5 === null || na === null) return null;
+    if (t1 > n || g1 > n || t5 > n || na > n) return null;
+    measured = {
+      run_date: date, age_days: age, reason: cleanReason(m.reason), n, unavailable: cleanCount(m.unavailable),
+      top1_species: t1, top1_genus: g1, top5_species: t5, no_answer: na,
+      median_conf_right: cleanRate(m.median_conf_right), median_conf_wrong: cleanRate(m.median_conf_wrong),
+    };
+  }
+  let latest: PlantnetBench['latest'] = null;
+  if (raw.latest !== null) {
+    const l = raw.latest;
+    if (!isObj(l)) return null;
+    const date = cleanIsoDate(l.run_date);
+    const status = l.status === 'measured' || l.status === 'skipped' || l.status === 'failed' ? l.status : null;
+    if (date === null || status === null) return null;
+    latest = { run_date: date, status, reason: cleanReason(l.reason) };
+  }
+  return { measured, latest };
+}
+
+/** The digest line for the PlantNet benchmark: its age, and a plain "no run" when it stopped. */
+export function plantnetLine(b: PlantnetBench | null): string {
+  if (b === null) return `- PlantNet benchmark: ${NO_DATA}`;
+  const m = b.measured;
+  const l = b.latest;
+  const newer = l !== null && (m === null || l.run_date > m.run_date) && l.status !== 'measured'
+    ? `; latest run ${l.run_date}: ${l.status}${l.reason ? ` (${l.reason})` : ''}`
+    : '';
+  if (m === null) return `- PlantNet benchmark: no measured run yet${newer}`;
+  if (m.age_days >= PLANTNET_STALE_DAYS) {
+    return `- PlantNet benchmark: no run in the last ${Math.floor(m.age_days / 7)} weeks (last measured ${m.run_date})${newer}`;
+  }
+  const conf = (v: number | null) => (v === null ? 'none' : v.toFixed(2));
+  const extra = [
+    m.unavailable ? `${fmtInt(m.unavailable)} photos unavailable` : '',
+    m.reason ? `failed: ${m.reason}` : '',
+  ].filter(Boolean).join('; ');
+  return `- PlantNet benchmark (labelled plant photos, ${m.run_date}, ${fmtInt(m.age_days)} d ago): `
+    + `top-1 species ${m.top1_species}/${m.n}, genus ${m.top1_genus}/${m.n}, top-5 ${m.top5_species}/${m.n}, `
+    + `no answer ${m.no_answer}; median confidence right ${conf(m.median_conf_right)} / wrong ${conf(m.median_conf_wrong)}`
+    + (extra ? `; ${extra}` : '') + newer;
 }
 
 // ── GitHub data ──────────────────────────────────────────────────────────
@@ -562,6 +641,7 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
     ...idsTable(input.ids_by_source_kingdom),
     '',
     ...accuracyLines(input.ai_accuracy_week, input.ai_accuracy),
+    plantnetLine(input.plantnet),
     '',
     '## Health',
     '',
