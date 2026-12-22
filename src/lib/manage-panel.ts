@@ -51,6 +51,7 @@ export function localDatetimeInputToIso(local: string | null | undefined): strin
 type DetailsFormPayload = {
   notes: string | null;
   obscure_level: string;
+  obscure_level_requested: string;
   observed_at: string | null;
   habitat: string | null;
   weather: string | null;
@@ -75,6 +76,10 @@ export function buildDetailsUpdatePayload(form: {
   const out: Partial<DetailsFormPayload> & { updated_at: string } = {
     notes: form.notes.trim() || null,
     obscure_level: form.obscure_level || 'none',
+    // Saving records the level shown as the observer's own choice, so it
+    // holds even if a later identification would allow a looser one (the
+    // server applies the stricter of this and the taxon's level).
+    obscure_level_requested: form.obscure_level || 'none',
     habitat: form.habitat || null,
     weather: form.weather || null,
     establishment_means: form.establishment_means || null,
