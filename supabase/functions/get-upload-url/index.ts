@@ -39,10 +39,10 @@
  *   SUPABASE_URL / SUPABASE_ANON_KEY for JWT validation
  *   SUPABASE_SERVICE_ROLE_KEY for the observation-ownership lookup
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
-import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { allowedContentType, checkSize, classifyKey } from '../_shared/upload-rules.ts';
 

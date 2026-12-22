@@ -12,6 +12,7 @@
  * Mobile: composer textarea uses text-base (16px) to prevent iOS zoom.
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -58,6 +59,8 @@ const sgReportLabel = sgTree.socialgraph.report.button;
   data-label-report-comment-aria={sgCards.report_comment_aria}
   data-label-block-commenter-aria={sgCards.block_commenter_aria}
   data-label-thread-locked={tr.social.thread_locked_banner}
+  data-label-save-error={tr.common.save_error}
+  data-label-action-error={tr.common.action_error}
 >
   <h2 class="text-lg md:text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-4">
     {tr.social.comments_title}
@@ -74,6 +77,8 @@ const sgReportLabel = sgTree.socialgraph.report.button;
   </div>
 
   <ul class="comments-list space-y-4 hidden"></ul>
+
+  <LoadError id={`comments-load-error-${observationId}`} lang={lang} class="mt-2" />
 
   <p class="comments-empty hidden rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
     {tr.social.empty_comments}
@@ -123,6 +128,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { nameColumn } from '../lib/member-name';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { buildCommentTree, formatTimeAgo, sanitizeCommentBody, type CommentRow, type CommentNode } from '../lib/social';
   import { wireOverflowMenu } from '../lib/overflow-menu';
   import { showToast } from '../lib/toast';
@@ -244,6 +250,14 @@ const sgReportLabel = sgTree.socialgraph.report.button;
       blockError: root.dataset.labelBlockError ?? 'Could not block.',
       reportCommentAria: root.dataset.labelReportCommentAria ?? 'Report this comment',
       blockCommenterAria: root.dataset.labelBlockCommenterAria ?? 'Block this commenter',
+      saveError: root.dataset.labelSaveError ?? '',
+      actionError: root.dataset.labelActionError ?? '',
+    };
+    const loadErrEl = root.querySelector<HTMLElement>('[data-load-error]');
+    // A failed write keeps what was typed and says so in one sentence.
+    const failed = (what: string, err: unknown, sentence: string) => {
+      logLoadFailure(what, err);
+      if (sentence) showToast({ message: sentence, variant: 'error' });
     };
 
     const listEl = root.querySelector('.comments-list') as HTMLUListElement | null;
@@ -278,10 +292,12 @@ const sgReportLabel = sgTree.socialgraph.report.button;
     async function fetchAuthors(ids: string[]) {
       const missing = ids.filter(id => !(id in authors));
       if (!missing.length) return;
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('users')
         .select(`id, username${nameCol}, avatar_url, karma_total`)
         .in('id', missing);
+      // Comments still show without their authors' names.
+      if (error) logLoadFailure('comment authors', error);
       for (const u of data ?? []) {
         authors[u.id as string] = {
           username: u.username as string | null,
@@ -421,7 +437,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
           .update({ body: next, edited_at: new Date().toISOString() })
           .eq('id', id);
         save.disabled = false;
-        if (error) return;
+        if (error) { failed('comment edit', error, labels.saveError); return; }
         row.body = next;
         row.edited_at = new Date().toISOString();
         area.innerHTML = '';
@@ -442,7 +458,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
         .from('observation_comments')
         .update({ deleted_at: new Date().toISOString() })
         .eq('id', id);
-      if (error) return;
+      if (error) { failed('comment delete', error, labels.actionError); return; }
       allRows = allRows.filter(r => r.id !== id);
       render();
     }
@@ -475,7 +491,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
           .select('id, observation_id, author_id, body, parent_id, created_at, edited_at, deleted_at')
           .single();
         submit.disabled = false;
-        if (error || !data) return;
+        if (error || !data) { failed('reply', error, labels.saveError); return; }
         const row = data as unknown as CommentRow;
         allRows.push(row);
         await fetchAuthors([row.author_id]);
@@ -497,10 +513,13 @@ const sgReportLabel = sgTree.socialgraph.report.button;
         .range(offset, offset + PAGE_SIZE - 1);
       loadingEl?.classList.add('hidden');
       if (error || !data) {
+        // Not "no comments yet": the comments could not be read.
+        logLoadFailure('comments', error);
         if (loadMoreBtn) loadMoreBtn.classList.add('hidden');
-        if (allRows.length === 0) emptyEl?.classList.remove('hidden');
+        showLoadError(loadErrEl, loadPage);
         return;
       }
+      hideLoadError(loadErrEl);
       const rows = data as unknown as (CommentRow & { locked?: boolean })[];
 
       // If any comment in the thread is locked, show the lock banner
@@ -512,7 +531,9 @@ const sgReportLabel = sgTree.socialgraph.report.button;
         signInBlock?.classList.add('hidden');
       }
 
-      allRows = allRows.concat(rows);
+      // A comment posted while a read had failed is already listed.
+      const have = new Set(allRows.map(r => r.id));
+      allRows = allRows.concat(rows.filter(r => !have.has(r.id)));
       offset += rows.length;
       const ids = Array.from(new Set(rows.map(r => r.author_id)));
       await fetchAuthors(ids);
@@ -536,8 +557,10 @@ const sgReportLabel = sgTree.socialgraph.report.button;
           .select('id, observation_id, author_id, body, parent_id, created_at, edited_at, deleted_at')
           .single();
         if (error || !data) {
+          // The draft stays in the box; pressing Post again retries.
+          logLoadFailure('comment post', error);
           if (composerError) {
-            composerError.textContent = error?.message ?? 'Error';
+            composerError.textContent = labels.saveError;
             composerError.classList.remove('hidden');
           }
           return;

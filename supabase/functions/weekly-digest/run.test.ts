@@ -3,7 +3,7 @@
  * one digest per due recipient, the link carries uid + token, the send is
  * recorded.
  */
-import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assert, assertEquals } from '@std/assert';
 
 const SB = 'https://example.supabase.co';
 const MONDAY_14_MX = new Date('2026-12-21T20:00:00Z');

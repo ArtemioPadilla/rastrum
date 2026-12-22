@@ -4,6 +4,7 @@
   "exclude": [
     "dist",
     "supabase/functions",
-    "scripts/vision-providers-smoke.ts"
+    "scripts/vision-providers-smoke.ts",
+    "scripts/functions-boot-one.ts"
   ]
 }

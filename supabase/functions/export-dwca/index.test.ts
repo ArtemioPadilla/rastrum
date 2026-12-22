@@ -9,9 +9,9 @@
  * are exercised by the Vitest suite in src/lib/dwca.test.ts; this file
  * only covers the HTTP shell.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
-import JSZip from 'https://esm.sh/jszip@3.10.1';
+import JSZip from 'jszip';
 
 function withEnv(): void {
   Deno.env.set('SUPABASE_URL', 'https://example.supabase.co');

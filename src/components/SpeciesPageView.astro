@@ -2,7 +2,7 @@
 import StructuredData from './StructuredData.astro';
 import { t } from '../i18n/utils';
 import {
-  countryName, fill, formatCount, retrievedDate, speciesPath, snapshot,
+  countryName, fill, formatCount, observeSpeciesQuery, retrievedDate, speciesPath, snapshot,
   type Lang, type SpeciesEntry,
 } from '../data/species';
 
@@ -17,7 +17,9 @@ const pageUrl = `${SITE}${speciesPath(lang, species.slug)}`;
 const gbifUrl = `https://www.gbif.org/species/${species.key}`;
 const exploreBase = lang === 'es' ? '/es/explorar/especies/' : '/en/explore/species/';
 const exploreUrl = `${exploreBase}?slug=${encodeURIComponent(species.scientificName)}`;
-const observeUrl = lang === 'es' ? '/es/observar/' : '/en/observe/';
+const observeUrl = `${lang === 'es' ? '/es/observar/' : '/en/observe/'}${observeSpeciesQuery(species, lang)}`;
+const otherNames = lang === 'es' ? species.otherNamesEs ?? [] : [];
+const localName = common?.sources.length === 1 && common.sources[0] === 'iNaturalist';
 const indexUrl = lang === 'es' ? '/es/especies/' : '/en/species/';
 const ranks = [
   ['rank_kingdom', species.kingdom],
@@ -35,6 +37,7 @@ const ranks = [
   lang={lang}
   scientificName={species.scientificName}
   commonName={common?.name ?? null}
+  otherNames={otherNames}
   rank={species.rank}
   parent={species.genus ? { name: species.genus, rank: 'genus' } : null}
   gbifKey={species.key}
@@ -58,6 +61,7 @@ const ranks = [
       <>
         <h1 class="text-3xl font-bold text-zinc-900 dark:text-zinc-100">{common.name}</h1>
         <p class="mt-1 text-lg text-zinc-700 dark:text-zinc-300"><i>{species.scientificName}</i> {species.authorship}</p>
+        {otherNames.length > 0 && <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-300">{fill(sp.other_names, { names: otherNames.join(', ') })}</p>}
       </>
     ) : (
       <>
@@ -66,6 +70,23 @@ const ranks = [
       </>
     )}
   </header>
+
+  {species.nom059 && (
+    <section class="mb-6 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-4" data-nom059={species.nom059}>
+      <h2 class="text-lg font-semibold text-amber-900 dark:text-amber-200">{sp.nom059_heading}</h2>
+      <p class="mt-1 font-medium text-amber-900 dark:text-amber-200">{sp[`nom059_${species.nom059}`]}</p>
+      <p class="mt-1 text-sm text-amber-900 dark:text-amber-200">{sp.nom059_source}</p>
+    </section>
+  )}
+
+  <section class="mb-6">
+    <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{sp.cta_heading}</h2>
+    <div class="flex flex-wrap gap-3">
+      <a href={observeUrl} class="inline-flex items-center rounded-md bg-emerald-700 px-4 py-2 text-white font-medium hover:bg-emerald-800">{sp.cta_observe}</a>
+      <a href={exploreUrl} class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_explore}</a>
+      <a href={gbifUrl} rel="noopener" class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_gbif}</a>
+    </div>
+  </section>
 
   <section class="mb-6 rounded-lg border border-zinc-200 dark:border-zinc-700 p-4">
     <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{sp.classification}</h2>
@@ -82,15 +103,6 @@ const ranks = [
     </p>
   </section>
 
-  <section class="mb-6">
-    <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{sp.cta_heading}</h2>
-    <div class="flex flex-wrap gap-3">
-      <a href={observeUrl} class="inline-flex items-center rounded-md bg-emerald-700 px-4 py-2 text-white font-medium hover:bg-emerald-800">{sp.cta_observe}</a>
-      <a href={exploreUrl} class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_explore}</a>
-      <a href={gbifUrl} rel="noopener" class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_gbif}</a>
-    </div>
-  </section>
-
   <footer class="text-xs text-zinc-600 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-700 pt-4">
     <h2 class="font-semibold mb-1">{sp.source_heading}</h2>
     <p>
@@ -98,6 +110,6 @@ const ranks = [
       {' '}<a href={snapshot.source.licenceUrl} rel="license noopener" class="underline">{snapshot.source.licence}</a>
       {' · '}<a href={gbifUrl} rel="noopener" class="underline">GBIF taxonKey {species.key}</a>
     </p>
-    {common && common.sources.length > 0 && <p class="mt-1">{fill(sp.name_source, { sources: common.sources.join(', ') })}</p>}
+    {common && common.sources.length > 0 && <p class="mt-1">{localName ? fill(sp.name_source_local, { country }) : fill(sp.name_source, { sources: common.sources.join(', ') })}</p>}
   </footer>
 </article>
