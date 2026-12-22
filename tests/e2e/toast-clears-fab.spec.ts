@@ -1,0 +1,41 @@
+import { test, expect } from './fixtures/auth';
+
+// On a phone (390 px) a toast sits above the bottom bar's camera button,
+// not on it. A toast is placed in the global container the way showToast()
+// places it, and its box is compared with the button's.
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+test('a toast clears the camera button at 390 px', async ({ authedPage: page }) => {
+  await page.goto('/es/');
+  const fab = page.locator('#mbb-fab');
+  await expect(fab).toBeVisible();
+  await page.evaluate(() => {
+    const toast = document.createElement('div');
+    toast.id = 'e2e-toast';
+    toast.className = 'px-4 py-2 rounded-lg text-sm';
+    toast.textContent = 'Guardado';
+    document.getElementById('rastrum-toast-container')!.appendChild(toast);
+  });
+  const toastBox = (await page.locator('#e2e-toast').boundingBox())!;
+  const fabBox = (await fab.boundingBox())!;
+  // The button's ring (4px) is drawn outside its box.
+  expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(fabBox.y - 4);
+});
+
+test('a long toast stays clear of the round buttons on the right at 390 px', async ({ authedPage: page }) => {
+  await page.goto('/es/');
+  await expect(page.locator('#mbb-fab')).toBeVisible();
+  await page.evaluate(() => {
+    const toast = document.createElement('div');
+    toast.id = 'e2e-toast';
+    toast.className = 'max-w-sm px-4 py-2 rounded-lg text-sm';
+    toast.textContent = 'No se pudo guardar la observación. Revisa tu conexión e inténtalo de nuevo en unos minutos.';
+    document.getElementById('rastrum-toast-container')!.appendChild(toast);
+  });
+  const box = (await page.locator('#e2e-toast').boundingBox())!;
+  // The report and share buttons sit 1rem from the edge and are up to 3.5rem wide.
+  expect(box.x + box.width).toBeLessThanOrEqual(390 - 4.5 * 16);
+  // ...and it still gets the whole width up to them (100vw - 10rem), not half the screen.
+  expect(box.width).toBeGreaterThanOrEqual(390 - 10 * 16 - 1);
+});

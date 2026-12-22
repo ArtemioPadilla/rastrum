@@ -58,10 +58,15 @@ test('local observation: unreadable device storage is a load error, not "not fou
 test('local observation: a stored sync error is said plainly', async ({ page }) => {
   const ID = '00000000-0000-4000-8000-000000000002';
   await page.goto('/en/profile/observations/local/');
+  // The app creates the database (Dexie, with its stores). Opening it here
+  // first would create an empty one, whose missing store threw inside
+  // onsuccess and left this setup hanging: wait for the app's database.
+  await page.waitForFunction(async () => (await indexedDB.databases()).some((d) => d.name === 'rastrum-v1'));
   await page.evaluate((id) => new Promise<void>((resolve, reject) => {
     const open = indexedDB.open('rastrum-v1');
     open.onsuccess = () => {
-      const tx = open.result.transaction('observations', 'readwrite');
+      let tx: IDBTransaction;
+      try { tx = open.result.transaction('observations', 'readwrite'); } catch (e) { open.result.close(); reject(e); return; }
       tx.objectStore('observations').put({
         id, observer_kind: 'user', sync_status: 'error', sync_attempts: 2,
         sync_error: 'permission denied for relation secret_table',
