@@ -28,6 +28,7 @@ const copiedLabel = isEs ? 'Copiado' : 'Copied';
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-none">
+  <h1>{isEs ? 'Servidor MCP' : 'MCP server'}</h1>
 
   <h2>{isEs ? '¿Qué es el servidor MCP de Rastrum?' : 'What is the Rastrum MCP server?'}</h2>
   <p>
@@ -38,7 +39,7 @@ const copiedLabel = isEs ? 'Copiado' : 'Copied';
 
   <h2>{isEs ? 'URL del servidor' : 'Server URL'}</h2>
   <div class="not-prose flex items-center gap-3 rounded-lg border dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 px-4 py-3 font-mono text-sm">
-    <span id="mcp-url" class="select-all">{MCP_URL}</span>
+    <span id="mcp-url" class="min-w-0 select-all break-all">{MCP_URL}</span>
     <button id="copy-url-btn"
       class="ml-auto shrink-0 rounded bg-zinc-200 dark:bg-zinc-700 px-2 py-1 text-xs hover:bg-zinc-300 dark:hover:bg-zinc-600">
       {copyLabel}
@@ -59,7 +60,7 @@ const copiedLabel = isEs ? 'Copiado' : 'Copied';
   </div>
 
   <h2>{isEs ? 'Herramientas disponibles' : 'Available tools'}</h2>
-  <div class="not-prose overflow-x-auto rounded-lg border dark:border-zinc-700">
+  <div class="not-prose overflow-x-auto rounded-lg border dark:border-zinc-700" tabindex="0" role="region" aria-label={isEs ? 'Herramientas disponibles' : 'Available tools'}>
     <table class="w-full text-sm">
       <thead class="bg-zinc-50 dark:bg-zinc-900 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
         <tr>
@@ -85,7 +86,7 @@ const copiedLabel = isEs ? 'Copiado' : 'Copied';
   <h2>{isEs ? 'Paso 2 — Configura tu cliente' : 'Step 2 — Configure your client'}</h2>
 
   <h3>OpenClaw / Claude Desktop</h3>
-  <pre><code>{`{
+  <pre tabindex="0"><code>{`{
   "mcpServers": {
     "rastrum": {
       "type": "http",
@@ -97,7 +98,7 @@ const copiedLabel = isEs ? 'Copiado' : 'Copied';
 
   <h3>Cursor</h3>
   <p>{isEs ? 'En' : 'In'} <code>~/.cursor/mcp.json</code>:</p>
-  <pre><code>{`{
+  <pre tabindex="0"><code>{`{
   "rastrum": {
     "url": "${MCP_URL}",
     "headers": { "Authorization": "Bearer rst_..." }
@@ -105,11 +106,11 @@ const copiedLabel = isEs ? 'Copiado' : 'Copied';
 }`}</code></pre>
 
   <h3>Claude Code (CLI)</h3>
-  <pre><code>{`claude mcp add rastrum --transport http "${MCP_URL}" \\
+  <pre tabindex="0"><code>{`claude mcp add rastrum --transport http "${MCP_URL}" \\
   --header "Authorization: Bearer rst_..."`}</code></pre>
 
   <h2>{isEs ? 'Scopes y permisos' : 'Scopes & permissions'}</h2>
-  <div class="not-prose overflow-x-auto rounded-lg border dark:border-zinc-700">
+  <div class="not-prose overflow-x-auto rounded-lg border dark:border-zinc-700" tabindex="0" role="region" aria-label={isEs ? 'Scopes y permisos' : 'Scopes and permissions'}>
     <table class="w-full text-sm">
       <thead class="bg-zinc-50 dark:bg-zinc-900 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
         <tr>

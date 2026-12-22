@@ -18,6 +18,7 @@ import Skeleton from './Skeleton.astro';
 import EspeciesHero from './species/EspeciesHero.astro';
 import FilterChips from './species/FilterChips.astro';
 import WhyAmISeeingThis from './WhyAmISeeingThis.astro';
+import LoadError from './LoadError.astro';
 import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
 import { parseChips, serializeChips, buildSpeciesUrl, type ChipsState } from '../lib/species-filters';
 
@@ -74,7 +75,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
 >
   <!-- Index mode -->
   <div class="es-index">
-  <EspeciesHero lang={lang} featured={null} stats={{ totalSpecies: 0, totalObservers: 0, totalObs: 0, newSpeciesThisWeek: 0 }} />
+  <EspeciesHero lang={lang} featured={null} stats={{ totalSpecies: null, totalObservers: null, totalObs: null, newSpeciesThisWeek: null }} />
   <FilterChips lang={lang} />
   <div id="es-hero-data" class="hidden" data-loaded="false"></div>
     <!-- M34: View switcher tabs -->
@@ -183,6 +184,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       </p>
 
       <p class="es-error hidden mt-4 rounded-lg border border-red-300 dark:border-red-800 p-4 text-center text-sm text-red-700 dark:text-red-400"></p>
+      <LoadError id="es-load-error" lang={lang} class="mt-4" />
     </div>
   </div>
 
@@ -226,10 +228,12 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
           {page.recent_photos}
         </h3>
         <ul class="es-d-photos grid grid-cols-3 sm:grid-cols-6 gap-2"></ul>
+        <LoadError id="es-d-obs-load-error" lang={lang} class="mt-2" />
       </section>
     </article>
 
     <p class="es-d-error hidden mt-4 rounded-lg border border-red-300 dark:border-red-800 p-4 text-center text-sm text-red-700 dark:text-red-400"></p>
+    <LoadError id="es-d-load-error" lang={lang} class="mt-4" />
   </div>
 </section>
 
@@ -244,6 +248,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure, waitForRetry } from '../lib/load-error';
   import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
   import { parseChips, parseSort, buildSpeciesUrl, type ChipsState, type SortMode } from '../lib/species-filters';
   import { deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, type TaxonNode } from '../lib/species-display';
@@ -400,22 +405,23 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     }
 
     type MvRow = { taxon_id: string; obs_count: number | string; last_observed_at: string | null };
+    const loadErrEl = root.querySelector<HTMLElement>('#es-load-error');
     let mvRows: MvRow[] = [];
-    try {
-      const { data, error } = await supabase
-        .from('mv_taxon_obs_counts')
-        .select('taxon_id, obs_count, last_observed_at')
-        .order('obs_count', { ascending: false })
-        .limit(SPECIES_GRID_LIMIT);
-      if (error) throw error;
-      mvRows = (data ?? []) as unknown as MvRow[];
-    } catch (e) {
-      hideSkeleton();
-      if (errEl) {
-        errEl.textContent = (e as { message?: string })?.message ?? errLabel;
-        errEl.classList.remove('hidden');
+    for (;;) {
+      try {
+        const { data, error } = await supabase
+          .from('mv_taxon_obs_counts')
+          .select('taxon_id, obs_count, last_observed_at')
+          .order('obs_count', { ascending: false })
+          .limit(SPECIES_GRID_LIMIT);
+        if (error) throw error;
+        mvRows = (data ?? []) as unknown as MvRow[];
+        break;
+      } catch (e) {
+        hideSkeleton();
+        logLoadFailure('species counts', e);
+        await waitForRetry(loadErrEl);
       }
-      return;
     }
 
     const counts = new Map<string, number>();
@@ -448,28 +454,30 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     > & { slug?: string | null; observation_count?: number };
 
     let taxaRows: TaxaRow[] = [];
-    try {
-      const { data, error } = await supabase
-        .from('taxa')
-        .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, slug')
-        .in('id', taxonIds);
-      if (error) throw error;
-      taxaRows = (data ?? []) as unknown as TaxaRow[];
-    } catch (e) {
-      hideSkeleton();
-      if (errEl) {
-        errEl.textContent = (e as { message?: string })?.message ?? errLabel;
-        errEl.classList.remove('hidden');
+    for (;;) {
+      try {
+        const { data, error } = await supabase
+          .from('taxa')
+          .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, slug')
+          .in('id', taxonIds);
+        if (error) throw error;
+        taxaRows = (data ?? []) as unknown as TaxaRow[];
+        break;
+      } catch (e) {
+        hideSkeleton();
+        logLoadFailure('species', e);
+        await waitForRetry(loadErrEl);
       }
-      return;
     }
 
     const thumbMap = new Map<string, string>();
     {
-      const { data: thumbs } = await supabase
+      const { data: thumbs, error: thumbsErr } = await supabase
         .from('taxa_thumbnails')
         .select('taxon_id, thumbnail_url')
         .in('taxon_id', taxonIds);
+      // Cards without a photo are still right; nothing else to tell.
+      if (thumbsErr) logLoadFailure('species thumbnails', thumbsErr);
       for (const tt of (thumbs ?? []) as Array<{ taxon_id: string; thumbnail_url: string | null }>) {
         if (tt.thumbnail_url) thumbMap.set(tt.taxon_id, tt.thumbnail_url);
       }
@@ -480,10 +488,11 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       try {
         const user = await getCachedUser();
         if (user) {
-          const { data: dex } = await supabase
+          const { data: dex, error: dexErr } = await supabase
             .from('profile_pokedex')
             .select('taxon_id')
             .eq('user_id', user.id);
+          if (dexErr) logLoadFailure('species in your dex', dexErr);
           inDexSet = new Set(((dex ?? []) as Array<{ taxon_id: string }>).map(d => d.taxon_id));
         }
       } catch { /* anon viewers see no ✓ marker */ }
@@ -491,10 +500,11 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
 
     let rarityMap = new Map<string, number>();
     {
-      const { data: rar } = await supabase
+      const { data: rar, error: rarErr } = await supabase
         .from('taxon_rarity')
         .select('taxon_id, bucket')
         .in('taxon_id', taxonIds);
+      if (rarErr) logLoadFailure('species rarity', rarErr);
       for (const r of (rar ?? []) as Array<{ taxon_id: string; bucket: number | null }>) {
         if (r.bucket != null) rarityMap.set(r.taxon_id, r.bucket);
       }
@@ -673,10 +683,12 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       const heroDataEl = document.getElementById('es-hero-data');
       if (!heroDataEl || heroDataEl.dataset.loaded === 'true') return;
       try {
-        const [{ data: featured }, { data: stats }] = await Promise.all([
+        const [{ data: featured, error: featuredErr }, { data: stats, error: statsErr }] = await Promise.all([
           supabase.from('featured_species_current').select('*').limit(1).maybeSingle(),
           supabase.from('mv_platform_stats').select('*').limit(1).maybeSingle(),
         ]);
+        // The hero keeps its placeholders when either read fails.
+        if (featuredErr || statsErr) logLoadFailure('species hero', featuredErr ?? statsErr);
         if (featured || stats) {
           const heroRow = document.querySelector<HTMLElement>('[data-es-hero-row]');
           if (heroRow && stats) {
@@ -1370,20 +1382,20 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     }
 
     let taxon: Taxon | null = null;
-    try {
-      const { data, error } = await supabase
-        .from('taxa')
-        .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, description_es, description_en, description_es_source_url, description_en_source_url, description_es_license, description_en_license')
-        .eq('scientific_name', slug)
-        .maybeSingle();
-      if (error) throw error;
-      taxon = (data ?? null) as unknown as Taxon | null;
-    } catch (e) {
-      if (errEl) {
-        errEl.textContent = (e as { message?: string })?.message ?? errLabel;
-        errEl.classList.remove('hidden');
+    for (;;) {
+      try {
+        const { data, error } = await supabase
+          .from('taxa')
+          .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, description_es, description_en, description_es_source_url, description_en_source_url, description_es_license, description_en_license')
+          .eq('scientific_name', slug)
+          .maybeSingle();
+        if (error) throw error;
+        taxon = (data ?? null) as unknown as Taxon | null;
+        break;
+      } catch (e) {
+        logLoadFailure('species page', e);
+        await waitForRetry(root.querySelector<HTMLElement>('#es-d-load-error'));
       }
-      return;
     }
 
     if (!taxon) {
@@ -1482,19 +1494,24 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
         .join('');
     }
 
+    // The rest of the page is already painted; only the map and photos wait.
     let obsRows: ObsRow[] = [];
-    try {
-      const { data, error } = await supabase
-        .from('observations')
-        .select('id, location_public, observed_at, observer_id, content_sensitive, vital_status, media_files(url, thumbnail_url, is_primary, media_type, deleted_at)')
-        .eq('sync_status', 'synced')
-        .eq('primary_taxon_id', taxon.id)
-        .order('observed_at', { ascending: false })
-        .limit(200);
-      if (error) throw error;
-      obsRows = (data ?? []) as unknown as ObsRow[];
-    } catch {
-      // Non-fatal — show the page without points.
+    for (;;) {
+      try {
+        const { data, error } = await supabase
+          .from('observations')
+          .select('id, location_public, observed_at, observer_id, content_sensitive, vital_status, media_files(url, thumbnail_url, is_primary, media_type, deleted_at)')
+          .eq('sync_status', 'synced')
+          .eq('primary_taxon_id', taxon.id)
+          .order('observed_at', { ascending: false })
+          .limit(200);
+        if (error) throw error;
+        obsRows = (data ?? []) as unknown as ObsRow[];
+        break;
+      } catch (e) {
+        logLoadFailure('species observations', e);
+        await waitForRetry(root.querySelector<HTMLElement>('#es-d-obs-load-error'));
+      }
     }
 
     if (photosEl) {

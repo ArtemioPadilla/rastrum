@@ -1,7 +1,11 @@
 ---
+import { getLocalizedPath, routes } from '../i18n/utils';
+
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const isEs = lang === 'es';
+const privacyHref = getLocalizedPath(lang, routes.privacy[lang] + '/');
+const appealHref = getLocalizedPath(lang, routes.profileAppeal[lang] + '/');
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-3xl">
@@ -11,7 +15,7 @@ const isEs = lang === 'es';
       ? 'Esta es una descripción en lenguaje simple de cómo esperamos que se use Rastrum, no un documento revisado por abogados. Consulta a un abogado antes de tratarlo como un acuerdo vinculante.'
       : 'This is a plain-language description of how we expect Rastrum to be used, not a legally reviewed document. Consult a lawyer before treating this as a binding agreement.'}
   </blockquote>
-  <p class="text-sm text-zinc-600 dark:text-zinc-300">{isEs ? 'Última actualización: 2026-04-25.' : 'Last updated: 2026-04-25.'}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>
 
   <h2>{isEs ? 'Aceptación' : 'Acceptance'}</h2>
   <p>
@@ -62,14 +66,8 @@ const isEs = lang === 'es';
 
   <h2>{isEs ? 'Especies sensibles' : 'Sensitive species'}</h2>
   <p>
-    {isEs
-      ? 'Si tu observación coincide con una especie listada en NOM-059-SEMARNAT-2010 o apéndices de CITES, Rastrum recortará las coordenadas públicas a aproximadamente un cuadrado de 10×10 km. Las coordenadas precisas siguen siendo legibles para:'
-      : 'If your observation matches a species listed in NOM-059-SEMARNAT-2010 or CITES appendices, Rastrum will coarsen the public coordinates to approximately a 10×10 km square. Precise coordinates remain readable to:'}
+    {isEs ? 'Rastrum aproxima automáticamente la ubicación pública de las especies en riesgo (NOM-059, Apéndice I de CITES, categorías CR, EN y VU de la UICN, y todos los cactus y orquídeas): a una cuadrícula de unos 22 km, o de unos 11 km si la especie está sujeta a protección especial. Las probablemente extintas en el medio silvestre no se muestran. Solo tú ves el punto exacto en Rastrum. El detalle está en ' : 'Rastrum coarsens the public location of species at risk automatically (NOM-059, CITES Appendix I, IUCN categories CR, EN and VU, and every cactus and orchid): to a grid of about 22 km, or about 11 km if the species is subject to special protection. Species probably extinct in the wild are not shown. Only you see the exact point in Rastrum. The details are in '}<a href={privacyHref}>{isEs ? 'Privacidad' : 'Privacy'}</a>.
   </p>
-  <ul>
-    <li>{isEs ? 'tú (el observador)' : 'you (the observer)'}</li>
-    <li>{isEs ? 'investigadores credenciados, cuando estén autenticados' : 'credentialed researchers, when authenticated'}</li>
-  </ul>
   <p>
     {isEs
       ? 'No intentes evadir esto. No publiques coordenadas GPS precisas de especies sensibles en las notas de la observación, ni publiques capturas de mapas que muestren la ubicación precisa.'
@@ -79,9 +77,9 @@ const isEs = lang === 'es';
   <h2>{isEs ? 'APIs de terceros' : 'Third-party APIs'}</h2>
   <p>{isEs ? 'Rastrum se integra con servicios que tienen sus propios términos:' : 'Rastrum integrates with services that have their own terms:'}</p>
   <ul>
-    <li><strong>PlantNet</strong>{isEs ? ' — al enviar una foto para identificación de plantas, la foto y los metadatos asociados viajan a los servidores de PlantNet bajo sus términos (' : ' — when you submit a photo for plant identification, the photo and any associated metadata travel to PlantNet\'s servers under their terms ('}<a href="https://my.plantnet.org/legal" target="_blank" rel="noopener">my.plantnet.org/legal</a>{isEs ? '). Su licencia también gobierna cómo PlantNet puede almacenar y reutilizar la foto.' : '). Their license also governs how PlantNet may store and reuse the photo.'}</li>
-    <li><strong>Anthropic</strong>{isEs ? ' — cuando traes tu propia clave (BYO) de Anthropic, las fotos usadas para identificación con Claude vision se envían a Anthropic bajo *tu* contrato con Anthropic (' : ' — when you bring your own (BYO) Anthropic API key, photos used for Claude vision identification are sent to Anthropic under *your* contract with Anthropic ('}<a href="https://www.anthropic.com/legal" target="_blank" rel="noopener">anthropic.com/legal</a>{isEs ? '). Rastrum no guarda la clave y no enruta tu llamada a través de nuestros servidores.' : '). Rastrum does not store the key and does not relay your call through our servers.'}</li>
-    <li><strong>OpenFreeMap, Cloudflare R2, Supabase</strong>{isEs ? ' — proveedores de infraestructura; sus términos gobiernan disponibilidad y almacenamiento.' : ' — infrastructure providers; their terms govern uptime and storage.'}</li>
+    <li><strong>PlantNet</strong>{isEs ? ' — al pedir la identificación de una planta, la foto (sin tu ubicación ni tu cuenta) se envía a PlantNet bajo sus términos (' : ' — when you ask for a plant identification, the photo (without your location or account) is sent to PlantNet under their terms ('}<a href="https://my.plantnet.org/legal" target="_blank" rel="noopener">my.plantnet.org/legal</a>{isEs ? '). Su licencia también gobierna cómo PlantNet puede almacenar y reutilizar la foto.' : '). Their license also governs how PlantNet may store and reuse the photo.'}</li>
+    <li><strong>{isEs ? 'Proveedores de IA' : 'AI providers'}</strong>{isEs ? ' (Anthropic, OpenAI, Google, Microsoft Azure o Amazon Bedrock) — si usas tu propia clave, las fotos se envían bajo *tu* contrato con ese proveedor. La clave se queda en tu navegador; nuestros servidores la usan para hacer la llamada y no la guardan. Si alguien patrocina tus identificaciones, se envían con la clave de esa persona.' : ' (Anthropic, OpenAI, Google, Microsoft Azure or Amazon Bedrock) — if you use your own key, photos are sent under *your* contract with that provider. The key stays in your browser; our servers use it to make the call and do not store it. If someone sponsors your identifications, they are sent with that person\'s key.'}</li>
+    <li><strong>{isEs ? 'Infraestructura' : 'Infrastructure'}</strong>{isEs ? ' — GitHub Pages, Supabase, Cloudflare R2, mapas y otros. La lista completa, con lo que recibe cada uno, está en ' : ' — GitHub Pages, Supabase, Cloudflare R2, maps and others. The full list, with what each one gets, is in '}<a href={privacyHref}>{isEs ? 'Privacidad' : 'Privacy'}</a>.</li>
   </ul>
   <p>{isEs ? 'Cuando uses claves BYO, *tú* estás vinculado por los términos del proveedor upstream. No pegues la clave de otra persona.' : 'When you use BYO keys, *you* are bound by the upstream provider\'s terms. Don\'t paste somebody else\'s key.'}</p>
 
@@ -92,14 +90,10 @@ const isEs = lang === 'es';
       : 'We may suspend or terminate accounts that violate these terms. We try to give warning except in the case of clear abuse (impersonating someone, scraping, mass-uploading fakes, attempting to compromise the system). If you think your account was suspended in error:'}
   </p>
   <ul>
-    <li>
-      <a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'Abre un issue' : 'Open an issue'}</a>
-      {isEs ? ' y etiqueta a ' : ' and tag '}
-      <code>@ArtemioPadilla</code>.
-    </li>
-    <li>{isEs ? 'O contáctanos por el correo del perfil de GitHub del mantenedor.' : 'Or reach out via the email address listed on the maintainer\'s GitHub profile.'}</li>
+    <li><a href={appealHref}>{isEs ? 'Envía una apelación' : 'Send an appeal'}</a>{isEs ? ' con tu sesión iniciada.' : ' while signed in.'}</li>
+    <li>{isEs ? 'Si no puedes iniciar sesión, ' : 'If you cannot sign in, '}<a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'abre un issue' : 'open an issue'}</a>{isEs ? ' con tu nombre de usuario; es público, así que no pongas datos personales.' : ' with your username; it is public, so leave out personal details.'}</li>
   </ul>
-  <p>{isEs ? 'Lo revisamos y respondemos, normalmente en una semana.' : 'We\'ll review and reply, usually within a week.'}</p>
+  <p>{isEs ? 'Las revisa una persona voluntaria, así que la respuesta puede tardar.' : 'A volunteer reviews them, so an answer may take a while.'}</p>
 
   <h2>{isEs ? 'Descargo de garantía' : 'Disclaimer of warranty'}</h2>
   <p>
@@ -134,5 +128,5 @@ const isEs = lang === 'es';
     <li>{isEs ? 'Abre un issue en ' : 'Open an issue at '}<a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">github.com/ArtemioPadilla/rastrum/issues</a>.</li>
     <li>{isEs ? 'O contacta a ' : 'Or contact '}<code>@ArtemioPadilla</code>{isEs ? ' en GitHub.' : ' on GitHub.'}</li>
   </ul>
-  <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-04-25.' : 'Last updated: 2026-04-25.'}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>
 </article>
