@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { Actor, UserRole } from '../_shared/auth.ts';
 import type { AuditOp } from '../_shared/audit.ts';
+import { assertBeforeRead, afterSnapshot } from '../_shared/snapshot.ts';
 
 export interface ActionResult {
   before: unknown;
@@ -31,10 +32,11 @@ export const roleGrantHandler: ActionHandler<RoleGrantPayload> = {
   requiredRole: 'admin',
   payloadSchema: RoleGrantPayload,
   async execute(admin, payload, actor, _reason) {
-    const { data: before } = await admin
+    const { data: before, error: beforeErr } = await admin
       .from('user_roles')
       .select('*')
       .eq('user_id', payload.target_user_id);
+    assertBeforeRead('role.grant', beforeErr);
 
     // Existing row dictates whether this is a fresh grant, a re-grant after
     // a soft-revoke, or an extension of an active grant. We preserve the
@@ -69,10 +71,11 @@ export const roleGrantHandler: ActionHandler<RoleGrantPayload> = {
       if (error) throw new Error(`role.grant (insert): ${error.message}`);
     }
 
-    const { data: after } = await admin
+    const { data: afterRow, error: afterErr } = await admin
       .from('user_roles')
       .select('*')
       .eq('user_id', payload.target_user_id);
+    const after = afterSnapshot(afterRow, afterErr);
 
     return {
       before,

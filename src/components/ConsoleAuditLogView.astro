@@ -94,6 +94,7 @@ const tr = t(lang);
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { ilikeAny } from '../lib/postgrest-search';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
 
   type Row = {
@@ -160,10 +161,9 @@ const tr = t(lang);
       query = query.gte('created_at', cutoff.toISOString());
     }
 
-    if (searchTerm) {
-      const term = searchTerm.replace(/%/g, '\\%');
-      query = query.or(`reason.ilike.%${term}%,before::text.ilike.%${term}%,after::text.ilike.%${term}%`);
-    }
+    // What is typed is only ever text to match, never more filter.
+    const search = searchTerm ? ilikeAny(['reason', 'before::text', 'after::text'], searchTerm) : null;
+    if (search) query = query.or(search);
 
     const { data, error } = await query;
     hide('audit-loading');
