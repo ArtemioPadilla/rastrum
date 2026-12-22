@@ -178,7 +178,6 @@ PUBLIC_BIRDNET_WEIGHTS_URL=https://media.rastrum.org/models/birdnet-lite-v2.4.on
 PUBLIC_ONNX_BASE_URL=https://media.rastrum.org/models/efficientnet-lite0-int8.onnx
 PUBLIC_PMTILES_MX_URL=https://media.rastrum.org/tiles/mexico-overview-v1.pmtiles
 PUBLIC_MEGADETECTOR_ENDPOINT=https://your-endpoint.example.com/megadetector
-PUBLIC_PLANTNET_KEY=your-plantnet-key      # optional: client-side PlantNet calls
 PUBLIC_BUILD_SHA=                          # injected by CI
 
 # Server-side only (Supabase Edge Function secrets)
