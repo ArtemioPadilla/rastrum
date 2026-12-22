@@ -23,6 +23,7 @@ import {
   EMPTY_DB,
   failedRunsByWorkflow,
   findPii,
+  lastStoredBackup,
   latestRun,
   needsYou,
   opsAlertCounts,
@@ -37,6 +38,8 @@ import {
 
 const DAY_MS = 86_400_000;
 const MAX_PAGES = 10;
+/** Backup runs looked at for the last stored copy (weekly, so two months). */
+const BACKUP_RUNS = 8;
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(name);
@@ -103,7 +106,7 @@ export async function collectGitHub(gh: GitHub, from: Date, to: Date, now: Date,
   const r = `/repos/${gh.repo}`;
   const created = `${from.toISOString().slice(0, 19)}Z..${new Date(to.getTime() - 1000).toISOString().slice(0, 19)}Z`;
 
-  const [alerts, failedRuns, heartbeat, deploys, prs, drift] = await Promise.all([
+  const [alerts, failedRuns, heartbeat, deploys, prs, drift, backup] = await Promise.all([
     section('ops-alert issues', failed, async () =>
       opsAlertCounts(
         await gh.list(`${r}/issues?labels=ops-alert&state=all&since=${from.toISOString()}`),
@@ -122,8 +125,16 @@ export async function collectGitHub(gh: GitHub, from: Date, to: Date, now: Date,
     section('open PRs', failed, async () => needsYou(await gh.list(`${r}/pulls?state=open`), gh.repo, now)),
     section('schema drift report', failed, async () =>
       latestRun(await gh.list(`${r}/actions/workflows/schema-drift-report.yml/runs?branch=main&status=completed`, 'workflow_runs'))),
+    section('backup', failed, async () => {
+      const page = (await gh.call('GET', `${r}/actions/workflows/backup.yml/runs?branch=main&status=completed&per_page=${BACKUP_RUNS}`)) as { workflow_runs?: Array<Record<string, unknown>> } | null;
+      if (!Array.isArray(page?.workflow_runs)) throw new Error('GitHub returned no backup runs list');
+      return lastStoredBackup(await Promise.all(page.workflow_runs.map(async (run) => ({
+        updated_at: run.updated_at,
+        jobs: await gh.list(`${r}/actions/runs/${Number(run.id)}/jobs`, 'jobs'),
+      }))));
+    }),
   ]);
-  return { alerts, failedRuns, heartbeat, deploys, prs, drift };
+  return { alerts, failedRuns, heartbeat, deploys, prs, drift, backup };
 }
 
 export async function publish(gh: GitHub, title: string, body: string): Promise<string[]> {
@@ -189,6 +200,7 @@ async function main(): Promise<number> {
     failed_runs: g.failedRuns,
     heartbeat: g.heartbeat,
     schema_drift: g.drift,
+    backup: g.backup,
     gc,
     pages_deploys: g.deploys,
     owner_prs: g.prs?.owner_prs ?? null,

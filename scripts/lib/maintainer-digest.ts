@@ -142,6 +142,8 @@ export interface DigestInput {
   heartbeat: RunCounts | null;
   /** Latest non-PR run of the schema drift report; 'none' when it never ran. */
   schema_drift: LatestRun | 'none' | null;
+  /** Date of the last backup that reached the bucket; 'none' when no recent run stored one. */
+  backup: string | 'none' | null;
   gc: GcReport | null;
   pages_deploys: RunCounts | null;
   owner_prs: PrRef[] | null;
@@ -309,6 +311,20 @@ export function latestRun(runs: Array<{ event?: unknown; status?: unknown; concl
   const date = cleanIsoDate(String(r.updated_at).slice(0, 10)) ?? NO_DATA;
   const conclusion = typeof r.conclusion === 'string' && CONCLUSIONS.includes(r.conclusion) ? r.conclusion : 'other';
   return { conclusion, date };
+}
+
+/**
+ * Date of the newest backup run whose `stored` job succeeded. A run can end
+ * green without storing anything (settings missing, a rehearsal), so the
+ * run's own conclusion is not looked at.
+ */
+export function lastStoredBackup(runs: Array<{ updated_at?: unknown; jobs: Array<{ name?: unknown; conclusion?: unknown }> }>): string | 'none' {
+  const dates = runs
+    .filter((r) => r.jobs.some((j) => j.name === 'stored' && j.conclusion === 'success'))
+    .map((r) => cleanIsoDate(String(r.updated_at).slice(0, 10)))
+    .filter((d): d is string => d !== null)
+    .sort();
+  return dates.at(-1) ?? 'none';
 }
 
 export function countRuns(runs: Array<{ conclusion?: unknown }>): RunCounts {
@@ -575,6 +591,11 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
       : input.schema_drift === 'none'
         ? '- Schema drift: no report yet'
         : `- Schema drift: last report ${input.schema_drift.conclusion}, ${input.schema_drift.date}`,
+    input.backup === null
+      ? `- Backup: ${NO_DATA}`
+      : input.backup === 'none'
+        ? '- Backup: none stored in the last runs (docs/runbooks/backups.md)'
+        : `- Backup: last stored ${input.backup}`,
     gcLine,
     '',
     '## Reach',

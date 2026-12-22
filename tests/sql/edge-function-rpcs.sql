@@ -776,6 +776,77 @@ BEGIN
   END LOOP;
 END $$;
 
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- kairos_last_points (kairos-fire): one latest located observation per user,
+-- service_role only.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  a CONSTANT uuid := 'ed9e0003-0000-0000-0000-000000000001';
+  b CONSTANT uuid := 'ed9e0003-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'klp-a@test.rastrum'), (b, 'klp-b@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (a, 'efr_klp_a', 'A'), (b, 'efr_klp_b', 'B') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (a, '2026-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    (a, '2026-02-01', ST_SetSRID(ST_MakePoint(-103, 20), 4326), 'synced'),
+    (a, '2026-03-01', NULL, 'synced'),
+    (b, '2026-01-01', NULL, 'synced');
+  ASSERT (SELECT count(*) FROM public.kairos_last_points(ARRAY[a, b])) = 1, 'one row per user with a location';
+  ASSERT (SELECT ST_X(location::geometry) FROM public.kairos_last_points(ARRAY[a, b])) = -103, 'the latest located observation';
+  ASSERT NOT has_function_privilege('anon', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- environment_backfill_queue (enrich-environment nightly batch): missing moon
+-- or weather, synced only, least-tried then oldest, out after 5 attempts,
+-- service_role only.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u CONSTANT uuid := 'ed9e0002-0000-0000-0000-000000000001';
+  got uuid[];
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u, 'envq@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (u, 'efr_envq', 'Env queue') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('ed9e0002-0000-0000-0000-0000000000a1', u, '1901-01-03', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a2', u, '1901-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a3', u, '1900-06-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a4', u, '1900-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a5', u, '1900-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'pending'),
+    ('ed9e0002-0000-0000-0000-0000000000a6', u, '1900-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced');
+  UPDATE public.observations SET moon_phase = 'full', precipitation_24h_mm = 1
+   WHERE id = 'ed9e0002-0000-0000-0000-0000000000a6';
+  -- Earlier fixtures are complete for this check (rolled back at the end).
+  UPDATE public.observations SET moon_phase = 'new', temp_celsius = 1 WHERE observer_id <> u;
+  INSERT INTO public.environment_enrichment_attempts (observation_id, attempts, last_outcome) VALUES
+    ('ed9e0002-0000-0000-0000-0000000000a3', 1, 'no_weather'),
+    ('ed9e0002-0000-0000-0000-0000000000a4', 5, 'weather_failed');
+
+  SELECT array_agg(q.id ORDER BY ord) INTO got
+    FROM (SELECT id, row_number() OVER () AS ord FROM public.environment_backfill_queue(50)) q
+   WHERE q.id::text LIKE 'ed9e0002-%';
+  ASSERT (SELECT count(*) FROM public.environment_backfill_queue(50)) = 3, 'queue holds rows it should not';
+  ASSERT got = ARRAY['ed9e0002-0000-0000-0000-0000000000a2', 'ed9e0002-0000-0000-0000-0000000000a1',
+                     'ed9e0002-0000-0000-0000-0000000000a3']::uuid[],
+    format('queue order/exclusions wrong: %s', got);
+  ASSERT (SELECT count(*) FROM public.environment_backfill_queue(500)) <= 50, 'queue returns more than 50';
+  -- A material edit after the last attempt starts the count again.
+  UPDATE public.observations SET last_material_edit_at = now() + interval '1 minute'
+   WHERE id = 'ed9e0002-0000-0000-0000-0000000000a4';
+  ASSERT (SELECT attempts FROM public.environment_backfill_queue(50)
+           WHERE id = 'ed9e0002-0000-0000-0000-0000000000a4') = 0, 'an edited row is not retried';
+  ASSERT NOT has_function_privilege('anon', 'public.environment_backfill_queue(integer)', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.environment_backfill_queue(integer)', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.environment_backfill_queue(integer)', 'EXECUTE');
+  ASSERT NOT has_table_privilege('authenticated', 'public.environment_enrichment_attempts', 'SELECT');
+  ASSERT NOT has_table_privilege('anon', 'public.environment_enrichment_attempts', 'SELECT');
+END $$;
+
 ROLLBACK;
 
 \echo 'edge-function-rpcs.sql: all assertions passed'
