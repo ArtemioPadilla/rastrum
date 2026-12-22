@@ -1694,17 +1694,26 @@ VALUES ('media', 'media', true, 20 * 1024 * 1024,
 ON CONFLICT (id) DO NOTHING;
 
 -- Authenticated users can upload to their own folder: observations/<obs-id>/<blob-id>
--- Object `name` starts with 'observations/<uuid>/...' — we let any authenticated
--- user upload and rely on the observations FK + RLS to bound writes.
+-- The blob is uploaded before its observation row exists, so INSERT can only
+-- check the shape of the path; UPDATE (upsert of an existing object) is
+-- limited to whoever uploaded it.
 DROP POLICY IF EXISTS "media_insert_authenticated" ON storage.objects;
 CREATE POLICY "media_insert_authenticated" ON storage.objects
   FOR INSERT TO authenticated
-  WITH CHECK (bucket_id = 'media');
+  WITH CHECK (
+    bucket_id = 'media'
+    AND name ~ '^(observations/[0-9a-fA-F-]{36}/[^/]+|og/[0-9a-fA-F-]{36}\.png|og/u/[^/]+\.png)$'
+  );
 
 DROP POLICY IF EXISTS "media_update_authenticated" ON storage.objects;
 CREATE POLICY "media_update_authenticated" ON storage.objects
   FOR UPDATE TO authenticated
-  USING (bucket_id = 'media');
+  USING (bucket_id = 'media' AND owner_id = (SELECT auth.uid())::text)
+  WITH CHECK (
+    bucket_id = 'media'
+    AND owner_id = (SELECT auth.uid())::text
+    AND name ~ '^(observations/[0-9a-fA-F-]{36}/[^/]+|og/[0-9a-fA-F-]{36}\.png|og/u/[^/]+\.png)$'
+  );
 
 DROP POLICY IF EXISTS "media_public_read" ON storage.objects;
 CREATE POLICY "media_public_read" ON storage.objects
@@ -2129,9 +2138,22 @@ CREATE POLICY "id_validator_delete" ON public.identifications
 
 -- One suggestion per (user, observation). UPDATE the existing row to
 -- change a vote.
+-- Not partial: PostgREST's on_conflict cannot name an index predicate, so a
+-- partial index is never a valid conflict target (42P10) and every suggestion
+-- failed. NULLs are distinct, so rows without a validator stay unconstrained.
+DO $uniq_validator$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_index
+     WHERE indexrelid = to_regclass('public.uniq_id_obs_validator')
+       AND indpred IS NOT NULL
+  ) THEN
+    DROP INDEX public.uniq_id_obs_validator;
+  END IF;
+END
+$uniq_validator$;
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_id_obs_validator
-  ON public.identifications(observation_id, validated_by)
-  WHERE validated_by IS NOT NULL;
+  ON public.identifications(observation_id, validated_by);
 
 -- recompute_consensus() — IN-PLACE CREATE OR REPLACE. Adds a tie-
 -- handling guard: if multiple taxa share the winning weighted score,
@@ -13256,13 +13278,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.karma_thresholds TO service_role;
 -- Seed default thresholds (#558 acceptance criteria values).
 INSERT INTO public.karma_thresholds (privilege, min_karma, description_en, description_es)
 VALUES
-  ('validation_suggest', 100,  'Suggest species IDs on others'' observations',
+  ('validation_suggest', 0,    'Suggest species IDs on others'' observations',
                                 'Sugerir identificaciones de especie en observaciones ajenas'),
-  ('observation_flag',   500,  'Flag observations for moderation',
-                                'Reportar observaciones para moderación'),
   ('expert_application', 1000, 'Apply for expert status in a taxon group',
                                 'Solicitar estatus de experto en un grupo taxonómico')
 ON CONFLICT (privilege) DO NOTHING;
+
+-- 100 karma to suggest an ID was more than anyone had, so nobody could.
+-- Only the old seed value moves; any other value an operator sets stays.
+UPDATE public.karma_thresholds SET min_karma = 0
+ WHERE privilege = 'validation_suggest' AND min_karma = 100;
+-- Reporting is a safety feature and is never gated on karma (see
+-- reports_owner_write below), so it has no threshold.
+DELETE FROM public.karma_thresholds WHERE privilege = 'observation_flag';
 
 -- Helper function: check if a user has a privilege by karma.
 CREATE OR REPLACE FUNCTION public.has_karma_privilege(
@@ -13301,13 +13329,11 @@ CREATE POLICY "id_validator_insert" ON public.identifications
     )
   );
 
--- RLS: gate observation_flag on reports INSERT (#558).
+-- Reports: any signed-in user, as themselves. The `report` Edge Function
+-- rate-limits. No karma gate: it once required 500, so nobody could report.
 DROP POLICY IF EXISTS reports_owner_write ON public.reports;
 CREATE POLICY reports_owner_write ON public.reports FOR INSERT
-  WITH CHECK (
-    reporter_id = auth.uid()
-    AND public.has_karma_privilege(auth.uid(), 'observation_flag')
-  );
+  WITH CHECK (reporter_id = auth.uid());
 
 -- RLS: gate expert_application on expert_applications INSERT (#558).
 DROP POLICY IF EXISTS "expert_apps_insert_own" ON public.expert_applications;
@@ -13383,13 +13409,14 @@ CREATE POLICY pits_public_read ON public.pits
   FOR SELECT
   USING (true);
 
--- Only authenticated users can create/manage PITs (future: karma gate)
+-- PITs have no creator column, so only admins manage them.
 DROP POLICY IF EXISTS pits_authenticated_write ON public.pits;
-CREATE POLICY pits_authenticated_write ON public.pits
+DROP POLICY IF EXISTS pits_admin_write ON public.pits;
+CREATE POLICY pits_admin_write ON public.pits
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_role((SELECT auth.uid()), 'admin'))
+  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 -- #869: Birthday Naturalist badge — user-supplied birthday (month+day), private by default.
 ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS birthday date NULL;

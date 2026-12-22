@@ -2459,7 +2459,6 @@
     "karma_microcopy_loading": "Loading vote weight…",
     "karma_microcopy_unavailable": "Vote weighting will be visible after first save.",
     "karma_gate_validate": "Reach {min_karma} karma to suggest species IDs",
-    "karma_gate_flag": "Reach {min_karma} karma to flag observations",
     "karma_gate_expert": "Reach {min_karma} karma to apply for expert status"
   },
   "pokedex": {

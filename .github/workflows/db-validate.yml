@@ -145,6 +145,7 @@ jobs:
             bucket_id   text REFERENCES storage.buckets(id),
             name        text,
             owner       uuid,
+            owner_id    text,
             created_at  timestamptz DEFAULT now(),
             updated_at  timestamptz DEFAULT now(),
             metadata    jsonb,
