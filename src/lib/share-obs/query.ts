@@ -16,13 +16,14 @@ const COLUMNS = [
 
 const IDENTIFICATION = 'id,scientific_name,is_primary,is_research_grade,confidence,source,validated_by,created_at';
 
-/** Signed-out visitors ask only for usernames; people who signed in also get
- *  display names, and `notes`, which the owner's manage panel edits. */
+/** Usernames only: names follow each person's setting, so page.ts asks
+ *  member_names() for them. People who signed in also get `notes`, which the
+ *  owner's manage panel edits. */
 export function observationSelect(signedIn: boolean): string {
   return signedIn
     ? [...COLUMNS, 'notes',
-      'users:observer_id(username,display_name,profile_public)',
-      `identifications(${IDENTIFICATION},validator:validated_by(username,display_name,profile_public))`].join(',')
+      'users:observer_id(username,profile_public)',
+      `identifications(${IDENTIFICATION},validator:validated_by(username,profile_public))`].join(',')
     : [...COLUMNS,
       'users:observer_id(username,profile_public)',
       `identifications(${IDENTIFICATION},validator:validated_by(username,profile_public))`].join(',');

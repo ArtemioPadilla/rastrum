@@ -135,7 +135,7 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
+  import { withMemberNames } from '../lib/member-name';
   import { getMyProfile } from '../lib/my-profile';
   import { buildGreeting } from '../lib/home-greeting';
   import { loadStreak } from '../lib/home-loaders';
@@ -366,16 +366,15 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
     };
 
     try {
-      const nameCol = await nameColumn();
       const { data, error } = await supabase
         .from('karma_leaderboard_30d')
-        .select(`user_id, username${nameCol}, avatar_url, karma_30d`)
+        .select('user_id, username, avatar_url, karma_30d')
         .order('karma_30d', { ascending: false })
         .limit(3);
 
       if (error || !data || (data as LeaderRow[]).length === 0) return;
 
-      const rows = data as LeaderRow[];
+      const rows = await withMemberNames(data as LeaderRow[], (r) => r.user_id, (r, n) => { r.display_name = n; });
       const title = root.dataset.labelLeaderboardTitle ?? 'Top observers';
       const viewAll = root.dataset.labelLeaderboardViewAll ?? 'Full leaderboard';
       const rankTpl = root.dataset.labelLeaderboardRank ?? 'Rank {{rank}}';

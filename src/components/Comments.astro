@@ -127,7 +127,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
+  import { memberNames } from '../lib/member-name';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { buildCommentTree, formatTimeAgo, sanitizeCommentBody, type CommentRow, type CommentNode } from '../lib/social';
   import { wireOverflowMenu } from '../lib/overflow-menu';
@@ -280,7 +280,6 @@ const sgReportLabel = sgTree.socialgraph.report.button;
 
     const user = await getCachedUser();
     const currentUserId: string | null = user?.id ?? null;
-    const nameCol = await nameColumn();
 
     if (currentUserId) composer?.classList.remove('hidden');
     else signInBlock?.classList.remove('hidden');
@@ -294,14 +293,15 @@ const sgReportLabel = sgTree.socialgraph.report.button;
       if (!missing.length) return;
       const { data, error } = await supabase
         .from('users')
-        .select(`id, username${nameCol}, avatar_url, karma_total`)
+        .select('id, username, avatar_url, karma_total')
         .in('id', missing);
       // Comments still show without their authors' names.
       if (error) logLoadFailure('comment authors', error);
+      const names = await memberNames(missing);
       for (const u of data ?? []) {
         authors[u.id as string] = {
           username: u.username as string | null,
-          display_name: u.display_name as string | null,
+          display_name: names.get(u.id as string) ?? null,
           avatar_url: u.avatar_url as string | null,
           karma_total: (u as unknown as { karma_total?: number | null }).karma_total ?? 0,
         };

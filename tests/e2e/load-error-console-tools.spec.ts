@@ -114,3 +114,49 @@ test('credentials: a failed roles read is not "nobody is a researcher"; "Try aga
   await expect(block).toBeHidden();
   await expect(page.locator('#creds-list')).toContainText('ana');
 });
+
+// People search goes through find_members() (names follow each person's
+// setting; staff see them all). Too short a text does not filter and does not
+// claim "no users": it says how much to type.
+for (const { path, input, list, hint, error } of [
+  { path: '/en/console/users/', input: '#users-search', list: '#users-list', hint: '#users-search-hint', error: '#users-load-error' },
+  { path: '/en/console/credentials/', input: '#creds-search', list: '#creds-list', hint: '#creds-search-hint', error: '#creds-error' },
+]) {
+  test(`search ${path}: under 3 letters it asks for more and keeps the list`, async ({ adminPage: page }) => {
+    const searched: string[] = [];
+    await mock(page, (p) => { if (p === 'rpc/find_members') searched.push(p); return false; }, {
+      users: [{ id: 'u1', username: 'ana', avatar_url: null }],
+    });
+    await page.goto(path);
+    await expect(page.locator(list)).toContainText('ana');
+    await page.locator(input).fill('an');
+    await expect(page.locator(hint)).toHaveText('Type at least 3 letters to search.');
+    await expect(page.locator(list)).toContainText('ana');
+    expect(searched).toEqual([]);
+  });
+
+  test(`search ${path}: a failed search is the load error, not database text`, async ({ adminPage: page }) => {
+    await mock(page, (p) => p === 'rpc/find_members', { users: [{ id: 'u1', username: 'ana', avatar_url: null }] });
+    await page.goto(path);
+    await expect(page.locator(list)).toContainText('ana');
+    await page.locator(input).fill('ana');
+    await expect(page.locator(error)).toBeVisible();
+    await expect(page.locator(error).getByRole('button')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(LEAK);
+  });
+}
+
+test('observations: an owner text under 3 letters does not filter and asks for more', async ({ adminPage: page }) => {
+  const searched: string[] = [];
+  await mock(page, (p) => { if (p === 'rpc/find_members') searched.push(p); return false; }, {
+    observations: [{ id: 'o1', observer_id: 'u1', observed_at: '2026-12-01T00:00:00Z', primary_taxon_id: null, obscure_level: 'none',
+      location_obscured: null, hidden: false, hidden_reason: null, hidden_at: null, hidden_by: null, sync_status: 'synced',
+      created_at: '2026-12-01T00:00:00Z', license: null, taxa: { scientific_name: 'Canis latrans' }, users: { username: 'ana', observer_license: null } }],
+  });
+  await page.goto('/en/console/observations/');
+  await expect(page.locator('#obs-list')).toContainText('Canis latrans');
+  await page.locator('#obs-filter-owner').fill('an');
+  await expect(page.locator('#obs-search-hint')).toHaveText('Type at least 3 letters to search.');
+  await expect(page.locator('#obs-list')).toContainText('Canis latrans');
+  expect(searched).toEqual([]);
+});

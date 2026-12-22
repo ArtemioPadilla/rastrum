@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  audio, coordinatesText, invite, namedPlace, names, observer, ownerLocation, photos, primaryIdentification, signInPath,
-  speciesPath, status, suggestions, type IdentificationRow, type MediaRow, type ObservationRow,
+  audio, coordinatesText, invite, namedPlace, names, observer, observerLine, ownerLocation, peopleIds, photos, primaryIdentification, signInPath,
+  speciesPath, status, suggestions, withNames, type IdentificationRow, type MediaRow, type ObservationRow,
 } from './model';
 import { observationRestUrl, observationSelect } from './query';
 
@@ -87,6 +87,30 @@ describe('people', () => {
   });
 });
 
+describe('names from member_names()', () => {
+  it('keeps the handle in place and gives the name its own reserved line', () => {
+    expect(observerLine({ name: '@ana', username: 'ana' }, true)).toEqual({ handle: '@ana', realName: '', reserveName: true });
+    expect(observerLine({ name: 'Ana Pérez', username: 'ana' }, true)).toEqual({ handle: '@ana', realName: 'Ana Pérez', reserveName: true });
+    expect(observerLine({ name: '@ana', username: 'ana' }, false)).toEqual({ handle: '@ana', realName: '', reserveName: false });
+    expect(observerLine({ name: null, username: null }, true).reserveName).toBe(false);
+  });
+  const voted = () => row({
+    users: { username: 'ana', profile_public: true },
+    identifications: [ident(), ident({ id: 'v', is_primary: false, source: 'human', validated_by: 'v1', validator: [{ username: 'eva', profile_public: true }] })],
+  });
+  it('asks for the observer and the validators, once each', () => {
+    const r = voted();
+    r.identifications!.push(ident({ id: 'w', is_primary: false, validated_by: 'v1' }));
+    expect(peopleIds(r)).toEqual(['u1', 'v1']);
+  });
+  it('puts in the names the reader may see; the others keep their usernames', () => {
+    const r = withNames(voted(), new Map([['v1', 'Eva Soto']]));
+    expect(observer(r, member).name).toBe('@ana');
+    expect(suggestions(r, true).map((x) => x.by)).toEqual(['Eva Soto']);
+    expect(observer(withNames(voted(), new Map([['u1', 'Ana Pérez']])), member).name).toBe('Ana Pérez');
+  });
+});
+
 describe('media, places and links', () => {
   const m = (o: Partial<MediaRow>): MediaRow => ({ id: 'm', url: 'u', thumbnail_url: null, is_primary: false, sort_order: 0, media_type: 'photo', mime_type: null, ...o });
   it('puts the main photo first and drops deleted files', () => {
@@ -119,9 +143,10 @@ describe('media, places and links', () => {
 });
 
 describe('the request', () => {
-  it('asks for display names and notes only with a session', () => {
+  it('asks for usernames only, and for notes only with a session', () => {
     expect(observationSelect(false)).not.toMatch(/display_name|notes/);
-    expect(observationSelect(true)).toMatch(/users:observer_id\(username,display_name,profile_public\)/);
+    expect(observationSelect(true)).not.toMatch(/display_name/);
+    expect(observationSelect(true)).toMatch(/users:observer_id\(username,profile_public\)/);
     expect(observationSelect(true)).toContain('notes');
   });
   it('ends ready for the id', () => {
