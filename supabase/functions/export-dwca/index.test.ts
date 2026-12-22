@@ -11,6 +11,7 @@
  */
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { handler } from './index.ts';
+import JSZip from 'https://esm.sh/jszip@3.10.1';
 
 function withEnv(): void {
   Deno.env.set('SUPABASE_URL', 'https://example.supabase.co');
@@ -47,7 +48,64 @@ Deno.test('export-dwca: GET without auth returns 401', async () => {
   assertEquals(res.status, 401);
 });
 
-Deno.test.ignore('export-dwca: happy-path returns ZIP with valid eml.xml', async () => {
-  // TODO: requires real service-role key + at least one synced observation.
-  // Covered by nightly smoke runs against the staging project.
-});
+// A stand-in for Supabase: auth answers for one user, and /rest/v1 answers
+// observations / media with what the test gives (PostgREST's shapes).
+function stubSupabase(observations: { status: number; body: unknown }) {
+  const real = globalThis.fetch;
+  const seen: string[] = [];
+  globalThis.fetch = (async (input: Request | URL | string) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    seen.push(u.pathname);
+    const json = (status: number, body: unknown) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (u.pathname === '/auth/v1/user') return json(200, { id: 'u-1', aud: 'authenticated', role: 'authenticated' });
+    if (u.pathname === '/rest/v1/observations') return json(observations.status, observations.body);
+    if (u.pathname === '/rest/v1/dwc_export_log') return json(201, []);
+    return json(200, []);
+  }) as typeof fetch;
+  return { seen, restore: () => { globalThis.fetch = real; } };
+}
+
+// supabase-js starts timers of its own; same as the api / enrich-taxon tests.
+const loose = { sanitizeOps: false, sanitizeResources: false };
+
+Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with the record license and its public point', ...loose, fn: async () => {
+  withEnv();
+  const stub = stubSupabase({ status: 200, body: [{
+    id: 'o-1', observed_at: '2026-05-01T12:00:00Z', accuracy_m: 10, obscure_level: '5km',
+    state_province: 'CDMX', habitat: null, establishment_means: null,
+    location_public: '0101000020E610000093405CA839C958C0A1E62410176A3340',
+    license: 'CC BY-NC 4.0', primary_taxon_id: 't-1', observer_id: 'u-1',
+    taxa: { kingdom: 'Plantae', family: null, scientific_name: 'Quercus rugosa' },
+    identifications: [{ scientific_name: 'Quercus rugosa', confidence: 0.9, source: 'human', is_primary: true, is_research_grade: true }],
+    users: { display_name: 'Obs', username: 'obs', observer_license: 'CC0' },
+  }] });
+  try {
+    const res = await handler(new Request('http://localhost/?quality=all', { headers: { authorization: 'Bearer user-jwt' } }));
+    assertEquals(res.status, 200);
+    assertEquals(res.headers.get('x-rastrum-records'), '1');
+    const zip = await JSZip.loadAsync(new Uint8Array(await res.arrayBuffer()));
+    const tsv = await zip.file('occurrence.txt')!.async('string');
+    const [header, row] = tsv.trim().split('\n');
+    const rec = Object.fromEntries(header.split('\t').map((k, i) => [k, row.split('\t')[i]]));
+    assertEquals(rec.license, 'https://creativecommons.org/licenses/by-nc/4.0/');
+    assertEquals(Number(rec.decimalLatitude).toFixed(6), '19.414414');
+    assertEquals(rec.informationWithheld !== '', true);
+    assertEquals(Number(rec.coordinateUncertaintyInMeters) > 3000, true);
+  } finally {
+    stub.restore();
+  }
+} });
+
+Deno.test({ name: 'export-dwca: a failed query is an error, not an empty archive', ...loose, fn: async () => {
+  withEnv();
+  const stub = stubSupabase({ status: 400, body: { code: '42703', message: 'column does not exist' } });
+  try {
+    const res = await handler(new Request('http://localhost/', { headers: { authorization: 'Bearer user-jwt' } }));
+    assertEquals(res.status, 500);
+    assertEquals(res.headers.get('content-type'), 'application/json');
+    await res.body?.cancel();
+  } finally {
+    stub.restore();
+  }
+} });
