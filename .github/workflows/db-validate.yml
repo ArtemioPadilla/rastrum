@@ -762,7 +762,7 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f tests/sql/heartbeat-stale-artefacts-fixture.sql > /dev/null
           got=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -f scripts/sql/heartbeat-stale-artefacts.sql | cut -d' ' -f1 | xargs)
-          want="admin-health-digest-weekly gc_orphan_media plantnet-quota-daily refresh-taxon-rarity-nightly"
+          want="admin-health-digest-weekly enrich-environment-nightly gc_orphan_media plantnet-quota-daily refresh-taxon-rarity-nightly"
           if [ "$got" != "$want" ]; then
             echo "::error::stale-artefact query: got [$got], want [$want]"
             exit 1

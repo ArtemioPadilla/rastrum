@@ -104,6 +104,27 @@ function environmentPatch(observedAt: Date, weather: DailyWeather | null): Recor
 interface QueueRow { id: string; observed_at: string; location: unknown; attempts: number; needs_weather: boolean }
 type Db = ReturnType<typeof createClient>;
 
+/**
+ * The run's mark for the ops heartbeat (scripts/sql/heartbeat-stale-artefacts.sql):
+ * one api_usage row per day, written by a run that did its work (an empty
+ * queue counts; a failed queue read, an outage or a failed write does not),
+ * so a job that keeps failing goes stale there too. Counts only. Hidden from
+ * the console's API-quota view.
+ */
+export const RUN_MARK_PROVIDER = 'open-meteo-enrich';
+
+async function markRun(db: Db, now: Date, requests: number, counts: Record<string, number>): Promise<boolean> {
+  const { error } = await db.from('api_usage').upsert({
+    date: now.toISOString().slice(0, 10),
+    provider: RUN_MARK_PROVIDER,
+    used: requests,
+    raw: counts,
+    recorded_at: now.toISOString(),
+  }, { onConflict: 'date,provider' });
+  if (error) await recordFunctionError(FN, 'run_mark_failed', { err: error.message });
+  return !error;
+}
+
 async function runBatch(db: Db, now: Date): Promise<Response> {
   const json = (body: unknown, status = 200) => corsResponse(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const { data, error } = await db.rpc('environment_backfill_queue', { p_limit: BATCH_LIMIT });
@@ -192,7 +213,9 @@ async function runBatch(db: Db, now: Date): Promise<Response> {
   if (c.location_unreadable > 0) await recordFunctionError(FN, 'location_unreadable', { severity: 'warn', context: { rows: c.location_unreadable } });
 
   // Not 2xx when the run could not do its work: the ops heartbeat alerts on it.
-  const failed = outages > 0 || c.update_failed > 0 || c.attempt_write_failed > 0;
+  const workFailed = outages > 0 || c.update_failed > 0 || c.attempt_write_failed > 0;
+  const marked = workFailed ? false : await markRun(db, now, c.weather_requests, c);
+  const failed = workFailed || !marked;
   return json({ ok: !failed, ...c }, failed ? 502 : 200);
 }
 

@@ -32,6 +32,8 @@ WITH artefacts(jobname, what, last_at, max_age, nonempty_only) AS (
      (SELECT max(created_at) FROM public.admin_health_digests), interval '8 days', false),
   ('refresh-taxon-ranges-weekly', 'taxon_range_index.built_at (rastrum_proxy)',
      (SELECT max(built_at) FROM public.taxon_range_index WHERE source = 'rastrum_proxy'), interval '8 days', true),
+  ('enrich-environment-nightly', 'api_usage (open-meteo-enrich) recorded_at',
+     (SELECT max(recorded_at) FROM public.api_usage WHERE provider = 'open-meteo-enrich'), interval '30 hours', false),
   ('gc_orphan_media', 'gc_orphan_media_log.run_at',
      (SELECT max(run_at) FROM public.gc_orphan_media_log), interval '8 days', false),
   ('refresh-conservation-status', 'taxa.conservation_synced_at',
