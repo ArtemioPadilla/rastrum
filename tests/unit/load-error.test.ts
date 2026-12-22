@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure } from '../../src/lib/load-error';
+import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure, downloadFailureKind } from '../../src/lib/load-error';
 
 function block(): HTMLElement {
   document.body.innerHTML = `
@@ -108,6 +108,8 @@ describe('pages show no raw error text', () => {
     'src/components/profile/ProfileTaxonomicDonut.astro',
     'src/components/profile/ProfileTopSpeciesGrid.astro',
     'src/components/ProfileBasicForm.astro',
+    'src/components/ProfileEditForm.astro',
+    'src/components/ProfileSecurityForm.astro', 'src/components/profile/ProfileKarmaSection.astro',
     'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
     'src/components/SpeciesListsView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
@@ -174,5 +176,21 @@ describe('the place comparison is one page in two languages', () => {
     const src = readFileSync(f, 'utf8');
     expect(src).toMatch(/<PlaceCompareView lang="(en|es)" \/>/);
     expect(src).not.toMatch(/<script/);
+  });
+});
+
+describe('downloadFailureKind', () => {
+  it.each([
+    [new Error('Download cancelled'), 'cancelled'],
+    [Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }), 'cancelled'],
+    [new Error('WebGPU not available — local AI unavailable on this browser.'), 'no_webgpu'],
+    [new Error('Cache API is not available in this browser.'), 'no_storage'],
+    [new Error('Offline map URL is not configured. Set PUBLIC_PMTILES_MX_URL to …'), 'unavailable'],
+    [new Error('BirdNET weights URL is not configured. Set …'), 'unavailable'],
+    [new Error('Failed to fetch https://example.test/x.onnx: HTTP 503'), 'other'],
+    [new TypeError('Failed to fetch'), 'other'],
+    [null, 'other'],
+  ])('%s → %s', (err, kind) => {
+    expect(downloadFailureKind(err)).toBe(kind);
   });
 });

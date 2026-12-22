@@ -442,7 +442,11 @@
     "load_error": "We couldn't load this. Check your connection and try again.",
     "retry": "Try again",
     "save_error": "We couldn't save that. Nothing you typed was lost; try again.",
-    "action_error": "That didn't go through. Try again."
+    "action_error": "That didn't go through. Try again.",
+    "download_cancelled": "Download cancelled.",
+    "download_no_webgpu": "This browser can't run on-device AI (it needs WebGPU).",
+    "download_no_storage": "This browser can't keep downloads for offline use.",
+    "download_unavailable": "This download isn't available yet."
   },
   "offline": {
     "banner": {

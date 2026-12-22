@@ -37,6 +37,7 @@ const sectionClass = `rounded-xl border border-zinc-200 dark:border-zinc-800 bg-
 const showBreakdownAffordance = viewer === 'self' || ownerOnly;
 
 const stringsJson = JSON.stringify({
+  loadErrorLabel: t(lang).common.load_error,
   lang,
   showLabel:    k.show_breakdown    ?? 'Show breakdown',
   hideLabel:    k.hide_breakdown    ?? 'Hide breakdown',
@@ -130,6 +131,7 @@ const stringsJson = JSON.stringify({
     countOther: string;
     weeklyDelta: string;
     nextThreshold: string;
+    loadErrorLabel: string;
   }
 
   interface BreakdownRow {
@@ -231,7 +233,10 @@ const stringsJson = JSON.stringify({
         p_window: '7 days',
       });
       if (error) {
-        status!.textContent = error.message;
+        // A plain sentence, not the database's; opening the panel again retries.
+        logLoadFailure('karma breakdown', error);
+        status!.textContent = strings.loadErrorLabel;
+        loaded = false;
         return;
       }
       const list = (data ?? []) as BreakdownRow[];
