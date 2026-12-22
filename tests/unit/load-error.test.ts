@@ -87,12 +87,55 @@ describe('<LoadError> strings', () => {
   });
 });
 
-// Visitors never see a database message on the explore pages: the old
-// code put `error.message` into the page.
-describe('explore pages show no raw error text', () => {
-  it.each(['src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro'])('%s', (f) => {
+// Visitors never see a database message: these pages used to put
+// `error.message` (or a "{error}" template filled with it) on screen.
+const RAW_MESSAGE = /(?:textContent\s*=|setError\(|\.replace\(\s*'\{error\}')[^;\n]*(?:\b(?:e|err|error|\w+Err|result\.error)\??\.message\b|\)\??\.message\b|errorMessage\(|res\.last_error)/;
+
+describe('pages show no raw error text', () => {
+  it.each([
+    'src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro',
+    'src/components/Comments.astro', 'src/components/SuggestIdModal.astro', 'src/components/MyObservationsView.astro',
+    'src/components/ReactionStrip.astro', 'src/lib/manage-panel.ts', 'src/lib/share-obs/page.ts',
+  ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
-    expect(src).not.toMatch(/textContent\s*=\s*\(?\s*(?:e|err|error)\b[^;\n]*\.message/);
-    expect(src).toMatch(/<LoadError /);
+    const bad = src.split('\n').map((l, i) => [i + 1, l] as const).filter(([, l]) => RAW_MESSAGE.test(l));
+    expect(bad).toEqual([]);
+  });
+
+  it('the pattern catches the forms that were there', () => {
+    for (const line of [
+      "status.textContent = error.message;",
+      "errEl.textContent = (e as { message?: string })?.message ?? errLabel;",
+      "composerError.textContent = error?.message ?? 'Error';",
+      "setError(error.message);",
+      "showToast(tpl.replace('{error}', res.last_error), 'err');",
+      "errEl.textContent = errorMessage(err);",
+    ]) {
+      expect(RAW_MESSAGE.test(line), line).toBe(true);
+    }
+  });
+});
+
+describe('<LoadError> is used where loads can fail', () => {
+  it.each([
+    'src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro',
+    'src/components/Comments.astro', 'src/components/MyObservationsView.astro',
+  ])('%s', (f) => {
+    expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);
+  });
+});
+
+// classList.add/remove throw on a token with a space, which stopped the
+// reaction strip from ever wiring its buttons.
+describe('ReactionStrip class lists hold single tokens', () => {
+  it('PRESSED_CLASSES and IDLE_CLASSES', () => {
+    const src = readFileSync('src/components/ReactionStrip.astro', 'utf8');
+    for (const name of ['PRESSED_CLASSES', 'IDLE_CLASSES']) {
+      const body = src.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))?.[1];
+      expect(body, name).toBeTruthy();
+      const tokens = [...body!.matchAll(/'([^']*)'/g)].map((m) => m[1]);
+      expect(tokens.length, name).toBeGreaterThan(0);
+      expect(tokens.filter((t) => /\s/.test(t)), name).toEqual([]);
+    }
   });
 });

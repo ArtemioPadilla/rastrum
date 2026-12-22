@@ -11,6 +11,7 @@ interface TaxonProps {
   lang: 'en' | 'es';
   scientificName: string;
   commonName?: string | null;
+  otherNames?: string[];
   rank: string;
   parent?: { name: string; rank: string } | null;
   gbifKey: number;
@@ -68,7 +69,7 @@ if (props.type === 'organization') {
     '@id': props.url,
     url: props.url,
     name: props.scientificName,
-    ...(props.commonName ? { alternateName: props.commonName } : {}),
+    ...(props.commonName ? { alternateName: props.otherNames?.length ? [props.commonName, ...props.otherNames] : props.commonName } : {}),
     inLanguage: props.lang,
     taxonRank: props.rank,
     ...(props.parent ? { parentTaxon: { '@type': 'Taxon', name: props.parent.name, taxonRank: props.parent.rank } } : {}),
