@@ -49,6 +49,11 @@ rewritten by it.
 
 ## Not covered
 
+Action cameras and drones can record the position as a timed track inside
+the recording itself (GoPro GPMF metadata tracks, DJI metadata or subtitle
+tracks). Those tracks live in the data the blanker does not read, so such
+a video can still carry its route. A follow-up will blank or refuse them.
+
 Files uploaded through `/api/upload-url` by clients other than the CLI (it takes
 bytes as sent) are not blanked on the way in; the sampling script is how
 to find them.
