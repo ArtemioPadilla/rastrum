@@ -1,7 +1,7 @@
 {
   "site": {
     "title": "Rastrum",
-    "description": "Plataforma open-source de observación de biodiversidad construida para América Latina. ID multi-modal con IA, offline-first, lenguas indígenas, alineada con GBIF."
+    "description": "Registra plantas, animales y hongos con una foto o un sonido. Rastrum sugiere nombres y otras personas los confirman. Funciona sin señal. Código abierto."
   },
   "nav": {
     "home": "Inicio",
@@ -49,7 +49,7 @@
         "market": "Mercado"
       },
       "community_items": {
-        "indigenous": "Lenguas indígenas",
+        "indigenous": "Soberanía indígena",
         "funding": "Financiamiento",
         "contribute": "Contribuir",
         "sponsorships": "Patrocinios"
@@ -83,55 +83,66 @@
     }
   },
   "home": {
-    "hero_title": "Identifica cualquier ser vivo — donde sea",
-    "hero_subtitle": "Rastrum existe para hacer que cada ser vivo sea identificable por cualquier persona, en cualquier lugar — incluso sin señal celular, sin formación académica, incluso en los idiomas que las guías de campo olvidaron.",
-    "cta": "Registrar Observación",
-    "how_title": "Cómo Funciona",
+    "hero_title": "Identifica plantas y aves. Registra cualquier ser vivo.",
+    "hero_subtitle": "Toma una foto o graba un sonido: Rastrum sugiere qué es y otras personas lo confirman. También funciona sin señal.",
+    "cta": "Registrar una observación",
+    "cta_subtitle": "Con foto o sonido, fecha y lugar",
+    "explore_cta": "Ver observaciones",
+    "docs_cta": "Leer la documentación",
+    "how_title": "Cómo funciona",
     "how_steps": [
       {
         "title": "Observa",
-        "description": "Captura fotos, audio o video de cualquier especie en campo — con o sin conexión."
+        "description": "Agrega una foto, un sonido o un video, o grábalo en el momento. La fecha y el lugar se toman del archivo o de tu teléfono."
       },
       {
         "title": "Identifica",
-        "description": "Nuestro sistema de IA analiza tu evidencia usando PlantNet, BirdNET y Claude Vision con precisión regional."
+        "description": "Pl@ntNet sugiere plantas a partir de la foto y BirdNET sugiere aves a partir del canto. Son sugerencias: tú eliges el nombre. Para otros animales puedes escribirlo, o dejarlo en blanco y pedir ayuda."
       },
       {
-        "title": "Contribuye",
-        "description": "Las observaciones validadas se suman a un dataset abierto que puedes exportar en Darwin Core para GBIF y SNIB-CONABIO."
+        "title": "Comparte",
+        "description": "Otras personas confirman o corrigen la identificación. Tus registros se pueden descargar en Darwin Core, el formato que usa la ciencia."
       }
     ],
-    "why_title": "¿Por Qué Rastrum?",
+    "why_title": "Lo que obtienes",
     "why_items": [
       {
-        "title": "Sin Conexión Primero",
-        "description": "Funciona sin señal celular. Modelos ML regionales en dispositivo vía ONNX + WebAssembly."
+        "key": "offline",
+        "title": "Funciona sin señal",
+        "description": "Registra en campo sin conexión; todo se sincroniza cuando vuelves a tenerla. También puedes descargar modelos que identifican en tu teléfono.",
+        "link": "Cómo funciona sin conexión"
       },
       {
-        "title": "ID Multi-Modal",
-        "description": "Foto, audio, video y evidencia ecológica — huellas, excrementos, madrigueras — todo en una plataforma."
+        "key": "evidence",
+        "title": "Más que fotos",
+        "description": "Cantos, huellas, excretas, madrigueras, nidos y plumas también cuentan como evidencia.",
+        "link": "Registrar algo"
       },
       {
-        "title": "Lenguas Indígenas",
-        "description": "Zapoteco, Mixteco, Náhuatl, Maya, Tsotsil/Tseltal. Construido con principios CARE y consentimiento comunitario."
+        "key": "privacy",
+        "title": "Tu ubicación, protegida",
+        "description": "Las especies en riesgo aparecen para los demás en un área aproximada. También puedes difuminar cualquier registro tuyo y elegir su licencia.",
+        "link": "Leer sobre privacidad"
       },
       {
-        "title": "Enfoque LATAM",
-        "description": "Entrenado con datos megadiversos neotropicales, no solo especies norteamericanas y europeas."
+        "key": "latam",
+        "title": "Hecho para América Latina",
+        "description": "En español e inglés, con las especies protegidas por la norma mexicana NOM-059.",
+        "link": "Ver las especies"
       },
       {
-        "title": "Código Abierto",
-        "description": "AGPL-3.0 servidor, Apache 2.0 SDKs. Cada observación fortalece los bienes comunes."
+        "key": "data",
+        "title": "Tus datos son tuyos",
+        "description": "Descárgalos cuando quieras en Darwin Core, con formatos para GBIF, SNIB-CONABIO y CONANP.",
+        "link": "Exportar tus datos"
       },
       {
-        "title": "Pipeline de Conservación",
-        "description": "Exportaciones Darwin Core con presets para GBIF, SNIB-CONABIO y CONANP."
+        "key": "open",
+        "title": "Código abierto",
+        "description": "Cualquiera puede revisar cómo funciona, reportar problemas y ayudar a mejorarlo.",
+        "link": "Ver el código"
       }
     ],
-    "docs_cta": "Leer la Documentación",
-    "github_cta": "Ver en GitHub",
-    "cta_identify": "Identificar sin guardar",
-    "cta_subtitle": "Guarda con GPS, foto y hábitat",
     "widgets": {
       "greeting_madrugada": "Buenas madrugadas",
       "greeting_morning": "Buenos días",
@@ -389,9 +400,6 @@
       "privacy": "Privacidad",
       "terms": "Términos",
       "faq": "FAQ",
-      "install_pwa": "Instalar PWA",
-      "mastodon": "Mastodon ↗",
-      "rss": "RSS",
       "contribute": "Contribuir",
       "funding": "Financiamiento",
       "metrics": "Métricas públicas",
@@ -1414,13 +1422,12 @@
     "hide_alternates": "Ocultar alternativas"
   },
   "pwa": {
-    "install": "Instalar app",
+    "install": "Instalar la app",
     "installed": "Instalada",
     "update_available": "Hay una versión nueva disponible.",
     "update_reload": "Recargar",
     "update_dismiss": "Descartar",
     "ios_hint": "Toca Compartir y luego Añadir a la pantalla de inicio.",
-    "ios_hint_close": "Entendido",
     "discovery_title": "Instala Rastrum como app",
     "discovery_body": "Funciona sin conexión y guarda mejor tus observaciones.",
     "discovery_emoji": "📱",
@@ -4107,7 +4114,8 @@
     "sign_in_hint": "Inicia sesión para obtener un feed personalizado."
   },
   "consent": {
-    "banner_text": "Analíticas de uso opcionales y anónimas nos ayudan a mejorar Rastrum. Sin grabación de sesiones, nada vinculado a tu cuenta, no vendemos datos personales.",
+    "banner_text": "¿Podemos contar visitas de forma anónima para mejorar Rastrum? No grabamos tu pantalla ni vendemos datos.",
+    "banner_more": "Detalles",
     "accept": "Aceptar",
     "decline": "Rechazar",
     "settings_label": "Analíticas",
@@ -4279,5 +4287,11 @@
     "invalid": "Este enlace no es válido. Usa el enlace de tu correo más reciente.",
     "error": "Algo salió mal. Inténtalo de nuevo en un momento.",
     "manage": "Ajustes de notificaciones"
+  },
+  "not_found": {
+    "title": "Esta página no está aquí",
+    "description": "Puede que el enlace esté mal escrito o que la página haya cambiado de lugar.",
+    "home": "Ir al inicio",
+    "explore": "Ver observaciones"
   }
 }
