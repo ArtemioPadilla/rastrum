@@ -7,7 +7,8 @@
  * drops them fails CI loudly.
  *
  * Pinned invariants:
- *   1. Default banner is height-constrained (≤ 80 px) — `max-height: 80px`.
+ *   1. On phones it sits above the bottom bar, with no height cap that would
+ *      cut its text (tests/e2e/first-visit.spec.ts measures it).
  *   2. Banner installs a scroll listener with a 200-px threshold.
  *   3. Dismiss key is unchanged (`rastrum_analytics_consent`).
  *   4. `prefers-reduced-motion: reduce` block is present.
@@ -32,8 +33,14 @@ const ES_STRINGS = JSON.parse(
 );
 
 describe('ConsentBanner — slim bottom-sheet (PBI 1.1)', () => {
-  it('caps default-state height at 80 px', () => {
-    expect(BANNER_SRC).toMatch(/max-height:\s*80px/);
+  it('sits above the phone bottom bar and never cuts its own text', () => {
+    expect(BANNER_SRC).toMatch(/body:has\(#mobile-bottom-bar\)/);
+    expect(BANNER_SRC).not.toMatch(/max-height:/);
+  });
+
+  it('shows one notice at a time (tour, then this, then the install hint)', () => {
+    expect(BANNER_SRC).toMatch(/#rastrum-consent-banner:not\(\.hidden\)\) #install-discovery-hint/);
+    expect(BANNER_SRC).toMatch(/#onboarding-tour:not\(\.hidden\)\) #rastrum-consent-banner/);
   });
 
   it('binds a scroll listener', () => {

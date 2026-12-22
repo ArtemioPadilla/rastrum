@@ -3,7 +3,6 @@ import PostHog from '../components/posthog.astro';
 import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import CommandPalette from '../components/CommandPalette.astro';
-import InstallPwaButton from '../components/InstallPwaButton.astro';
 import InstallDiscoveryHint from '../components/InstallDiscoveryHint.astro';
 import OnboardingTour from '../components/OnboardingTour.astro';
 import JourneyGuideLoader from '../components/JourneyGuideLoader.astro';
@@ -408,7 +407,6 @@ const resolvedOgImage = ogImage ?? `${SITE_URL}/og/${ogLang}/${ogSlugForPath(cur
     </main>
     <Footer lang={lang} currentPath={currentPath} />
     <CommandPalette lang={lang} />
-    <InstallPwaButton lang={installLang} />
     <ReportIssueButton lang={lang} />
     <GlobalShareFab lang={lang} currentPath={currentPath} />
     <OnboardingTour lang={installLang} />

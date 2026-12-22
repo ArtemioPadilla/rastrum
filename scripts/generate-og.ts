@@ -46,8 +46,8 @@ const PAGES: PageSpec[] = [
   {
     slug: 'home',
     cards: {
-      en: { kind: 'static', title: 'Identify any living thing',     subtitle: 'Rastrum — biodiversity observed in your language.',                      accent: 'emerald' },
-      es: { kind: 'static', title: 'Identifica cualquier ser vivo', subtitle: 'Rastrum — biodiversidad observada en tu idioma.',                        accent: 'emerald' },
+      en: { kind: 'static', title: 'Identify plants and birds',     subtitle: 'Record any living thing with a photo or a sound.',                       accent: 'emerald' },
+      es: { kind: 'static', title: 'Identifica plantas y aves',     subtitle: 'Registra cualquier ser vivo con una foto o un sonido.',                  accent: 'emerald' },
     },
   },
   {
@@ -60,8 +60,8 @@ const PAGES: PageSpec[] = [
   {
     slug: 'identify',
     cards: {
-      en: { kind: 'static', title: 'Identify a species',            subtitle: 'PlantNet · Claude · GPT-4o · Gemini — all in parallel.',                accent: 'emerald' },
-      es: { kind: 'static', title: 'Identifica una especie',        subtitle: 'PlantNet · Claude · GPT-4o · Gemini — todos en paralelo.',              accent: 'emerald' },
+      en: { kind: 'static', title: 'Identify a species',            subtitle: 'Suggestions for plants from a photo and birds from a song.',             accent: 'emerald' },
+      es: { kind: 'static', title: 'Identifica una especie',        subtitle: 'Sugerencias de plantas por foto y de aves por su canto.',                accent: 'emerald' },
     },
   },
   {

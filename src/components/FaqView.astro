@@ -23,9 +23,9 @@ const docsHome = getDocPath(lang);
   <h3>{isEs ? '¿Cómo instalo la app en mi teléfono?' : 'How do I install the app on my phone?'}</h3>
   <p>{isEs ? 'Rastrum es una Progressive Web App (PWA), no una app nativa — no hay nada que instalar desde una tienda.' : 'Rastrum is a Progressive Web App (PWA), not a native app — there\'s nothing to install from an app store.'}</p>
   <ul>
-    <li><strong>{isEs ? 'Android (Chrome / Edge / Brave):' : 'Android (Chrome / Edge / Brave):'}</strong>{isEs ? ' abre rastrum.org; un botón "Instalar" aparece en la esquina inferior derecha. Tócalo. El icono aterriza en tu pantalla de inicio y se comporta como cualquier otra app.' : ' open rastrum.org; an "Install" button appears in the bottom-right corner. Tap it. The icon lands on your home screen and behaves like any other app.'}</li>
+    <li><strong>{isEs ? 'Android (Chrome / Edge / Brave):' : 'Android (Chrome / Edge / Brave):'}</strong>{isEs ? ' abre rastrum.org y toca "Instalar la app" al final de la página, o "Instalar app" en el menú del navegador. El icono aterriza en tu pantalla de inicio y se comporta como cualquier otra app.' : ' open rastrum.org and tap "Install the app" at the bottom of the page, or "Install app" in the browser menu. The icon lands on your home screen and behaves like any other app.'}</li>
     <li><strong>{isEs ? 'iOS (Safari):' : 'iOS (Safari):'}</strong>{isEs ? ' Apple no muestra un prompt automático. Abre rastrum.org, toca el icono ' : ' Apple does not show an automatic install prompt. Open rastrum.org, tap the '}<strong>{isEs ? 'Compartir' : 'Share'}</strong>{isEs ? ', luego ' : ' icon, then '}<strong>{isEs ? 'Agregar a pantalla de inicio' : 'Add to Home Screen'}</strong>{isEs ? '. El icono aparece junto a las otras apps.' : '. The icon shows up alongside other apps.'}</li>
-    <li><strong>{isEs ? 'Escritorio:' : 'Desktop:'}</strong>{isEs ? ' el mismo botón de instalar aparece en Chrome/Edge/Brave a la derecha de la barra de direcciones.' : ' the same install button shows in Chrome/Edge/Brave on the right of the address bar.'}</li>
+    <li><strong>{isEs ? 'Escritorio:' : 'Desktop:'}</strong>{isEs ? ' en Chrome/Edge/Brave, el icono de instalar aparece a la derecha de la barra de direcciones.' : ' in Chrome/Edge/Brave, the install icon shows on the right of the address bar.'}</li>
   </ul>
   <p>{isEs ? 'Un wrapper iOS nativo en App Store está en el roadmap v1.2 (requiere cuenta de Apple Developer); la PWA cubre la mayoría de los casos de uso por ahora.' : 'A native iOS App Store wrapper is on the v1.2 roadmap (it requires an Apple Developer account); the PWA covers most use cases for now.'}</p>
 
@@ -139,7 +139,7 @@ const docsHome = getDocPath(lang);
   </ul>
   <p>{isEs ? 'Si eliges "Ocultar ubicación completamente", la observación deja de mostrarse públicamente.' : 'If you choose "Hide location entirely", the observation is no longer shown publicly.'}</p>
 
-  <h2>{isEs ? 'Offline y sincronización' : 'Offline and sync'}</h2>
+  <h2 id="offline">{isEs ? 'Offline y sincronización' : 'Offline and sync'}</h2>
 
   <h3>{isEs ? '¿Qué pasa si observo sin señal?' : 'What happens if I observe without signal?'}</h3>
   <ul>
