@@ -51,6 +51,7 @@ const sizeClasses = size === 'md'
   data-reaction-target-id={targetId}
   data-rs-size={size}
   data-label-live-added={liveAdded}
+  data-label-action-error={t(lang).common.action_error}
   data-label-live-removed={liveRemoved}
   role="group"
   aria-label={labels.fave}
@@ -86,7 +87,7 @@ const sizeClasses = size === 'md'
         )}
       </span>
       <span class="sr-only">{labels[kind]}</span>
-      <span class="reaction-count tabular-nums font-medium">0</span>
+      <span class="reaction-count tabular-nums font-medium"></span>
     </button>
   ))}
   <span class="reaction-live-region sr-only" aria-live="polite" aria-atomic="true"></span>
@@ -95,6 +96,8 @@ const sizeClasses = size === 'md'
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { react } from '../lib/social';
+  import { errorCode, logLoadFailure } from '../lib/load-error';
+  import { showToast } from '../lib/toast';
 
   type ReactTarget = 'observation' | 'photo' | 'identification';
 
@@ -112,7 +115,7 @@ const sizeClasses = size === 'md'
   const IDLE_CLASSES = [
     'bg-white', 'dark:bg-zinc-900',
     'border-zinc-200', 'dark:border-zinc-800',
-    'text-zinc-600 dark:text-zinc-400', 'dark:text-zinc-400',
+    'text-zinc-600', 'dark:text-zinc-400',
   ];
 
   function paint(btn: HTMLButtonElement, pressed: boolean) {
@@ -139,10 +142,12 @@ const sizeClasses = size === 'md'
 
     // Counts (any user can read aggregates; RLS gates per-row but
     // count(*) over a permitted scope works the same).
-    const { data: rows } = await supabase
+    const { data: rows, error: countErr } = await supabase
       .from(table)
       .select('kind')
       .eq(col, targetId);
+    // Unknown counts are left blank rather than shown as 0.
+    if (countErr) logLoadFailure('reaction counts', countErr);
     const counts: Record<string, number> = {};
     for (const r of (rows ?? []) as { kind: string }[]) {
       counts[r.kind] = (counts[r.kind] ?? 0) + 1;
@@ -152,18 +157,19 @@ const sizeClasses = size === 'md'
     const user = await getCachedUser();
     const mine = new Set<string>();
     if (user) {
-      const { data: myRows } = await supabase
+      const { data: myRows, error: mineErr } = await supabase
         .from(table)
         .select('kind')
         .eq(col, targetId)
         .eq('user_id', user.id);
+      if (mineErr) logLoadFailure('your reactions', mineErr);
       for (const r of (myRows ?? []) as { kind: string }[]) mine.add(r.kind);
     }
 
     for (const btn of buttons) {
       const kind = btn.dataset.kind ?? '';
       const countEl = btn.querySelector<HTMLElement>('.reaction-count');
-      if (countEl) countEl.textContent = String(counts[kind] ?? 0);
+      if (countEl && !countErr) countEl.textContent = String(counts[kind] ?? 0);
       paint(btn, mine.has(kind));
 
       btn.addEventListener('click', async () => {
@@ -176,7 +182,8 @@ const sizeClasses = size === 'md'
         const wasOn = btn.getAttribute('aria-pressed') === 'true';
         // Optimistic update.
         paint(btn, !wasOn);
-        if (countEl) {
+        // A count that could not be read stays blank, not a guess.
+        if (countEl && !countErr) {
           const cur = Number(countEl.textContent ?? '0');
           countEl.textContent = String(Math.max(0, wasOn ? cur - 1 : cur + 1));
         }
@@ -198,13 +205,15 @@ const sizeClasses = size === 'md'
         } catch (err) {
           // Rollback.
           paint(btn, wasOn);
-          if (countEl) {
+          // A count that could not be read stays blank, not a guess.
+          if (countEl && !countErr) {
             const cur = Number(countEl.textContent ?? '0');
             countEl.textContent = String(Math.max(0, wasOn ? cur + 1 : cur - 1));
           }
           if (liveEl) liveEl.textContent = '';
-          // eslint-disable-next-line no-console
-          console.warn('[react]', err);
+          console.warn(`[rastrum] reaction failed (${errorCode(err)})`);
+          const said = root.dataset.labelActionError;
+          if (said) showToast({ message: said, variant: 'error' });
         } finally {
           btn.disabled = false;
         }
