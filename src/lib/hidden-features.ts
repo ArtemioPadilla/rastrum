@@ -7,6 +7,9 @@
  * revocable; a person's own key keeps identifying for them).
  *
  * Bringing a feature back is deleting its line from HIDDEN.
+ *
+ * Only the UI is gated: the Edge Functions and RPCs behind these features
+ * are unchanged and still accept a direct call.
  */
 export type Feature = 'bioblitz' | 'sponsorPools' | 'thirdPartySponsorship';
 

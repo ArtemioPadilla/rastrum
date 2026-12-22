@@ -3,7 +3,7 @@
 > **Spec:** [`docs/specs/modules/32-multi-provider-vision.md`](../specs/modules/32-multi-provider-vision.md) (M32 includes both multi-provider + the pool).
 > **Schema:** `sponsor_pools`, `pool_consumption`, `consume_pool_slot()` RPC.
 > **Status:** backend + UI shipped 2026-04-30 (PRs #143 + #215). Crons for monthly reset + ledger vacuum shipped (PR #207).
-> **Hidden 2026-12-22:** no new pools or donations in the UI (`sponsorPools` and `thirdPartySponsorship` in `src/lib/hidden-features.ts`). Existing pools keep serving `identify` and stay pausable by their donors; nothing in the database changed. Delete the line from `HIDDEN` to bring it back.
+> **Hidden 2026-12-22:** no new pools or donations in the UI (`sponsorPools` and `thirdPartySponsorship` in `src/lib/hidden-features.ts`). Existing pools keep serving `identify` and stay pausable by their donors; nothing in the database changed. Delete the line from `HIDDEN` to bring it back. Only the UI is gated: the `sponsorships` Edge Function still accepts a new pool or a higher cap from a direct call or an old cached page.
 
 A sponsor donates N calls to a shared pool that any user of the
 platform can draw from — without a 1-to-1 sponsorship. Pool
