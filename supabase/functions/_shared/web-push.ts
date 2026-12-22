@@ -1,15 +1,17 @@
 /**
- * VAPID-authenticated Web Push, shared between the `streak-push` and
- * `kairos-fire` Edge Functions.
+ * VAPID-authenticated payload-less Web Push. Shared between
+ * `streak-push` and `kairos-fire` Edge Functions.
  *
- * VAPID:
+ * The bare minimum to satisfy the Voluntary Application Server
+ * Identification protocol:
  *   1. ES256 JWT with `aud` (origin of the push endpoint), `exp`,
  *      `sub` (operator contact mailto:).
  *   2. `Authorization: vapid t=<jwt>, k=<public-key-base64url>` header.
  *
- * `streak-push` sends no payload and the SW renders fixed bilingual copy.
- * `kairos-fire` sends a payload encrypted with the `aesgcm` content
- * encoding (draft-ietf-webpush-encryption-04), which browsers still accept.
+ * We do NOT encrypt a payload — sending an empty body is valid Web Push,
+ * and the SW renders fixed bilingual copy for each notification kind.
+ * That keeps this helper tiny (no AES-128-GCM / ECDH / HKDF) and the
+ * SW deterministic.
  */
 
 function b64UrlEncode(bytes: Uint8Array): string {
@@ -17,7 +19,7 @@ function b64UrlEncode(bytes: Uint8Array): string {
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function b64UrlDecode(s: string): Uint8Array<ArrayBuffer> {
+function b64UrlDecode(s: string): Uint8Array {
   const pad = '='.repeat((4 - (s.length % 4)) % 4);
   const norm = (s + pad).replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(norm);
@@ -95,7 +97,7 @@ export async function buildEncryptedPayload(
   p256dhB64Url: string,
   authB64Url: string,
   payloadObj: { title: string; body: string; url?: string },
-): Promise<{ ciphertext: Uint8Array<ArrayBuffer>; serverPublicKey: Uint8Array; salt: Uint8Array } | null> {
+): Promise<{ ciphertext: Uint8Array; serverPublicKey: Uint8Array; salt: Uint8Array } | null> {
   try {
     // ── 1. Import subscriber public key (receiver key) ────────────────────
     const receiverPubBytes = b64UrlDecode(p256dhB64Url);
@@ -139,45 +141,42 @@ export async function buildEncryptedPayload(
     const enc = new TextEncoder();
     const authInfo = enc.encode('Content-Encoding: auth\x00');
     const ikm = await crypto.subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveBits']);
-    // IKM = HKDF(auth_secret, shared_secret, auth_info, 32 bytes)
+    // PRK = HKDF-Extract(auth_secret, shared_secret)
     const prkBits = await crypto.subtle.deriveBits(
       { name: 'HKDF', hash: 'SHA-256', salt: authSecret, info: authInfo },
       ikm,
       256,
     );
 
-    // context = "P-256" || 0x00 || receiver_key_length (2 bytes) || receiver_key
-    //                            || sender_key_length (2 bytes)   || sender_key
-    const label = enc.encode('P-256');
-    const ctx = new Uint8Array(label.length + 1 + 2 + receiverPubBytes.length + 2 + serverPublicKey.length);
-    ctx.set(label, 0);
-    let pos = label.length;
+    // context = 0x00 || receiver_key_length (2 bytes) || receiver_key
+    //                 || sender_key_length (2 bytes)   || sender_key
+    const ctx = new Uint8Array(1 + 2 + receiverPubBytes.length + 2 + serverPublicKey.length);
+    let pos = 0;
     ctx[pos++] = 0x00; // label separator
     ctx[pos++] = 0x00; ctx[pos++] = receiverPubBytes.length;
     ctx.set(receiverPubBytes, pos); pos += receiverPubBytes.length;
     ctx[pos++] = 0x00; ctx[pos++] = serverPublicKey.length;
     ctx.set(serverPublicKey, pos);
 
-    // CEK = HKDF(salt, IKM, "Content-Encoding: aesgcm\0" + context, 16 bytes)
+    // CEK = HKDF-Expand(PRK, "Content-Encoding: aesgcm" + context, 16 bytes)
     const cekInfo = new Uint8Array(enc.encode('Content-Encoding: aesgcm\x00').length + ctx.length);
     cekInfo.set(enc.encode('Content-Encoding: aesgcm\x00'), 0);
     cekInfo.set(ctx, enc.encode('Content-Encoding: aesgcm\x00').length);
 
     const prkKey = await crypto.subtle.importKey('raw', prkBits, 'HKDF', false, ['deriveBits']);
-    // The random salt keys the extract step, so each message gets its own CEK.
     const cekBits = await crypto.subtle.deriveBits(
-      { name: 'HKDF', hash: 'SHA-256', salt, info: cekInfo },
+      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: cekInfo },
       prkKey,
       128,
     );
 
-    // IV = HKDF(salt, IKM, "Content-Encoding: nonce\0" + context, 12 bytes)
+    // IV = HKDF-Expand(PRK, "Content-Encoding: nonce" + context, 12 bytes)
     const nonceInfo = new Uint8Array(enc.encode('Content-Encoding: nonce\x00').length + ctx.length);
     nonceInfo.set(enc.encode('Content-Encoding: nonce\x00'), 0);
     nonceInfo.set(ctx, enc.encode('Content-Encoding: nonce\x00').length);
 
     const ivBits = await crypto.subtle.deriveBits(
-      { name: 'HKDF', hash: 'SHA-256', salt, info: nonceInfo },
+      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: nonceInfo },
       prkKey,
       96,
     );

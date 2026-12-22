@@ -739,17 +739,6 @@ const MAX_ID_RETRIES = 5;
 const RETRY_BACKOFF_MS_BASE = 60_000;
 const RETRY_BACKOFF_MS_CAP = 86_400_000;
 
-/** Wait before retry number `attempts + 1`: 60 s × 2^attempts, capped at 1 day (#588). */
-export function idRetryBackoffMs(attempts: number): number {
-  return Math.min(RETRY_BACKOFF_MS_BASE * Math.pow(2, attempts), RETRY_BACKOFF_MS_CAP);
-}
-
-/** Whether a stuck identification has waited out its backoff. */
-export function idRetryDue(attempts: number, lastAttemptAt: string | undefined, now: number): boolean {
-  const lastAttempt = lastAttemptAt ? Date.parse(lastAttemptAt) : 0;
-  return now - lastAttempt >= idRetryBackoffMs(attempts);
-}
-
 /**
  * Reattempts stuck identifications. Backoff is 60s × 2^attempts capped
  * at 1 day; after MAX_ID_RETRIES the row is marked `status: 'failed'`
@@ -768,7 +757,9 @@ export async function processIdQueue(): Promise<void> {
   for (const row of stuck) {
     if (row.status === 'failed') continue;
     const attempts = row.attempts ?? 0;
-    if (!idRetryDue(attempts, row.last_attempt_at, now)) continue;
+    const lastAttempt = row.last_attempt_at ? Date.parse(row.last_attempt_at) : 0;
+    const backoffMs = Math.min(RETRY_BACKOFF_MS_BASE * Math.pow(2, attempts), RETRY_BACKOFF_MS_CAP);
+    if (now - lastAttempt < backoffMs) continue;
 
     await db.idQueue.update(row.observation_id, {
       last_attempt_at: new Date(now).toISOString(),

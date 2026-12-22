@@ -90,21 +90,6 @@ export function triageFile(file: File): FileKind {
   return 'unknown';
 }
 
-/**
- * A saved pipeline worth running again. A failed one is not retried: a
- * persistent error (e.g. the Android auth lock) would loop on every reload (#786).
- */
-export function pipelineCanResume(status: PipelineState['status']): boolean {
-  return status !== 'done' && status !== 'failed';
-}
-
-/** "Skip identification and continue": gives up a running pipeline. Returns whether it changed. */
-export function skipPipeline(state: PipelineState): boolean {
-  if (state.status !== 'processing') return false;
-  state.status = 'failed';
-  return true;
-}
-
 // ── Graph construction ─────────────────────────────────────────────────────
 
 /**

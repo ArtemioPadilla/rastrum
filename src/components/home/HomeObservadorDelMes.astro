@@ -78,10 +78,7 @@ const isEs = lang === 'es';
 <script>
   import { getSupabase } from '../../lib/supabase';
   import { nameColumn } from '../../lib/member-name';
-  import {
-    featuredMonthDate, featuredMonthRange, featuredProfileHref, featuredDisplayName,
-    featuredObsCountLabel, topSpecies, type FeaturedObsRow,
-  } from '../../lib/featured-observer';
+  import { publicProfileHref } from '../../lib/community';
 
   interface FeaturedObserver {
     month_date: string;
@@ -107,7 +104,7 @@ const isEs = lang === 'es';
 
     // Fetch the current month's featured observer
     const today = new Date();
-    const monthDate = featuredMonthDate(today);
+    const monthDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
 
     const nameCol = await nameColumn();
     const { data } = await supabase
@@ -128,9 +125,9 @@ const isEs = lang === 'es';
     }
 
     // Populate fields
-    const profileUrl  = featuredProfileHref(lang, data.users);
+    const profileUrl  = publicProfileHref(`/${lang}/u`, data.users.username ?? '');
     const avatar      = data.users.avatar_url ?? '/img/default-avatar.svg';
-    const name        = featuredDisplayName(data.users);
+    const name        = data.users.display_name ?? data.users.username ?? '?';
     const blurb       = lang === 'es' ? data.headline_es : data.headline_en;
 
     const avatarEl = document.getElementById('odm-avatar') as HTMLImageElement | null;
@@ -146,7 +143,8 @@ const isEs = lang === 'es';
     if (blurbEl)     blurbEl.textContent = blurb ?? '';
 
     // Fetch obs count + top 3 species this month
-    const { start: monthStart, end: monthEnd } = featuredMonthRange(today);
+    const monthStart = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
+    const monthEnd   = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59).toISOString();
 
     const { data: obsRows } = await supabase
       .from('observations')
@@ -157,12 +155,27 @@ const isEs = lang === 'es';
       .lte('observed_at', monthEnd);
 
     if (obsCountEl) {
-      obsCountEl.textContent = featuredObsCountLabel(obsRows?.length ?? 0, lang);
+      const count = obsRows?.length ?? 0;
+      obsCountEl.textContent = lang === 'es'
+        ? `${count} observación${count !== 1 ? 'es' : ''} este mes`
+        : `${count} observation${count !== 1 ? 's' : ''} this month`;
     }
 
     // Build top-3 species chips
     if (speciesEl && obsRows) {
-      for (const sci of topSpecies(obsRows as unknown as FeaturedObsRow[])) {
+      const speciesSeen = new Map<string, number>();
+      for (const obs of obsRows) {
+        const idents = (obs as unknown as { identifications: Array<{ taxa: { scientific_name: string; common_name_es: string | null; common_name_en: string | null } | null }> }).identifications ?? [];
+        const primary = idents[0]?.taxa;
+        if (!primary) continue;
+        const key = primary.scientific_name;
+        speciesSeen.set(key, (speciesSeen.get(key) ?? 0) + 1);
+      }
+      const top3 = [...speciesSeen.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3);
+
+      for (const [sci] of top3) {
         const chip = document.createElement('span');
         chip.className = 'inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 font-medium italic';
         chip.textContent = sci;

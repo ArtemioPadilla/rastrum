@@ -21,7 +21,6 @@
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { distinctSpeciesCount, resolveSpeciesCount } from './lib/about-stats';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -81,6 +80,31 @@ async function exactCount(
   }
 }
 
+async function distinctSpeciesCount(url: string, key: string): Promise<number | null> {
+  try {
+    // Use the count_distinct_observed_species() RPC for a server-side
+    // DISTINCT count (avoids fetching up to 10 000 rows client-side).
+    const res = await fetch(
+      `${url.replace(/\/$/, '')}/rest/v1/rpc/count_distinct_observed_species`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+        },
+        body: '{}',
+      },
+    );
+    if (!res.ok) return null;
+    const value = await res.json() as number | null;
+    if (typeof value === 'number') return value;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true });
 
@@ -100,9 +124,10 @@ async function main() {
     distinctSpeciesCount(url, key),
   ]);
 
-  const resolvedSpeciesCount = resolveSpeciesCount(
-    speciesCount, speciesCount === null ? previousOrPlaceholder() : null,
-  );
+  // Fallback for species: if RPC fails, keep the previous JSON value so the
+  // About page doesn't show a blank species counter on transient RPC errors.
+  const prev = speciesCount === null ? previousOrPlaceholder() : null;
+  const resolvedSpeciesCount = speciesCount ?? prev?.total_species ?? null;
 
   const stats: AboutStats = {
     total_observations: obsCount,
