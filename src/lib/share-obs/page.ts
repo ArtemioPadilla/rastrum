@@ -27,8 +27,11 @@ function hasStoredSession(): boolean {
 
 /** The request asks for usernames; the names this reader may see come from
  *  member_names(). Every row the page paints goes through here. */
-async function addNames(row: ObservationRow, viewer: { signedIn: boolean }): Promise<void> {
-  if (viewer.signedIn) withNames(row, await memberNames(peopleIds(row)));
+async function addNames(row: ObservationRow, viewer: { signedIn: boolean }): Promise<boolean> {
+  if (!viewer.signedIn) return false;
+  const names = await memberNames(peopleIds(row));
+  withNames(row, names);
+  return names.size > 0;
 }
 
 async function readRow(id: string, signedIn: boolean): Promise<ObservationRow | null> {
@@ -84,16 +87,21 @@ export async function initShareObsPage(): Promise<void> {
 
   const user = await getCachedUser().catch(() => null);
   const viewer: Viewer = { id: user?.id ?? null, signedIn: !!user, isOwner: !!user && user.id === row.observer_id };
-  await addNames(row, viewer);
+  // Names arrive in parallel with the rest. The observer's has a reserved
+  // line; a signed-in reader's suggestions are painted once, with them.
+  const named = addNames(row, viewer).then((changed) => {
+    if (changed) paintIdentity(row, viewer);
+    if (viewer.signedIn) paintSuggestions(row, viewer);
+  });
   paintIdentity(row, viewer);
   reveal();
   paintDetails(row);
-  paintSuggestions(row, viewer);
+  if (!viewer.signedIn) paintSuggestions(row, viewer);
   wireInvite(row, viewer);
   wireSocial(row, viewer);
   wireSharePreview(row);
 
-  await Promise.all([paintMedia(row), paintPlace(row, viewer), linkSpecies(row)]);
+  await Promise.all([paintMedia(row), paintPlace(row, viewer), linkSpecies(row), named]);
 
   let lastRead = Date.now();
   const refresh = async () => {

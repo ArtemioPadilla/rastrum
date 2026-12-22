@@ -126,6 +126,15 @@ function personName(u: UserRef | null, viewerSignedIn: boolean): string | null {
 
 export interface Person { name: string | null; username: string | null }
 
+/** How the observer line reads: the handle, which keeps its place, and the
+ *  real name on a line of its own that is reserved for a signed-in reader
+ *  from the first paint (the name arrives after it), so nothing moves. */
+export function observerLine(who: Person, signedIn: boolean): { handle: string | null; realName: string; reserveName: boolean } {
+  const handle = who.username ? `@${who.username}` : null;
+  const realName = who.name && who.name !== handle ? who.name : '';
+  return { handle, realName, reserveName: signedIn && !!handle };
+}
+
 /** A private profile is anonymous to everyone but its owner. */
 export function observer(row: ObservationRow, viewer: { signedIn: boolean; isOwner: boolean }): Person {
   const u = one(row.users);

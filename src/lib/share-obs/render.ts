@@ -2,7 +2,7 @@
 // other bundle, so it imports only model.ts: one more import is one more
 // round trip before anything shows (sensitive-media and cascade-trace cost
 // 1.1 s on a slow phone).
-import { names, observer, primaryIdentification, sharePath, status, type Lang, type MediaRow, type ObservationRow } from './model';
+import { names, observer, observerLine, primaryIdentification, sharePath, status, type Lang, type MediaRow, type ObservationRow } from './model';
 import { EARLY_KEY } from './query';
 
 export type Text = Record<string, string>;
@@ -72,19 +72,22 @@ export function paintIdentity(row: ObservationRow, viewer: { signedIn: boolean; 
   show('id-source', !!by);
 
   const who = observer(row, viewer);
+  const line = observerLine(who, viewer.signedIn);
   const observerEl = el('observer');
   if (observerEl) {
     observerEl.textContent = '';
-    if (who.name && who.username) {
+    if (line.handle && who.username) {
       const a = document.createElement('a');
       a.href = `/${lang}/u/?username=${encodeURIComponent(who.username)}`;
-      a.textContent = who.name;
+      a.textContent = line.handle;
       a.className = 'font-medium text-emerald-700 dark:text-emerald-400 hover:underline';
       observerEl.append(a);
     } else {
       observerEl.textContent = who.name ?? text.anonymous;
     }
   }
+  setText('observer-name', line.realName);
+  show('observer-name', line.reserveName);
   const when = new Date(row.observed_at).toLocaleDateString(lang === 'es' ? 'es-MX' : 'en-US', { dateStyle: 'long' });
   setText('meta', [when, row.state_province].filter(Boolean).join(' · '));
 

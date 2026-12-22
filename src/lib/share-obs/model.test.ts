@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  audio, coordinatesText, invite, namedPlace, names, observer, ownerLocation, peopleIds, photos, primaryIdentification, signInPath,
+  audio, coordinatesText, invite, namedPlace, names, observer, observerLine, ownerLocation, peopleIds, photos, primaryIdentification, signInPath,
   speciesPath, status, suggestions, withNames, type IdentificationRow, type MediaRow, type ObservationRow,
 } from './model';
 import { observationRestUrl, observationSelect } from './query';
@@ -88,6 +88,12 @@ describe('people', () => {
 });
 
 describe('names from member_names()', () => {
+  it('keeps the handle in place and gives the name its own reserved line', () => {
+    expect(observerLine({ name: '@ana', username: 'ana' }, true)).toEqual({ handle: '@ana', realName: '', reserveName: true });
+    expect(observerLine({ name: 'Ana Pérez', username: 'ana' }, true)).toEqual({ handle: '@ana', realName: 'Ana Pérez', reserveName: true });
+    expect(observerLine({ name: '@ana', username: 'ana' }, false)).toEqual({ handle: '@ana', realName: '', reserveName: false });
+    expect(observerLine({ name: null, username: null }, true).reserveName).toBe(false);
+  });
   const voted = () => row({
     users: { username: 'ana', profile_public: true },
     identifications: [ident(), ident({ id: 'v', is_primary: false, source: 'human', validated_by: 'v1', validator: [{ username: 'eva', profile_public: true }] })],
