@@ -56,6 +56,7 @@ function authOk(req: Request): boolean {
 const RATE_DELAY_MS   = 220; // ~4.5 req/s — GBIF polite limit
 const BATCH_DEFAULT   = 100;
 const BATCH_MAX       = 500;
+const MARK_CHUNK      = 100;
 
 export async function handler(
   req: Request,
@@ -117,10 +118,16 @@ export async function handler(
 
   // Mark the batch first, so the next run starts after it even if this one
   // stops part-way or GBIF keeps failing for some of these taxa.
-  const { error: markErr } = await supabase
-    .from('taxa')
-    .update({ conservation_attempted_at: new Date().toISOString() })
-    .in('id', (taxa as Array<{ id: string }>).map((t) => t.id));
+  // In chunks: a 500-row backfill would put ~18 KB of ids in one URL.
+  const ids = (taxa as Array<{ id: string }>).map((t) => t.id);
+  const attemptedAt = new Date().toISOString();
+  let markErr: unknown = null;
+  for (let i = 0; i < ids.length && !markErr; i += MARK_CHUNK) {
+    ({ error: markErr } = await supabase
+      .from('taxa')
+      .update({ conservation_attempted_at: attemptedAt })
+      .in('id', ids.slice(i, i + MARK_CHUNK)));
+  }
   if (markErr) {
     return new Response(JSON.stringify({ ok: false, error: 'mark_failed' }), {
       status: 500, headers: { 'Content-Type': 'application/json' },

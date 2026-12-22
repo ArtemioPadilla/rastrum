@@ -97,3 +97,12 @@ Deno.test('refresh-conservation-status: no cron secret → 401', async () => {
   assertEquals(res.status, 401);
   await res.body?.cancel();
 });
+
+Deno.test('refresh-conservation-status: a large backfill is marked in chunks of at most 100 ids', async () => {
+  const many = Array.from({ length: 250 }, (_, i) => taxon(i + 1));
+  const r = await run({ taxa: many, body: { backfill: true, limit: 250 } });
+  const marks = r.log.filter((l) => l.startsWith('mark:'));
+  assertEquals(marks.length, 3);
+  for (const m of marks) assertEquals(m.slice('mark:in.('.length, -1).split(',').length <= 100, true);
+  assertEquals(marks.flatMap((m) => m.slice('mark:in.('.length, -1).split(',')).length, 250);
+});
