@@ -636,6 +636,10 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/member-names.sql
 
+      - name: Run location-precision suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/location-precision.sql
+
       - name: Run audit-search suite
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/audit-search.sql

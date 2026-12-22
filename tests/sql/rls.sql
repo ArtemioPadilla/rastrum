@@ -1106,8 +1106,10 @@ RESET ROLE;
 -- sensitive obs (…0003, obscure_level=5km) with precise + obscured points.
 DO $$
 BEGIN
+  -- Its observer chose exact for it (the default is approximate).
   UPDATE public.observations
-     SET location = ST_SetSRID(ST_MakePoint(-99.1332, 19.4326), 4326)::geography
+     SET location = ST_SetSRID(ST_MakePoint(-99.1332, 19.4326), 4326)::geography,
+         obscure_level_requested = 'none'
    WHERE id = 'aaaaaaaa-0000-0000-0000-000000000001';
 
   INSERT INTO public.observations
@@ -2127,6 +2129,131 @@ BEGIN
   IF got IS NOT NULL THEN
     RAISE EXCEPTION 'FAIL [pools2-5]: consume_pool_slot handed out a pool whose credential is revoked';
   END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Claude subscription tokens (kind oauth_token) are kept but no longer used:
+-- resolve_sponsorship() and consume_pool_slot() skip them as if absent and
+-- fall through to an API-key credential when there is one.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  sub_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000001';
+  key_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000002';
+  member      CONSTANT uuid := 'cf000000-0000-0000-0000-000000000003';
+  lone        CONSTANT uuid := 'cf000000-0000-0000-0000-000000000004';
+  c_sub CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c1';
+  c_key CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c2';
+  got_cred uuid;
+  got_pool uuid;
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (sub_sponsor, 'oat-sub@test.rastrum'), (key_sponsor, 'oat-key@test.rastrum'),
+    (member, 'oat-member@test.rastrum'), (lone, 'oat-lone@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (sub_sponsor, 'rls_oat_sub', 'Sub'), (key_sponsor, 'rls_oat_key', 'Key'),
+    (member, 'rls_oat_member', 'Member'), (lone, 'rls_oat_lone', 'Lone')
+    ON CONFLICT (id) DO NOTHING;
+  -- Test oat-0: no new subscription token, and no credential turned into one.
+  BEGIN
+    INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id)
+      VALUES (sub_sponsor, 'anthropic', 'oauth_token', 'new-subscription', gen_random_uuid());
+    RAISE EXCEPTION 'FAIL [oat-0]: a subscription token was stored';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_key, key_sponsor, 'anthropic', 'api_key', 'key', gen_random_uuid());
+  BEGIN
+    UPDATE public.sponsor_credentials SET kind = 'oauth_token' WHERE id = c_key;
+    RAISE EXCEPTION 'FAIL [oat-0]: a credential was turned into a subscription token';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- One stored before the change (the guard is lifted only to set it up).
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid());
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  -- A stored one can still be updated (only a change to that kind is refused).
+  UPDATE public.sponsor_credentials SET label = 'subscription' WHERE id = c_sub;
+
+  -- Test oat-1: the subscription-token sponsorship ranks first, yet the
+  -- API-key one is resolved.
+  INSERT INTO public.sponsorships (sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap, priority) VALUES
+    (sub_sponsor, member, c_sub, 'anthropic', 100, 1),
+    (key_sponsor, member, c_key, 'anthropic', 100, 2),
+    (sub_sponsor, lone,   c_sub, 'anthropic', 100, 1);
+  SELECT credential_id INTO got_cred FROM public.resolve_sponsorship(member, 'anthropic');
+  IF got_cred IS DISTINCT FROM c_key THEN
+    RAISE EXCEPTION 'FAIL [oat-1]: resolve_sponsorship gave %, expected the API-key credential', got_cred;
+  END IF;
+
+  -- Test oat-2: only a subscription-token sponsorship -> nothing resolved.
+  SELECT count(*) INTO n FROM public.resolve_sponsorship(lone, 'anthropic');
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-2]: resolve_sponsorship resolved a subscription token';
+  END IF;
+
+  -- Test oat-3: the older pool on a subscription token is skipped, and its
+  -- counters are untouched; the API-key pool serves.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap, status, created_at) VALUES
+    ('cf000000-0000-0000-0000-0000000000a1', sub_sponsor, c_sub, 100, 'active', now() - interval '2 days'),
+    ('cf000000-0000-0000-0000-0000000000a2', key_sponsor, c_key, 100, 'active', now() - interval '1 day');
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS DISTINCT FROM 'cf000000-0000-0000-0000-0000000000a2'::uuid THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: consume_pool_slot gave pool %, expected the API-key pool', got_pool;
+  END IF;
+  SELECT used INTO n FROM public.sponsor_pools WHERE id = 'cf000000-0000-0000-0000-0000000000a1';
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: the subscription-token pool was charged';
+  END IF;
+
+  -- Test oat-4: only the subscription-token pool left -> no slot.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = 'cf000000-0000-0000-0000-0000000000a2';
+  got_pool := NULL;
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [oat-4]: consume_pool_slot handed out a subscription-token pool';
+  END IF;
+
+  -- Test oat-5: the stored credential itself is kept.
+  SELECT count(*) INTO n FROM public.sponsor_credentials WHERE id = c_sub AND revoked_at IS NULL;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [oat-5]: the subscription-token credential was changed';
+  END IF;
+END $$;
+
+-- Test oat-6: claude_eligibility() does not count a subscription-token
+-- sponsorship or pool (only those are left for 'lone').
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cf000000-0000-0000-0000-000000000004';
+DO $$
+DECLARE
+  e record;
+BEGIN
+  SELECT * INTO e FROM public.claude_eligibility();
+  IF e.has_sponsor OR e.has_pool THEN
+    RAISE EXCEPTION 'FAIL [oat-6]: claude_eligibility counted a subscription token (sponsor %, pool %)', e.has_sponsor, e.has_pool;
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test oat-7: a stored one can still be revoked by a write that names its
+-- kind unchanged, and rotated to an API key.
+DO $$
+BEGIN
+  UPDATE public.sponsor_credentials SET kind = 'oauth_token', revoked_at = now()
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+  UPDATE public.sponsor_credentials SET kind = 'api_key', revoked_at = NULL
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
 END $$;
 
 ROLLBACK;
@@ -3541,9 +3668,9 @@ DECLARE
   s3 CONSTANT uuid := 'd1000000-0000-0000-0003-000000000003';
   v_place uuid;
 BEGIN
-  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested)
   VALUES (s3, 'd1000000-0000-0000-0000-0000000000a1', now(),
-          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced');
+          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced', 'none');
   SELECT place_id INTO v_place FROM public.observations WHERE id = s3;
   IF v_place IS NULL THEN RAISE EXCEPTION 'FAIL [location-sentinel-14]: an exact row got no cell'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.places WHERE id = v_place AND source = 'auto_h3'
@@ -4074,9 +4201,10 @@ DECLARE
   v_obs CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000a1';
   p1 geography := ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography;
 BEGIN
-  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id) VALUES
-    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1'),
-    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5');
+  -- Exact by the observer's choice, so only the taxon decides.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level_requested) VALUES
+    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1', 'none'),
+    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'none');
   INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level) VALUES
     ('d2000000-0000-0000-0001-000000000003', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'full');
   IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000001') <> '0.2deg' THEN
@@ -5437,5 +5565,199 @@ DO $$
 BEGIN
   INSERT INTO public.expert_applications (user_id, taxa, credentials)
   VALUES ('a4000000-0000-0000-0000-0000000000d4', ARRAY['Aves'], 'Above a raised threshold');
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- location-precision: a new observation is public at about 1 km unless
+-- its observer marks it exact (per observation, or by profile default).
+-- Owner: the exact point (get_own_observation_locations). Follower,
+-- stranger, signed-out visitor and credentialed researcher: the same
+-- public point, never `location`. Protected species stay coarser.
+-- policy:public.observations.obs_public_read
+-- policy:public.observations.obs_owner
+-- policy:public.observations.obs_credentialed_read
+-- policy:public.user_location_prefs.user_location_prefs_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'lp-owner@example.test'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'lp-follower@example.test'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'lp-stranger@example.test'),
+    ('a5000000-0000-0000-0000-0000000000d4', 'lp-researcher@example.test'),
+    ('a5000000-0000-0000-0000-0000000000e5', 'lp-exact@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'lp_owner'), ('a5000000-0000-0000-0000-0000000000b2', 'lp_follower'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'lp_stranger'), ('a5000000-0000-0000-0000-0000000000d4', 'lp_researcher'),
+    ('a5000000-0000-0000-0000-0000000000e5', 'lp_exact')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET credentialed_researcher = true WHERE id = 'a5000000-0000-0000-0000-0000000000d4';
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000e5', 'exact');
+  INSERT INTO public.follows (follower_id, followee_id, status)
+  VALUES ('a5000000-0000-0000-0000-0000000000b2', 'a5000000-0000-0000-0000-0000000000a1', 'accepted');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom, family) VALUES
+    ('a5000000-0000-0000-0000-00000000c001', 'Orchis precisa', 'species', 'Plantae', 'Orchidaceae');
+END $$;
+
+-- The owner writes three observations the way the app does: no level
+-- (the default), explicitly exact, and explicitly exact on an orchid.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  -- No preference row: approximate.
+  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: the owner sees a preference row they do not have';
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1337 19.4321)', 'synced');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.2337 19.5321)', 'synced', 'none');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested, primary_taxon_id) VALUES
+    ('a5000000-0000-0000-0000-00000000d003', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.3337 19.6321)', 'synced', 'none',
+     'a5000000-0000-0000-0000-00000000c001');
+END $$;
+
+-- The owner: the exact point of every one, through the owner reader.
+DO $$
+DECLARE
+  n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.get_own_observation_locations(ARRAY[
+    'a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-00000000d003']::uuid[]) g
+   WHERE (g.observation_id = 'a5000000-0000-0000-0000-00000000d001' AND abs(g.lat - 19.4321) < 1e-9 AND abs(g.lng + 99.1337) < 1e-9)
+      OR (g.observation_id = 'a5000000-0000-0000-0000-00000000d002' AND abs(g.lat - 19.5321) < 1e-9)
+      OR (g.observation_id = 'a5000000-0000-0000-0000-00000000d003' AND abs(g.lat - 19.6321) < 1e-9);
+  IF n <> 3 THEN RAISE EXCEPTION 'FAIL [location-precision]: owner reads % of 3 exact points', n; END IF;
+END $$;
+
+-- Each other reader: the same public points, and never `location`.
+CREATE TEMP TABLE lp_seen (reader text, id uuid, level text, lat double precision, lng double precision) ON COMMIT DROP;
+GRANT INSERT, SELECT ON lp_seen TO anon, authenticated;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000b2';
+INSERT INTO lp_seen SELECT 'follower', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000c3';
+INSERT INTO lp_seen SELECT 'stranger', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000d4';
+INSERT INTO lp_seen SELECT 'researcher', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  n int;
+BEGIN
+  -- The researcher has no precise reader either.
+  SELECT count(*) INTO n FROM public.get_own_observation_locations(ARRAY['a5000000-0000-0000-0000-00000000d001']::uuid[]);
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: a researcher read a precise point through the owner reader'; END IF;
+  BEGIN
+    PERFORM location FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [location-precision]: a researcher read observations.location';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Nobody else reads someone's default.
+  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: a researcher read another person''s preference';
+  END IF;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO lp_seen SELECT 'signed-out', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  BEGIN
+    PERFORM location FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read observations.location';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM 1 FROM public.user_location_prefs;
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read the preferences table';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor wrote a preference';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  r record;
+  bad text[] := '{}';
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('a5000000-0000-0000-0000-00000000d001'::uuid, '1km',    19.4321, -99.1337, 1000.0),
+    ('a5000000-0000-0000-0000-00000000d002'::uuid, 'none',   19.5321, -99.2337, 0.0),
+    ('a5000000-0000-0000-0000-00000000d003'::uuid, '0.2deg', 19.6321, -99.3337, 30000.0)
+  ) v(id, level, lat, lng, max_m) LOOP
+    IF (SELECT count(*) FROM lp_seen s WHERE s.id = r.id) <> 4 THEN
+      bad := bad || format('%s: seen by %s of 4 readers', r.level, (SELECT count(*) FROM lp_seen s WHERE s.id = r.id));
+    END IF;
+    IF EXISTS (SELECT 1 FROM lp_seen s WHERE s.id = r.id AND s.level IS DISTINCT FROM r.level) THEN
+      bad := bad || format('%s: a reader saw another level', r.level);
+    END IF;
+    -- Every reader sees the same point: snapped (not the exact one) unless exact.
+    IF (SELECT count(DISTINCT (s.lat, s.lng)) FROM lp_seen s WHERE s.id = r.id) <> 1 THEN
+      bad := bad || format('%s: readers saw different points', r.level);
+    END IF;
+    IF EXISTS (SELECT 1 FROM lp_seen s WHERE s.id = r.id AND (
+         (r.max_m = 0 AND (abs(s.lat - r.lat) > 1e-9 OR abs(s.lng - r.lng) > 1e-9))
+      OR (r.max_m > 0 AND abs(s.lat - r.lat) < 1e-6 AND abs(s.lng - r.lng) < 1e-6)
+      OR ST_Distance(ST_SetSRID(ST_MakePoint(s.lng, s.lat), 4326)::geography,
+                     ST_SetSRID(ST_MakePoint(r.lng, r.lat), 4326)::geography) > greatest(r.max_m, 1))) THEN
+      bad := bad || format('%s: public point wrong for its level', r.level);
+    END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: %', bad; END IF;
+END $$;
+
+-- An observer whose profile says exact: a new observation without a level is exact.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000e5';
+DO $$
+DECLARE
+  lvl text;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d005', 'a5000000-0000-0000-0000-0000000000e5', now(), 'SRID=4326;POINT(-98.1 19.1)', 'synced');
+  SELECT obscure_level INTO lvl FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d005';
+  IF lvl IS DISTINCT FROM 'none' THEN RAISE EXCEPTION 'FAIL [location-precision]: an exact-by-default observer got %', lvl; END IF;
+  -- ...and approximate when chosen for this one.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a5000000-0000-0000-0000-00000000d006', 'a5000000-0000-0000-0000-0000000000e5', now(), 'SRID=4326;POINT(-98.2 19.2)', 'synced', '1km');
+  SELECT obscure_level INTO lvl FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d006';
+  IF lvl IS DISTINCT FROM '1km' THEN RAISE EXCEPTION 'FAIL [location-precision]: chosen approximate got %', lvl; END IF;
+  -- The owner changes their own default (the upsert Profile → Edit sends); nobody else's.
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000e5', 'approx')
+  ON CONFLICT (user_id) DO UPDATE SET location_precision = EXCLUDED.location_precision;
+  IF (SELECT location_precision FROM public.user_location_prefs) <> 'approx' THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: own default not saved';
+  END IF;
+  BEGIN
+    INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
+    RAISE EXCEPTION 'FAIL [location-precision]: a user set someone else''s default';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An approximate observation can be suggested on and is in the queue.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a5000000-0000-0000-0000-00000000d001', 'Testus approximatus', 0.7, 'human', false, 'a5000000-0000-0000-0000-0000000000c3', now());
+  IF NOT EXISTS (SELECT 1 FROM public.validation_queue q WHERE q.observation_id = 'a5000000-0000-0000-0000-00000000d001') THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: an approximate observation is not in the validation queue';
+  END IF;
 END $$;
 ROLLBACK;

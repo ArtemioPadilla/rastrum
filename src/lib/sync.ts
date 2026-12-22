@@ -11,7 +11,7 @@
 import { getDB, type ObservationRecord } from './db';
 import { getSupabase, getCachedSession, getCachedUser } from './supabase';
 import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './upload';
-import { withoutLocation } from './media-location';
+import { LocationNotClearedError, withoutLocation } from './media-location';
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
@@ -66,7 +66,8 @@ async function notifyRejectedFiles(observationId: string): Promise<void> {
   const unsaid = blobs.filter((b) => b.upload_rejected && !b.rejection_notified);
   if (!unsaid.length) return;
   for (const b of unsaid) await db.mediaBlobs.update(b.id, { rejection_notified: true });
-  const reason = unsaid.some((b) => b.upload_rejected === 'too_large') ? 'too_large' : 'unsupported_type';
+  const said = (r: string) => unsaid.some((b) => b.upload_rejected === r);
+  const reason = said('location') ? 'location' : said('too_large') ? 'too_large' : 'unsupported_type';
   const { notifyMediaRejected } = await import('./sync-notices');
   await notifyMediaRejected(reason);
 }
@@ -116,12 +117,17 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
         // Resize failed (older browser?) — fall back to the original blob
       }
     }
-    // The canvas drops all metadata; originals (HEIC, video) keep theirs.
-    if (payload === b.blob) payload = await withoutLocation(b.blob);
     const ext = mime === 'image/jpeg' ? '.jpg' : '';
     const key = `observations/${record.id}/${b.id}${ext}`;
     let url: string;
     try {
+      // The canvas drops all metadata; originals (HEIC, video) keep theirs,
+      // and one whose position cannot be removed is never sent.
+      if (payload === b.blob) {
+        payload = await withoutLocation(b.blob).catch((err: unknown) => {
+          throw err instanceof LocationNotClearedError ? new UploadRejectedError('location') : err;
+        });
+      }
       url = await uploadMedia(payload, key, mime, {
         onProgress: (loaded, total) => {
           emit<SyncProgressDetail>(SYNC_EVENTS.progress, {
@@ -215,12 +221,18 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
     life_stage:  obs.lifeStage  ?? null,
     vital_status: obs.vitalStatus ?? null,
     review_requested: obs.reviewRequested ?? false,
+    // The observer's choice for this observation; without one the server
+    // applies their profile default (observation_location_privacy).
+    ...(obs.locationPrecision
+      ? { obscure_level_requested: obs.locationPrecision === 'exact' ? 'none' : '1km' }
+      : {}),
     sync_status:     'synced' as const,
     app_version:     obs.appVersion,
     device_os:       obs.deviceOs,
     ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
   };
-  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id'] });
+  // A retry never overwrites a precision changed on the server since.
+  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id', 'obscure_level_requested'] });
 
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —

@@ -796,6 +796,8 @@
     "country_inferred_title": "We guessed this from your region. Pick a country to override.",
     "community_visible": "Show me in community discovery and leaderboards",
     "community_visible_hint": "When on, your public profile can appear on the Community page and in leaderboards. Turn off any time.",
+    "location_precision_default": "Location others see on new observations",
+    "location_precision_default_hint": "You can still choose for each observation. You always see your exact points, and protected species are hidden more whatever you choose.",
     "community_visible_disabled": "Make your profile public to enable community discovery.",
     "identities_heading": "Sign-in methods",
     "identities_hint": "Link another sign-in method to avoid accidentally creating duplicate accounts.",
@@ -971,6 +973,12 @@
     "saved_not_uploaded": "Saved on this device. It hasn't uploaded yet; we'll keep trying.",
     "media_rejected_too_large": "One file wasn't uploaded because it is too large. The rest of the observation was saved and synced; the file stays on this device.",
     "media_rejected_unsupported": "One file wasn't uploaded because its type isn't supported. The rest of the observation was saved and synced; the file stays on this device.",
+    "precision_legend": "Location others see",
+    "precision_approx": "Approximate (about 1 km)",
+    "precision_exact": "Exact",
+    "precision_hint": "With Approximate, others see a point within about 1 km of where you were; you always see the exact one. Protected species are hidden more, whatever you choose.",
+    "media_rejected_location": "One photo or video wasn't uploaded because it carries location data that can't be removed from it. The rest of the observation was saved and synced; the file stays on this device. A screenshot of it, or a copy shared without location, can be added instead.",
+    "identify_location_unclearable": "This photo carries location data that can't be removed from it, so it wasn't sent for identification. A screenshot of it, or a copy shared without location, can be identified.",
     "identify_failed": "We couldn't identify this photo right now. You can try again or name it yourself.",
     "signout_unsynced_title": "Observations not uploaded yet",
     "signout_unsynced_body_one": "This device holds 1 observation that hasn't uploaded yet. If you sign out and this browser's data is cleared, it is lost. Stay signed in until it has uploaded.",
@@ -1098,7 +1106,13 @@
     "obs_hidden_by_mod_no_reason": "No reason provided.",
     "obs_hidden_by_mod_appeal_link": "View reason / Appeal",
     "exposure_label": "Exposure",
-    "exposure_aria": "Adjust exposure"
+    "exposure_aria": "Adjust exposure",
+    "outlier": {
+      "title": "~{km} km from the known range",
+      "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
+      "confirm": "It is right, save it",
+      "review": "Review"
+    }
   },
   "obs_detail": {
     "tabs": {
@@ -1115,6 +1129,7 @@
       "establishment": "Origin",
       "observer": "Observed by",
       "sensitive": "This observation is of a sensitive species. Precise coordinates are obscured to protect it.",
+      "approximate_note": "The location is shown about 1 km from where it was observed.",
       "report_btn": "Report observation",
       "reactions_help": "Tap the heart to favorite this observation.",
       "community_ids": "Community suggestions",
@@ -1137,6 +1152,7 @@
       "privacy_show": "Show precise coordinates",
       "privacy_10km": "Coarsen to ~10 km",
       "privacy_20km": "Coarsen to ~20 km",
+      "privacy_1km": "Approximate (about 1 km)",
       "privacy_5km": "Coarsen to ~5 km",
       "privacy_hide": "Hide location entirely",
       "delete_obs": "Delete observation",
@@ -1795,10 +1811,12 @@
     "creds_load_failed": "Could not load credentials.",
     "add_credential_first": "Add a credential first.",
     "three_strike_msg": "Three-strike: revoke and recreate.",
+    "subscription_token_refused": "Claude subscription tokens (sk-ant-oat…) cannot be used here. Add an Anthropic API key (sk-ant-api03-…).",
+    "subscription_token_stored": "Subscription token: no longer used. Rotate it to an API key to keep sponsoring.",
     "report_dialog_unavailable": "Report dialog unavailable — please reload the page.",
     "credential_label": "Label",
     "credential_label_help": "A friendly name to recognize this credential later.",
-    "credential_secret": "API key or long-lived token",
+    "credential_secret": "API key",
     "secret_help": "Stored encrypted in Supabase Vault. Decrypted only at call time inside the Edge Function. Never logged.",
     "validate_btn": "Save & validate",
     "test_btn": "Test",
@@ -1809,7 +1827,6 @@
     "test_not_supported": "Not testable for this provider — will validate on first use",
     "test_paste_first": "Paste a key first",
     "kind_api_key": "API key",
-    "kind_oauth_token": "Long-lived token (OAuth)",
     "rotate_btn": "Rotate",
     "revoke_btn": "Revoke",
     "validated_at": "Validated {when}",
@@ -1989,7 +2006,7 @@
       "Algae": "Algae"
     },
     "credentialed_badge": "Credentialed researcher",
-    "credentialed_hint": "You can read precise coordinates of sensitive species, subject to BC/TK notices."
+    "credentialed_hint": "You see other people's observations at the same public points as everyone; only observers see their own exact points."
   },
   "admin": {
     "experts": {
@@ -2228,7 +2245,7 @@
     "what_body": "Rastrum lets community members share their AI provider credentials so everyone can identify species — even without their own API key.",
     "sponsor_heading": "Become a sponsor",
     "sponsor_body": "Go to Profile → Sponsorships, add your API credential, then invite beneficiaries or donate to a platform pool.",
-    "sponsor_step_1": "Go to Profile → AI Sponsoring and add an Anthropic credential (API key sk-ant-api03-… or long-lived token sk-ant-oat01-…).",
+    "sponsor_step_1": "Go to Profile → AI Sponsoring and add an Anthropic API key (sk-ant-api03-…).",
     "sponsor_step_2": "The credential is stored encrypted in Supabase Vault. Only the Rastrum Edge Function can decrypt it at call time. Never appears in logs or in the browser.",
     "sponsor_step_3": "Add your friends by username, set a monthly cap (default 200 calls/month, max 10,000), and pick a priority if you have multiple credentials.",
     "sponsor_step_4": "When a friend identifies a photo, Rastrum uses your credential automatically. You earn social karma for sharing.",
@@ -2245,7 +2262,7 @@
     "privacy_mutual_optin": "For the relationship to be publicly visible, both parties have to opt-in.",
     "cost_heading": "Cost estimates",
     "cost_body": "Costs depend on the model. Claude Haiku 4.5 costs ~$0.30 per 100 calls. See the model picker for current estimates.",
-    "cost_detail": "Identifications count against your Anthropic quota, not against Rastrum. If you use a long-lived token (OAT) against your Pro/Max subscription, calls are effectively free within your plan.",
+    "cost_detail": "Identifications count against your Anthropic quota, not against Rastrum.",
     "rules_heading": "Usage rules",
     "rule_byo_wins": "BYO always wins",
     "rule_byo_wins_detail": "If a user configures their own API key, that's used first. Sponsorship only applies when there's no BYO.",
@@ -2426,6 +2443,7 @@
       "filter_custom": "Custom",
       "filter_community": "Community",
       "empty": "No places match your search.",
+      "empty_zones": "No zones yet. A zone appears where someone shares an observation with its exact location; approximate ones (the default) do not make zones.",
       "loading": "Loading places…",
       "obs_count": "{count} obs",
       "species_count": "{count} spp",
@@ -3032,6 +3050,7 @@
     "obs_obscure_none": "Public",
     "obs_obscure_01deg": "0.1°",
     "obs_obscure_02deg": "0.2°",
+    "obs_obscure_1km": "1 km",
     "obs_obscure_5km": "5 km",
     "obs_obscure_full": "Full",
     "obs_license_any": "Any license",

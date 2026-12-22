@@ -3,6 +3,7 @@ import DropZone from "./DropZone.astro";
 import PhotoCropModal from "./PhotoCropModal.astro";
 import PipelineStepper from "./PipelineStepper.astro";
 import MapPicker from "./MapPicker.astro";
+import LocationPrecisionField from "./LocationPrecisionField.astro";
 import TaxonAutocomplete from "./TaxonAutocomplete.astro";
 import ActiveObserversBanner from "./ActiveObserversBanner.astro";
 import ContextualSpeciesChips from "./ContextualSpeciesChips.astro";
@@ -156,6 +157,8 @@ const weathers = WEATHERS;
     <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
       {isEs ? "Últimos detalles" : "Almost done"}
     </h2>
+    <!-- One technical, EXIF-only compliment for the first photo (#733). -->
+    <p id="obs2-photo-praise" role="status" class="hidden text-sm text-emerald-800 dark:text-emerald-300"></p>
 
     <!-- Identification result card -->
     <div id="obs2-id-card" class="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-4">
@@ -197,6 +200,7 @@ const weathers = WEATHERS;
         {isEs ? "Obteniendo GPS..." : "Acquiring GPS..."}
       </div>
       <MapPicker mode="edit" lang={lang} pickerId="obs2-map" initialCoords={null} />
+      <LocationPrecisionField lang={lang} id="obs2-precision" />
     </div>
 
     <!-- Notes -->
@@ -368,6 +372,7 @@ import {
   pipelineCanResume, skipPipeline,
 } from '../lib/pipeline-engine';
 import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
+import { asPrecision, readPrecision, setPrecision } from '../lib/location-precision';
 import { identifyFailedMessage, saveFailedMessage } from '../lib/sync-notices';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
 import { SYNC_EVENTS, type SyncRowDetail } from '../lib/sync-events';
@@ -842,6 +847,7 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
     file: ev.detail.edited,
     blobUrl: URL.createObjectURL(ev.detail.edited),
   };
+  photoPraise(pipelineState.files);
   // If pipeline already ran, re-run with the edited photo
   if (pipelineState.status === 'done' || pipelineState.status === 'failed') {
     pipelineState.status = 'processing';
@@ -858,6 +864,12 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
   }
 });
 
+// ── Range check + photo praise (#742, #733), loaded when they run ─────────
+const extras = () => import('../lib/observe-extras');
+/** Praise for the first photo of `files`; with no argument, clears it. */
+const photoPraise = (files?: PipelineFile[]) => void extras().then((m) => m.showPhotoPraise(files)).catch(() => {});
+const resetSaveBtn = () => { if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; } };
+
 document.addEventListener('rastrum:files-dropped', async (e: Event) => {
   const ev = e as CustomEvent<{ files: File[] }>;
   const files: File[] = ev.detail.files;
@@ -869,6 +881,7 @@ document.addEventListener('rastrum:files-dropped', async (e: Event) => {
     kind: triageFile(f),
     blobUrl: URL.createObjectURL(f),
   }));
+  photoPraise(pipelineFiles);
 
   // Detect available runners
   const runners = await detectRunners();
@@ -1413,6 +1426,15 @@ postForm?.addEventListener('submit', async (e) => {
     // until a location is added) instead of syncing a (0,0) null-island
     // record that ExploreMap filters out. Mirrors QuickObserveSheet.
     const savedAsDraft = !location;
+
+    // Far outside the species' known range (#742): ask once, never block.
+    // "Review" keeps the form as it is.
+    const range = await extras()
+      .then((m) => m.checkRangeBeforeSave(identifiedSpecies, location))
+      .catch(() => 'save');
+    if (range === 'review') return resetSaveBtn();
+    const isRangeExtension = range === 'extension';
+
     const obs = await saveObservationToOutbox({
       observerRef,
       media: mediaInputs,
@@ -1432,7 +1454,12 @@ postForm?.addEventListener('submit', async (e) => {
       lifeStage: (lifeStageVal || null) as import('../lib/observe').ObservationDraft['lifeStage'],
       vitalStatus: (vitalStatusVal || null) as import('../lib/observe').ObservationDraft['vitalStatus'],
       reviewRequested,
+      isRangeExtension,
+      locationPrecision: readPrecision('obs2-precision'),
     });
+    // Funnel count only: no location, species or ids. PostHog exists only
+    // after analytics consent.
+    window.posthog?.capture('observation_saved', { draft: savedAsDraft });
 
     // Fire sync without blocking success UX. Try immediately; if the
     // exclusive sync lock is held by a concurrent tab, retry once after
@@ -1565,13 +1592,14 @@ postForm?.addEventListener('submit', async (e) => {
       errorEl.textContent = saveFailedMessage(err);
       errorEl.classList.remove('hidden');
     }
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
+    resetSaveBtn();
   }
 });
 
 // ── New observation ────────────────────────────────────────────────────────
 document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   location = null;
+  photoPraise();
   // Clear the picker's stale pin from the previous observation.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
     detail: { id: 'obs2-map', coords: null },
@@ -1583,6 +1611,12 @@ document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   observerAffirmed = false;
   observerAffirmedTaxon = null;
   reviewRequested = false;
+  const precisionField = document.getElementById('obs2-precision');
+  if (precisionField) {
+    // Back to the saved default, or Approximate if it was never read.
+    setPrecision('obs2-precision', asPrecision(precisionField.dataset.default));
+    delete precisionField.dataset.touched;
+  }
   const cardV2El = document.getElementById('obs2-card-v2');
   if (cardV2El) { cardV2El.innerHTML = ''; cardV2El.classList.add('hidden'); }
   pipelineState = null;

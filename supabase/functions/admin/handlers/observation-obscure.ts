@@ -4,7 +4,7 @@ import { assertBeforeRead, afterSnapshot } from '../_shared/snapshot.ts';
 
 const Payload = z.object({
   observation_id: z.string().uuid(),
-  obscure_level: z.enum(['none', '0.1deg', '0.2deg', '5km', 'full']),
+  obscure_level: z.enum(['none', '1km', '0.1deg', '0.2deg', '5km', 'full']),
 });
 type Payload = z.infer<typeof Payload>;
 

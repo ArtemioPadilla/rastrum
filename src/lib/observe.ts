@@ -65,6 +65,8 @@ export interface ObservationDraft {
   vitalStatus?: 'alive' | 'dead' | 'injured' | 'unknown' | null;
   /** #1124/#1126 — observer asked for community review. */
   reviewRequested?: boolean;
+  /** Public precision chosen for this observation; unset = profile default. */
+  locationPrecision?: Observation['locationPrecision'];
   appVersion?: string;
   deviceOs?: string | null;
   /**
@@ -114,6 +116,7 @@ export function buildObservation(draft: ObservationDraft): Observation {
     lifeStage: draft.lifeStage ?? null,
     vitalStatus: draft.vitalStatus ?? null,
     reviewRequested: draft.reviewRequested ?? false,
+    ...(draft.locationPrecision ? { locationPrecision: draft.locationPrecision } : {}),
     moonPhase: null,
     moonIllumination: null,
     precipitation24hMm: null,

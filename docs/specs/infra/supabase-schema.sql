@@ -57,9 +57,10 @@ ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS last_observation_at   timestamptz,
   ADD COLUMN IF NOT EXISTS stats_cached_at       timestamptz,
   ADD COLUMN IF NOT EXISTS stats_json            jsonb,
-  -- v1.0: credentialed researcher tier — when true, RLS gates open up to
-  -- precise coordinates of NOM-059/CITES species (still subject to BC/TK
-  -- notices). Set by an admin after ID verification (no self-serve).
+  -- v1.0: credentialed researcher tier. Set by an admin after ID
+  -- verification (no self-serve). It does not open precise coordinates:
+  -- `location` is granted to nobody but its observer's reader
+  -- (get_own_observation_locations).
   ADD COLUMN IF NOT EXISTS credentialed_researcher boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS credentialed_at       timestamptz,
   ADD COLUMN IF NOT EXISTS credentialed_by       uuid REFERENCES public.users(id),
@@ -313,7 +314,7 @@ CREATE TABLE IF NOT EXISTS public.observations (
   -- Updated by trigger when the primary identification changes.
   primary_taxon_id      uuid REFERENCES public.taxa(id),
   obscure_level         text NOT NULL DEFAULT 'none'
-                        CHECK (obscure_level IN ('none','0.1deg','0.2deg','5km','full')),
+                        CHECK (obscure_level IN ('none','1km','0.1deg','0.2deg','5km','full')),
 
   -- Field context
   habitat               text,
@@ -444,7 +445,28 @@ GRANT EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) TO authen
 -- loosen the observer's choice, and the observer can only loosen what they
 -- set themselves, never below the taxon's level.
 ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS obscure_level_requested text
-  CHECK (obscure_level_requested IN ('none','0.1deg','0.2deg','5km','full'));
+  CHECK (obscure_level_requested IN ('none','1km','0.1deg','0.2deg','5km','full'));
+
+-- 1km (approximate, the default public point since 2026-12) joined the
+-- levels later: widen both checks where they predate it.
+DO $obscure_level_1km$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.observations'::regclass
+                   AND conname = 'observations_obscure_level_check'
+                   AND pg_get_constraintdef(oid) LIKE '%1km%') THEN
+    ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_obscure_level_check;
+    ALTER TABLE public.observations ADD CONSTRAINT observations_obscure_level_check
+      CHECK (obscure_level IN ('none','1km','0.1deg','0.2deg','5km','full'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.observations'::regclass
+                   AND conname = 'observations_obscure_level_requested_check'
+                   AND pg_get_constraintdef(oid) LIKE '%1km%') THEN
+    ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_obscure_level_requested_check;
+    ALTER TABLE public.observations ADD CONSTRAINT observations_obscure_level_requested_check
+      CHECK (obscure_level_requested IN ('none','1km','0.1deg','0.2deg','5km','full'));
+  END IF;
+END
+$obscure_level_1km$;
 
 -- ============================================================
 -- IDENTIFICATIONS
@@ -586,9 +608,9 @@ CREATE POLICY "obs_owner" ON public.observations FOR ALL
   -- infinite recursion when other permissive policies subquery this table.
   WITH CHECK ((SELECT auth.uid()) = observer_id);
 
--- Credentialed researchers get precise coords on sensitive observations.
--- Same dataset shape, just no obscuration. Admin sets credentialed_researcher
--- after ID verification (no self-serve toggle).
+-- Credentialed researchers read every synced row, with the same columns as
+-- anyone signed in: the public point, never `location` (no column grant).
+-- Admin sets credentialed_researcher after ID verification (no self-serve).
 DROP POLICY IF EXISTS "obs_credentialed_read" ON public.observations;
 -- Fixed 2026-04-30: replaced correlated subquery with EXISTS (42P17 prevention)
 CREATE POLICY "obs_credentialed_read" ON public.observations FOR SELECT
@@ -1040,11 +1062,12 @@ $$;
 -- ── One public point per observation ─────────────────────────────────────
 -- Every public read of an observation's position goes through one rule:
 --   none   → the point itself (the observer chose to publish it)
+--   1km    → snapped to a 1/111° grid      (~1 km; the default)
 --   5km    → snapped to a 5/111° grid      (~5 km)
 --   0.1deg → snapped to a 0.1° grid        (~11 km)
 --   0.2deg → snapped to a 0.2° grid        (~22 km)
 --   full   → no public point at all
--- Strictness, most to least: full > 0.2deg > 0.1deg > 5km > none. The
+-- Strictness, most to least: full > 0.2deg > 0.1deg > 5km > 1km > none. The
 -- level an observation carries is the strictest of what its observer (or
 -- an admin) asked for and what its taxon requires; see
 -- observation_location_privacy() below.
@@ -1055,10 +1078,11 @@ LANGUAGE sql IMMUTABLE
 SET search_path = public, extensions, pg_temp
 AS $$
   SELECT CASE p_level
-    WHEN 'full'   THEN 4
-    WHEN '0.2deg' THEN 3
-    WHEN '0.1deg' THEN 2
-    WHEN '5km'    THEN 1
+    WHEN 'full'   THEN 5
+    WHEN '0.2deg' THEN 4
+    WHEN '0.1deg' THEN 3
+    WHEN '5km'    THEN 2
+    WHEN '1km'    THEN 1
     WHEN 'none'   THEN 0
     ELSE 0
   END;
@@ -1083,6 +1107,7 @@ AS $$
     WHEN '0.2deg' THEN 0.2
     WHEN '0.1deg' THEN 0.1
     WHEN '5km'    THEN 5.0 / 111.0
+    WHEN '1km'    THEN 1.0 / 111.0
   END;
 $$;
 
@@ -1435,12 +1460,42 @@ CREATE TRIGGER sync_primary_id_trigger
   FOR EACH ROW
   EXECUTE FUNCTION public.sync_primary_identification();
 
+-- ── The observer's default public precision ─────────────────────────────
+-- approx (also when there is no row): a new observation's public point is
+-- snapped to the 1 km grid unless the observer marks it exact; exact: new
+-- observations are public at their point unless marked approximate. Each
+-- person reads and writes only their own row; nobody else, signed in or
+-- not, reads any (the choice shows in their observations' levels anyway).
+CREATE TABLE IF NOT EXISTS public.user_location_prefs (
+  user_id            uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+  location_precision text NOT NULL DEFAULT 'approx'
+                     CHECK (location_precision IN ('approx', 'exact')),
+  updated_at         timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.user_location_prefs ENABLE ROW LEVEL SECURITY;
+-- Signed in only (RLS keeps each to their own row); nothing for anon.
+REVOKE ALL ON public.user_location_prefs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_location_prefs TO authenticated;
+DROP POLICY IF EXISTS user_location_prefs_own ON public.user_location_prefs;
+CREATE POLICY user_location_prefs_own ON public.user_location_prefs
+  FOR ALL TO authenticated
+  USING (user_id = (SELECT auth.uid()))
+  WITH CHECK (user_id = (SELECT auth.uid()));
+
 -- ── observation_location_privacy: the level and the public point ────────
 -- The one place an observation's obscure_level and location_obscured are
 -- decided, on every insert and on any change to its position, its taxon or
 -- a requested level:
 --   requested := the value a writer put in obscure_level (or in
---                obscure_level_requested), kept when nobody changed it
+--                obscure_level_requested), kept when nobody changed it;
+--                a position that names no level (a new row with
+--                obscure_level left at its default 'none' and no requested
+--                value, or a row without a position getting its first one)
+--                takes the observer's default: 1km (approximate) unless they
+--                chose exact in their profile (user_location_prefs).
+--                A row without a position keeps requested NULL (not chosen
+--                yet) and level none: there is nothing to coarsen, and a
+--                coarsening level without a point would hide the row.
 --   level     := strictest(requested, the taxon's level)
 --   obscured  := public_point(level, location) for a coarsening level,
 --                NULL for none (the point is public) and full (no point)
@@ -1454,8 +1509,27 @@ SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_taxon_level text;
+  v_default     text;
 BEGIN
-  IF TG_OP = 'INSERT' THEN
+  IF NEW.location IS NOT NULL AND NEW.obscure_level_requested IS NULL AND (
+       (TG_OP = 'INSERT' AND coalesce(NEW.obscure_level, 'none') = 'none')
+    OR (TG_OP = 'UPDATE' AND NEW.obscure_level IS NOT DISTINCT FROM OLD.obscure_level)) THEN
+    -- RLS shows the observer their own preference; a service writer (API,
+    -- CLI, admin) reads any. No row: approximate.
+    SELECT p.location_precision INTO v_default
+      FROM public.user_location_prefs p WHERE p.user_id = NEW.observer_id;
+    NEW.obscure_level_requested := CASE WHEN v_default = 'exact' THEN 'none' ELSE '1km' END;
+    NEW.obscure_level := NEW.obscure_level_requested;
+  END IF;
+
+  -- Not chosen yet (no position, no level written): decided with the first
+  -- position. A change of taxon here does not make the taxon's level the
+  -- observer's choice.
+  IF NEW.location IS NULL AND NEW.obscure_level_requested IS NULL
+     AND ((TG_OP = 'INSERT' AND coalesce(NEW.obscure_level, 'none') = 'none')
+       OR (TG_OP = 'UPDATE' AND NEW.obscure_level IS NOT DISTINCT FROM OLD.obscure_level)) THEN
+    NULL;
+  ELSIF TG_OP = 'INSERT' THEN
     NEW.obscure_level_requested := coalesce(NEW.obscure_level_requested, NEW.obscure_level, 'none');
   ELSIF NEW.obscure_level IS DISTINCT FROM OLD.obscure_level THEN
     NEW.obscure_level_requested := coalesce(NEW.obscure_level, 'none');
@@ -2450,7 +2524,7 @@ LEFT JOIN public.identifications i
 LEFT JOIN public.taxa t
        ON t.id = i.taxon_id
 WHERE o.sync_status = 'synced'
-  AND o.obscure_level IN ('none','0.1deg','0.2deg','5km')
+  AND o.obscure_level IN ('none','1km','0.1deg','0.2deg','5km')
   AND COALESCE(i.is_research_grade, false) = false
   AND (
        i.id IS NULL
@@ -3599,7 +3673,7 @@ WITH base AS (
   WHERE
     o.sync_status = 'synced'
     -- 2026-06 audit F3: was `<> 'private'` — a value the obscure_level enum
-    -- never holds (none/0.1deg/0.2deg/5km/full), so the filter was a no-op
+    -- never holds (none/1km/0.1deg/0.2deg/5km/full), so the filter was a no-op
     -- and fully-obscured observations leaked into the dex. Sibling views
     -- (profile_observation_pins, profile_stats_counts) use `<> 'full'`.
     AND o.obscure_level <> 'full'
@@ -5160,6 +5234,8 @@ CREATE OR REPLACE FUNCTION public.resolve_sponsorship(
     JOIN   public.sponsor_credentials c ON c.id = s.credential_id
     WHERE  s.beneficiary_id = p_beneficiary AND s.provider = p_provider
       AND  s.status = 'active' AND c.revoked_at IS NULL
+      -- Claude subscription tokens are no longer used; skip as if absent.
+      AND  c.kind <> 'oauth_token'
     ORDER  BY s.priority ASC, s.created_at ASC
   ),
   with_usage AS (
@@ -9757,6 +9833,23 @@ CREATE TRIGGER sponsor_credentials_endpoint_guard
   BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
   FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
+-- Claude subscription tokens are not accepted (the sponsorships function
+-- refuses them first): no new credential of that kind, and no credential
+-- turned into one. Rows already stored are kept and skipped by the resolvers.
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_refuse_subscription_token()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.kind = 'oauth_token' AND (TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind) THEN
+    RAISE EXCEPTION 'sponsor_credentials: Claude subscription tokens are not accepted; add an API key'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_refuse_subscription_token ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_refuse_subscription_token
+  BEFORE INSERT OR UPDATE OF kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_refuse_subscription_token();
+
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
 -- keyed by (pool_id, day) and has no user_id (privacy-aggregate). Neither
@@ -9817,10 +9910,12 @@ BEGIN
    WHERE sp.status = 'active'
      AND sp.used < sp.total_cap
      AND sp.deleted_at IS NULL
-     -- Never hand out a pool whose credential has been revoked.
+     -- Never hand out a pool whose credential has been revoked, or is a
+     -- Claude subscription token (no longer used).
      AND NOT EXISTS (
        SELECT 1 FROM public.sponsor_credentials c
-        WHERE c.id = sp.credential_id AND c.revoked_at IS NOT NULL
+        WHERE c.id = sp.credential_id
+          AND (c.revoked_at IS NOT NULL OR c.kind = 'oauth_token')
      )
    ORDER BY sp.created_at ASC
    FOR UPDATE SKIP LOCKED
@@ -9942,6 +10037,7 @@ BEGIN
        WHERE s.beneficiary_id = v_uid
          AND s.status = 'active'
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_sponsor,
     EXISTS (
       SELECT 1
@@ -9951,6 +10047,7 @@ BEGIN
          AND sp.used   < sp.total_cap
          AND sp.deleted_at IS NULL
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_pool,
     COALESCE(
       (SELECT count FROM public.pool_consumption
@@ -14156,7 +14253,7 @@ CREATE POLICY "id_validator_insert" ON public.identifications
       WHERE o.id = observation_id
         AND o.observer_id <> validated_by
         AND o.sync_status = 'synced'
-        AND o.obscure_level IN ('none','0.1deg','0.2deg','5km')
+        AND o.obscure_level IN ('none','1km','0.1deg','0.2deg','5km')
     )
   );
 
@@ -16298,6 +16395,7 @@ GRANT  EXECUTE ON FUNCTION public.get_my_profile() TO authenticated, service_rol
 -- (auth-users-3) and scripts/db-sentinel.sql.
 GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defaults)
   ON public.users TO authenticated;
+
 
 -- ════════════════════════════════════════════════════════════════════════
 -- AUTHENTICATED: USERS COLUMN-LEVEL SELECT (2026-12-21)
@@ -22040,6 +22138,80 @@ REVOKE ALL ON public.nom059_unhide_candidates FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.nom059_unhide_candidates TO service_role;
 
 -- ════════════════════════════════════════════════════════════════════════
+-- APPROXIMATE BY DEFAULT (2026-12) — existing observations, once
+-- ════════════════════════════════════════════════════════════════════════
+-- New observations are public at about 1 km unless their observer marks
+-- them exact (observation_location_privacy). Existing ones get the same
+-- default once: every row whose requested level is none becomes 1km (or,
+-- without a position yet, not chosen: the default applies when one is
+-- added), unless the latest admin decision on it set none (a choice).
+-- The precise point is never changed. The previous value is kept in
+-- observation_location_backfill, so the change can be reverted
+-- (docs/runbooks/location-precision.md). The run is recorded in
+-- location_default_backfill_run and never repeats: a later 'none' is
+-- somebody's choice. Places, projects, centroids and the public
+-- aggregates follow in the next section.
+CREATE TABLE IF NOT EXISTS public.observation_location_backfill (
+  observation_id     uuid PRIMARY KEY REFERENCES public.observations(id) ON DELETE CASCADE,
+  previous_requested text NOT NULL,
+  backfilled_at      timestamptz NOT NULL DEFAULT now()
+);
+-- RLS on, no client policy, no client grant: only the service role.
+ALTER TABLE public.observation_location_backfill ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.observation_location_backfill FROM PUBLIC, anon, authenticated;
+
+CREATE TABLE IF NOT EXISTS public.location_default_backfill_run (
+  run          boolean PRIMARY KEY DEFAULT true CHECK (run),
+  ran_at       timestamptz NOT NULL DEFAULT now(),
+  observations integer NOT NULL
+);
+ALTER TABLE public.location_default_backfill_run ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.location_default_backfill_run FROM PUBLIC, anon, authenticated;
+
+-- Returns how many observations it moved to 1km; NULL if it already ran.
+CREATE OR REPLACE FUNCTION public.location_default_backfill()
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  n integer;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.location_default_backfill_run) THEN
+    RETURN NULL;
+  END IF;
+  INSERT INTO public.observation_location_backfill (observation_id, previous_requested)
+  SELECT o.id, coalesce(o.obscure_level_requested, 'none')
+    FROM public.observations o
+   WHERE coalesce(o.obscure_level_requested, o.obscure_level, 'none') = 'none'
+     -- Already not chosen (no position, nothing requested): nothing to do.
+     AND (o.location IS NOT NULL OR o.obscure_level_requested IS NOT NULL)
+     AND NOT coalesce((SELECT a.op = 'observation_force_unobscure'
+                              OR coalesce(a.after ->> 'obscure_level_requested', a.after ->> 'obscure_level') = 'none'
+                         FROM public.admin_audit a
+                        WHERE a.op IN ('observation_obscure', 'observation_force_unobscure')
+                          AND a.target_id = o.id::text
+                        ORDER BY a.created_at DESC
+                        LIMIT 1), false)
+  ON CONFLICT (observation_id) DO NOTHING;
+  -- With a position: approximate. Without one: not chosen yet, so the
+  -- default applies when a position is added.
+  UPDATE public.observations o
+     SET obscure_level_requested = CASE WHEN o.location IS NULL THEN NULL ELSE '1km' END
+    FROM public.observation_location_backfill b
+   WHERE b.observation_id = o.id
+     AND coalesce(o.obscure_level_requested, 'none') = 'none';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  INSERT INTO public.location_default_backfill_run (observations) VALUES (n);
+  RETURN n;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.location_default_backfill() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.location_default_backfill() TO service_role;
+
+SELECT public.location_default_backfill();
+
+-- ════════════════════════════════════════════════════════════════════════
 -- LOCATION PRIVACY BACKFILL (2026-12) — consistent public points
 -- ════════════════════════════════════════════════════════════════════════
 -- Brings existing rows in line with the rules above (public_point,
@@ -22054,7 +22226,8 @@ GRANT SELECT ON public.nom059_unhide_candidates TO service_role;
 --    current value is what the observer or an admin set.
 UPDATE public.observations
    SET obscure_level_requested = obscure_level
- WHERE obscure_level_requested IS NULL;
+ WHERE obscure_level_requested IS NULL
+   AND (location IS NOT NULL OR obscure_level <> 'none');
 
 -- 2. Level and obscured point (the privacy trigger recomputes both; the
 --    no-op SET only fires it). Rows whose level changes also get their

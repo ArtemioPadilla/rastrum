@@ -78,7 +78,7 @@ await adminClient.observation.obscure(
 );
 ```
 
-**Note:** Sets `observations.obscure_level` to one of `none | 0.1deg | 0.2deg | 5km | full`. Coordinates in public reads are coarsened to the stated level. Precise coords remain readable to the observer and credentialed researchers.
+**Note:** Sets `observations.obscure_level` to one of `none | 1km | 0.1deg | 0.2deg | 5km | full` (`1km` is the default for new observations). Coordinates in public reads are coarsened to the stated level, or to the taxon's level if stricter. Precise coords remain readable only to the observer.
 
 ## observation.license_override
 

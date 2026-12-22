@@ -45,6 +45,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
+import { requestedLevelFor } from '../_shared/location-precision.ts';
 import type { TokenScope } from '../_shared/token-scopes.ts';
 
 const corsHeaders = {
@@ -137,9 +138,12 @@ export const TOOLS: Tool[] = [
         habitat:         { type: 'string' },
         evidence_type:   { type: 'string', default: 'direct_sighting' },
         scientific_name: { type: 'string' },
+        location_precision: { type: 'string', enum: ['approx', 'exact'], description: "What others see of the location: 'approx' (about 1 km) or 'exact'. Defaults to the observer's profile setting." },
       },
     },
     async handler(args, ctx) {
+      const precision = requestedLevelFor(args.location_precision);
+      if (precision.error) throw new Error(precision.error);
       // The taxon goes in with the row so its location level applies from
       // the first write; a failed lookup throws before anything is written.
       const primaryTaxonId = await lookupTaxonId(ctx.supabase, args.scientific_name);
@@ -154,6 +158,7 @@ export const TOOLS: Tool[] = [
           evidence_type: args.evidence_type ?? 'direct_sighting',
           app_version:   'mcp/v1',
           sync_status:   'synced',
+          ...(precision.level ? { obscure_level_requested: precision.level } : {}),
           ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
         })
         .select('id, observed_at, created_at')

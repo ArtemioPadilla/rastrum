@@ -156,6 +156,9 @@ const RLS_GATED: Record<string, string> = {
   nom059_unhide_candidates: 'security_invoker view; revoked from anon and authenticated, SELECT granted to service_role only',
   taxon_traits_curated: 'RLS on with no client policy: every client read and write is denied',
   plantnet_benchmark_runs: 'RLS on with no client policy: every client read and write is denied',
+  observation_location_backfill: 'RLS on with no client policy: every client read and write is denied',
+  location_default_backfill_run: 'RLS on with no client policy: every client read and write is denied',
+  user_location_prefs: 'RLS lets each signed-in person read and write only their own row; anon has no policy',
 };
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
