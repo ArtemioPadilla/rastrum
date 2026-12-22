@@ -12137,6 +12137,50 @@ ON CONFLICT DO NOTHING;
 -- =======================================
 
 -- ====================================================================
+-- enrich-environment nightly backfill
+-- One row per observation the batch has tried: a row that keeps failing is
+-- tried after the rest and dropped from the queue after 5 attempts, so it
+-- cannot hold the queue. Service role only.
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.environment_enrichment_attempts (
+  observation_id  uuid        PRIMARY KEY REFERENCES public.observations(id) ON DELETE CASCADE,
+  attempts        integer     NOT NULL DEFAULT 0,
+  last_attempt_at timestamptz NOT NULL DEFAULT now(),
+  last_outcome    text
+);
+ALTER TABLE public.environment_enrichment_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.environment_enrichment_attempts FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.environment_enrichment_attempts TO service_role;
+
+-- Synced observations with a location and no moon data or no weather,
+-- least-tried first, then oldest observed first. A material edit (place or
+-- date moved) after the last attempt starts the count again.
+CREATE OR REPLACE FUNCTION public.environment_backfill_queue(p_limit integer DEFAULT 50)
+RETURNS TABLE (id uuid, observed_at timestamptz, location geography, attempts integer, needs_weather boolean)
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT q.id, q.observed_at, q.location, q.attempts, q.needs_weather
+    FROM (
+      SELECT o.id, o.observed_at, o.location,
+             CASE WHEN a.observation_id IS NULL
+                    OR o.last_material_edit_at > a.last_attempt_at THEN 0
+                  ELSE a.attempts END AS attempts,
+             (o.precipitation_24h_mm IS NULL AND o.temp_celsius IS NULL) AS needs_weather
+        FROM public.observations o
+        LEFT JOIN public.environment_enrichment_attempts a ON a.observation_id = o.id
+       WHERE o.location IS NOT NULL
+         AND o.sync_status = 'synced'
+         AND (o.moon_phase IS NULL OR (o.precipitation_24h_mm IS NULL AND o.temp_celsius IS NULL))
+    ) q
+   WHERE q.attempts < 5
+   ORDER BY q.attempts, q.observed_at, q.id
+   LIMIT LEAST(GREATEST(p_limit, 0), 50);
+$$;
+REVOKE EXECUTE ON FUNCTION public.environment_backfill_queue(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.environment_backfill_queue(integer) TO service_role;
+
+-- ====================================================================
 -- #852 — daily_challenge_for_user RPC
 -- Returns ONE taxon per UTC day per user: region-filtered, rarity<=3,
 -- deterministic via md5 seeding so device-refreshes get same result.

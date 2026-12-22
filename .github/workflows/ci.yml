@@ -253,6 +253,13 @@ jobs:
           NO_COLOR: '1'
         run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
 
+      - name: deno test enrich-environment
+        # The nightly batch against a fake PostgREST and Open-Meteo: one
+        # request per (cell, date), attempts, 502 on outage.
+        env:
+          NO_COLOR: '1'
+        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/enrich-environment/index.test.ts
+
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2
         # owns them; list in PR #1238). Then drop continue-on-error so a new
