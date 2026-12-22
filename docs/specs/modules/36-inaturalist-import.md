@@ -44,6 +44,10 @@ without a password:
    change of login.
 4. The person can remove the code afterwards.
 
+The page must warn people never to paste a Rastrum code that somebody else
+sent them: that would link their iNaturalist account to that person's
+Rastrum account.
+
 Why it can't be used on someone else's account: only the account holder can
 edit that profile description. The code is random, single-use, expires, and
 is bound to one Rastrum user, so a code seen on someone else's profile can't
@@ -78,6 +82,11 @@ all rights reserved). The API docs say the host tells them apart:
 The person owns their photos and could grant more, but v1 does not ask.
 That would need a separate, explicit consent step and is an owner decision
 (§8).
+
+Showing a non-open photo from `static.inaturalist.org` inside a Rastrum page
+is hotlinking. Until someone has read iNaturalist's terms (§8), v1 shows
+only photos in the open-data bucket and links to the observation page for
+the rest.
 
 Default for v1: **link only, copy nothing.** Copying is a later switch, and
 then only for the first row of the table. Linking means no media downloads,
