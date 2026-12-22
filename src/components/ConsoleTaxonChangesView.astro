@@ -42,11 +42,11 @@ const labels = {
   title={labels.title}
   description={labels.description}
   filters={[
-    { key: 'taxon',  kind: 'text',   label: labels.filterTaxon,  placeholder: 'uuid' },
+    { key: 'taxon',  kind: 'text',   label: labels.filterTaxon,  placeholder: 'id' },
     { key: 'action', kind: 'select', label: labels.filterAction, options: [
       { value: 'taxon_conservation_set', label: labels.actConservation },
     ] },
-    { key: 'actor',  kind: 'text',   label: labels.filterActor, placeholder: 'uuid or @username' },
+    { key: 'actor',  kind: 'text',   label: labels.filterActor, placeholder: 'user' },
     { key: 'from',   kind: 'date',   label: labels.filterFrom },
   ]}
   columns={[

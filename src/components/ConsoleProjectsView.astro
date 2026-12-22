@@ -48,12 +48,12 @@ const labels = {
   title={labels.title}
   description={labels.description}
   filters={[
-    { key: 'owner',      kind: 'text',   label: labels.filterOwner, placeholder: 'uuid or @username' },
+    { key: 'owner',      kind: 'text',   label: labels.filterOwner, placeholder: 'user' },
     { key: 'visibility', kind: 'select', label: labels.filterVisibility, options: [
       { value: 'public',  label: labels.visPublic },
       { value: 'private', label: labels.visPrivate },
     ] },
-    { key: 'name',       kind: 'text',   label: labels.filterName, placeholder: 'contains…' },
+    { key: 'name',       kind: 'text',   label: labels.filterName, placeholder: 'contains' },
   ]}
   columns={[
     { key: 'created_at', label: labels.colCreated },
