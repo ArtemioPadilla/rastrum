@@ -3656,7 +3656,14 @@
       "prev": "Prev",
       "next": "Next",
       "expand": "Expand row",
-      "anyOption": "— any —"
+      "anyOption": "— any —",
+      "pageOnly": "Page {page}",
+      "noResults": "0 results",
+      "range": "{start}–{end} of {total} (page {page} of {pages})",
+      "placeholderUser": "ID or @username",
+      "placeholderId": "ID",
+      "placeholderTaxon": "ID or scientific name",
+      "placeholderContains": "contains…"
     },
     "identificationsView": {
       "title": "Identifications",
