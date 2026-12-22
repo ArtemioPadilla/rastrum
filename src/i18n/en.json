@@ -3920,7 +3920,34 @@
     "taxa_flag_iucn": "IUCN Category (EX/EW/CR/EN/VU/NT/LC/DD/NE)",
     "audit_reason_label": "Reason:",
     "audit_before": "Before",
-    "audit_after": "After"
+    "audit_after": "After",
+    "onboarding": {
+      "steps": [
+        {
+          "title": "Welcome to the Console!",
+          "body": "This is your control center for managing Rastrum. Here you can manage users, observations, badges, and more."
+        },
+        {
+          "title": "Sidebar",
+          "body": "The left sidebar shows all available sections based on your role (admin, moderator, expert). Click any tab to navigate."
+        },
+        {
+          "title": "Roles",
+          "body": "The role pills at the top let you switch between admin, moderator, and expert views. Each role has its own set of tabs."
+        },
+        {
+          "title": "Keyboard shortcuts",
+          "body": "Press ? at any time to see keyboard shortcuts. Use g + letter to navigate quickly (e.g., g a → Audit)."
+        },
+        {
+          "title": "All set!",
+          "body": "You can now explore the console. This walkthrough won't show again, but you can access help with ? at any time."
+        }
+      ],
+      "skip": "Skip",
+      "next": "Next",
+      "start": "Get started"
+    }
   },
   "projects": {
     "title": "Projects",

@@ -3920,7 +3920,34 @@
     "taxa_flag_iucn": "Categoría UICN (EX/EW/CR/EN/VU/NT/LC/DD/NE)",
     "audit_reason_label": "Motivo:",
     "audit_before": "Antes",
-    "audit_after": "Después"
+    "audit_after": "Después",
+    "onboarding": {
+      "steps": [
+        {
+          "title": "¡Bienvenido a la Consola!",
+          "body": "Esta es tu centro de control para administrar Rastrum. Aquí puedes gestionar usuarios, observaciones, badges y más."
+        },
+        {
+          "title": "Barra lateral",
+          "body": "La barra lateral izquierda muestra todas las secciones disponibles según tu rol (admin, moderador, experto). Haz clic en cualquier tab para navegar."
+        },
+        {
+          "title": "Roles",
+          "body": "Las píldoras de rol en la parte superior te permiten cambiar entre vistas de admin, moderador y experto. Cada rol tiene sus propios tabs."
+        },
+        {
+          "title": "Atajos de teclado",
+          "body": "Presiona ? en cualquier momento para ver los atajos de teclado. Usa g + letra para navegar rápidamente (ej: g a → Auditoría)."
+        },
+        {
+          "title": "¡Listo!",
+          "body": "Ya puedes explorar la consola. Este tutorial no se mostrará de nuevo, pero puedes acceder a la ayuda con ? en cualquier momento."
+        }
+      ],
+      "skip": "Omitir",
+      "next": "Siguiente",
+      "start": "Empezar"
+    }
   },
   "projects": {
     "title": "Proyectos",
