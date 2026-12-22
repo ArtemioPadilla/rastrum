@@ -48,7 +48,6 @@ const toastMsg = lang === 'es' ? '🔗 Link copiado' : '🔗 Link copied';
 
 
 <script>
-  import { showToast as showStackedToast } from '../lib/toast';
   (function () {
     const fab   = document.getElementById('global-share-fab');
     if (!fab) return;
@@ -69,7 +68,15 @@ const toastMsg = lang === 'es' ? '🔗 Link copiado' : '🔗 Link copied';
       const msg   = fab.dataset.toast ?? '🔗 Link copied';
 
       function showToast() {
-        showStackedToast({ message: msg, variant: 'info', durationMs: 2500 });
+        // As pushNote() in src/lib/toast-note.ts, written out: this script is
+        // on every page and stays inline only while it imports nothing.
+        const host = document.getElementById('rastrum-toast-container');
+        const note = document.createElement('div');
+        note.setAttribute('role', 'status');
+        note.className = `${host ? '' : 'fixed toast-offset left-1/2 -translate-x-1/2 z-50 '}rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-4 py-2 text-sm font-medium shadow-lg`;
+        note.textContent = msg;
+        (host ?? document.body).appendChild(note);
+        setTimeout(() => note.remove(), 2500);
       }
 
       if (navigator.share) {

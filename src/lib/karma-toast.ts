@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { KARMA_REASONS } from './karma-config';
-import { TOAST_CONTAINER_ID } from './toast';
 
 export interface KarmaToast {
   delta: number;
@@ -59,7 +58,9 @@ function detectLang(): 'en' | 'es' {
  */
 function karmaContainer(): HTMLElement {
   if (toastContainer) return toastContainer;
-  const shared = document.getElementById(TOAST_CONTAINER_ID);
+  // Toast.astro's container (TOAST_CONTAINER_ID in ./toast): not imported, as
+  // this module is on every page and ./toast is not.
+  const shared = document.getElementById('rastrum-toast-container');
   toastContainer = document.createElement('div');
   toastContainer.id = 'karma-toast-container';
   toastContainer.className = shared

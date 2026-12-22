@@ -60,7 +60,7 @@ const sizeClass = size === 'md'
 
 
 <script>
-  import { showToast as showStackedToast } from '../lib/toast';
+  import { pushNote } from '../lib/toast-note';
   for (const btn of document.querySelectorAll<HTMLButtonElement>('.rastrum-share-btn')) {
     btn.addEventListener('click', async () => {
       const shareTitle = btn.dataset.shareTitle ?? document.title;
@@ -69,7 +69,7 @@ const sizeClass = size === 'md'
       const toastMsg   = btn.dataset.toastCopied ?? '🔗 Link copied';
 
       function showToast(msg: string) {
-        showStackedToast({ message: msg, variant: 'info', durationMs: 2500 });
+        pushNote(msg);
       }
 
       // Attempt to build File[] from optional media URLs
