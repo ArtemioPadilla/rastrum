@@ -3154,8 +3154,8 @@ REVOKE EXECUTE ON FUNCTION public.member_names(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, service_role;
 
 -- Console search by username or name, for staff only (an empty result for
--- anyone else): the ids, which the console then reads as usual. At least 3
--- characters, at most 25 ids. The search text is not stored or logged.
+-- anyone else): the ids, which the console then reads as usual. At least 2
+-- characters after trimming, at most 25 ids. The search text is not stored or logged.
 CREATE OR REPLACE FUNCTION public.find_members(p_query text, p_limit int DEFAULT 25)
 RETURNS TABLE (id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -3167,7 +3167,7 @@ AS $$
   SELECT u.id
     FROM public.users u, q
    WHERE auth.uid() IS NOT NULL
-     AND length(btrim(coalesce(p_query, ''))) >= 3
+     AND length(btrim(coalesce(p_query, ''))) >= 2
      AND (public.has_role(auth.uid(), 'admin') OR public.has_role(auth.uid(), 'moderator'))
      AND (u.username ILIKE q.pat OR u.display_name ILIKE q.pat)
    ORDER BY u.username

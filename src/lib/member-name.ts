@@ -3,6 +3,7 @@
 // reader may see; the database applies the setting. A visitor sees usernames
 // only, and their requests must not ask for users.display_name at all.
 import { getCachedUser, getSupabase } from './supabase';
+import { logLoadFailure } from './load-error';
 
 const BATCH = 500;
 
@@ -18,8 +19,9 @@ export async function memberNames(ids: Iterable<string | null | undefined>): Pro
   const supabase = getSupabase();
   for (let i = 0; i < list.length; i += BATCH) {
     const { data, error } = await supabase.rpc('member_names', { p_ids: list.slice(i, i + BATCH) });
+    // Without them the usernames stand alone.
     if (error) {
-      console.warn('[member_names]', error.message);
+      logLoadFailure('member names', error);
       continue;
     }
     for (const row of (data ?? []) as Array<{ id: string; display_name: string | null }>) {
@@ -45,7 +47,7 @@ export async function withMemberNames<T>(
 
 /** Console search by username or name (find_members(), staff only): the ids
  *  of up to `limit` (at most 25) members, for a `.in('id', …)` filter.
- *  Shorter than 3 characters, the answer is empty. */
+ *  Shorter than 2 characters (after trimming), the answer is empty. */
 export async function findMemberIds(query: string, limit = 25): Promise<string[]> {
   const { data, error } = await getSupabase().rpc('find_members', { p_query: query, p_limit: limit });
   if (error) throw error;

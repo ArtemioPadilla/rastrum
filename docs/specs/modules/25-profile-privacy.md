@@ -455,7 +455,7 @@ page makes no extra request (usernames only). The observation page paints the
 handle first; the name has its own line, reserved for a signed-in reader from
 the first paint, so nothing moves when it arrives. The console searches by
 username or name through `find_members(q, limit)`: staff only (checked in
-the function), at least 3 characters, at most 25 ids. The search text is not
+the function), at least 2 characters after trimming, at most 25 ids. The search text is not
 kept in the address bar.
 
 **Views and RPCs** that return another member's name use `member_name(u.id)`:
