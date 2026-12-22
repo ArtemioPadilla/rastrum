@@ -86,27 +86,36 @@ async function processOne(
   const ext = entry.ext.replace(/^\./, '');
   const contentType = ext2contentType(entry.ext);
 
-  // 1. Get presigned URL.
+  // 1. Read the file (its size is signed into the upload URL).
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await readFile(entry.path));
+  } catch (err) {
+    recordEntry(log, entry.path, { status: 'failed', error: `read: ${(err as Error).message}` });
+    logLine(`FAIL   ${entry.path}  (read: ${(err as Error).message})`);
+    return;
+  }
+
+  // 2. Get presigned URL.
   let presigned;
   try {
-    presigned = await client.uploadUrl(ext, contentType);
+    presigned = await client.uploadUrl(ext, contentType, bytes.byteLength);
   } catch (err) {
     recordEntry(log, entry.path, { status: 'failed', error: `upload-url: ${(err as Error).message}` });
     logLine(`FAIL   ${entry.path}  (upload-url: ${(err as Error).message})`);
     return;
   }
 
-  // 2. PUT bytes.
+  // 3. PUT bytes.
   try {
-    const bytes = await readFile(entry.path);
-    await putBytes(presigned.upload_url, new Uint8Array(bytes), contentType);
+    await putBytes(presigned.upload_url, bytes, contentType);
   } catch (err) {
     recordEntry(log, entry.path, { status: 'failed', error: `put: ${(err as Error).message}` });
     logLine(`FAIL   ${entry.path}  (put: ${(err as Error).message})`);
     return;
   }
 
-  // 3. Create observation. The auto-tagging trigger from M29 will set
+  // 4. Create observation. The auto-tagging trigger from M29 will set
   //    project_id when the lat/lng falls inside a registered polygon.
   let obsId: string | undefined;
   try {
@@ -129,7 +138,7 @@ async function processOne(
     return;
   }
 
-  // 4. Optional identify pass.
+  // 5. Optional identify pass.
   if (!opts.skipIdentify) {
     try {
       const id = await client.identify({

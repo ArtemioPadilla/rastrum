@@ -1,0 +1,120 @@
+/**
+ * Presigned uploads: content types and sizes per prefix, and which keys can
+ * be signed at all (supabase/functions/_shared/upload-rules.ts).
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  ALLOWED_TYPES,
+  allowedContentType,
+  checkSize,
+  classifyKey,
+  maxBytesFor,
+} from '../../supabase/functions/_shared/upload-rules';
+
+const ME = '22222222-2222-4222-8222-222222222222';
+const OBS = '11111111-1111-4111-8111-111111111111';
+const MB = 1024 * 1024;
+
+describe('classifyKey', () => {
+  it('knows the four key shapes', () => {
+    expect(classifyKey(`observations/${OBS}/b.jpg`, ME)).toEqual({ kind: 'observation', segment: OBS });
+    expect(classifyKey(`avatars/${ME}/me.png`, ME)).toEqual({ kind: 'avatar' });
+    expect(classifyKey(`og/${OBS}.png`, ME)).toEqual({ kind: 'og_observation', observationId: OBS });
+    expect(classifyKey('og/u/ana_01.png', ME)).toEqual({ kind: 'og_user', username: 'ana_01' });
+  });
+
+  it('refuses everything else', () => {
+    for (const key of [
+      `avatars/${OBS}/me.png`,           // someone else's avatar folder
+      `avatars/${ME}/`,
+      'og/anything.html',
+      'og/index.html',
+      `og/${OBS}.html`,
+      `og/${OBS}/x.png`,
+      'og/u/../x.png',
+      'og/u/a.png',                      // not a valid username (too short)
+      'og/u/bad name.png',
+      'og/u/x/y.png',
+      'observations/not-a-uuid/a.jpg',
+      `observations/${OBS}/`,
+      `observations/${OBS}`,
+      `observations/${OBS}/../x.jpg`,
+      `/observations/${OBS}/a.jpg`,
+      `observations//${OBS}/a.jpg`,
+      'index.html',
+      'models/x.onnx',
+      'trash/a.jpg',
+      42,
+    ]) expect(classifyKey(key, ME), String(key)).toBeNull();
+  });
+});
+
+describe('allowedContentType', () => {
+  it('accepts the media the app uploads, with MediaRecorder codecs', () => {
+    expect(allowedContentType('observation', 'image/jpeg')).toBe('image/jpeg');
+    expect(allowedContentType('observation', 'IMAGE/HEIC')).toBe('image/heic');
+    expect(allowedContentType('observation', 'audio/webm;codecs=opus')).toBe('audio/webm');
+    expect(allowedContentType('observation', 'video/webm;codecs=vp9,opus')).toBe('video/webm');
+    expect(allowedContentType('observation', 'video/mp4;codecs=hvc1')).toBe('video/mp4');
+    expect(allowedContentType('observation', 'video/quicktime')).toBe('video/quicktime');
+    expect(allowedContentType('og_observation', 'image/png')).toBe('image/png');
+    expect(allowedContentType('avatar', 'image/webp')).toBe('image/webp');
+  });
+
+  it('refuses anything a browser could run as a page or script, and other parameters', () => {
+    for (const ct of [
+      'text/html', 'text/html; charset=utf-8', 'image/svg+xml', 'application/xhtml+xml', 'application/xml',
+      'text/xml', 'application/javascript', 'text/javascript', 'application/pdf', 'application/octet-stream',
+      'text/plain', '', 'image/jpeg; charset=utf-8', 'image/jpeg;codecs=x;other=1', 'image/jpeg\r\nx: y',
+    ]) {
+      for (const kind of ['observation', 'avatar', 'og_observation', 'og_user'] as const) {
+        expect(allowedContentType(kind, ct), `${kind} ${ct}`).toBeNull();
+      }
+    }
+  });
+
+  it('og/ takes only PNG; avatars only still images', () => {
+    expect(allowedContentType('og_observation', 'image/jpeg')).toBeNull();
+    expect(allowedContentType('og_user', 'image/gif')).toBeNull();
+    expect(allowedContentType('avatar', 'video/mp4')).toBeNull();
+    for (const kind of Object.keys(ALLOWED_TYPES) as Array<keyof typeof ALLOWED_TYPES>) {
+      expect(ALLOWED_TYPES[kind].every((t) => /^(image|audio|video)\//.test(t) && !t.includes('svg'))).toBe(true);
+    }
+  });
+});
+
+describe('checkSize', () => {
+  it('signs a declared size up to the cap; none is still served (installed clients)', () => {
+    expect(checkSize('observation', 'image/jpeg', 1234)).toEqual({ ok: true, size: 1234 });
+    expect(checkSize('observation', 'image/jpeg', undefined)).toEqual({ ok: true, size: null });
+    expect(checkSize('observation', 'image/jpeg', 26 * MB)).toEqual({ ok: false, reason: 'too_large' });
+    expect(checkSize('observation', 'video/mp4', 150 * MB)).toEqual({ ok: true, size: 150 * MB });
+    expect(checkSize('og_observation', 'image/png', 3 * MB)).toEqual({ ok: false, reason: 'too_large' });
+    for (const bad of [0, -1, 1.5, '100', Number.NaN]) {
+      expect(checkSize('observation', 'image/jpeg', bad)).toEqual({ ok: false, reason: 'bad_size' });
+    }
+    expect(maxBytesFor('avatar', 'image/png')).toBe(5 * MB);
+  });
+});
+
+describe('wiring', () => {
+  const read = (p: string) => readFileSync(join(__dirname, '../..', p), 'utf8');
+  it('get-upload-url and api /upload-url sign content-type (and the size)', () => {
+    for (const p of ['supabase/functions/get-upload-url/index.ts', 'supabase/functions/api/index.ts']) {
+      const src = read(p);
+      expect(src, p).toContain("signableHeaders: new Set(['content-type'])");
+      expect(src, p).toContain('ContentLength: sized.size');
+      expect(src, p).toMatch(/allowedContentType\(/);
+    }
+    const g = read('supabase/functions/get-upload-url/index.ts');
+    expect(g).toContain('classifyKey(body.key, user.id)');
+    expect(g).not.toContain('STATIC_PREFIXES');
+  });
+
+  it('the PWA and the CLI send the size', () => {
+    expect(read('src/lib/upload.ts')).toContain('body: { key, contentType, size: blob.size }');
+    expect(read('cli/src/cli.ts')).toContain('client.uploadUrl(ext, contentType, bytes.byteLength)');
+  });
+});

@@ -105,7 +105,9 @@ async function uploadToR2(
   const buildVersion = (import.meta.env.PUBLIC_BUILD_VERSION as string | undefined)
     ?? new Date().toISOString().slice(0, 10);
   const { data, error } = await supabase.functions.invoke<PresignedResponse>('get-upload-url', {
-    body: { key, contentType },
+    // size is signed into the URL (with contentType), so the PUT below must
+    // send exactly this blob with exactly this Content-Type.
+    body: { key, contentType, size: blob.size },
     headers: { 'x-rastrum-build': buildVersion },
   });
   if (error || !data) throw error ?? new Error('Failed to get presigned URL');

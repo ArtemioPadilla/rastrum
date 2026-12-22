@@ -51,8 +51,9 @@ export class ApiClient {
     return res.json() as Promise<T>;
   }
 
-  uploadUrl(ext: string, contentType?: string): Promise<UploadUrlResponse> {
-    return this.post<UploadUrlResponse>('upload-url', { ext, content_type: contentType });
+  /** `size` (bytes) is signed into the URL, so the PUT must send exactly that many bytes. */
+  uploadUrl(ext: string, contentType?: string, size?: number): Promise<UploadUrlResponse> {
+    return this.post<UploadUrlResponse>('upload-url', { ext, content_type: contentType, size });
   }
 
   observe(input: {
