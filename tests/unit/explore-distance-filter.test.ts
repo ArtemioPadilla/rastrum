@@ -1,234 +1,115 @@
 /**
- * explore-distance-filter.test.ts — unit tests for the ExploreRecentView
- * distance filter logic added in issue #712.
- *
- * Tests the pure functions extracted from ExploreRecentView.astro:
- *   - haversineKm: distance computation (shared with HomeNearby)
- *   - applyDistanceFilter: filter predicate with/without _distKm
- *   - Distance button label generation
- *   - getCachedLoc / setCachedLoc: sessionStorage TTL logic
+ * Explore → Recent's distance filter (#712), from src/lib/user-location.ts,
+ * which ExploreRecentView.astro imports. Rows are judged by location_public,
+ * the point the reader may see; the reader's own location stays in
+ * sessionStorage.
  */
 import { describe, it, expect } from 'vitest';
+import {
+  withinKm, publicPoint, distanceLabel, DISTANCE_RADII, haversineKm,
+  getCachedUserLocation, setCachedUserLocation, USER_LOCATION_KEY,
+} from '../../src/lib/user-location';
 
-// ── Types (mirror ExploreRecentView Row) ──────────────────────────────────────
+const CDMX = { lat: 19.4326, lng: -99.1332 };
+// GeoJSON as PostgREST can return it; [lng, lat].
+const at = (lat: number, lng: number) => ({ type: 'Point', coordinates: [lng, lat] });
+// Due north of CDMX: 1° of latitude ≈ 111.19 km.
+const north = (km: number) => at(CDMX.lat + km / 111.19, CDMX.lng);
 
-interface Row {
-  id: string;
-  observed_at: string;
-  state_province: string | null;
-  observer_id: string;
-  identifications: unknown;
-  media_files: unknown[];
-  users: unknown;
-}
+type Row = { id: string; location_public: unknown };
+const rows: Row[] = [
+  { id: 'r3', location_public: north(3) },
+  { id: 'r8', location_public: north(8) },
+  { id: 'r20', location_public: north(20) },
+  { id: 'r40', location_public: north(40) },
+  { id: 'hidden', location_public: null },
+];
+const ids = (rs: Row[]) => rs.map((r) => r.id);
+const filter = (km: number | null, reader: typeof CDMX | null = CDMX) =>
+  ids(withinKm(rows, reader, km, (r) => publicPoint(r.location_public)));
 
-type RowWithDist = Row & { _distKm?: number };
-
-// ── Extracted pure functions ───────────────────────────────────────────────────
-
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function applyDistanceFilter(
-  rows: Row[],
-  distanceFilterKm: number | null,
-  _userLat: number | null,
-  _userLng: number | null,
-): Row[] {
-  if (distanceFilterKm === null) return rows;
-  return (rows as RowWithDist[]).filter((r) => {
-    if (typeof r._distKm === 'number') return r._distKm <= distanceFilterKm;
-    return true; // no coord data — include conservatively
-  });
-}
-
-const LOCATION_TTL_MS = 5 * 60 * 1000;
-interface CachedLoc { lat: number; lng: number; ts: number; }
-
-function getCachedLoc(store: Map<string, string>, key: string, now: number): { lat: number; lng: number } | null {
-  const raw = store.get(key);
-  if (!raw) return null;
-  try {
-    const loc: CachedLoc = JSON.parse(raw);
-    if (now - loc.ts > LOCATION_TTL_MS) return null;
-    return { lat: loc.lat, lng: loc.lng };
-  } catch { return null; }
-}
-
-function setCachedLoc(store: Map<string, string>, key: string, lat: number, lng: number, now: number): void {
-  store.set(key, JSON.stringify({ lat, lng, ts: now }));
-}
-
-function makeDistanceButton(km: number | null, active: boolean, labelAll: string, labelKmTpl: string): string {
-  const label = km === null ? labelAll : labelKmTpl.replace('{{km}}', String(km));
-  return `<button data-km="${km === null ? '' : km}" aria-pressed="${active}">${label}</button>`;
-}
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function makeRow(id: string, distKm?: number): RowWithDist {
-  return {
-    id,
-    observed_at: '2026-05-01T10:00:00Z',
-    state_province: null,
-    observer_id: 'u1',
-    identifications: null,
-    media_files: [],
-    users: null,
-    _distKm: distKm,
-  };
-}
-
-// ── Tests: applyDistanceFilter ────────────────────────────────────────────────
-
-describe('applyDistanceFilter', () => {
-  const rows: Row[] = [
-    makeRow('r1', 3),
-    makeRow('r2', 8),
-    makeRow('r3', 12),
-    makeRow('r4', 30),
-    makeRow('r5'), // no distance data
-  ];
-
-  it('returns all rows when filter is null (All)', () => {
-    const result = applyDistanceFilter(rows, null, 19.43, -99.13);
-    expect(result).toHaveLength(5);
+describe('withinKm', () => {
+  it('keeps every row for "All" or without a reader location', () => {
+    expect(filter(null)).toEqual(ids(rows));
+    expect(filter(5, null)).toEqual(ids(rows));
   });
 
-  it('filters to rows within 5 km', () => {
-    const result = applyDistanceFilter(rows, 5, 19.43, -99.13);
-    // r1 (3 km), r5 (no data — included conservatively)
-    const ids = result.map(r => r.id);
-    expect(ids).toContain('r1');
-    expect(ids).not.toContain('r2');
-    expect(ids).not.toContain('r3');
-    expect(ids).not.toContain('r4');
-    expect(ids).toContain('r5'); // no coord — included conservatively
+  it.each([
+    [5, ['r3']],
+    [10, ['r3', 'r8']],
+    [25, ['r3', 'r8', 'r20']],
+    [50, ['r3', 'r8', 'r20', 'r40']],
+  ])('within %d km', (km, want) => {
+    expect(filter(km)).toEqual(want);
   });
 
-  it('filters to rows within 10 km', () => {
-    const result = applyDistanceFilter(rows, 10, 19.43, -99.13);
-    const ids = result.map(r => r.id);
-    expect(ids).toContain('r1');
-    expect(ids).toContain('r2');
-    expect(ids).not.toContain('r3');
-    expect(ids).not.toContain('r4');
-    expect(ids).toContain('r5'); // conservatively included
+  it('leaves out a row with no public location once a radius is chosen', () => {
+    expect(filter(1000)).not.toContain('hidden');
   });
 
-  it('filters to rows within 25 km', () => {
-    const result = applyDistanceFilter(rows, 25, 19.43, -99.13);
-    const ids = result.map(r => r.id);
-    expect(ids).toContain('r1');
-    expect(ids).toContain('r2');
-    expect(ids).toContain('r3');
-    expect(ids).not.toContain('r4');
-    expect(ids).toContain('r5');
+  it('keeps a row exactly on the radius', () => {
+    const edge = [{ id: 'edge', location_public: at(CDMX.lat, CDMX.lng) }];
+    expect(withinKm(edge, CDMX, 0, (r) => publicPoint(r.location_public))).toHaveLength(1);
   });
 
-  it('includes all when filter is 50 km', () => {
-    const result = applyDistanceFilter(rows, 50, 19.43, -99.13);
-    expect(result).toHaveLength(5);
-  });
-
-  it('includes rows at exactly the boundary distance', () => {
-    const exact = [makeRow('boundary', 10)];
-    const result = applyDistanceFilter(exact, 10, 19.43, -99.13);
-    expect(result).toHaveLength(1);
-  });
-
-  it('returns empty array when all rows are beyond filter radius', () => {
-    const far = [makeRow('far1', 100), makeRow('far2', 200)];
-    const result = applyDistanceFilter(far, 5, 19.43, -99.13);
-    // No rows with _distKm ≤ 5; no rows without _distKm
-    expect(result).toHaveLength(0);
+  it('reads PostgREST EWKB hex as well as GeoJSON', () => {
+    // SRID 4326 point (lng -99.1332, lat 19.4326), little-endian EWKB.
+    const buf = Buffer.alloc(25);
+    buf.writeUInt8(1, 0); buf.writeUInt32LE(0x20000001, 1); buf.writeUInt32LE(4326, 5);
+    buf.writeDoubleLE(CDMX.lng, 9); buf.writeDoubleLE(CDMX.lat, 17);
+    expect(publicPoint(buf.toString('hex'))).toEqual(CDMX);
   });
 });
 
-// ── Tests: haversineKm ────────────────────────────────────────────────────────
-
-describe('haversineKm (explore)', () => {
-  it('returns 0 for same point', () => {
-    expect(haversineKm(19.43, -99.13, 19.43, -99.13)).toBeCloseTo(0, 3);
+describe('haversineKm', () => {
+  it('is 0 for the same point and symmetric', () => {
+    expect(haversineKm(19.43, -99.13, 19.43, -99.13)).toBeCloseTo(0, 6);
+    expect(haversineKm(19.43, -99.13, 20.67, -103.35)).toBeCloseTo(haversineKm(20.67, -103.35, 19.43, -99.13), 9);
   });
 
-  it('10 km radius covers nearby point', () => {
-    // ~9 km north of CDMX
-    const km = haversineKm(19.43, -99.13, 19.511, -99.13);
-    expect(km).toBeLessThan(10);
-  });
-
-  it('10 km radius excludes distant point', () => {
-    // ~60 km north
-    const km = haversineKm(19.43, -99.13, 19.97, -99.13);
-    expect(km).toBeGreaterThan(10);
+  it('CDMX → Guadalajara is about 460 km', () => {
+    expect(haversineKm(19.4326, -99.1332, 20.6597, -103.3496)).toBeGreaterThan(450);
+    expect(haversineKm(19.4326, -99.1332, 20.6597, -103.3496)).toBeLessThan(470);
   });
 });
 
-// ── Tests: distance button label generation ───────────────────────────────────
-
-describe('makeDistanceButton', () => {
-  it('generates "All" button for null radius', () => {
-    const btn = makeDistanceButton(null, true, 'All', '{{km}} km');
-    expect(btn).toContain('data-km=""');
-    expect(btn).toContain('aria-pressed="true"');
-    expect(btn).toContain('>All<');
+describe('distance buttons', () => {
+  it('offers All, 5, 10, 25 and 50 km', () => {
+    expect([...DISTANCE_RADII]).toEqual([null, 5, 10, 25, 50]);
   });
 
-  it('generates km button with correct label', () => {
-    const btn = makeDistanceButton(10, false, 'All', '{{km}} km');
-    expect(btn).toContain('data-km="10"');
-    expect(btn).toContain('aria-pressed="false"');
-    expect(btn).toContain('>10 km<');
-  });
-
-  it('uses custom km template', () => {
-    const btn = makeDistanceButton(25, false, 'Todos', '{{km}} km de ti');
-    expect(btn).toContain('>25 km de ti<');
-  });
-
-  it('generates buttons for all standard radii', () => {
-    const radii: (number | null)[] = [null, 5, 10, 25, 50];
-    const btns = radii.map(km => makeDistanceButton(km, km === null, 'All', '{{km}} km'));
-    expect(btns).toHaveLength(5);
-    expect(btns[0]).toContain('All');
-    expect(btns[1]).toContain('5 km');
-    expect(btns[4]).toContain('50 km');
+  it('labels them from the page strings', () => {
+    expect(distanceLabel(null, 'Todos', '{{km}} km de ti')).toBe('Todos');
+    expect(distanceLabel(25, 'Todos', '{{km}} km de ti')).toBe('25 km de ti');
   });
 });
 
-// ── Tests: getCachedLoc / setCachedLoc ───────────────────────────────────────
+describe('reader location cache', () => {
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, m }; };
+  const now = Date.parse('2026-12-22T12:00:00Z');
 
-describe('getCachedLoc / setCachedLoc (explore)', () => {
-  const KEY = 'rastrum.user_location';
-
-  it('returns null when store is empty', () => {
-    const store = new Map<string, string>();
-    expect(getCachedLoc(store, KEY, Date.now())).toBeNull();
+  it('round-trips under rastrum.user_location for 5 minutes', () => {
+    const s = store();
+    setCachedUserLocation(19.43, -99.13, s, now);
+    expect([...s.m.keys()]).toEqual([USER_LOCATION_KEY]);
+    expect(getCachedUserLocation(s, now + 5 * 60_000)).toEqual({ lat: 19.43, lng: -99.13 });
+    expect(getCachedUserLocation(s, now + 5 * 60_000 + 1)).toBeNull();
   });
 
-  it('round-trips lat/lng through cache', () => {
-    const store = new Map<string, string>();
-    const now = Date.now();
-    setCachedLoc(store, KEY, 20.66, -103.35, now);
-    const result = getCachedLoc(store, KEY, now);
-    expect(result!.lat).toBe(20.66);
-    expect(result!.lng).toBe(-103.35);
+  it('is empty when nothing or something unreadable is stored', () => {
+    const s = store();
+    expect(getCachedUserLocation(s, now)).toBeNull();
+    s.setItem(USER_LOCATION_KEY, '{bad json}');
+    expect(getCachedUserLocation(s, now)).toBeNull();
   });
+});
 
-  it('returns null when expired', () => {
-    const store = new Map<string, string>();
-    const now = Date.now();
-    setCachedLoc(store, KEY, 19.43, -99.13, now - LOCATION_TTL_MS - 1);
-    expect(getCachedLoc(store, KEY, now)).toBeNull();
+describe('ExploreRecentView wiring', () => {
+  it('selects location_public and never puts the reader location in the URL', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync('src/components/ExploreRecentView.astro', 'utf8');
+    expect(src).toMatch(/vital_status, location_public,/);
+    expect(src).toContain("from '../lib/user-location'");
+    expect(src).not.toMatch(/searchParams\.set\(['"](lat|lng|near)/);
   });
 });
