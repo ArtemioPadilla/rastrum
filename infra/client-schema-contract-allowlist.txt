@@ -15,13 +15,9 @@ src/components/SuggestIdModal.astro | unknown-column | user_streaks.current_stre
 src/lib/pool-analytics.ts | unknown-rpc | pool_unique_users   # RPC not in the schema
 src/lib/share-obs/best-shot.ts | unknown-relation | reactions   # table is observation_reactions / identification_reactions
 supabase/functions/_shared/sponsorship.ts | unknown-column | users.email   # email lives in auth.users, not public.users
-supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license   # column is on users (observer_license), observations has license
-supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license (update)   # column is on users (observer_license), observations has license
 supabase/functions/generate-wrapped/index.ts | unknown-column | taxa.thumbnail_url   # column not in taxa
 supabase/functions/generate-wrapped/index.ts | unknown-embed | observations -> observation_photos   # no such relation (media_files)
 supabase/functions/generate-wrapped/index.ts | unknown-relation | export_jobs   # table not in the schema
-supabase/functions/sponsorships/index.ts | value-not-allowed | admin_audit.op = 'ai_pool_delete'   # admin_audit.op CHECK lacks this value; the audit row is rejected
-supabase/functions/sponsorships/index.ts | value-not-allowed | admin_audit.op = 'ai_pool_update'   # admin_audit.op CHECK lacks this value; the audit row is rejected
 supabase/functions/stripe-webhook/index.ts | unknown-column | users.subscription_tier (update)   # column not in users
 supabase/functions/weekly-digest/index.ts | unknown-column | observations.scientific_name   # name is on taxa / identifications, not observations
 supabase/functions/weekly-digest/index.ts | unknown-column | observations.share_token   # column not in observations

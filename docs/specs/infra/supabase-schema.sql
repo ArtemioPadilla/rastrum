@@ -4770,7 +4770,7 @@ AS $$
   WITH relevant_jobs AS (
     SELECT j.jobid, j.jobname, j.schedule
     FROM cron.job j
-    WHERE j.jobname ~ '^(streak-|badges-|enrich-|plantnet-|recompute-|refresh-|nightly-)'
+    WHERE j.jobname ~ '^(streaks?-|badges-|enrich-|plantnet-|recompute-|refresh-|nightly-)'
   ),
   last_runs AS (
     SELECT DISTINCT ON (r.jobid)
@@ -5468,6 +5468,10 @@ ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_pause';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_unpause';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_revoke';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_quota_hit';
+-- The sponsorships Edge Function audits pool edits and soft-deletes with
+-- these ops; without them each of those audit rows was rejected.
+ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_pool_update';
+ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_pool_delete';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'vault_failure';
 
 -- 15. Helper para increment atómico del bucket de rate limit.
