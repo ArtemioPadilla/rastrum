@@ -38,9 +38,10 @@ import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { computeSunset, inGoldenHourPromptWindow, tzLocalDate } from '../_shared/sun.ts';
 import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '../_shared/web-push.ts';
 import { isLunarEventToday } from '../_shared/moon.ts';
-import { rainCellKey, rainfallForCells, type RainLookup } from '../_shared/weather.ts';
+import { rainCellKey, rainfallForCells } from '../_shared/weather.ts';
 import { readPoint, type LngLat } from '../_shared/geo.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { buildDay3Nudge, day3SignupWindow, pickAfterRain, sentToday } from './picks.ts';
 import { countVerdict, newConsentCounts, pushVerdict, triggerAllowed, type ConsentRow } from '../_shared/push-consent.ts';
 
 interface KairosRow {
@@ -82,23 +83,6 @@ interface LastPointRow {
 const FALLBACK_LAT = 19.4326;
 const FALLBACK_LNG = -99.1332;
 const FALLBACK_TZ  = 'America/Mexico_City';
-const AFTER_RAIN_THRESHOLD_MM = 5;
-
-// ── Day-3 nudge push payloads ────────────────────────────────────────
-function buildDay3Nudge(lang: 'en' | 'es', weatherContext?: string | null): { title: string; body: string; url: string } {
-  const weatherLine = weatherContext ? `\n${weatherContext}` : '';
-  return lang === 'es'
-    ? {
-        title: '¡Sal a explorar! 🌿',
-        body: `Ya llevas 3 días en Rastrum y aún no has registrado tu primera observación.${weatherLine} ¿Qué hay afuera hoy?`,
-        url: '/es/observar/',
-      }
-    : {
-        title: 'Go explore! 🌿',
-        body: `You've been on Rastrum for 3 days but haven't logged your first observation yet.${weatherLine} What's out there today?`,
-        url: '/en/observe/',
-      };
-}
 
 // ── Golden-hour pick ─────────────────────────────────────────────────
 
@@ -118,25 +102,6 @@ function pickGoldenHour(params: {
     if (sentDate === tzLocalDate(tz, now)) return false;
   }
   return true;
-}
-
-// ── After-rain pick ──────────────────────────────────────────────────
-
-function sentToday(tz: string, lastSentAt: string | null, now: Date): boolean {
-  return !!lastSentAt && tzLocalDate(tz, new Date(lastSentAt)) === tzLocalDate(tz, now);
-}
-
-/** true / false, or 'unknown' when the cell's rain could not be read this run. */
-function pickAfterRain(params: {
-  cell: string | null; rain: RainLookup | null; tz: string; lastSentAt: string | null; now: Date;
-}): boolean | 'unknown' {
-  const { cell, rain, tz, lastSentAt, now } = params;
-  if (sentToday(tz, lastSentAt, now)) return false;
-  // No observed location: rain at a fallback point says nothing about the user.
-  if (!cell) return false;
-  const mm = rain?.mm.get(cell);
-  if (mm === undefined) return 'unknown';
-  return mm >= AFTER_RAIN_THRESHOLD_MM;
 }
 
 // ── Lunar event pick ─────────────────────────────────────────────────
@@ -188,14 +153,13 @@ export async function handler(
   let capWriteErrors = 0;
   let cleanupErrors = 0;
   {
-    const since4d = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1_000).toISOString();
-    const since3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000).toISOString();
+    const day3 = day3SignupWindow(now);
 
     const { data: day3Users, error: day3UsersErr } = await db
       .from('users')
       .select('id, created_at, observation_count, notification_prefs, timezone')
-      .gte('created_at', since4d)
-      .lte('created_at', since3d)
+      .gte('created_at', day3.from)
+      .lte('created_at', day3.to)
       .eq('observation_count', 0)
       .returns<Day3NudgeUser[]>();
     if (day3UsersErr) readErrors++;

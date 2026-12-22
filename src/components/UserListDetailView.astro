@@ -198,12 +198,14 @@ const labels = {
     const supabase = getSupabase();
     const safeQ = q.replace(/[,()"'\\*]/g, ' ').trim();
     if (!safeQ) return;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('taxa')
       .select('id, scientific_name, name_en:common_name_en, name_es:common_name_es')
       // Commas, parentheses and quotes are PostgREST filter syntax.
       .or(`scientific_name.ilike.%${safeQ}%,common_name_en.ilike.%${safeQ}%,common_name_es.ilike.%${safeQ}%`)
       .limit(8);
+    // Suggestions are a help: none on a failed read, and the cause is logged.
+    if (error) logLoadFailure('list taxon suggestions', error);
     const rows = (data ?? []) as SuggestTaxon[];
     if (!rows.length) { suggestions.classList.add('hidden'); return; }
     suggestions.innerHTML = rows.map(r => {

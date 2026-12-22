@@ -3360,6 +3360,7 @@
     "kb_nav_errors": "Errores de funciones",
     "kb_nav_anomalies": "Ir a Anomalías",
     "kb_nav_forensics": "Ir a Forenses",
+    "no_such_user": "No hay ningún usuario con ese nombre, así que no se hizo nada.",
     "kb_nav_webhooks": "Ir a Webhooks",
     "kb_nav_proposals": "Ir a Propuestas",
     "kb_nav_badges": "Ir a Insignias",

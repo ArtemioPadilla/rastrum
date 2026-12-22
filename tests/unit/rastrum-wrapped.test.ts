@@ -10,11 +10,16 @@ import {
   aggregateWrapped,
   isWrappedCacheFresh,
   WRAPPED_CACHE_TTL_MS,
+  WRAPPED_PAYLOAD_VERSION,
+  type WrappedMedia,
   type WrappedObservation,
 } from '../../supabase/functions/generate-wrapped/stats';
 
 const taxon = (es: string, nom059: string | null = null) => ({
-  common_name_es: es, common_name_en: null, thumbnail_url: null, nom059_status: nom059,
+  common_name_es: es, common_name_en: null, nom059_status: nom059,
+});
+const photo = (url: string, extra: Partial<WrappedMedia> = {}): WrappedMedia => ({
+  url, thumbnail_url: null, is_primary: false, media_type: 'photo', deleted_at: null, ...extra,
 });
 let n = 0;
 function obs(p: Omit<Partial<WrappedObservation>, 'reactions'> & { sci?: string; nom059?: string | null; reactions?: number }): WrappedObservation {
@@ -23,7 +28,7 @@ function obs(p: Omit<Partial<WrappedObservation>, 'reactions'> & { sci?: string;
     id: p.id ?? `o${n}`,
     observed_at: p.observed_at ?? '2026-05-01T12:00:00Z',
     habitat: p.habitat ?? null,
-    photos: p.photos ?? [],
+    media: p.media ?? [],
     identifications: p.sci ? [{ scientific_name: p.sci, is_primary: true, taxa: taxon(p.sci, p.nom059 ?? null) }] : [],
     reactions: typeof p.reactions === 'number' ? [{ count: p.reactions }] : [],
   };
@@ -74,15 +79,30 @@ describe('Rastrum Wrapped (#725)', () => {
     expect(aggregateWrapped([]).first_obs_date).toBeNull();
   });
 
-  it('top photo is the most-reacted observation, primary photo first', () => {
+  it('top photo is the most-reacted observation that still has a photo, primary photo first', () => {
     const s = aggregateWrapped([
-      obs({ id: 'a', reactions: 2, photos: [{ photo_url: 'a.jpg', is_primary: true }] }),
-      obs({ id: 'b', reactions: 5, photos: [{ photo_url: 'b1.jpg', is_primary: false }, { photo_url: 'b2.jpg', is_primary: true }] }),
-      obs({ id: 'c', reactions: 5, photos: [{ photo_url: 'c.jpg', is_primary: true }] }),
+      obs({ id: 'a', reactions: 2, media: [photo('a.jpg', { is_primary: true })] }),
+      obs({ id: 'b', reactions: 5, media: [photo('b1.jpg'), photo('b2.jpg', { is_primary: true })] }),
+      obs({ id: 'c', reactions: 5, media: [photo('c.jpg', { is_primary: true })] }),
+      obs({ id: 'd', reactions: 9, media: [photo('d.jpg', { deleted_at: '2026-05-02T00:00:00Z' }), photo('d.mp3', { media_type: 'audio' })] }),
+      obs({ id: 'e', reactions: 20 }),
     ]);
     expect(s.top_photo_obs_id).toBe('b');
     expect(s.top_photo_url).toBe('b2.jpg');
-    expect(aggregateWrapped([obs({ reactions: 0 })]).top_photo_obs_id).toBeNull();
+    expect(aggregateWrapped([obs({ reactions: 0, media: [photo('x.jpg')] })]).top_photo_obs_id).toBeNull();
+  });
+
+  it('a species\' picture is the person\'s own earliest live photo of it, thumbnail first', () => {
+    const s = aggregateWrapped([
+      obs({ sci: 'Ara macao' }),
+      obs({ sci: 'Ara macao', media: [photo('gone.jpg', { deleted_at: '2026-05-02T00:00:00Z' })] }),
+      obs({ sci: 'Ara macao', media: [photo('full.jpg', { thumbnail_url: 'thumb.jpg' })] }),
+      obs({ sci: 'Ara macao', media: [photo('later.jpg')] }),
+      obs({ sci: 'Zea mays', media: [photo('zea.jpg')] }),
+      obs({ sci: 'Pinus', media: [photo('song.mp3', { media_type: 'audio' })] }),
+    ]);
+    const pic = Object.fromEntries(s.top_species.map((t) => [t.scientific_name, t.thumbnail_url]));
+    expect(pic).toEqual({ 'Ara macao': 'thumb.jpg', 'Zea mays': 'zea.jpg', Pinus: null });
   });
 
   it('counts threatened species once each', () => {
@@ -90,10 +110,15 @@ describe('Rastrum Wrapped (#725)', () => {
     expect(s.threatened_species_count).toBe(1);
   });
 
-  it('the cache is fresh for 24 h', () => {
+  it('a cached payload is served only while fresh and of the current version', () => {
     const now = Date.parse('2026-06-01T12:00:00Z');
-    expect(isWrappedCacheFresh(new Date(now - WRAPPED_CACHE_TTL_MS + 1000).toISOString(), now)).toBe(true);
-    expect(isWrappedCacheFresh(new Date(now - WRAPPED_CACHE_TTL_MS - 1000).toISOString(), now)).toBe(false);
+    const at = (ms: number) => new Date(now - ms).toISOString();
+    const current = { version: WRAPPED_PAYLOAD_VERSION };
+    expect(isWrappedCacheFresh({ generated_at: at(WRAPPED_CACHE_TTL_MS - 1000), payload: current }, now)).toBe(true);
+    expect(isWrappedCacheFresh({ generated_at: at(WRAPPED_CACHE_TTL_MS + 1000), payload: current }, now)).toBe(false);
+    expect(isWrappedCacheFresh({ generated_at: at(1000), payload: {} }, now)).toBe(false);
+    expect(isWrappedCacheFresh({ generated_at: at(1000), payload: { version: WRAPPED_PAYLOAD_VERSION - 1 } }, now)).toBe(false);
+    expect(isWrappedCacheFresh({ generated_at: at(1000), payload: null }, now)).toBe(false);
     expect(WRAPPED_CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000);
   });
 
@@ -101,7 +126,8 @@ describe('Rastrum Wrapped (#725)', () => {
     const src = readFileSync('supabase/functions/generate-wrapped/index.ts', 'utf-8');
     expect(src).toMatch(/const stats = aggregateWrapped\(\(obsData \?\? \[\]\)/);
     expect(src).toContain('...stats,');
-    expect(src).toContain('isWrappedCacheFresh(cached.generated_at)');
+    expect(src).toContain('if (cached && isWrappedCacheFresh(cached)) {');
+    expect(src).toContain('version: WRAPPED_PAYLOAD_VERSION,');
   });
 
   it('EF file exists and references wrapped_cache', () => {

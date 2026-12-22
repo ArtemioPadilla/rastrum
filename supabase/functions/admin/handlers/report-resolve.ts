@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
+import { afterSnapshot } from '../_shared/snapshot.ts';
 
 const Payload = z.object({ report_id: z.string().uuid() });
 type Payload = z.infer<typeof Payload>;
@@ -25,7 +26,8 @@ export const reportResolveHandler: ActionHandler<Payload> = {
     }
     const { error } = await admin.from('reports').update({ status: 'resolved' }).eq('id', payload.report_id);
     if (error) throw new Error(`report.resolve: ${error.message}`);
-    const { data: after } = await admin.from('reports').select('*').eq('id', payload.report_id).maybeSingle();
+    const { data: afterRow, error: afterErr } = await admin.from('reports').select('*').eq('id', payload.report_id).maybeSingle();
+    const after = afterSnapshot(afterRow, afterErr);
     return { before, after, target: { type: 'report', id: payload.report_id } };
   },
 };

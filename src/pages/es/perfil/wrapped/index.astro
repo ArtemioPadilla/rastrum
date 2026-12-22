@@ -108,7 +108,7 @@ const lang = 'es';
 </BaseLayout>
 
 <script>
-  import {getCachedSession, getCachedUser, getSupabase} from '../../../../lib/supabase';
+  import {getCachedSession, getCachedUser} from '../../../../lib/supabase';
   import { escapeHtml } from '../../../../lib/escape';
   import { yearParam } from '../../../../lib/page-params';
 
@@ -140,12 +140,12 @@ const lang = 'es';
   function setText(id: string, val: string) { const el = document.getElementById(id); if (el) el.textContent = val; }
 
   async function load() {
-    const supabase = getSupabase();
     const user = await getCachedUser();
     if (!user) { hide(loadingEl); show(errorEl); return; }
 
     try {
-      const fnUrl = `${(import.meta.env.PUBLIC_SUPABASE_URL as string)}/functions/v1/generate-wrapped?year=${year}&user_id=${user.id}`;
+      // Wrapped is always the signed-in person's own: the token says who.
+      const fnUrl = `${(import.meta.env.PUBLIC_SUPABASE_URL as string)}/functions/v1/generate-wrapped?year=${year}`;
       const token = (await getCachedSession())?.access_token;
       const res = await fetch(fnUrl, { headers: { Authorization: `Bearer ${token ?? ''}` } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

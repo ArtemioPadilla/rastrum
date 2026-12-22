@@ -12,9 +12,10 @@
 import { serve } from '@std/http/server';
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
-import { aggregateWrapped, isWrappedCacheFresh, type WrappedObservation } from './stats.ts';
+import { aggregateWrapped, isWrappedCacheFresh, WRAPPED_PAYLOAD_VERSION, type WrappedObservation } from './stats.ts';
 
 interface WrappedPayload {
+  version: number;
   year: number;
   total_observations: number;
   total_species: number;
@@ -31,8 +32,14 @@ interface WrappedPayload {
   generated_at: string;
 }
 
+const failed = () => new Response('Could not build Wrapped', { status: 500 });
+
+/**
+ * Wrapped is always the signed-in person's own: the person comes from the
+ * request's token, and the cache is keyed by that person. A `user_id` in the
+ * query is ignored (older pages still send one).
+ */
 export async function handler(req: Request): Promise<Response> {
-  // Auth: the caller must be authenticated (JWT checked by Supabase gateway)
   const authHeader = req.headers.get('Authorization');
   if (!authHeader?.startsWith('Bearer ')) {
     return new Response('Unauthorized', { status: 401 });
@@ -42,36 +49,30 @@ export async function handler(req: Request): Promise<Response> {
   const role_env = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url_env || !role_env) return new Response('Function not configured', { status: 500 });
 
-  // Parse query params
-  const reqUrl = new URL(req.url);
-  const yearStr = reqUrl.searchParams.get('year');
-  const userId  = reqUrl.searchParams.get('user_id');
-  if (!yearStr || !userId) {
-    return new Response('Missing year or user_id', { status: 400 });
-  }
+  const yearStr = new URL(req.url).searchParams.get('year');
+  if (!yearStr) return new Response('Missing year', { status: 400 });
   const year = parseInt(yearStr, 10);
   if (isNaN(year) || year < 2020 || year > new Date().getUTCFullYear()) {
     return new Response('Invalid year', { status: 400 });
   }
 
   const db = createClient(url_env, role_env);
+  const { data: authData, error: authError } = await db.auth.getUser(authHeader.slice('Bearer '.length).trim());
+  const userId = authData?.user?.id;
+  if (authError || !userId) return new Response('Unauthorized', { status: 401 });
 
-  // -------------------------------------------------------------------------
-  // Check cache first
-  // -------------------------------------------------------------------------
-  const { data: cached } = await db
+  const { data: cached, error: cacheError } = await db
     .from('wrapped_cache')
     .select('payload, generated_at')
     .eq('user_id', userId)
     .eq('year', year)
     .maybeSingle<{ payload: WrappedPayload; generated_at: string }>();
+  if (cacheError) return failed();
 
-  if (cached) {
-    if (isWrappedCacheFresh(cached.generated_at)) {
-      return new Response(JSON.stringify(cached.payload), {
-        headers: { 'content-type': 'application/json', 'x-cache': 'HIT' },
-      });
-    }
+  if (cached && isWrappedCacheFresh(cached)) {
+    return new Response(JSON.stringify(cached.payload), {
+      headers: { 'content-type': 'application/json', 'x-cache': 'HIT' },
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -81,7 +82,7 @@ export async function handler(req: Request): Promise<Response> {
   const yearEnd   = `${year}-12-31T23:59:59Z`;
 
   // Total observations
-  const { count: totalObs } = await db
+  const { count: totalObs, error: countError } = await db
     .from('observations')
     .select('id', { count: 'exact', head: true })
     .eq('observer_id', userId)
@@ -90,14 +91,14 @@ export async function handler(req: Request): Promise<Response> {
     .lte('observed_at', yearEnd);
 
   // Observations with identifications for species/habitat/photo data
-  const { data: obsData } = await db
+  const { data: obsData, error: obsError } = await db
     .from('observations')
     .select(`
       id, observed_at, habitat,
-      photos:observation_photos(photo_url, is_primary),
+      media:media_files(url, thumbnail_url, is_primary, media_type, deleted_at),
       identifications(
-        taxon_id, scientific_name, is_primary, is_research_grade,
-        taxa(common_name_es, common_name_en, nom059_status, thumbnail_url)
+        scientific_name, is_primary,
+        taxa(common_name_es, common_name_en, nom059_status)
       ),
       reactions:observation_reactions(count)
     `)
@@ -111,23 +112,26 @@ export async function handler(req: Request): Promise<Response> {
   const stats = aggregateWrapped((obsData ?? []) as unknown as WrappedObservation[]);
 
   // Streak (from user_streaks)
-  const { data: streakData } = await db
+  const { data: streakData, error: streakError } = await db
     .from('user_streaks')
     .select('longest_days')
     .eq('user_id', userId)
     .maybeSingle<{ longest_days: number }>();
   const longestStreak = streakData?.longest_days ?? 0;
 
-  // DwC export count (approximate: count export jobs that included this user's obs)
-  const { count: dwcCount } = await db
-    .from('export_jobs')
+  // Darwin Core exports that included this person's observations this year.
+  const { count: dwcCount, error: dwcError } = await db
+    .from('dwc_export_log')
     .select('id', { count: 'exact', head: true })
-    .contains('user_ids', [userId])
-    .gte('created_at', yearStart)
-    .lte('created_at', yearEnd)
-    .limit(1000);
+    .eq('user_id', userId)
+    .gte('exported_at', yearStart)
+    .lte('exported_at', yearEnd);
+
+  // A failed read must not become an empty Wrapped, cached for a day.
+  if (countError || obsError || streakError || dwcError) return failed();
 
   const payload: WrappedPayload = {
+    version: WRAPPED_PAYLOAD_VERSION,
     year,
     total_observations: totalObs ?? 0,
     ...stats,
@@ -139,12 +143,15 @@ export async function handler(req: Request): Promise<Response> {
   // -------------------------------------------------------------------------
   // Upsert cache
   // -------------------------------------------------------------------------
-  await db
+  // The figures are still returned when the cache write fails; the next
+  // visit builds them again.
+  const { error: cacheWriteError } = await db
     .from('wrapped_cache')
     .upsert(
       { user_id: userId, year, payload, generated_at: payload.generated_at },
       { onConflict: 'user_id,year' },
     );
+  if (cacheWriteError) console.warn('[generate-wrapped] cache write failed');
 
   return new Response(JSON.stringify(payload), {
     headers: { 'content-type': 'application/json', 'x-cache': 'MISS' },
