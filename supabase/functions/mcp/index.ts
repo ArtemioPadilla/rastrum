@@ -86,7 +86,7 @@ export const TOOLS: Tool[] = [
       type: 'object',
       required: ['image_url'],
       properties: {
-        image_url: { type: 'string', format: 'uri', description: 'Public HTTPS URL of the photo' },
+        image_url: { type: 'string', format: 'uri', description: 'HTTPS URL of a photo uploaded to Rastrum (media.rastrum.org, e.g. via /api/upload-url)' },
         lat:       { type: 'number', description: 'Optional latitude hint (improves regional priors)' },
         lng:       { type: 'number', description: 'Optional longitude hint' },
         user_hint: { type: 'string', description: "Optional natural-language hint like 'this is a moth'" },
