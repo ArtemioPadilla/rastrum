@@ -971,6 +971,8 @@
     "saved_not_uploaded": "Saved on this device. It hasn't uploaded yet; we'll keep trying.",
     "media_rejected_too_large": "One file wasn't uploaded because it is too large. The rest of the observation was saved and synced; the file stays on this device.",
     "media_rejected_unsupported": "One file wasn't uploaded because its type isn't supported. The rest of the observation was saved and synced; the file stays on this device.",
+    "media_rejected_location": "One photo or video wasn't uploaded because it carries location data that can't be removed from it. The rest of the observation was saved and synced; the file stays on this device. A screenshot of it, or a copy shared without location, can be added instead.",
+    "identify_location_unclearable": "This photo carries location data that can't be removed from it, so it wasn't sent for identification. A screenshot of it, or a copy shared without location, can be identified.",
     "identify_failed": "We couldn't identify this photo right now. You can try again or name it yourself.",
     "signout_unsynced_title": "Observations not uploaded yet",
     "signout_unsynced_body_one": "This device holds 1 observation that hasn't uploaded yet. If you sign out and this browser's data is cleared, it is lost. Stay signed in until it has uploaded.",

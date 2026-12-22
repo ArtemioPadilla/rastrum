@@ -39,6 +39,7 @@ high-level system view.
 | [`projects-anp.md`](projects-anp.md) | M29 — ANP polygons, auto-tag trigger, `upsert_project` SECURITY DEFINER. |
 | [`protected-areas.md`](protected-areas.md) | CONANP's official protected areas: source, terms, monthly import. |
 | [`cli-batch-import.md`](cli-batch-import.md) | M30 — `rastrum-import` CLI for camera-trap memory cards. |
+| [`media-location.md`](media-location.md) | Camera position removed from published photos and videos; refused files; read-only sampling of served files. |
 | [`camera-stations.md`](camera-stations.md) | M31 — camera station schema + `station_trap_nights()` for sampling effort. |
 | [`multi-provider-vision.md`](multi-provider-vision.md) | M32 — six vision providers (Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex). |
 | [`sponsor-pools.md`](sponsor-pools.md) | M27/M32 — platform-wide call pool + `consume_pool_slot` RPC. |

@@ -27,6 +27,7 @@ export interface R2Put {
   url: string;
   contentType: string | null;
   size: number;
+  body: Blob;
 }
 
 export class FakeBackend {
@@ -264,7 +265,7 @@ export function installFakeBackend(opts: { signedIn?: boolean; r2?: boolean } = 
         if (outcome === 'network-error') { this.fire('error'); return; }
         this.status = outcome;
         if (outcome >= 200 && outcome < 300) {
-          be.r2Objects.set(this.url.split('?')[0], { url: this.url, contentType: this.contentType, size: body.size });
+          be.r2Objects.set(this.url.split('?')[0], { url: this.url, contentType: this.contentType, size: body.size, body });
         }
         this.fire('load');
       });
