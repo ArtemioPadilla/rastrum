@@ -22,6 +22,23 @@ export class UploadRejectedError extends Error {
   }
 }
 
+/**
+ * A PUT is given up when no byte has moved for this long, never for its
+ * total length: the largest file allowed (1 GB of video) takes about 14 h
+ * at 20 kB/s, and while bytes move the browser reports progress every
+ * 50 ms or so. A slow link keeps the socket's send buffer small, so a gap
+ * of two minutes means the connection is gone, not slow. The wait for
+ * R2's answer after the last byte counts against the same limit.
+ */
+export const R2_PUT_STALL_MS = 120_000;
+
+/** The PUT made no progress for R2_PUT_STALL_MS and was aborted. */
+export class R2PutStalledError extends Error {
+  constructor() {
+    super(`R2 upload stalled: no progress for ${R2_PUT_STALL_MS / 1000} s`);
+  }
+}
+
 /** A failed PUT to the presigned URL; status 0 = network error or a
  *  CORS-blocked error response (the browser hides the real status). */
 export class R2PutError extends Error {
@@ -181,11 +198,19 @@ function xhrPut(
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url, true);
     xhr.setRequestHeader('Content-Type', contentType);
-    if (onProgress) {
-      xhr.upload.addEventListener('progress', (ev) => {
-        if (ev.lengthComputable) onProgress(ev.loaded, ev.total);
-      });
-    }
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    const watch = () => {
+      clearTimeout(stall);
+      stall = setTimeout(() => {
+        reject(new R2PutStalledError());
+        xhr.abort();
+      }, R2_PUT_STALL_MS);
+    };
+    xhr.upload.addEventListener('progress', (ev) => {
+      watch();
+      if (onProgress && ev.lengthComputable) onProgress(ev.loaded, ev.total);
+    });
+    xhr.addEventListener('loadend', () => clearTimeout(stall));
     xhr.addEventListener('load', () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         if (onProgress) onProgress(blob.size, blob.size);
@@ -209,6 +234,7 @@ function xhrPut(
     });
     xhr.addEventListener('abort', () => reject(new Error('R2 upload aborted')));
     xhr.send(blob);
+    watch();
   });
 }
 
