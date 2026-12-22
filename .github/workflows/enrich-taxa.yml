@@ -37,11 +37,20 @@ jobs:
     env:
       PROJECT_REF: reppvlqejgoqvitturxp
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/enrich-taxa-verdict.sh
+          sparse-checkout-cone-mode: false
+
       - name: Invoke enrich-taxon Edge Function
+        env:
+          LIMIT: ${{ inputs.limit || '250' }}
         run: |
           set -euo pipefail
           url="https://${PROJECT_REF}.supabase.co/functions/v1/enrich-taxon"
-          limit="${{ inputs.limit || '250' }}"
+          case "$LIMIT" in ''|*[!0-9]*) echo "::error::limit must be a number"; exit 1 ;; esac
+          limit="$LIMIT"
           echo "POST $url (batch, limit=$limit)"
           response=$(curl -sS -X POST \
             -H "Content-Type: application/json" \
@@ -53,20 +62,17 @@ jobs:
           body="${response%$'\n'*}"
           status="${response##*$'\n'}"
 
-          echo "::group::Response"
           echo "HTTP $status"
-          echo "$body"
-          echo "::endgroup::"
-
           if [ "$status" != "200" ]; then
             echo "::error::Edge Function returned HTTP $status"
             exit 1
           fi
-
-          enriched=$(echo "$body" | grep -oE '"enriched"[[:space:]]*:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' || echo '?')
-          attempted=$(echo "$body" | grep -oE '"attempted"[[:space:]]*:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' || echo '?')
-          elapsed=$(echo "$body" | grep -oE '"elapsed_ms"[[:space:]]*:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' || echo '?')
-          echo "::notice::Enriched $enriched / $attempted taxa in ${elapsed}ms"
+          # A 200 is not proof: the batch must report its counts and, when it
+          # attempted taxa, have enriched some (scripts/enrich-taxa-verdict.sh).
+          printf '%s' "$body" | bash scripts/enrich-taxa-verdict.sh
+          enriched=$(jq -r '.enriched' <<<"$body")
+          attempted=$(jq -r '.attempted' <<<"$body")
+          elapsed=$(jq -r '.elapsed_ms // "?"' <<<"$body")
 
           {
             echo "## Taxa enrichment — run complete"
