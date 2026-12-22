@@ -976,6 +976,8 @@
     "share_copied": "Enlace copiado al portapapeles.",
     "share_failed": "No se pudo compartir — copia la URL manualmente.",
     "draft_save_button": "Guardar borrador",
+    "guest_saved_local": "Está guardada solo en este teléfono. Ingresa para publicarla y recibir ayuda de la comunidad.",
+    "guest_saved_cta": "Crear cuenta o ingresar",
     "draft_saved_offline": "Guardada como borrador. Agrega una ubicación luego para sincronizar.",
     "draft_no_media": "Agrega al menos una foto, audio o video antes de guardar un borrador.",
     "photo_dedupe_warn": "Subiste una foto similar el {date}. ¿Continuar o reemplazar?",
@@ -1797,6 +1799,7 @@
       "edit_title": "Editar pool",
       "delete": "Eliminar",
       "delete_confirm": "¿Eliminar este pool? El historial se conserva pero el pool dejará de servir nuevas identificaciones.",
+      "pending_approval": "En revisión: un admin de Rastrum revisa los pools nuevos antes de que atiendan a nadie.",
       "beneficiaries": "Beneficiarios",
       "beneficiaries_title": "Beneficiarios del pool (últimos 30 días)",
       "beneficiaries_empty": "Nadie ha consumido de este pool en los últimos 30 días.",
@@ -4046,7 +4049,7 @@
     "sign_in_hint": "Inicia sesión para obtener un feed personalizado."
   },
   "consent": {
-    "banner_text": "Usamos analíticas para mejorar Rastrum. No vendemos datos personales.",
+    "banner_text": "Analíticas de uso opcionales y anónimas nos ayudan a mejorar Rastrum. Sin grabación de sesiones, nada vinculado a tu cuenta, no vendemos datos personales.",
     "accept": "Aceptar",
     "decline": "Rechazar",
     "settings_label": "Analíticas",
@@ -4055,7 +4058,10 @@
     "settings_disable": "Desactivar analíticas",
     "opted_in_toast": "Analíticas activadas",
     "opted_out_toast": "Analíticas desactivadas",
-    "toast_label": "Privacidad"
+    "toast_label": "Privacidad",
+    "settings_status_on": "Las analíticas están activadas.",
+    "settings_status_off": "Las analíticas están desactivadas.",
+    "settings_dnt": "Tu navegador pide a los sitios no rastrearte (Do Not Track), así que las analíticas quedan desactivadas."
   },
   "trail_detail": {
     "not_found": "Sendero no encontrado.",

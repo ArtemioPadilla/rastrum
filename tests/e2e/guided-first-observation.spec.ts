@@ -7,7 +7,7 @@
  *      rastrum:files-dropped — the same event the DropZone fires for
  *      real user drops. The unmodified pipeline takes over.
  *   3. When showPostForm() reveals #obs2-post-form, the "completed"
- *      banner appears with a CTA back to /observe/ (no querystring).
+ *      banner appears with a CTA back to the same page (no querystring).
  *
  * The cascade itself is network-dependent and slow — we don't drive it
  * here. Instead we drive the seam (verify the lesson banner appears,
@@ -16,11 +16,13 @@
  * clears ?onb=demo). Same pattern as observe-card.spec.ts.
  */
 import { test, expect } from '@playwright/test';
+import { mockIdentify } from './fixtures/journey-helpers';
 
 for (const path of ['/en/observe/?onb=demo', '/es/observar/?onb=demo']) {
   test(`demo banner + auto-loaded file + completed CTA on ${path}`, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    await mockIdentify(page);
 
     // Capture rastrum:files-dropped before the page script can fire it.
     await page.addInitScript(() => {
@@ -67,8 +69,7 @@ for (const path of ['/en/observe/?onb=demo', '/es/observar/?onb=demo']) {
     const cta = page.locator('#obs2-demo-try-own');
     await expect(cta).toBeVisible();
     const href = await cta.getAttribute('href');
-    expect(href).toMatch(/^\/(observe|observar)\/$/);
-    expect(href).not.toContain('onb=demo');
+    expect(href).toBe(path.split('?')[0]);
 
     expect(errors, `pageerror on ${path}`).toEqual([]);
   });

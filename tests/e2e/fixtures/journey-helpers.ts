@@ -35,6 +35,23 @@ export async function seedWebLLMCache(page: Page): Promise<void> {
   });
 }
 
+/** Answer `identify` locally. Any spec that hands the pipeline a photo needs
+ *  this: without it the run calls production and spends PlantNet quota.
+ *  Returns the calls received so far. */
+export async function mockIdentify(
+  page: Page,
+  result: Record<string, unknown> = { scientific_name: 'Dahlia coccinea', common_name_en: 'Red dahlia', common_name_es: 'Dalia roja', family: 'Asteraceae', kingdom: 'Plantae', confidence: 0.91, source: 'plantnet' },
+): Promise<Array<{ force_provider?: string }>> {
+  const calls: Array<{ force_provider?: string }> = [];
+  await page.route('**/functions/v1/identify', async (route) => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    calls.push(route.request().postDataJSON() as { force_provider?: string });
+    return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(result) });
+  });
+  return calls;
+}
+
 /** Collect uncaught page errors. Assert the returned array is empty at
  *  test end — directly catches the "feature throws, pipeline stalls,
  *  nothing shown" regression class. */

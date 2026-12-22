@@ -976,6 +976,8 @@
     "share_copied": "Link copied to clipboard.",
     "share_failed": "Could not share — try copying the URL.",
     "draft_save_button": "Save draft",
+    "guest_saved_local": "It is saved on this phone only. Sign in to publish it and get help from the community.",
+    "guest_saved_cta": "Create account or sign in",
     "draft_saved_offline": "Saved as draft. Add a location later to sync.",
     "draft_no_media": "Add at least one photo, audio, or video before saving a draft.",
     "photo_dedupe_warn": "You uploaded a similar photo on {date}. Continue or replace?",
@@ -1797,6 +1799,7 @@
       "edit_title": "Edit pool",
       "delete": "Delete",
       "delete_confirm": "Delete this pool? Pool history will be preserved but the pool stops serving new identifications.",
+      "pending_approval": "Awaiting approval: a Rastrum admin reviews new pools before they serve anyone.",
       "beneficiaries": "Beneficiaries",
       "beneficiaries_title": "Pool beneficiaries (last 30 days)",
       "beneficiaries_empty": "No one has consumed from this pool in the last 30 days.",
@@ -4046,7 +4049,7 @@
     "sign_in_hint": "Sign in to get a personalized feed."
   },
   "consent": {
-    "banner_text": "We use analytics to improve Rastrum. No personal data is sold.",
+    "banner_text": "Optional, anonymous usage analytics help us improve Rastrum. No session recording, nothing linked to your account, no personal data sold.",
     "accept": "Accept",
     "decline": "Decline",
     "settings_label": "Analytics",
@@ -4055,7 +4058,10 @@
     "settings_disable": "Disable analytics",
     "opted_in_toast": "Analytics enabled",
     "opted_out_toast": "Analytics disabled",
-    "toast_label": "Privacy"
+    "toast_label": "Privacy",
+    "settings_status_on": "Analytics are on.",
+    "settings_status_off": "Analytics are off.",
+    "settings_dnt": "Your browser asks sites not to track you (Do Not Track), so analytics stay off."
   },
   "trail_detail": {
     "not_found": "Trail not found.",

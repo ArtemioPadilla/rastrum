@@ -63,6 +63,16 @@ describe('collapseStates', () => {
     ).toBe<StepState>('skipped');
   });
 
+  it('returns "done" when every node settled, some of them skipped', () => {
+    expect(
+      collapseStates([
+        node('identify', 'done'),
+        node('identify', 'skipped', 'identify-2'),
+        node('merge', 'done'),
+      ]),
+    ).toBe<StepState>('done');
+  });
+
   it('returns "running" for partial done (still going)', () => {
     expect(
       collapseStates([
@@ -82,6 +92,13 @@ describe('collapseStates', () => {
 });
 
 describe('deriveSteps', () => {
+  it('shows identify as skipped, not spinning, when no file could be identified', () => {
+    const out = deriveSteps([
+      node('input', 'done'), node('identify', 'skipped'), node('merge', 'done'),
+    ]);
+    expect(out.identify.state).toBe<StepState>('skipped');
+  });
+
   it('maps a fresh 5-node graph to all-pending stages', () => {
     const nodes: PipelineNode[] = [
       node('input', 'pending'),
