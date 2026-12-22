@@ -790,7 +790,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
   }
 
   const activePdxTab   = ['px-3','py-1.5','text-xs','font-medium','rounded-full','border','border-emerald-700','bg-emerald-700','text-white'];
-  const inactivePdxTab = ['px-3','py-1.5','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600 dark:text-zinc-400','dark:text-zinc-300'];
+  const inactivePdxTab = ['px-3','py-1.5','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600','dark:text-zinc-300'];
 
   function switchPokedexView(view: string) {
     viewTabsEl?.querySelectorAll<HTMLButtonElement>('[data-pdx-view]').forEach(btn => {

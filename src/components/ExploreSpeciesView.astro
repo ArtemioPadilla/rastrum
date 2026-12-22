@@ -670,7 +670,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
     const radialSubPanelSunburst = document.getElementById('es-radial-sub-panel-sunburst');
     const radialSubPanelDendro   = document.getElementById('es-radial-sub-panel-dendro');
     const activeSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-emerald-700','bg-emerald-700','text-white'];
-    const inactiveSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600 dark:text-zinc-400','dark:text-zinc-300'];
+    const inactiveSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600','dark:text-zinc-300'];
     function switchRadialSub(sub: string) {
       radialSubBtns?.forEach(btn => {
         const active = btn.dataset.radialSub === sub;
