@@ -56,6 +56,7 @@ type Opts = {
   fail?: string;
   failWrite?: boolean;
   observations?: unknown[];
+  timezone?: string | null;
 };
 
 function stubSupabase(opts: Opts = {}) {
@@ -90,6 +91,7 @@ function stubSupabase(opts: Opts = {}) {
     }
     if (table === 'observations') return json(200, opts.observations ?? []);
     if (table === 'user_streaks') return json(200, [{ longest_days: 12 }]);
+    if (table === 'users') return json(200, [{ timezone: opts.timezone ?? null }]);
     if (table === 'dwc_export_log') return json(200, null, { 'content-range': '0-1/2' });
     return json(404, { message: `unexpected ${table}` });
   }) as typeof fetch;
@@ -140,7 +142,7 @@ Deno.test({ name: "generate-wrapped: another person's user_id in the query still
     await res.json();
     const reads = rest(stub.calls).filter((c) => c.method !== 'POST');
     assertEquals(reads.map((c) => c.path).sort(), [
-      '/rest/v1/dwc_export_log', '/rest/v1/observations', '/rest/v1/observations', '/rest/v1/user_streaks', '/rest/v1/wrapped_cache',
+      '/rest/v1/dwc_export_log', '/rest/v1/observations', '/rest/v1/observations', '/rest/v1/user_streaks', '/rest/v1/users', '/rest/v1/wrapped_cache',
     ]);
     for (const c of reads) {
       assert(c.query.includes(ME), `${c.path} is not keyed by the caller: ${c.query}`);
@@ -165,7 +167,8 @@ Deno.test({ name: 'generate-wrapped: the year is built from the caller\'s observ
       ['Quercus rugosa', 1, null],
     ]);
     assertEquals(body.habitats, [{ habitat: 'bosque', count: 2 }]);
-    assertEquals(body.peak_hour, 7);
+    // 07:10 and 07:40 UTC; no timezone set, so Mexico City: 01:xx.
+    assertEquals(body.peak_hour, 1);
     assertEquals(body.top_photo_obs_id, 'o1');
     assertEquals(body.top_photo_url, 'https://media.test/o1.jpg');
     assertEquals(body.threatened_species_count, 1);
@@ -179,7 +182,7 @@ Deno.test({ name: 'generate-wrapped: the year is built from the caller\'s observ
   } finally { stub.restore(); }
 } });
 
-for (const table of ['wrapped_cache', 'observations:HEAD', 'observations:GET', 'user_streaks', 'dwc_export_log']) {
+for (const table of ['wrapped_cache', 'users', 'observations:HEAD', 'observations:GET', 'user_streaks', 'dwc_export_log']) {
   Deno.test({ name: `generate-wrapped: a failed read of ${table} → 500 and nothing is cached`, ...loose, fn: async () => {
     const stub = stubSupabase({ observations: OBS, fail: table });
     try {
@@ -227,4 +230,30 @@ Deno.test({ name: 'generate-wrapped: a failed cache write still returns the figu
     assertEquals(upserts(stub.calls).length, 1);
     assertEquals(warned, ['[generate-wrapped] cache write failed']);
   } finally { stub.restore(); console.warn = warn; }
+} });
+
+Deno.test({ name: "generate-wrapped: the year and the peak hour are in the person's timezone", ...loose, fn: async () => {
+  const stub = stubSupabase({ observations: OBS, timezone: 'Europe/Madrid' });
+  try {
+    const res = await handler(get(`year=${YEAR}`));
+    const body = await res.json();
+    // In Madrid: 08:10 (1 March, CET), 09:40 (2 April, CEST), 17:00; a tie goes to the earliest hour.
+    assertEquals(body.peak_hour, 8);
+    const ranged = rest(stub.calls).filter((c) => c.path === '/rest/v1/observations' || c.path === '/rest/v1/dwc_export_log');
+    assertEquals(ranged.length, 3);
+    for (const c of ranged) {
+      assert(c.query.includes(`gte.${YEAR - 1}-12-31T23:00:00.000Z`), `${c.path} starts at Madrid's new year: ${c.query}`);
+      assert(c.query.includes(`lt.${YEAR}-12-31T23:00:00.000Z`), `${c.path} ends before the next one: ${c.query}`);
+    }
+  } finally { stub.restore(); }
+} });
+
+Deno.test({ name: 'generate-wrapped: without a timezone the year is Mexico City\'s', ...loose, fn: async () => {
+  const stub = stubSupabase({ observations: OBS, timezone: null });
+  try {
+    await (await handler(get(`year=${YEAR}`))).json();
+    const obsRead = rest(stub.calls).find((c) => c.method === 'GET' && c.path === '/rest/v1/observations')!;
+    assert(obsRead.query.includes(`gte.${YEAR}-01-01T06:00:00.000Z`), obsRead.query);
+    assert(obsRead.query.includes(`lt.${YEAR + 1}-01-01T06:00:00.000Z`), obsRead.query);
+  } finally { stub.restore(); }
 } });

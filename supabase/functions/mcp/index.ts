@@ -45,6 +45,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
+import type { TokenScope } from '../_shared/token-scopes.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -67,7 +68,7 @@ const PROTOCOL_VERSION = '2024-11-05';
 interface Tool {
   name: string;
   description: string;
-  scope: 'observe' | 'identify' | 'export' | 'status' | 'admin';
+  scope: TokenScope;
   inputSchema: Record<string, unknown>;
   handler: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
 }

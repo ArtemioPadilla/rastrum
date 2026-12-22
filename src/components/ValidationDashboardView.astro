@@ -7,6 +7,7 @@
  * See docs/specs/modules/22-community-validation.md.
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -32,6 +33,7 @@ const queuePath = getLocalizedPath(lang, routes.exploreValidate[lang] + '/');
   </div>
 
   <div id="vd-content" class="hidden">
+    <LoadError id="vd-load-error" lang={lang} class="mb-4" />
     <div class="grid grid-cols-3 gap-3 mb-6">
       <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4">
         <p class="text-2xl font-bold text-emerald-700 dark:text-emerald-400" id="vd-stat-suggestions">—</p>
@@ -58,40 +60,58 @@ const queuePath = getLocalizedPath(lang, routes.exploreValidate[lang] + '/');
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.querySelector<HTMLElement>('.rastrum-validation-dashboard');
-  if (root) {
-    (async () => {
-      const supabase = getSupabase();
-      const user = await getCachedUser();
-      if (!user) {
-        document.getElementById('vd-signin')?.classList.remove('hidden');
-        return;
-      }
-      document.getElementById('vd-content')?.classList.remove('hidden');
+  const setStat = (id: string, v: string) => { const el = document.getElementById(id); if (el) el.textContent = v; };
 
-      // Total suggestions = identifications rows where validated_by = me
-      const { data: rows, count } = await supabase
+  // A number that failed to load is "—", never 0, and the "nothing yet"
+  // hint only shows when the count really is 0.
+  async function loadStats(): Promise<void> {
+    const supabase = getSupabase();
+    const user = await getCachedUser();
+    if (!user) {
+      document.getElementById('vd-signin')?.classList.remove('hidden');
+      return;
+    }
+    document.getElementById('vd-content')?.classList.remove('hidden');
+    const errEl = document.getElementById('vd-load-error');
+    hideLoadError(errEl);
+    let firstError: unknown = null;
+
+    // Total suggestions = identifications rows where validated_by = me
+    const { data: rows, count, error: rowsError } = await supabase
+      .from('identifications')
+      .select('id, scientific_name, is_primary, taxon_id, observation_id', { count: 'exact' })
+      .eq('validated_by', user.id);
+    if (rowsError) {
+      ['vd-stat-suggestions', 'vd-stat-research', 'vd-stat-kingdoms'].forEach((id) => setStat(id, '—'));
+      document.getElementById('vd-empty')?.classList.add('hidden');
+      logLoadFailure('validation stats', rowsError);
+      showLoadError(errEl, loadStats);
+      return;
+    }
+
+    const total = count ?? (rows?.length ?? 0);
+
+    // Reached research grade — count distinct observations the user
+    // suggested on whose PRIMARY identification matches the user's
+    // taxon AND is now research-grade. Community suggestions are
+    // is_primary=false, but consensus promotes the is_primary=true
+    // row (typically with validated_by NULL); we have to join.
+    let reachedRG: number | null = 0;
+    const obsIds = Array.from(new Set((rows ?? []).map(r => (r as { observation_id?: string }).observation_id).filter(Boolean) as string[]));
+    if (obsIds.length > 0) {
+      const { data: primaries, error: primariesError } = await supabase
         .from('identifications')
-        .select('id, scientific_name, is_primary, taxon_id, observation_id', { count: 'exact' })
-        .eq('validated_by', user.id);
-
-      const total = count ?? (rows?.length ?? 0);
-
-      // Reached research grade — count distinct observations the user
-      // suggested on whose PRIMARY identification matches the user's
-      // taxon AND is now research-grade. Community suggestions are
-      // is_primary=false, but consensus promotes the is_primary=true
-      // row (typically with validated_by NULL); we have to join.
-      let reachedRG = 0;
-      const obsIds = Array.from(new Set((rows ?? []).map(r => (r as { observation_id?: string }).observation_id).filter(Boolean) as string[]));
-      if (obsIds.length > 0) {
-        const { data: primaries } = await supabase
-          .from('identifications')
-          .select('observation_id, taxon_id, is_research_grade')
-          .in('observation_id', obsIds)
-          .eq('is_primary', true)
-          .eq('is_research_grade', true);
+        .select('observation_id, taxon_id, is_research_grade')
+        .in('observation_id', obsIds)
+        .eq('is_primary', true)
+        .eq('is_research_grade', true);
+      if (primariesError) {
+        firstError = primariesError;
+        reachedRG = null;
+      } else {
         const userTaxonByObs = new Map<string, string>();
         for (const r of (rows ?? [])) {
           const oid = (r as { observation_id?: string }).observation_id;
@@ -104,20 +124,27 @@ const queuePath = getLocalizedPath(lang, routes.exploreValidate[lang] + '/');
           if (userTaxonByObs.get(oid) === tid) reachedRG += 1;
         }
       }
+    }
 
-      document.getElementById('vd-stat-suggestions')!.textContent = String(total);
-      document.getElementById('vd-stat-research')!.textContent    = String(reachedRG);
+    setStat('vd-stat-suggestions', String(total));
+    setStat('vd-stat-research', reachedRG === null ? '—' : String(reachedRG));
 
-      // Kingdoms validated — distinct taxon kingdom for the user's IDs.
-      const taxonIds = Array.from(new Set((rows ?? []).map(r => (r as { taxon_id?: string }).taxon_id).filter(Boolean) as string[]));
-      let kingdoms = 0;
-      if (taxonIds.length > 0) {
-        const { data: taxa } = await supabase.from('taxa').select('kingdom').in('id', taxonIds);
-        kingdoms = new Set((taxa ?? []).map(t => (t as { kingdom?: string }).kingdom).filter(Boolean)).size;
-      }
-      document.getElementById('vd-stat-kingdoms')!.textContent = String(kingdoms);
+    // Distinct kingdoms validated.
+    const taxonIds = Array.from(new Set((rows ?? []).map(r => (r as { taxon_id?: string }).taxon_id).filter(Boolean) as string[]));
+    let kingdoms: number | null = 0;
+    if (taxonIds.length > 0) {
+      const { data: taxa, error: taxaError } = await supabase.from('taxa').select('kingdom').in('id', taxonIds);
+      if (taxaError) { firstError ??= taxaError; kingdoms = null; }
+      else kingdoms = new Set((taxa ?? []).map(t => (t as { kingdom?: string }).kingdom).filter(Boolean)).size;
+    }
+    setStat('vd-stat-kingdoms', kingdoms === null ? '—' : String(kingdoms));
 
-      if (total > 0) document.getElementById('vd-empty')?.classList.add('hidden');
-    })();
+    document.getElementById('vd-empty')?.classList.toggle('hidden', total > 0);
+    if (firstError) {
+      logLoadFailure('validation stats', firstError);
+      showLoadError(errEl, loadStats);
+    }
   }
+
+  if (root) void loadStats();
 </script>
