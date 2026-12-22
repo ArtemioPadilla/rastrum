@@ -137,3 +137,27 @@ export function currentLunarPhase(date: Date): LunarPhase | 'eclipse' | null {
   }
   return null;
 }
+
+export type MoonPhaseName =
+  | 'new' | 'waxing_crescent' | 'first_quarter' | 'waxing_gibbous'
+  | 'full' | 'waning_gibbous' | 'last_quarter' | 'waning_crescent';
+
+const SYNODIC_MONTH = 29.530588861;
+
+/**
+ * Phase name and illuminated fraction at a moment, from the moon's mean age
+ * since the J2000 new moon. Within about a day of the true phase: enough to
+ * describe the night of an observation (used by enrich-environment).
+ */
+export function lunarPhaseAt(date: Date): { phase: MoonPhaseName; illumination: number } {
+  const age = (((toJulian(date) - 2451550.09766) % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH;
+  const illumination = Math.round(((1 - Math.cos((2 * Math.PI * age) / SYNODIC_MONTH)) / 2) * 100) / 100;
+  const eighth = SYNODIC_MONTH / 8;
+  const names: MoonPhaseName[] = [
+    'new', 'waxing_crescent', 'first_quarter', 'waxing_gibbous',
+    'full', 'waning_gibbous', 'last_quarter', 'waning_crescent',
+  ];
+  // Each name is centred on its moment: new covers age within half an eighth of 0.
+  const phase = names[Math.floor((age + eighth / 2) / eighth) % 8];
+  return { phase, illumination };
+}
