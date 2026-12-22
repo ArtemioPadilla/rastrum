@@ -16,6 +16,7 @@ import ShareObsFirstPaint from './ShareObsFirstPaint.astro';
 import ShareObsView from './ShareObsView.astro';
 import { t } from '../i18n/utils';
 import { SUPABASE_AUTH_STORAGE_KEY } from '../lib/auth-storage-key';
+import { PHONE_VARIANT } from '../lib/image-variants';
 import { EARLY_KEY, observationRestUrl } from '../lib/share-obs/query';
 
 interface Props { lang: 'en' | 'es' }
@@ -31,6 +32,7 @@ const early = {
   windowKey: EARLY_KEY,
   url: supabaseUrl && observationRestUrl(supabaseUrl, false),
   signedInUrl: supabaseUrl && observationRestUrl(supabaseUrl, true),
+  photo: PHONE_VARIANT,
 };
 ---
 
@@ -73,10 +75,14 @@ const early = {
           var photo = (o.media_files || []).filter(function (m) { return !m.media_type || m.media_type === 'photo'; })[0];
           if (!photo) return;
           read.hero = photo;
+          // Phones get the 640 px copy; the lightbox still opens the original.
+          if (matchMedia('(max-width: 640px)').matches && photo.url.indexOf(early.photo.origin) === 0) {
+            read.heroSrc = early.photo.prefix + photo.url.slice(early.photo.origin.length);
+          }
           var link = document.createElement('link');
           link.rel = 'preload';
           link.as = 'image';
-          link.href = photo.url;
+          link.href = read.heroSrc || photo.url;
           link.fetchPriority = 'high';
           document.head.appendChild(link);
         }).catch(function () { /* the page script asks again */ });

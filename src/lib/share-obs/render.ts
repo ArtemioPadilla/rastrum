@@ -13,6 +13,9 @@ export interface EarlyRead {
   rows: Promise<ObservationRow[]>;
   /** Main photo, already downloading. Unset for one we hide first (#1221). */
   hero?: MediaRow;
+  /** What is downloading for `hero`: a phone-sized copy on small screens.
+   *  Unset when that is the photo itself, or once the copy failed. */
+  heroSrc?: string;
 }
 
 export const earlyRead = () => (window as unknown as Record<string, EarlyRead | undefined>)[EARLY_KEY];
@@ -95,14 +98,24 @@ export function paintIdentity(row: ObservationRow, viewer: { signedIn: boolean; 
 }
 
 /** Put the main photo on screen without waiting for the gallery's bundle. */
-function paintHero(first: MediaRow | undefined): void {
+function paintHero(early: EarlyRead): void {
+  const first = early.hero;
   if (!first) return;
   const btn = document.querySelector<HTMLElement>('[data-gallery-id="obs-detail"] [data-photo-hero]');
   const img = btn?.querySelector('img');
   if (!btn || !img || img.getAttribute('src')) return;
   img.fetchPriority = 'high';
-  img.src = first.url;
   img.dataset.photoId = first.id;
+  img.dataset.fullSrc = first.url;
+  if (early.heroSrc) {
+    // The resizer answers 503 when it is off or over quota.
+    img.addEventListener('error', () => {
+      if (img.getAttribute('src') !== early.heroSrc) return;
+      early.heroSrc = undefined;
+      img.src = first.url;
+    });
+  }
+  img.src = early.heroSrc ?? first.url;
   btn.classList.remove('hidden');
   document.querySelector('[data-gallery-id="obs-detail"] [data-photo-empty]')?.classList.add('hidden');
 }
@@ -119,6 +132,6 @@ export async function paintEarly(): Promise<void> {
   const row = (await early.rows.catch(() => []))[0];
   if (!row) return; // the page script decides what an empty answer means
   paintIdentity(row, { signedIn: early.signedIn, isOwner: false });
-  paintHero(early.hero);
+  paintHero(early);
   reveal();
 }
