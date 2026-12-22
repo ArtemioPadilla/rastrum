@@ -9037,6 +9037,139 @@ GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO authenticated;
 
 -- ═══════════════════════════════════════════════════════════════════════════
+-- Research grade needs established validators
+-- ═══════════════════════════════════════════════════════════════════════════
+-- recompute_consensus (unchanged) promotes a primary identification when at
+-- least two validators agree with it. Anyone signed in may suggest an ID, so
+-- two accounts made minutes ago could promote any observation. The bar
+-- below adds a condition at the moment of promotion: at least
+-- min_validators of the agreeing validators must have an account at least
+-- min_account_age old, or hold the expert, moderator or admin role.
+--
+-- When the bar is not met the trigger skips the row (RETURN NULL), so the
+-- UPDATE inside recompute_consensus touches nothing, its row count is 0 and
+-- it neither promotes nor pays karma. The promotion happens later, by the
+-- same recompute_consensus, when either
+--   * another validator agrees: SuggestIdModal calls recompute_consensus
+--     after every suggestion; or
+--   * an agreeing validator's account comes of age: the daily
+--     'research-grade-recheck-daily' job (cron-schedules.sql) runs
+--     recheck_pending_research_grade(), which re-runs recompute_consensus
+--     for every primary that is not research grade and now has enough
+--     agreeing validators past the bar.
+-- Rows already research grade are left alone.
+
+-- The one place to tune the bar.
+CREATE OR REPLACE FUNCTION public.research_grade_validator_bar()
+RETURNS TABLE (min_validators integer, min_account_age interval)
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT 2, interval '7 days';
+$$;
+
+CREATE OR REPLACE FUNCTION public.research_grade_validator_bar_guard()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_min_validators integer;
+  v_min_age        interval;
+  v_qualified      integer;
+BEGIN
+  IF NOT coalesce(NEW.is_research_grade, false)
+     OR coalesce(OLD.is_research_grade, false) THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT b.min_validators, b.min_account_age
+    INTO v_min_validators, v_min_age
+    FROM public.research_grade_validator_bar() b;
+
+  SELECT count(DISTINCT i.validated_by) INTO v_qualified
+    FROM public.identifications i
+    JOIN public.users u ON u.id = i.validated_by
+   WHERE i.observation_id = NEW.observation_id
+     AND i.taxon_id = NEW.taxon_id
+     AND i.validated_by IS NOT NULL
+     AND (u.created_at <= now() - v_min_age
+          OR public.has_role(u.id, 'expert')
+          OR public.has_role(u.id, 'moderator')
+          OR public.has_role(u.id, 'admin'));
+
+  IF v_qualified < v_min_validators THEN
+    -- Keep the flag. If nothing else changes (recompute_consensus sets only
+    -- this column), skip the row so the caller sees no promotion and pays
+    -- nothing; any other change in the same UPDATE still goes through.
+    NEW.is_research_grade := OLD.is_research_grade;
+    IF NEW IS NOT DISTINCT FROM OLD THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- Named to fire after identifications_validation_guard, so a client that
+-- tries to set research grade is refused rather than silently skipped.
+DROP TRIGGER IF EXISTS identifications_validation_rg_bar ON public.identifications;
+CREATE TRIGGER identifications_validation_rg_bar
+  BEFORE UPDATE OF is_research_grade ON public.identifications
+  FOR EACH ROW
+  EXECUTE FUNCTION public.research_grade_validator_bar_guard();
+
+-- Daily catch-up for promotions the bar held back. Cron-only: EXECUTE is
+-- revoked from clients in the remediation block at the end of the file,
+-- after the blanket grant.
+CREATE OR REPLACE FUNCTION public.recheck_pending_research_grade()
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_min_validators integer;
+  v_min_age        interval;
+  v_obs            uuid;
+  v_n              integer := 0;
+BEGIN
+  SELECT b.min_validators, b.min_account_age
+    INTO v_min_validators, v_min_age
+    FROM public.research_grade_validator_bar() b;
+  -- Exactly the primaries that would pass the bar today: no time window, so
+  -- a missed run only delays a promotion.
+  FOR v_obs IN
+    SELECT p.observation_id
+      FROM public.identifications p
+      JOIN public.identifications v
+        ON v.observation_id = p.observation_id
+       AND v.taxon_id = p.taxon_id
+       AND v.validated_by IS NOT NULL
+      JOIN public.users u ON u.id = v.validated_by
+     WHERE p.is_primary
+       AND NOT coalesce(p.is_research_grade, false)
+       AND coalesce(p.confidence, 0) >= 0.4
+       AND (u.created_at <= now() - v_min_age
+            OR public.has_role(u.id, 'expert')
+            OR public.has_role(u.id, 'moderator')
+            OR public.has_role(u.id, 'admin'))
+     GROUP BY p.observation_id
+    HAVING count(DISTINCT v.validated_by) >= v_min_validators
+  LOOP
+    -- One observation that cannot be promoted (a tie, another winner) must
+    -- not undo the others.
+    BEGIN
+      PERFORM public.recompute_consensus(v_obs);
+      v_n := v_n + 1;
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
+  END LOOP;
+  RETURN v_n;
+END $$;
+REVOKE ALL ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_role;
+
+-- ═══════════════════════════════════════════════════════════════════════════
 -- karma_leaderboard_30d — 30-day rolling karma leaderboard
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Materialized view that aggregates positive karma deltas over the last 30
@@ -12244,6 +12377,11 @@ GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
 -- definition would be undone by that grant on every apply.
 REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
+
+-- recheck_pending_research_grade() is the daily research-grade catch-up
+-- (cron-only), revoked here for the same reason.
+REVOKE EXECUTE ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_role;
 
 -- ─────────────────────────────────────────────────────────────────────────
 -- 6. PostGIS spatial_ref_sys — enable RLS with a permissive read policy

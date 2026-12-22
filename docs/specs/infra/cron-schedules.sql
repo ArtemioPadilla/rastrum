@@ -58,6 +58,9 @@
 --                     UTC). PlantNet's day label did not match the UTC date
 --                     at 23:55; the function now stores each count under
 --                     PlantNet's day and alerts once per day.
+--   v16 (2026-12-22): added 'research-grade-recheck-daily' (04:41 UTC), plain
+--                     SQL: promotions held back by the validator account-age
+--                     bar happen once the account comes of age.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -305,6 +308,19 @@ BEGIN
     );
   $body$, v_base || '/weekly-expert-lottery'));
 
+  -- 17. research-grade-recheck-daily — 04:41 UTC
+  --     Plain SQL: re-runs recompute_consensus for observations whose
+  --     promotion waited on a validator's account age (supabase-schema.sql,
+  --     "Research grade needs established validators"). Idempotent; a
+  --     re-run promotes nothing new and pays nothing twice.
+  PERFORM cron.unschedule('research-grade-recheck-daily')
+    FROM cron.job WHERE jobname = 'research-grade-recheck-daily';
+  PERFORM cron.schedule(
+    'research-grade-recheck-daily',
+    '41 4 * * *',
+    $$ SELECT public.recheck_pending_research_grade(); $$
+  );
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -322,7 +338,7 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'recompute-taxa-cache-nightly',
                   'ai-accuracy-weekly',
                   'sync-gbif-regional-baseline-nightly',
-                  'weekly-validator-thanks')
+                  'weekly-validator-thanks', 'research-grade-recheck-daily')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
