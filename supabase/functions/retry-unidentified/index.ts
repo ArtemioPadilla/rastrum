@@ -11,7 +11,8 @@
  * Behaviour:
  *   - Skip when the owner was active in the last 7 days.
  *   - Cap at MAX_AGE_DAYS (30) — older obs flip to identification_status
- *     'abandoned' so /console/identifications/ can flag them for human ID.
+ *     'abandoned' (one UPDATE per run, independent of the batch) so
+ *     /console/identifications/ can flag them for human ID.
  *   - Pass user_hint derived from evidence_type to bias PlantNet vs Claude.
  *   - Fire-and-forget the identify EF (no await on each call).
  *   - Every row picked is marked identify_retried_at before anything is
@@ -57,12 +58,29 @@ export async function handler(req: Request): Promise<Response> {
   const activeCutoff = new Date(Date.now() - SKIP_ACTIVE_USER_DAYS * 86_400_000).toISOString();
   const retryBefore = new Date(Date.now() - RETRY_AFTER_HOURS * 3_600_000).toISOString();
 
+  // Abandon everything past MAX_AGE_DAYS in one statement, whatever the
+  // batch below picks: a backlog of old rows must not wait behind new ones.
+  const { data: abandonedRows, error: abandonError } = await db
+    .from('observations')
+    .update({ identification_status: 'abandoned' })
+    .eq('sync_status', 'synced')
+    .is('primary_taxon_id', null)
+    .neq('identification_status', 'abandoned')
+    .lt('observed_at', cutoffMax)
+    .select('id');
+  if (abandonError) {
+    console.error('[retry-unidentified] abandon update failed');
+    return new Response(JSON.stringify({ error: 'abandon_failed' }), { status: 500 });
+  }
+  const abandoned = abandonedRows?.length ?? 0;
+
   const { data: obs, error } = await db
     .from('observations')
     .select('id, observer_id, evidence_type, observed_at')
     .eq('sync_status', 'synced')
     .is('primary_taxon_id', null)
     .neq('identification_status', 'abandoned')
+    .gte('observed_at', cutoffMax)
     .lt('observed_at', cutoffMin)
     .or(`identify_retried_at.is.null,identify_retried_at.lt.${retryBefore}`)
     .order('identify_retried_at', { ascending: true, nullsFirst: true })
@@ -75,7 +93,7 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   if (!obs || obs.length === 0) {
-    return new Response(JSON.stringify({ queued: 0, abandoned: 0 }), {
+    return new Response(JSON.stringify({ queued: 0, abandoned }), {
       headers: { 'content-type': 'application/json' },
     });
   }
@@ -92,19 +110,10 @@ export async function handler(req: Request): Promise<Response> {
 
   const identifyUrl = `${supabaseUrl}/functions/v1/identify`;
   let queued = 0;
-  let abandoned = 0;
   let skippedActive = 0;
   let failed = 0;
 
   for (const o of obs) {
-    if (o.observed_at < cutoffMax) {
-      const { error: abandonError } = await db.from('observations')
-        .update({ identification_status: 'abandoned' })
-        .eq('id', o.id);
-      if (abandonError) failed++; else abandoned++;
-      continue;
-    }
-
     if (o.observer_id) {
       const { data: ownerRow, error: ownerError } = await db
         .from('users')

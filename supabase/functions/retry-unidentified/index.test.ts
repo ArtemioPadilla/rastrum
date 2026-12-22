@@ -57,6 +57,7 @@ type RWorld = {
   activeOwners?: string[];
   failMark?: boolean;
   failOwnerRead?: boolean;
+  old?: string[];
 };
 
 async function runRetry(w: RWorld) {
@@ -65,6 +66,7 @@ async function runRetry(w: RWorld) {
   for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
   const log: string[] = [];
   let query: URLSearchParams | null = null;
+  let abandonQuery: URLSearchParams | null = null;
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const original = globalThis.fetch;
@@ -85,8 +87,9 @@ async function runRetry(w: RWorld) {
         log.push(`mark:${u.searchParams.get('id')}`);
         return w.failMark ? reply({ message: 'down' }, 500) : new Response(null, { status: 204 });
       }
-      log.push(`abandon:${u.searchParams.get('id')}`);
-      return new Response(null, { status: 204 });
+      abandonQuery = u.searchParams;
+      log.push('abandon');
+      return reply((w.old ?? []).map((id) => ({ id })));
     }
     if (u.pathname === '/rest/v1/users') {
       if (w.failOwnerRead) return reply({ message: 'down' }, 500);
@@ -100,7 +103,7 @@ async function runRetry(w: RWorld) {
   try {
     const res = await handler(authedPost());
     await new Promise((r) => setTimeout(r, 0));
-    return { status: res.status, body: await res.json(), log, query: query as URLSearchParams | null };
+    return { status: res.status, body: await res.json(), log, query: query as URLSearchParams | null, abandonQuery: abandonQuery as URLSearchParams | null };
   } finally {
     globalThis.fetch = original;
     for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
@@ -128,7 +131,8 @@ Deno.test('retry-unidentified: marks the whole batch before sending anything', a
     activeOwners: ['active'],
   });
   assertEquals(r.status, 200);
-  assertEquals(r.log[0], 'mark:in.(o1,o2)');
+  assertEquals(r.log.filter((l) => l.startsWith('mark:')), ['mark:in.(o1,o2)']);
+  assertEquals(r.log.indexOf('mark:in.(o1,o2)') < r.log.findIndex((l) => l.startsWith('identify:')), true);
   assertEquals(r.log.includes('identify:o1'), true);
   assertEquals(r.log.includes('identify:o2'), false);
   assertEquals(r.body.skipped_active, 1);
@@ -146,4 +150,16 @@ Deno.test('retry-unidentified: a failed owner read is counted and answers 500', 
   assertEquals(r.status, 500);
   assertEquals(r.body.failed, 1);
   assertEquals(r.log.filter((l) => l.startsWith('identify:')), []);
+});
+
+Deno.test('retry-unidentified: abandons every row past 30 days in one update, whatever the batch holds', async () => {
+  const r = await runRetry({ obs: [], old: ['x1', 'x2'] });
+  assertEquals(r.status, 200);
+  assertEquals(r.body.abandoned, 2);
+  const a = r.abandonQuery!;
+  assertEquals(a.get('id'), null);
+  const cut = Date.now() - Date.parse((a.get('observed_at') ?? '').replace('lt.', ''));
+  assertEquals(Math.abs(cut - 30 * 86_400_000) < 60_000, true);
+  // The batch itself only holds rows younger than that.
+  assertEquals((r.query!.getAll('observed_at')).some((v) => v.startsWith('gte.')), true);
 });
