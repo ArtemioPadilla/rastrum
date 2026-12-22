@@ -49,8 +49,14 @@ function branches(source: string, tree: Node): Map<string, string[]> {
   return found;
 }
 
+/** Client scripts reuse names like `tr` for table rows. */
+function withoutScripts(source: string): string {
+  const [head, ...rest] = source.split('<script');
+  return head + rest.map((part) => part.slice(part.indexOf('</script>'))).join('');
+}
+
 function missingKeys(source: string): string[] {
-  const template = source.replace(/<script[\s\S]*?<\/script>/g, '');
+  const template = withoutScripts(source);
   const missing = new Set<string>();
   for (const [name, path] of branches(template, en)) {
     const reads = new RegExp(`(?<![\\w.$'"\`/-])${name}((?:\\.\\w+)+)(\\s*(?:\\?\\?|\\|\\||\\?\\.))?`, 'g');
