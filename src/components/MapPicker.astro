@@ -4,7 +4,7 @@ import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 interface Props {
   mode: 'view' | 'edit';
   initialCoords?: { lat: number; lng: number } | null;
-  obscureLevel?: 'none' | '5km' | '0.1deg' | '0.2deg' | 'full';
+  obscureLevel?: 'none' | '1km' | '5km' | '0.1deg' | '0.2deg' | 'full';
   lang: 'en' | 'es';
   /** Stable id suffix so multiple MapPicker instances on one page don't collide. */
   pickerId?: string;

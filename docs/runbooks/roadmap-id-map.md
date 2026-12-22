@@ -72,13 +72,13 @@ shipped items had no runbook/spec mention of their id string).
 | `expert-system` | Expert taxonomic 3× weight in consensus. | [`observe-progressive-card.md`](observe-progressive-card.md) (R3 + consensus-untouched guard). |
 | `bioblitz-events-schema` | Bioblitz events schema (table + polygon + RLS). | [`admin-ops.md`](admin-ops.md) (Bioblitz console tab). |
 | `institutional-export` | DwC + SNIB + CONANP CSV presets. | [`gbif-ipt.md`](../gbif-ipt.md). |
-| `credentialed-access` | `credentialed_researcher` + precise-coord RLS gate. | CLAUDE.md § RLS and privacy invariants. |
+| `credentialed-access` | `credentialed_researcher` flag; no precise-coord path (only the observer reads the precise point). | CLAUDE.md § RLS and privacy invariants. |
 | `env-enrichment` | Lunar phase + OpenMeteo EF (auto on sync). | `supabase/functions/enrich-environment/` (no dedicated runbook; cron config in `cron-schedules.sql`). |
 | `camera-trap-ingest` | Camera-trap batch importer + on-device MegaDetector v5a. | [`camera-stations.md`](camera-stations.md), [`cli-batch-import.md`](cli-batch-import.md). |
 | `follows-comments-ui` | Follows + threaded comments + watchlist alerts UI. | [`social-features.md`](social-features.md). |
 | `camera-getUserMedia` | In-app `getUserMedia` camera + capture=environment fallback. | [`obs-detail-redesign.md`](obs-detail-redesign.md) (#18 retest blocked). |
 | `batch-exif-importer` | Batch photo importer with EXIF (M19). | [`cli-batch-import.md`](cli-batch-import.md). |
-| `rastrum-org-domain` | Canonical domain migration to rastrum.org. | CLAUDE.md § Known pitfalls (media.rastrum.app retired, etc.). |
+| `rastrum-org-domain` | Canonical domain migration to rastrum.org. | Done 2026-04-26: `rastrum.artemiop.com` redirects; `media.rastrum.app` is retired. |
 | `ux-revamp-pr1-ia-chrome` | UX revamp: IA + chrome rebuild. | CLAUDE.md § Chrome / IA conventions + `docs/superpowers/specs/2026-04-26-ux-revamp-design.md`. |
 
 ## v1.0.x — Post-launch polish

@@ -11,6 +11,9 @@ import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { installFakeBackend, storedSession, FakeBackend, USER_ID, R2_PUBLIC, STORAGE_KEY } from './_support/fake-backend';
 import type { Observation } from '../../src/lib/types';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import exifr from 'exifr';
 
 type SyncMod = typeof import('../../src/lib/sync');
 type DbMod = typeof import('../../src/lib/db');
@@ -169,6 +172,32 @@ describe('syncOutbox', () => {
     expect(blobs.filter((b) => b.upload_rejected === 'unsupported_type')).toHaveLength(1);
   });
 
+  it("an original is sent without the camera's position; one whose position cannot be removed is not sent", async () => {
+    const fixture = (name: string) => readFileSync(join(__dirname, '../fixtures/media-location', name));
+    const id = await queue({}, 2);
+    const blobs = await db.mediaBlobs.where('observation_id').equals(id).sortBy('id');
+    // This test runtime has no canvas, so the originals are what sync sends.
+    await db.mediaBlobs.update(blobs[0].id, { blob: new Blob([fixture('gps-im-text.png')], { type: 'image/png' }), mime_type: 'image/png' });
+    await db.mediaBlobs.update(blobs[1].id, { blob: new Blob([fixture('gps-im-raw.png')], { type: 'image/png' }), mime_type: 'image/png' });
+    const rejected: Array<{ reason: string }> = [];
+    window.addEventListener('rastrum:sync-media-rejected', (e) => rejected.push((e as CustomEvent).detail));
+
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    expect(rejected.map((r) => r.reason)).toEqual(['location']);
+    expect(be.r2Objects.size).toBe(1);
+    expect(be.requests.filter((r) => r.path === '/functions/v1/get-upload-url')).toHaveLength(1);
+    const [sent] = [...be.r2Objects.values()];
+    const bytes = Buffer.from(await sent.body.arrayBuffer());
+    expect(bytes.length).toBe(fixture('gps-im-text.png').length);
+    expect(await exifr.gps(bytes)).toBeUndefined();
+    expect(serverMedia(id)).toHaveLength(1);
+    const after = await db.mediaBlobs.where('observation_id').equals(id).sortBy('id');
+    expect(after[1].upload_rejected).toBe('location');
+    // The person is told why, in the page's language.
+    const en = JSON.parse(readFileSync(join(__dirname, '../../src/i18n/en.json'), 'utf8'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(en.observe.media_rejected_location));
+  });
+
   it('when the observation write fails after the upload, the retry does not upload the photo again', async () => {
     const id = await queue();
     const off = be.on((req) => (req.path === '/rest/v1/observations' && req.method === 'POST'
@@ -315,6 +344,27 @@ describe('syncOutbox retries work that already reached the server', () => {
     expect(serverObs(id)).toHaveLength(1);
     expect(be.calls('PATCH', '/rest/v1/observations')).toHaveLength(1);
     expect(serverMedia(id)).toHaveLength(1);
+  });
+
+  it("the observer's precision is written on insert and never re-sent on a retry", async () => {
+    const exact = await queue({ locationPrecision: 'exact' });
+    const approx = await queue({ locationPrecision: 'approx' });
+    const unset = await queue();
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 3, failed: 0 });
+    const sent = (id: string) => be.calls('POST', '/rest/v1/observations')
+      .map((r) => (Array.isArray(r.body) ? r.body[0] : r.body) as Record<string, unknown>)
+      .find((b) => b.id === id)!;
+    expect(sent(exact).obscure_level_requested).toBe('none');
+    expect(sent(approx).obscure_level_requested).toBe('1km');
+    // No choice: the server applies the profile default.
+    expect('obscure_level_requested' in sent(unset)).toBe(false);
+
+    // The row already exists (an earlier attempt landed): the update leaves the level alone.
+    const retry = await queue({ locationPrecision: 'exact' });
+    be.tables.observations.push({ id: retry, observer_id: USER_ID, obscure_level_requested: '5km' });
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    const patch = be.calls('PATCH', '/rest/v1/observations').at(-1)!.body as Record<string, unknown>;
+    expect('obscure_level_requested' in patch).toBe(false);
   });
 
   it('syncing again after success sends nothing new', async () => {

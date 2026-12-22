@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  audio, coordinatesText, invite, namedPlace, names, observer, observerLine, ownerLocation, peopleIds, photos, primaryIdentification, signInPath,
+  audio, coordinatesText, invite, locationNote, namedPlace, names, observer, observerLine, ownerLocation, peopleIds, photos, primaryIdentification, signInPath,
   speciesPath, status, suggestions, withNames, type IdentificationRow, type MediaRow, type ObservationRow,
 } from './model';
 import { observationRestUrl, observationSelect } from './query';
@@ -175,5 +175,14 @@ describe('ownerLocation', () => {
   it('when the observation has no exact point, keeps the public one (or none)', () => {
     expect(ownerLocation(pub, { data: [], error: null })).toEqual({ shown: pub, precise: false, editable: pub, unavailable: false });
     expect(ownerLocation(null, { data: [{ lat: null, lng: null }], error: null }).editable).toBeNull();
+  });
+});
+
+describe('locationNote', () => {
+  it('says approximate for the default level, coarser for any other, nothing for exact', () => {
+    expect(locationNote(row({ obscure_level: '1km' }))).toBe('approximate');
+    for (const level of ['5km', '0.1deg', '0.2deg', 'full']) expect(locationNote(row({ obscure_level: level }))).toBe('coarser');
+    expect(locationNote(row({ obscure_level: 'none' }))).toBeNull();
+    expect(locationNote(row({ obscure_level: null }))).toBeNull();
   });
 });

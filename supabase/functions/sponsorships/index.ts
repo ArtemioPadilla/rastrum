@@ -18,6 +18,21 @@ const CORS_HEADERS = {
   'Access-Control-Max-Age': '86400',
 };
 
+/**
+ * Claude subscription tokens (sk-ant-oat…) are not accepted: a sponsorship
+ * needs an Anthropic API key. Stored ones are kept but no longer used.
+ */
+export function isSubscriptionToken(kind: string | null | undefined, secret?: string): boolean {
+  return kind === 'oauth_token' || (typeof secret === 'string' && secret.trim().startsWith('sk-ant-oat'));
+}
+
+function subscriptionTokenRefused(): Response {
+  return jsonResponse(400, {
+    error: 'subscription_token_not_accepted',
+    hint: 'Claude subscription tokens cannot be used for sponsoring. Add an Anthropic API key (sk-ant-api03-…).',
+  });
+}
+
 function jsonResponse(status: number, body: unknown): Response {
   // Per Fetch spec, statuses 101/103/204/205/304 are "null body status" —
   // constructing `new Response(JSON.stringify(...), { status: 204 })` throws
@@ -99,7 +114,7 @@ const KIND_TO_PROVIDER: Record<string, string> = {
 async function probeCredential(kind: string, secret: string, model: string): Promise<{ ok: boolean; latency_ms: number; error: string | null }> {
   const t0 = Date.now();
   try {
-    if (kind === 'api_key' || kind === 'oauth_token') {
+    if (kind === 'api_key') {
       const { pickAuthHeader } = await import('../_shared/sponsorship.ts');
       const headers = { ...pickAuthHeader(kind, secret), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' } as Record<string,string>;
       const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -151,13 +166,13 @@ export async function handler(req: Request): Promise<Response> {
       .select('id, vault_secret_id, user_id, label, kind')
       .is('revoked_at', null)
       .or(`validated_at.is.null,validated_at.lt.${sevenDaysAgo}`)
-      .in('kind', ['api_key', 'oauth_token'])
+      .eq('kind', 'api_key')
       .limit(50);
     if (staleErr) return dbFailed('heartbeat_read_failed', staleErr);
 
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
     let writeFailures = 0;
-    for (const cred of (stale ?? []) as Array<{ id: string; vault_secret_id: string; kind: 'api_key' | 'oauth_token' }>) {
+    for (const cred of (stale ?? []) as Array<{ id: string; vault_secret_id: string; kind: 'api_key' }>) {
       try {
         const secret = await decryptCredential(supabase, cred.vault_secret_id);
         const result = await validateAnthropicCredential(secret, cred.kind);
@@ -212,6 +227,7 @@ export async function handler(req: Request): Promise<Response> {
     // Trust the client's explicit kind for ambiguous prefixes (Bedrock /
     // Azure / Vertex JSON envelopes) but fall back to prefix sniffing.
     const kind = (kindHint && kindHint in KIND_TO_PROVIDER) ? kindHint : detectAnyKind(secret);
+    if (isSubscriptionToken(kind, secret)) return subscriptionTokenRefused();
     if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
     const provider = KIND_TO_PROVIDER[kind];
 
@@ -232,10 +248,10 @@ export async function handler(req: Request): Promise<Response> {
       return jsonResponse(400, { error: 'invalid_endpoint' });
     }
 
-    // Only validate Anthropic credentials (api_key / oauth_token) at creation time.
+    // Only validate Anthropic API keys at creation time.
     // Other providers (OpenAI, Gemini, Bedrock, Azure, Vertex) are stored as-is —
     // they'll fail at identify-time if invalid, which gives a clearer error.
-    if (kind === 'api_key' || kind === 'oauth_token') {
+    if (kind === 'api_key') {
       // Pass kind explicitly — older / non-`sk-ant-api03-` Anthropic
       // prefixes get rejected by the validator's own detect otherwise.
       const validation = await validateAnthropicCredential(secret, kind);
@@ -297,6 +313,7 @@ export async function handler(req: Request): Promise<Response> {
     };
     if (!secret) return jsonResponse(400, { error: 'secret_required' });
     const kind = (kindHint && kindHint in KIND_TO_PROVIDER) ? kindHint : detectAnyKind(secret);
+    if (isSubscriptionToken(kind, secret)) return subscriptionTokenRefused();
     if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
     const model = (preferredModel && preferredModel.length > 0) ? preferredModel : defaultClaudeModel();
     const result = await probeCredential(kind, secret, model);
@@ -334,6 +351,7 @@ export async function handler(req: Request): Promise<Response> {
       try {
         const secret = await decryptCredential(supabase, (cred as { vault_secret_id: string }).vault_secret_id);
         const kind = (cred as { kind: string }).kind as import('../_shared/anthropic-validate.ts').AnyCredentialKind;
+        if (isSubscriptionToken(kind)) return subscriptionTokenRefused();
         const provider = (cred as { provider: string }).provider;
         const model = (cred as { preferred_model: string }).preferred_model ?? defaultClaudeModel();
 
@@ -341,7 +359,7 @@ export async function handler(req: Request): Promise<Response> {
         let testOk = false;
         let testError: string | undefined;
 
-        if (provider === 'anthropic' || kind === 'api_key' || kind === 'oauth_token') {
+        if (provider === 'anthropic' || kind === 'api_key') {
           const { pickAuthHeader } = await import('../_shared/sponsorship.ts');
           const headers = { ...pickAuthHeader(kind, secret), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' } as Record<string,string>;
           const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -394,6 +412,7 @@ export async function handler(req: Request): Promise<Response> {
       const { secret } = body as { secret?: string };
       if (!secret) return jsonResponse(400, { error: 'secret_required' });
       const kind = detectAnyKind(secret);
+      if (isSubscriptionToken(kind, secret)) return subscriptionTokenRefused();
       if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
       // The stored endpoint has to suit the new secret's kind; refuse before
       // anything is written to Vault.
@@ -401,7 +420,7 @@ export async function handler(req: Request): Promise<Response> {
         return jsonResponse(400, { error: 'invalid_endpoint' });
       }
       // Validate only Anthropic keys at rotate time
-      if (kind === 'api_key' || kind === 'oauth_token') {
+      if (kind === 'api_key') {
         const validation = await validateAnthropicCredential(secret);
         if (!validation.valid) return jsonResponse(400, { error: 'validation_failed', detail: validation.error });
       }
@@ -501,11 +520,12 @@ export async function handler(req: Request): Promise<Response> {
     if (!beneficiary) return jsonResponse(404, { error: 'beneficiary_not_found' });
 
     const { data: cred, error: credErr } = await supabase
-      .from('sponsor_credentials').select('user_id, provider, revoked_at')
+      .from('sponsor_credentials').select('user_id, provider, kind, revoked_at')
       .eq('id', credential_id).single();
     if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
     if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) return jsonResponse(404, { error: 'credential_not_found' });
     if ((cred as { revoked_at: string | null }).revoked_at) return jsonResponse(400, { error: 'credential_revoked' });
+    if (isSubscriptionToken((cred as { kind: string }).kind)) return subscriptionTokenRefused();
     if ((cred as { provider: string }).provider !== provider) return jsonResponse(400, { error: 'provider_mismatch' });
 
     const { data: sponsorship, error: insErr } = await supabase
@@ -560,11 +580,18 @@ export async function handler(req: Request): Promise<Response> {
     if (m && method === 'POST') {
       const id = m[1];
       const { data: spons, error: sponsErr } = await supabase
-        .from('sponsorships').select('sponsor_id, beneficiary_id, status').eq('id', id).single();
+        .from('sponsorships').select('sponsor_id, beneficiary_id, status, credential_id').eq('id', id).single();
       if (readFailed(sponsErr)) return dbFailed('sponsorship_read_failed', sponsErr);
       if (!spons) return jsonResponse(404, { error: 'not_found' });
       if ((spons as { sponsor_id: string }).sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'sponsor_only' });
       if ((spons as { status: string }).status !== 'paused') return jsonResponse(400, { error: 'not_paused' });
+
+      // A sponsorship on a subscription token would never serve: not resumed.
+      const { data: cred, error: credErr } = await supabase
+        .from('sponsor_credentials').select('kind')
+        .eq('id', (spons as { credential_id: string }).credential_id).single();
+      if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
+      if (isSubscriptionToken((cred as { kind?: string } | null)?.kind)) return subscriptionTokenRefused();
 
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString();
       const { data: pauseRows, error: pausesErr } = await supabase
@@ -916,10 +943,11 @@ export async function handler(req: Request): Promise<Response> {
       if (r.status !== 'pending') return jsonResponse(400, { error: 'not_pending' });
 
       const { data: cred, error: credErr } = await supabase
-        .from('sponsor_credentials').select('user_id, provider, revoked_at').eq('id', credential_id).single();
+        .from('sponsor_credentials').select('user_id, provider, kind, revoked_at').eq('id', credential_id).single();
       if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
       if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) return jsonResponse(404, { error: 'credential_not_found' });
       if ((cred as { revoked_at: string | null }).revoked_at) return jsonResponse(400, { error: 'credential_revoked' });
+      if (isSubscriptionToken((cred as { kind: string }).kind)) return subscriptionTokenRefused();
 
       // Create sponsorship
       const { data: sponsorship, error: insErr } = await supabase
