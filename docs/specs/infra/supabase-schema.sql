@@ -1666,8 +1666,8 @@ ALTER TABLE public.observation_comments ENABLE ROW LEVEL SECURITY;
 -- Whether the caller may comment on or react to an observation, or to one
 -- of its photos or identifications, or reply to one of its comments: the
 -- observer always may; anyone else only on an observation they can see
--- (synced, not hidden, not fully obscured unless they collaborate,
--- observations facet open to them) and when neither has blocked the other.
+-- (synced, not hidden, not fully obscured, observations facet open to them
+-- or they collaborate) and when neither has blocked the other.
 -- A reply also needs no block either way with the comment's author. SECURITY DEFINER because blocks and
 -- private rows are not readable by the caller; it answers only for
 -- auth.uid(), which a refused write would tell them anyway. plpgsql so the
@@ -1708,8 +1708,9 @@ BEGIN
   IF o.observer_id = v_me THEN RETURN true; END IF;
   RETURN o.hidden = false
      AND o.sync_status = 'synced'
+     AND o.obscure_level <> 'full'
      AND (
-       (o.obscure_level <> 'full' AND public.can_see_facet(o.observer_id, 'observations', v_me))
+       public.can_see_facet(o.observer_id, 'observations', v_me)
        OR public.is_collaborator_of(v_me, o.observer_id)
      )
      AND NOT EXISTS (
@@ -1735,17 +1736,6 @@ DROP POLICY IF EXISTS comments_self_update ON public.observation_comments;
 CREATE POLICY comments_self_update ON public.observation_comments FOR UPDATE
   USING ((SELECT auth.uid()) = author_id);
 
-DROP POLICY IF EXISTS comments_public_read ON public.observation_comments;
--- Fixed 2026-04-30: IN (SELECT) → EXISTS to prevent 42P17 chain
-CREATE POLICY comments_public_read ON public.observation_comments FOR SELECT
-  USING (
-    deleted_at IS NULL
-    AND EXISTS (
-      SELECT 1 FROM public.observations o
-      WHERE o.id = observation_id
-        AND o.sync_status = 'synced'
-    )
-  );
 
 CREATE TABLE IF NOT EXISTS public.watchlists (
   id            uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -3855,28 +3845,6 @@ CREATE INDEX IF NOT EXISTS idx_obsreact_user
 
 ALTER TABLE public.observation_reactions ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS obsreact_read ON public.observation_reactions;
-CREATE POLICY obsreact_read ON public.observation_reactions FOR SELECT
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.observations o
-       WHERE o.id = observation_reactions.observation_id
-         AND (
-           o.observer_id = auth.uid()
-           OR (
-             o.obscure_level <> 'full'
-             AND public.can_see_facet(o.observer_id, 'observations', auth.uid())
-           )
-           OR public.is_collaborator_of(auth.uid(), o.observer_id)
-         )
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM public.blocks b
-       WHERE (b.blocker_id = auth.uid() AND b.blocked_id = observation_reactions.user_id)
-          OR (b.blocked_id = auth.uid() AND b.blocker_id = observation_reactions.user_id)
-    )
-  );
-
 DROP POLICY IF EXISTS obsreact_write ON public.observation_reactions;
 CREATE POLICY obsreact_write ON public.observation_reactions FOR INSERT
   WITH CHECK (user_id = auth.uid() AND public.may_interact_with('observation', observation_id));
@@ -3899,29 +3867,6 @@ CREATE INDEX IF NOT EXISTS idx_photoreact_media_kind
 
 ALTER TABLE public.photo_reactions ENABLE ROW LEVEL SECURITY;
 
-DROP POLICY IF EXISTS photoreact_read ON public.photo_reactions;
-CREATE POLICY photoreact_read ON public.photo_reactions FOR SELECT
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.media_files m
-        JOIN public.observations o ON o.id = m.observation_id
-       WHERE m.id = photo_reactions.media_file_id
-         AND (
-           o.observer_id = auth.uid()
-           OR (
-             o.obscure_level <> 'full'
-             AND public.can_see_facet(o.observer_id, 'observations', auth.uid())
-           )
-           OR public.is_collaborator_of(auth.uid(), o.observer_id)
-         )
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM public.blocks b
-       WHERE (b.blocker_id = auth.uid() AND b.blocked_id = photo_reactions.user_id)
-          OR (b.blocked_id = auth.uid() AND b.blocker_id = photo_reactions.user_id)
-    )
-  );
-
 DROP POLICY IF EXISTS photoreact_write ON public.photo_reactions;
 CREATE POLICY photoreact_write ON public.photo_reactions FOR INSERT
   WITH CHECK (user_id = auth.uid() AND public.may_interact_with('media', media_file_id));
@@ -3943,29 +3888,6 @@ CREATE INDEX IF NOT EXISTS idx_idreact_id_kind
   ON public.identification_reactions(identification_id, kind);
 
 ALTER TABLE public.identification_reactions ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS idreact_read ON public.identification_reactions;
-CREATE POLICY idreact_read ON public.identification_reactions FOR SELECT
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.identifications i
-        JOIN public.observations o ON o.id = i.observation_id
-       WHERE i.id = identification_reactions.identification_id
-         AND (
-           o.observer_id = auth.uid()
-           OR (
-             o.obscure_level <> 'full'
-             AND public.can_see_facet(o.observer_id, 'observations', auth.uid())
-           )
-           OR public.is_collaborator_of(auth.uid(), o.observer_id)
-         )
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM public.blocks b
-       WHERE (b.blocker_id = auth.uid() AND b.blocked_id = identification_reactions.user_id)
-          OR (b.blocked_id = auth.uid() AND b.blocker_id = identification_reactions.user_id)
-    )
-  );
 
 DROP POLICY IF EXISTS idreact_write ON public.identification_reactions;
 CREATE POLICY idreact_write ON public.identification_reactions FOR INSERT
@@ -4415,6 +4337,151 @@ CREATE INDEX IF NOT EXISTS idx_observations_hidden
   ON public.observations(hidden, sync_status)
   WHERE hidden = true;
 
+-- ── Who reads comments and reactions ─────────────────────────────────
+-- Defined here, after observations.hidden and public.blocks exist.
+
+-- Whether the caller and p_other have blocked each other, in either
+-- direction. The read policies of comments and reactions use it: a reader
+-- sees neither the rows of someone who blocked them nor of someone they
+-- blocked. SECURITY DEFINER because nobody may read the blocks made against
+-- them; it answers one yes or no about the one member named, which the
+-- missing rows already tell.
+CREATE OR REPLACE FUNCTION public.blocked_with_me(p_other uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT auth.uid() IS NOT NULL
+     AND p_other IS DISTINCT FROM auth.uid()
+     AND EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = p_other AND b.blocked_id = auth.uid())
+           OR (b.blocker_id = auth.uid() AND b.blocked_id = p_other)
+     );
+$$;
+REVOKE EXECUTE ON FUNCTION public.blocked_with_me(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.blocked_with_me(uuid) TO anon, authenticated;
+
+-- Whether any block involves the caller at all. The read policies ask it
+-- once per query, as (SELECT …), and only then check each row's author:
+-- most readers are in no block, and a list stays one cheap scan.
+CREATE OR REPLACE FUNCTION public.has_blocks_with_me()
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT auth.uid() IS NOT NULL
+     AND EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE b.blocker_id = auth.uid() OR b.blocked_id = auth.uid()
+     );
+$$;
+REVOKE EXECUTE ON FUNCTION public.has_blocks_with_me() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.has_blocks_with_me() TO anon, authenticated;
+
+DROP POLICY IF EXISTS comments_public_read ON public.observation_comments;
+-- The observer reads every comment on their observation. Anyone else reads
+-- comments on an observation they can see (the observations policies apply
+-- inside EXISTS; hidden, unsynced and fully obscured ones are excluded here
+-- too, for collaborators), whose observations facet is open to them or who
+-- collaborate, and not from someone either of them has blocked.
+CREATE POLICY comments_public_read ON public.observation_comments FOR SELECT
+  USING (
+    deleted_at IS NULL
+    AND EXISTS (
+      SELECT 1 FROM public.observations o
+      WHERE o.id = observation_comments.observation_id
+        AND (
+          o.observer_id = (SELECT auth.uid())
+          OR (
+            NOT o.hidden
+            AND o.sync_status = 'synced'
+            AND o.obscure_level <> 'full'
+            AND (
+              public.can_see_facet(o.observer_id, 'observations', (SELECT auth.uid()))
+              OR public.is_collaborator_of((SELECT auth.uid()), o.observer_id)
+            )
+          )
+        )
+    )
+    AND (
+      NOT ((SELECT public.has_blocks_with_me()) AND public.blocked_with_me(observation_comments.author_id))
+      OR EXISTS (
+        SELECT 1 FROM public.observations o
+        WHERE o.id = observation_comments.observation_id
+          AND o.observer_id = (SELECT auth.uid())
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS obsreact_read ON public.observation_reactions;
+CREATE POLICY obsreact_read ON public.observation_reactions FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.observations o
+       WHERE o.id = observation_reactions.observation_id
+         AND (
+           o.observer_id = (SELECT auth.uid())
+           OR (
+             NOT o.hidden
+             AND o.sync_status = 'synced'
+             AND o.obscure_level <> 'full'
+             AND (
+               public.can_see_facet(o.observer_id, 'observations', (SELECT auth.uid()))
+               OR public.is_collaborator_of((SELECT auth.uid()), o.observer_id)
+             )
+           )
+         )
+    )
+    AND NOT ((SELECT public.has_blocks_with_me()) AND public.blocked_with_me(observation_reactions.user_id))
+  );
+
+DROP POLICY IF EXISTS photoreact_read ON public.photo_reactions;
+CREATE POLICY photoreact_read ON public.photo_reactions FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.media_files m
+        JOIN public.observations o ON o.id = m.observation_id
+       WHERE m.id = photo_reactions.media_file_id
+         AND (
+           o.observer_id = (SELECT auth.uid())
+           OR (
+             NOT o.hidden
+             AND o.sync_status = 'synced'
+             AND o.obscure_level <> 'full'
+             AND (
+               public.can_see_facet(o.observer_id, 'observations', (SELECT auth.uid()))
+               OR public.is_collaborator_of((SELECT auth.uid()), o.observer_id)
+             )
+           )
+         )
+    )
+    AND NOT ((SELECT public.has_blocks_with_me()) AND public.blocked_with_me(photo_reactions.user_id))
+  );
+
+DROP POLICY IF EXISTS idreact_read ON public.identification_reactions;
+CREATE POLICY idreact_read ON public.identification_reactions FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.identifications i
+        JOIN public.observations o ON o.id = i.observation_id
+       WHERE i.id = identification_reactions.identification_id
+         AND (
+           o.observer_id = (SELECT auth.uid())
+           OR (
+             NOT o.hidden
+             AND o.sync_status = 'synced'
+             AND o.obscure_level <> 'full'
+             AND (
+               public.can_see_facet(o.observer_id, 'observations', (SELECT auth.uid()))
+               OR public.is_collaborator_of((SELECT auth.uid()), o.observer_id)
+             )
+           )
+         )
+    )
+    AND NOT ((SELECT public.has_blocks_with_me()) AND public.blocked_with_me(identification_reactions.user_id))
+  );
+
 -- Public-read gate: extend obs_public_read so hidden observations are
 -- excluded from anon/authenticated feeds. Owner can still see their own.
 DROP POLICY IF EXISTS "obs_public_read" ON public.observations;
@@ -4625,7 +4692,10 @@ CREATE POLICY reports_mod_read ON public.reports
     OR reporter_id = auth.uid()
   );
 
--- Moderator read access for observation_comments (full view, including deleted).
+-- Moderators and admins read every comment, removed ones included; an
+-- author reads their own. A credentialed researcher also reads the comments
+-- on any synced, visible observation they may read (obs_credentialed_read),
+-- fully obscured ones included, except across a block.
 DROP POLICY IF EXISTS comments_mod_read ON public.observation_comments;
 CREATE POLICY comments_mod_read ON public.observation_comments
   FOR SELECT TO authenticated
@@ -4633,7 +4703,17 @@ CREATE POLICY comments_mod_read ON public.observation_comments
     public.has_role(auth.uid(), 'moderator')
     OR public.has_role(auth.uid(), 'admin')
     OR author_id = auth.uid()
-    OR (deleted_at IS NULL AND EXISTS (SELECT 1 FROM public.observations o WHERE o.id = observation_id AND o.hidden = false))
+    OR (
+      deleted_at IS NULL
+      AND (SELECT public.has_role((SELECT auth.uid()), 'researcher'))
+      AND EXISTS (
+        SELECT 1 FROM public.observations o
+        WHERE o.id = observation_comments.observation_id
+          AND NOT o.hidden
+          AND o.sync_status = 'synced'
+      )
+      AND NOT ((SELECT public.has_blocks_with_me()) AND public.blocked_with_me(observation_comments.author_id))
+    )
   );
 -- ============================================================
 -- Module 27 — AI Sponsorships
