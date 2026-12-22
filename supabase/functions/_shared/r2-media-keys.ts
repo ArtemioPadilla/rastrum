@@ -137,6 +137,15 @@ export function planObservationKeys(
   return { keys: [...keys.values()], skipped };
 }
 
+/** Reject with KeyCheckError when `p` takes longer than `ms`. */
+export function withinTime<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new KeyCheckError('timed out')), ms);
+  });
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+}
+
 /** Keys checked in parallel by observationDeleteKeys(). */
 export const KEY_CHECK_BATCH = 4;
 

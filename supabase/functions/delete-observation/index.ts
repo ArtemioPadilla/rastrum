@@ -29,8 +29,11 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import {
-  KeyCheckError, likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,
+  KeyCheckError, likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES, withinTime,
 } from '../_shared/r2-media-keys.ts';
+
+/** Time budget for the media ownership and reference checks. */
+const PLAN_BUDGET_MS = 5000;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -101,9 +104,15 @@ export async function handler(req: Request): Promise<Response> {
     .eq('observation_id', obsId);
   if (mediaErr) return textResponse('Media list failed: ' + mediaErr.message, 500);
   const supaAdmin = createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
+  // The checks get a time budget of their own (the R2 call below has 8 s and
+  // the client gives up at 15 s). If they fail or run out, no media blob is
+  // deleted, the row still is, and the response says r2_cleanup: 'deferred':
+  // the blobs are then unreferenced and gc-orphan-media's orphan sweep
+  // handles them, as it does when the R2 call itself fails.
   let planned: Awaited<ReturnType<typeof observationDeleteKeys>>;
+  let mediaDeferred = false;
   try {
-    planned = await observationDeleteKeys(
+    planned = await withinTime(observationDeleteKeys(
       (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
       { observation_id: obsId, observer_id: user.id },
       mediaHosts(env('R2_PUBLIC_URL'), true),
@@ -147,11 +156,12 @@ export async function handler(req: Request): Promise<Response> {
           return false;
         },
       },
-    );
+    ), PLAN_BUDGET_MS);
   } catch (err) {
-    // Nothing has been deleted yet: the caller can retry.
-    if (err instanceof KeyCheckError) return textResponse('Media check failed; try again', 503);
-    throw err;
+    if (!(err instanceof KeyCheckError)) throw err;
+    console.warn('[delete-observation] media checks did not finish; media cleanup deferred');
+    planned = { keys: [], skipped: 0, kept_shared: 0 };
+    mediaDeferred = true;
   }
   const r2Keys = planned.keys;
   const r2Skipped = planned.skipped;
@@ -232,7 +242,7 @@ export async function handler(req: Request): Promise<Response> {
     r2_skipped: r2Skipped,
     r2_kept_shared: planned.kept_shared,
     r2_errors: r2Errors,
-    r2_cleanup: r2Deferred ? 'deferred' : 'done',
+    r2_cleanup: r2Deferred || mediaDeferred ? 'deferred' : 'done',
   });
 }
 

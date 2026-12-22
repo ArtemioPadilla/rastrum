@@ -9,6 +9,7 @@ import {
   KEY_CHECK_BATCH,
   KeyCheckError,
   keySpellings,
+  withinTime,
   likeContains,
   mediaHosts,
   observationDeleteKeys,
@@ -150,16 +151,25 @@ describe('observationDeleteKeys', () => {
   });
 });
 
+describe('withinTime', () => {
+  it('passes a fast result through and rejects a slow one with KeyCheckError', async () => {
+    await expect(withinTime(Promise.resolve(1), 50)).resolves.toBe(1);
+    await expect(withinTime(new Promise((r) => setTimeout(r, 200)), 10)).rejects.toBeInstanceOf(KeyCheckError);
+    await expect(withinTime(Promise.reject(new Error('x')), 50)).rejects.toThrow('x');
+  });
+});
+
 describe('delete-observation wiring', () => {
   const src = readFileSync(join(__dirname, '../../supabase/functions/delete-observation/index.ts'), 'utf8');
   it('builds its R2 key list only from observationDeleteKeys() (plus its own og card)', () => {
     expect(src).toContain('observationDeleteKeys(');
     expect(src).toContain('const r2Keys = planned.keys;');
     expect(src).toContain("mediaHosts(env('R2_PUBLIC_URL'), true)");
-    // A failed check answers before any delete.
-    expect(src.indexOf('KeyCheckError) return textResponse')).toBeGreaterThan(-1);
-    expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf('DeleteObjectsCommand({'));
-    expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf(".from('observations')\n    .delete()"));
+    // A failed or slow check deletes no media blob (only the og card) and
+    // defers cleanup to gc.
+    expect(src).toContain('planned = await withinTime(observationDeleteKeys(');
+    expect(src).toContain("planned = { keys: [], skipped: 0, kept_shared: 0 };");
+    expect(src).toContain("r2_cleanup: r2Deferred || mediaDeferred ? 'deferred' : 'done'");
     // References other users control are limited to the observer's own rows.
     expect(src).toContain(".eq('observations.observer_id', user.id)");
     expect(src).toContain("if (table === 'users') q = q.eq('id', user.id);");
