@@ -3567,3 +3567,218 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- identifications: a client records only its own vote. The observer (through
+-- id_owner) cannot name another validator or set research grade; a validator
+-- cannot set research grade on their row; validated_at is the server's
+-- clock. recompute_consensus (SECURITY DEFINER) still promotes, and the
+-- manage-panel and suggestion writes still work. As `authenticated`, with an
+-- owner, two validators and a third user.
+-- policy:public.identifications.id_owner
+-- policy:public.identifications.id_validator_insert
+-- policy:public.identifications.id_validator_update
+-- policy:public.identifications.id_validator_delete
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'idv-owner@example.test'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'idv-v1@example.test'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'idv-v2@example.test'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'idv-other@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'idv_owner'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'idv_v1'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'idv_v2'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'idv_other')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a4000000-0000-0000-0000-00000000c001', 'Testus validatus', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- The primary, as upsert_primary_identification writes it (not a client).
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001',
+          'Testus validatus', 0.9, 'human', true);
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- The observer.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'a4000000-0000-0000-0000-00000000d001';
+  v_tx  CONSTANT uuid := 'a4000000-0000-0000-0000-00000000c001';
+  at timestamptz;
+BEGIN
+  -- Test idv-1: the observer cannot write a vote as someone else.
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by)
+    VALUES (v_obs, v_tx, 'Testus validatus', 0.9, 'human', false, 'a4000000-0000-0000-0000-0000000000b2');
+    RAISE EXCEPTION 'FAIL [idv-1]: observer inserted a vote as another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test idv-2: nor set research grade, on insert or on the primary.
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+    VALUES (v_obs, v_tx, 'Testus validatus', 0.9, 'human', false, true);
+    RAISE EXCEPTION 'FAIL [idv-2]: observer inserted a research-grade row';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.identifications SET is_research_grade = true
+     WHERE observation_id = v_obs AND is_primary;
+    RAISE EXCEPTION 'FAIL [idv-2]: observer set research grade on the primary';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.identifications SET validated_by = 'a4000000-0000-0000-0000-0000000000b2'
+     WHERE observation_id = v_obs AND is_primary;
+    RAISE EXCEPTION 'FAIL [idv-2]: observer named a validator on the primary';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test idv-3: what the manage panel sends still works, and validated_at
+  -- is the server's clock, not the client's.
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, v_tx, 'Testus validatus', 1.0, 'human', false, NULL, '2000-01-01');
+  SELECT max(validated_at) INTO at FROM public.identifications
+   WHERE observation_id = v_obs AND validated_by IS NULL AND NOT is_primary;
+  IF at < now() - interval '1 minute' THEN
+    RAISE EXCEPTION 'FAIL [idv-3]: client-chosen validated_at kept (%)', at;
+  END IF;
+END $$;
+
+-- Two validators agree, through the exact upsert SuggestIdModal sends.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'a4000000-0000-0000-0000-00000000d001';
+  v_me  CONSTANT uuid := 'a4000000-0000-0000-0000-0000000000b2';
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, 'a4000000-0000-0000-0000-00000000c001', 'Testus validatus', 0.8, 'human', false, v_me, '2000-01-01')
+  ON CONFLICT (observation_id, validated_by) DO UPDATE
+    SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name,
+        validated_at = EXCLUDED.validated_at;
+  IF (SELECT validated_at FROM public.identifications WHERE observation_id = v_obs AND validated_by = v_me)
+     < now() - interval '1 minute' THEN
+    RAISE EXCEPTION 'FAIL [idv-4]: a suggestion kept a client-chosen validated_at';
+  END IF;
+  -- Test idv-4: a validator cannot mark their own row research grade.
+  BEGIN
+    UPDATE public.identifications SET is_research_grade = true
+     WHERE observation_id = v_obs AND validated_by = v_me;
+    RAISE EXCEPTION 'FAIL [idv-4]: validator set research grade on their row';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus validatus',
+          0.8, 'human', false, 'a4000000-0000-0000-0000-0000000000c3', now())
+  ON CONFLICT (observation_id, validated_by) DO UPDATE
+    SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name;
+  -- Test idv-5: the validation path (SECURITY DEFINER) still promotes.
+  PERFORM public.recompute_consensus('a4000000-0000-0000-0000-00000000d001');
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF NOT (SELECT is_research_grade FROM public.identifications
+           WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001' AND is_primary) THEN
+    RAISE EXCEPTION 'FAIL [idv-5]: recompute_consensus no longer promotes two agreeing validators';
+  END IF;
+  -- A second observation by validator v1, for idv-7.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d002', 'a4000000-0000-0000-0000-0000000000b2', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- The observer again: other users' votes and the research-grade taxon are
+-- out of reach.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'a4000000-0000-0000-0000-00000000d001';
+BEGIN
+  -- Test idv-6: the observer cannot rewrite, nor delete, a validator's vote.
+  BEGIN
+    UPDATE public.identifications SET scientific_name = 'Testus alius'
+     WHERE observation_id = v_obs AND validated_by = 'a4000000-0000-0000-0000-0000000000b2';
+    RAISE EXCEPTION 'FAIL [idv-6]: observer rewrote a validator''s vote';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.identifications
+     WHERE observation_id = v_obs AND validated_by = 'a4000000-0000-0000-0000-0000000000b2';
+    RAISE EXCEPTION 'FAIL [idv-6]: observer deleted a validator''s vote';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Test idv-8: the research-grade primary keeps its taxon; demoting it to
+  -- non-primary (what the manage panel does) still works.
+  BEGIN
+    UPDATE public.identifications SET scientific_name = 'Testus alius', taxon_id = NULL
+     WHERE observation_id = v_obs AND is_primary;
+    RAISE EXCEPTION 'FAIL [idv-8]: observer changed the taxon of a research-grade identification';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.identifications SET is_primary = false WHERE observation_id = v_obs AND is_primary;
+END $$;
+
+-- Test idv-7: a validator's vote stays on its observation and is never
+-- primary; they can still withdraw it.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  v_me CONSTANT uuid := 'a4000000-0000-0000-0000-0000000000b2';
+  n int;
+BEGIN
+  BEGIN
+    UPDATE public.identifications SET observation_id = 'a4000000-0000-0000-0000-00000000d002'
+     WHERE validated_by = v_me;
+    RAISE EXCEPTION 'FAIL [idv-7]: validator moved a vote to another observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.identifications SET is_primary = true WHERE validated_by = v_me;
+    RAISE EXCEPTION 'FAIL [idv-7]: validator made their vote primary';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  DELETE FROM public.identifications
+   WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001' AND validated_by = v_me;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [idv-7]: validator could not withdraw their vote (% rows)', n;
+  END IF;
+END $$;
+
+-- Test idv-9: the observer can still delete their observation; the votes on
+-- it go with it (the FK cascade is not a client write).
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000a1';
+DELETE FROM public.observations WHERE id = 'a4000000-0000-0000-0000-00000000d001';
+RESET ROLE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.identifications
+              WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001') THEN
+    RAISE EXCEPTION 'FAIL [idv-9]: identifications outlived their observation';
+  END IF;
+END $$;
+
+ROLLBACK;

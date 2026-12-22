@@ -89,10 +89,7 @@ public.gc_orphan_media_log.gc_orphan_media_log_admin_read  # justification: init
 public.identification_reactions.idreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.identification_reactions.idreact_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.identification_reactions.idreact_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.identifications.id_owner  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.identifications.id_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.identifications.id_validator_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.identifications.id_validator_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.institutional_affiliations.affiliations_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.institutions.institutions_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.iso_countries.iso_countries_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
