@@ -45,26 +45,37 @@ export function checkStuckWebhooks(supabase: { from: Function }): AlertCheck {
 }
 
 /**
- * Check for cron silence: recompute-streaks or award-badges haven't
- * logged a successful run in the last 26 hours.
+ * Check for cron silence: pg_cron has not run streaks-nightly or
+ * badges-nightly in the last 26 hours (job missing, unscheduled, or the
+ * scheduler stopped). Reads pg_cron's run history through
+ * list_admin_cron_runs_guarded() (admin only; any other caller gets no
+ * alert). Nightly jobs do not write admin_audit, so the audit log cannot
+ * answer this.
+ *
+ * Scope: a pg_cron run "succeeds" once its net.http_post is queued, so this
+ * does not see an Edge Function that answered 401/403/500. ops-heartbeat.yml
+ * checks those responses (net._http_response) every 6 h.
  */
-export function checkCronSilence(supabase: { from: Function }): AlertCheck {
+const NIGHTLY_JOBS = ['streaks-nightly', 'badges-nightly'] as const;
+
+export function checkCronSilence(supabase: { rpc: Function }): AlertCheck {
   return async () => {
     try {
-      const cutoff = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
-      const { data, error } = await (supabase as any)
-        .from('admin_audit')
-        .select('id')
-        .in('op', ['cron.recompute_streaks', 'cron.award_badges'])
-        .gte('created_at', cutoff)
-        .limit(1);
-      if (error) return null;
-      if (data && data.length > 0) return null;
+      const cutoffMs = Date.now() - 26 * 60 * 60 * 1000;
+      const cutoff = new Date(cutoffMs).toISOString();
+      const { data, error } = await (supabase as { rpc: (fn: string, args: unknown) => Promise<{ data: unknown; error: unknown }> })
+        .rpc('list_admin_cron_runs_guarded', { p_limit: 200 });
+      if (error || !Array.isArray(data)) return null;
+      const runs = data as Array<{ jobname: string; last_run_at: string | null; last_status: string | null }>;
+      const silent = NIGHTLY_JOBS.filter((job) => !runs.some((r) =>
+        r.jobname === job && r.last_status === 'succeeded' && r.last_run_at !== null
+        && Date.parse(r.last_run_at) >= cutoffMs));
+      if (silent.length === 0) return null;
       return {
         id: 'cron-silence',
         severity: 'critical',
         title: 'Cron silence detected',
-        detail: 'No streak/badge cron run in the last 26 hours',
+        detail: `Not run by the scheduler in the last 26 hours: ${silent.join(', ')}`,
         since: cutoff,
         action: { label: 'View cron', href: '/en/console/cron/' },
       };
@@ -100,7 +111,7 @@ export function checkFunctionErrorsSpike(supabase: { from: Function }): AlertChe
 }
 
 /** Run all checks and return active alerts. */
-export async function runAllChecks(supabase: { from: Function }): Promise<AlertItem[]> {
+export async function runAllChecks(supabase: { from: Function; rpc: Function }): Promise<AlertItem[]> {
   const checks: AlertCheck[] = [
     checkStuckWebhooks(supabase),
     checkCronSilence(supabase),

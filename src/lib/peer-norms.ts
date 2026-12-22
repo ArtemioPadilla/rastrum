@@ -99,7 +99,7 @@ export function renderPeerNormHtml(
   copy: { withPct: (pct: string) => string; insufficient: string },
 ): string {
   if (result.pct === null) {
-    return `<span class="text-xs text-zinc-400 dark:text-zinc-300 italic">${escapeHtml(copy.insufficient)}</span>`;
+    return `<span class="text-xs text-zinc-600 dark:text-zinc-300 italic">${escapeHtml(copy.insufficient)}</span>`;
   }
   const pctRounded = Math.round(result.pct * 10) / 10;
   const widthPct = Math.max(0, Math.min(100, result.pct));

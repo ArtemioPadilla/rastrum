@@ -107,7 +107,7 @@ const toneConfig: Record<PhaseTone, ToneConfig> = {
     border: 'border-sky-500/30',
     bg: 'bg-sky-500/5 dark:bg-sky-500/5',
     dot: 'bg-sky-500',
-    pillBadge: 'bg-sky-500/20 text-sky-700 dark:text-sky-400 border-sky-500/30',
+    pillBadge: 'bg-sky-500/20 text-sky-800 dark:text-sky-400 border-sky-500/30',
     pillLabel: isEs ? 'Lanzado' : 'Shipped',
     bar: 'bg-sky-500',
   },
@@ -116,7 +116,7 @@ const toneConfig: Record<PhaseTone, ToneConfig> = {
     border: 'border-amber-500/40',
     bg: 'bg-amber-500/5 dark:bg-amber-500/5',
     dot: 'bg-amber-500',
-    pillBadge: 'bg-amber-500/20 text-amber-700 dark:text-amber-400 border-amber-500/30',
+    pillBadge: 'bg-amber-500/20 text-amber-800 dark:text-amber-400 border-amber-500/30',
     pillLabel: isEs ? 'Parcial' : 'Partial',
     bar: 'bg-amber-500',
   },
@@ -125,7 +125,7 @@ const toneConfig: Record<PhaseTone, ToneConfig> = {
     border: 'border-emerald-500/40',
     bg: 'bg-emerald-500/5 dark:bg-emerald-500/5',
     dot: 'bg-emerald-500',
-    pillBadge: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/30',
+    pillBadge: 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border-emerald-500/30',
     pillLabel: isEs ? 'En progreso' : 'In progress',
     bar: 'bg-emerald-500',
   },
@@ -194,7 +194,7 @@ const payloadJson = JSON.stringify({
   <section class="not-prose rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-sky-500/5 to-transparent dark:from-emerald-500/10 dark:via-sky-500/10 p-6">
     <div class="flex flex-col sm:flex-row sm:items-center gap-4">
       <div class="shrink-0 w-20 h-20 rounded-full border-4 border-emerald-500/30 flex items-center justify-center bg-white dark:bg-zinc-950">
-        <span class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{launchPct}%</span>
+        <span class="text-2xl font-bold text-emerald-700 dark:text-emerald-400">{launchPct}%</span>
       </div>
       <div class="min-w-0 flex-1">
         <p class="text-sm font-semibold text-emerald-700 dark:text-emerald-400">{heroTitle}</p>
@@ -239,8 +239,8 @@ const payloadJson = JSON.stringify({
               <div class="text-right shrink-0">
                 <span class:list={[
                   "text-lg font-bold tabular-nums",
-                  pct === 100 ? "text-sky-600 dark:text-sky-400" :
-                  pct > 0     ? "text-emerald-600 dark:text-emerald-400" :
+                  pct === 100 ? "text-sky-700 dark:text-sky-400" :
+                  pct > 0     ? "text-emerald-700 dark:text-emerald-400" :
                                 "text-zinc-600 dark:text-zinc-400"
                 ]}>
                   {doneCount}<span class="text-zinc-600 dark:text-zinc-400 font-normal">/{total}</span>
@@ -274,7 +274,7 @@ const payloadJson = JSON.stringify({
                       </svg>
                     )}
                     {symbol === 'block' && (
-                      <span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">!</span>
+                      <span class="text-[9px] font-bold text-amber-700 dark:text-amber-400">!</span>
                     )}
                   </div>
                   <div class="min-w-0">
@@ -287,7 +287,7 @@ const payloadJson = JSON.stringify({
                       {item.label}
                     </span>
                     {item.blocked && (
-                      <p class="text-[11px] text-amber-600 dark:text-amber-400 italic mt-0.5">{blockedLabelText}{item.blockedBy}</p>
+                      <p class="text-[11px] text-amber-700 dark:text-amber-400 italic mt-0.5">{blockedLabelText}{item.blockedBy}</p>
                     )}
                   </div>
                 </div>
@@ -385,12 +385,12 @@ const payloadJson = JSON.stringify({
   symbol === 'check'
     ? '<svg class="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M2 6l3 3 5-5"/></svg>'
     : symbol === 'block'
-      ? '<span class="text-[9px] font-bold text-amber-600 dark:text-amber-400">!</span>'
+      ? '<span class="text-[9px] font-bold text-amber-700 dark:text-amber-400">!</span>'
       : ''
 }</div>
 <div class="min-w-0"><span class="text-sm leading-relaxed ${labelClass}">${escapeHtml(data.label)}</span>${
   data.blocked
-    ? `<p class="text-[11px] text-amber-600 dark:text-amber-400 italic mt-0.5">${escapeHtml(payload.blockedLabel)}${escapeHtml(data.blockedBy)}</p>`
+    ? `<p class="text-[11px] text-amber-700 dark:text-amber-400 italic mt-0.5">${escapeHtml(payload.blockedLabel)}${escapeHtml(data.blockedBy)}</p>`
     : ''
 }</div>`;
         host.className = 'flex items-start gap-2.5';

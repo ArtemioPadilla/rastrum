@@ -27,10 +27,9 @@ IPT operator uploads it and clicks "Publish".
 
 The Edge Function accepts both **user JWT** (per-observer export — typically
 all that observer's research-grade rows) and **service-role bearer**
-(full-corpus export for operators / cron). Sensitive-species coordinates
-are obscured per the same rules the public RLS policy enforces in the
-database; the only override is the `credentialed_researcher` flag on the
-user record.
+(full-corpus export for operators / cron). Every record publishes only
+its public point (`location_public`, the same point every public page
+shows), and carries its own license.
 
 ---
 
@@ -117,18 +116,26 @@ Binary ZIP body. Useful response headers:
 
 ### Sensitive species
 
-Per-observation `obscure_level` is read from the database and applied
-inside the function. Coordinates published to the DwC-A archive are
-**always** the obscured grid centroid for non-credentialed callers. The
-`obs_credentialed_read` RLS policy is mirrored in TypeScript so the
-behaviour is identical whether the consumer reads via PostgREST or via
-this function.
+Coordinates come from `observations.location_public`, the public point
+the database keeps for every observation (`public_point()` in the
+schema), whoever is exporting. Precise coordinates never leave.
 
-When `obscure_level` is non-`none`, the row carries:
+When `obscure_level` is `0.1deg`, `0.2deg` or `5km`, the row carries the
+grid-cell centre and:
 
-- `informationWithheld = "Precise location withheld: sensitive species (<level>)"`
-- `dataGeneralizations = "Coordinates rounded (<level>)"`
-- `coordinateUncertaintyInMeters` ≥ the obscuration cell size.
+- `coordinateUncertaintyInMeters` = the cell's half-diagonal plus the
+  observation's GPS accuracy;
+- `dataGeneralizations = "Coordinates generalized to the centre of a … grid cell"`;
+- `informationWithheld = "Precise location withheld (sensitive species or observer request)"`.
+
+When it is `full`, the row has no coordinates and
+`informationWithheld = "Location withheld (…)"`.
+
+### License per record
+
+`license` is each observation's own license, else its observer's default
+(`users.observer_license`), else the `?license=` dataset license, as a
+Creative Commons URL. Multimedia rows carry their observation's license.
 
 This matches GBIF's recommended pattern for obscured occurrences and is
 indexed by GBIF as a soft signal of data sensitivity.

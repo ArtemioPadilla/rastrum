@@ -1,7 +1,7 @@
 {
   "site": {
     "title": "Rastrum",
-    "description": "Plataforma open-source de observación de biodiversidad construida para América Latina. ID multi-modal con IA, offline-first, lenguas indígenas, alineada con GBIF."
+    "description": "Registra plantas, animales y hongos con una foto o un sonido. Rastrum sugiere nombres y otras personas los confirman. Funciona sin señal. Código abierto."
   },
   "nav": {
     "home": "Inicio",
@@ -49,7 +49,7 @@
         "market": "Mercado"
       },
       "community_items": {
-        "indigenous": "Lenguas indígenas",
+        "indigenous": "Soberanía indígena",
         "funding": "Financiamiento",
         "contribute": "Contribuir",
         "sponsorships": "Patrocinios"
@@ -83,55 +83,66 @@
     }
   },
   "home": {
-    "hero_title": "Identifica cualquier ser vivo — donde sea",
-    "hero_subtitle": "Rastrum existe para hacer que cada ser vivo sea identificable por cualquier persona, en cualquier lugar — incluso sin señal celular, sin formación académica, incluso en los idiomas que las guías de campo olvidaron.",
-    "cta": "Registrar Observación",
-    "how_title": "Cómo Funciona",
+    "hero_title": "Identifica plantas y aves. Registra cualquier ser vivo.",
+    "hero_subtitle": "Toma una foto o graba un sonido: Rastrum sugiere qué es y otras personas lo confirman. También funciona sin señal.",
+    "cta": "Registrar una observación",
+    "cta_subtitle": "Con foto o sonido, fecha y lugar",
+    "explore_cta": "Ver observaciones",
+    "docs_cta": "Leer la documentación",
+    "how_title": "Cómo funciona",
     "how_steps": [
       {
         "title": "Observa",
-        "description": "Captura fotos, audio o video de cualquier especie en campo — con o sin conexión."
+        "description": "Agrega una foto, un sonido o un video, o grábalo en el momento. La fecha y el lugar se toman del archivo o de tu teléfono."
       },
       {
         "title": "Identifica",
-        "description": "Nuestro sistema de IA analiza tu evidencia usando PlantNet, BirdNET y Claude Vision con precisión regional."
+        "description": "Pl@ntNet sugiere plantas a partir de la foto y BirdNET sugiere aves a partir del canto. Son sugerencias: tú eliges el nombre. Para otros animales puedes escribirlo, o dejarlo en blanco y pedir ayuda."
       },
       {
-        "title": "Contribuye",
-        "description": "Las observaciones validadas se suman a un dataset abierto que puedes exportar en Darwin Core para GBIF y SNIB-CONABIO."
+        "title": "Comparte",
+        "description": "Otras personas confirman o corrigen la identificación. Tus registros se pueden descargar en Darwin Core, el formato que usa la ciencia."
       }
     ],
-    "why_title": "¿Por Qué Rastrum?",
+    "why_title": "Lo que obtienes",
     "why_items": [
       {
-        "title": "Sin Conexión Primero",
-        "description": "Funciona sin señal celular. Modelos ML regionales en dispositivo vía ONNX + WebAssembly."
+        "key": "offline",
+        "title": "Funciona sin señal",
+        "description": "Registra en campo sin conexión; todo se sincroniza cuando vuelves a tenerla. También puedes descargar modelos que identifican en tu teléfono.",
+        "link": "Cómo funciona sin conexión"
       },
       {
-        "title": "ID Multi-Modal",
-        "description": "Foto, audio, video y evidencia ecológica — huellas, excrementos, madrigueras — todo en una plataforma."
+        "key": "evidence",
+        "title": "Más que fotos",
+        "description": "Cantos, huellas, excretas, madrigueras, nidos y plumas también cuentan como evidencia.",
+        "link": "Registrar algo"
       },
       {
-        "title": "Lenguas Indígenas",
-        "description": "Zapoteco, Mixteco, Náhuatl, Maya, Tsotsil/Tseltal. Construido con principios CARE y consentimiento comunitario."
+        "key": "privacy",
+        "title": "Tu ubicación, protegida",
+        "description": "Las especies en riesgo aparecen para los demás en un área aproximada. También puedes difuminar cualquier registro tuyo y elegir su licencia.",
+        "link": "Leer sobre privacidad"
       },
       {
-        "title": "Enfoque LATAM",
-        "description": "Entrenado con datos megadiversos neotropicales, no solo especies norteamericanas y europeas."
+        "key": "latam",
+        "title": "Hecho para América Latina",
+        "description": "En español e inglés, con las especies protegidas por la norma mexicana NOM-059.",
+        "link": "Ver las especies"
       },
       {
-        "title": "Código Abierto",
-        "description": "AGPL-3.0 servidor, Apache 2.0 SDKs. Cada observación fortalece los bienes comunes."
+        "key": "data",
+        "title": "Tus datos son tuyos",
+        "description": "Descárgalos cuando quieras en Darwin Core, con formatos para GBIF, SNIB-CONABIO y CONANP.",
+        "link": "Exportar tus datos"
       },
       {
-        "title": "Pipeline de Conservación",
-        "description": "Exportaciones Darwin Core con presets para GBIF, SNIB-CONABIO y CONANP."
+        "key": "open",
+        "title": "Código abierto",
+        "description": "Cualquiera puede revisar cómo funciona, reportar problemas y ayudar a mejorarlo.",
+        "link": "Ver el código"
       }
     ],
-    "docs_cta": "Leer la Documentación",
-    "github_cta": "Ver en GitHub",
-    "cta_identify": "Identificar sin guardar",
-    "cta_subtitle": "Guarda con GPS, foto y hábitat",
     "widgets": {
       "greeting_madrugada": "Buenas madrugadas",
       "greeting_morning": "Buenos días",
@@ -389,9 +400,6 @@
       "privacy": "Privacidad",
       "terms": "Términos",
       "faq": "FAQ",
-      "install_pwa": "Instalar PWA",
-      "mastodon": "Mastodon ↗",
-      "rss": "RSS",
       "contribute": "Contribuir",
       "funding": "Financiamiento",
       "metrics": "Métricas públicas",
@@ -633,6 +641,9 @@
     "leaderboard_window_all": "Histórico",
     "leaderboard_scope_aria": "Alcance",
     "leaderboard_scope_global": "Global",
+    "leaderboard_scope_region": "País",
+    "leaderboard_country_picker_label": "País",
+    "leaderboard_country_picker_aria": "Elige un país",
     "leaderboard_scope_friends": "Amigos",
     "leaderboard_scope_friends_signin": "Inicia sesión para ver el ranking de amigos.",
     "leaderboard_scope_friends_empty": "Sigue a algunos observadores para llenar esta tabla.",
@@ -647,6 +658,30 @@
     "leaderboard_experts_no_data": "Aún nadie ha ganado experiencia. Sé el primero añadiendo identificaciones."
   },
   "profile": {
+    "ban_banner_message": "Tu cuenta está suspendida hasta {date}. Razón: {reason}.",
+    "ban_banner_message_permanent": "Tu cuenta está suspendida indefinidamente. Razón: {reason}.",
+    "ban_banner_appeal": "Apelar",
+    "ban_banner_no_reason": "Sin razón especificada.",
+    "appeal_heading": "Apelar tu suspensión",
+    "appeal_intro": "Explica por qué crees que esta suspensión debería levantarse. Sé específico y respetuoso.",
+    "appeal_no_active_ban": "No tienes una suspensión activa.",
+    "appeal_no_active_ban_detail": "Las apelaciones sólo están disponibles para suspensiones activas.",
+    "appeal_ban_expires": "Suspendido hasta: {date}",
+    "appeal_ban_permanent": "Suspensión: indefinida",
+    "appeal_ban_reason_label": "Razón de la suspensión:",
+    "appeal_message_label": "Tu mensaje",
+    "appeal_message_placeholder": "Explica por qué crees que esta suspensión debería levantarse…",
+    "appeal_message_hint": "Entre 20 y 2000 caracteres.",
+    "appeal_submit": "Enviar apelación",
+    "appeal_submitting": "Enviando…",
+    "appeal_success": "Tu apelación ha sido enviada. Un moderador la revisará en breve.",
+    "appeal_error": "No se pudo enviar tu apelación. Por favor intenta de nuevo.",
+    "appeal_history_heading": "Apelaciones anteriores",
+    "appeal_history_empty": "Sin apelaciones anteriores.",
+    "appeal_status_pending": "En revisión",
+    "appeal_status_accepted": "Aceptada",
+    "appeal_status_rejected": "Rechazada",
+    "appeal_status_withdrawn": "Retirada",
     "title": "Perfil",
     "edit": "Editar perfil",
     "view_profile": "Ver perfil",
@@ -1025,30 +1060,6 @@
     "license_label": "Licencia",
     "license_default_hint": "Anula tu licencia por defecto solo para esta observación",
     "license_default_option": "Usar mi licencia por defecto",
-    "ban_banner_message": "Tu cuenta está suspendida hasta {date}. Razón: {reason}.",
-    "ban_banner_message_permanent": "Tu cuenta está suspendida indefinidamente. Razón: {reason}.",
-    "ban_banner_appeal": "Apelar",
-    "ban_banner_no_reason": "Sin razón especificada.",
-    "appeal_heading": "Apelar tu suspensión",
-    "appeal_intro": "Explica por qué crees que esta suspensión debería levantarse. Sé específico y respetuoso.",
-    "appeal_no_active_ban": "No tienes una suspensión activa.",
-    "appeal_no_active_ban_detail": "Las apelaciones sólo están disponibles para suspensiones activas.",
-    "appeal_ban_expires": "Suspendido hasta: {date}",
-    "appeal_ban_permanent": "Suspensión: indefinida",
-    "appeal_ban_reason_label": "Razón de la suspensión:",
-    "appeal_message_label": "Tu mensaje",
-    "appeal_message_placeholder": "Explica por qué crees que esta suspensión debería levantarse…",
-    "appeal_message_hint": "Entre 20 y 2000 caracteres.",
-    "appeal_submit": "Enviar apelación",
-    "appeal_submitting": "Enviando…",
-    "appeal_success": "Tu apelación ha sido enviada. Un moderador la revisará en breve.",
-    "appeal_error": "No se pudo enviar tu apelación. Por favor intenta de nuevo.",
-    "appeal_history_heading": "Apelaciones anteriores",
-    "appeal_history_empty": "Sin apelaciones anteriores.",
-    "appeal_status_pending": "En revisión",
-    "appeal_status_accepted": "Aceptada",
-    "appeal_status_rejected": "Rechazada",
-    "appeal_status_withdrawn": "Retirada",
     "obs_hidden_by_mod_badge": "Oculto por moderación",
     "obs_hidden_by_mod_reason_label": "Razón:",
     "obs_hidden_by_mod_no_reason": "Sin razón especificada.",
@@ -1411,13 +1422,12 @@
     "hide_alternates": "Ocultar alternativas"
   },
   "pwa": {
-    "install": "Instalar app",
+    "install": "Instalar la app",
     "installed": "Instalada",
     "update_available": "Hay una versión nueva disponible.",
     "update_reload": "Recargar",
     "update_dismiss": "Descartar",
     "ios_hint": "Toca Compartir y luego Añadir a la pantalla de inicio.",
-    "ios_hint_close": "Entendido",
     "discovery_title": "Instala Rastrum como app",
     "discovery_body": "Funciona sin conexión y guarda mejor tus observaciones.",
     "discovery_emoji": "📱",
@@ -1674,7 +1684,17 @@
       "kind_reaction": "{{actor}} reaccionó a tu observación",
       "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
       "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
-      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada."
+      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada.",
+      "requests_title": "Solicitudes para seguirte",
+      "request_follower": "{{actor}} quiere seguirte",
+      "request_collaborator": "{{actor}} quiere seguirte como colaborador, lo que le permitiría ver tus observaciones privadas",
+      "request_accept": "Aceptar",
+      "request_reject": "Rechazar",
+      "request_accept_aria": "Aceptar la solicitud de {{actor}}",
+      "request_reject_aria": "Rechazar la solicitud de {{actor}}",
+      "request_accepted": "Aceptaste la solicitud de {{actor}}",
+      "request_rejected": "Rechazaste la solicitud de {{actor}}",
+      "request_failed": "No se pudo actualizar esta solicitud. Inténtalo de nuevo."
     },
     "report": {
       "button": "Reportar",
@@ -1903,6 +1923,8 @@
     "apply_taxa_required": "Selecciona al menos un área de experiencia.",
     "apply_credentials_required": "Cuéntanos un poco sobre tu trayectoria.",
     "apply_orcid_invalid": "El ORCID debería verse como 0000-0000-0000-0000.",
+    "apply_karma_required": "Para aplicar se necesitan {{min}} de karma; tienes {{have}}. El karma viene de tus observaciones y de las identificaciones que la comunidad confirma.",
+    "apply_failed": "No se pudo enviar tu solicitud. Inténtalo de nuevo.",
     "apply_taxa": {
       "Aves": "Aves",
       "Mammalia": "Mamíferos (Mammalia)",
@@ -1922,7 +1944,7 @@
   "admin": {
     "experts": {
       "title": "Solicitudes de experto",
-      "subtitle": "Revisa las solicitudes pendientes. Aprobar activa users.is_expert y asigna expert_taxa.",
+      "subtitle": "Revisa las solicitudes pendientes. Al aprobar, la persona queda marcada como experta.",
       "not_authorized": "No tienes acceso a esta página de administración.",
       "loading": "Cargando solicitudes…",
       "empty": "No hay solicitudes pendientes.",
@@ -1940,7 +1962,9 @@
       "approved": "Aprobada",
       "rejected": "Rechazada",
       "error_generic": "Algo salió mal — inténtalo de nuevo.",
-      "back_to_profile": "Volver al perfil"
+      "back_to_profile": "Volver al perfil",
+      "reviewer_note_label": "Motivo del rechazo",
+      "reviewer_note_required": "Escribe un motivo antes de rechazar."
     }
   },
   "profile_streak_push": {
@@ -2293,7 +2317,8 @@
       "distance_filter_no_location": "Activa la ubicación para filtrar por distancia",
       "distance_filter_locating": "Obteniendo tu ubicación…",
       "distance_filter_show": "Mostrar observaciones cerca de mí",
-      "observation_link_aria": "Abrir observación: {species}",
+      "audio_only": "Observación con audio",
+      "no_photo": "Sin foto",
       "profile_link_aria": "Abrir perfil: {name}"
     },
     "watchlist": {
@@ -2330,6 +2355,7 @@
       "title": "Lugares",
       "subtitle": "Explora áreas protegidas, zonas H3 y lugares comunitarios en Rastrum.",
       "search_placeholder": "Buscar por nombre…",
+      "filter_label": "Tipo de lugar",
       "filter_all": "Todos los tipos",
       "filter_protected_area": "Áreas protegidas",
       "filter_h3_cell": "Zonas H3",
@@ -4088,7 +4114,8 @@
     "sign_in_hint": "Inicia sesión para obtener un feed personalizado."
   },
   "consent": {
-    "banner_text": "Analíticas de uso opcionales y anónimas nos ayudan a mejorar Rastrum. Sin grabación de sesiones, nada vinculado a tu cuenta, no vendemos datos personales.",
+    "banner_text": "¿Podemos contar visitas de forma anónima para mejorar Rastrum? No grabamos tu pantalla ni vendemos datos.",
+    "banner_more": "Detalles",
     "accept": "Aceptar",
     "decline": "Rechazar",
     "settings_label": "Analíticas",
@@ -4248,5 +4275,23 @@
     "method_body": "Los conteos salen de lo que puede leer un visitante anónimo, al momento de compilar esta página. La precisión de IA sale del corte semanal de la vista ai_accuracy; consulta la página de algoritmos.",
     "algorithms_link": "Sobre los algoritmos de Rastrum",
     "about_link": "Todas las métricas públicas"
+  },
+  "unsubscribe": {
+    "page_title": "Cancelar suscripción",
+    "heading": "¿Dejar de recibir el resumen semanal por correo?",
+    "body": "Dejarás de recibir el resumen semanal de Rastrum por correo. Tu cuenta y tus observaciones no cambian, y puedes volver a activarlo en tus ajustes de notificaciones.",
+    "confirm": "Cancelar suscripción",
+    "working": "Cancelando…",
+    "done_heading": "Te diste de baja",
+    "done_body": "Ya no recibirás el resumen semanal por correo.",
+    "invalid": "Este enlace no es válido. Usa el enlace de tu correo más reciente.",
+    "error": "Algo salió mal. Inténtalo de nuevo en un momento.",
+    "manage": "Ajustes de notificaciones"
+  },
+  "not_found": {
+    "title": "Esta página no está aquí",
+    "description": "Puede que el enlace esté mal escrito o que la página haya cambiado de lugar.",
+    "home": "Ir al inicio",
+    "explore": "Ver observaciones"
   }
 }

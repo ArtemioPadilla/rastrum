@@ -201,7 +201,7 @@ const loadingText = (tr.console as unknown as Record<string, string>).loading
         const dayLabel = r.date.slice(5); // MM-DD
         return `<div class="flex-1 flex flex-col items-center gap-0.5" title="${r.date}: ${r.used} / ${r.quota}">
           <div class="w-full rounded-t ${color} transition-all" style="height:${heightPct}%"></div>
-          <span class="text-[9px] text-zinc-400 tabular-nums">${dayLabel}</span>
+          <span class="text-[9px] text-zinc-600 dark:text-zinc-400 tabular-nums">${dayLabel}</span>
         </div>`;
       }).join('');
     }

@@ -26,7 +26,7 @@ const { lang } = Astro.props;
   <!-- Error state -->
   <div id="place-error" class="hidden py-16 text-center">
     <p class="text-zinc-600 dark:text-zinc-300 text-lg" id="place-error-text">Place not found.</p>
-    <a href="javascript:history.back()" class="mt-4 inline-block text-sm text-emerald-600 hover:underline">← Go back</a>
+    <a href="javascript:history.back()" class="mt-4 inline-block text-sm text-emerald-700 dark:text-emerald-400 hover:underline">← Go back</a>
   </div>
 
   <!-- Content (hidden until loaded) -->
@@ -66,13 +66,13 @@ const { lang } = Astro.props;
       <!-- Recent observations -->
       <div id="tab-recent" class="place-tab-panel">
         <div id="recent-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
-        <p id="recent-empty" class="hidden text-sm text-zinc-400 py-4"></p>
+        <p id="recent-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-400 py-4"></p>
       </div>
 
       <!-- Top species -->
       <div id="tab-species" class="place-tab-panel hidden">
         <ol id="species-list" class="space-y-2"></ol>
-        <p id="species-empty" class="hidden text-sm text-zinc-400 py-4"></p>
+        <p id="species-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-400 py-4"></p>
       </div>
 
       <!-- Top observers -->
@@ -291,11 +291,11 @@ const { lang } = Astro.props;
     const speciesBase = lang === 'es' ? '/es/explorar/especies/?slug=' : '/en/explore/species/?slug=';
     list.innerHTML = data.map((s: { slug: string; scientific_name: string; common_name_es: string; obs_count: number }, i: number) =>
       `<li class="flex items-center justify-between py-1.5 border-b border-zinc-100 dark:border-zinc-800 last:border-0">
-        <a href="${speciesBase}${encodeURIComponent(s.slug)}" class="text-sm text-zinc-800 dark:text-zinc-200 hover:text-emerald-600">
-          <span class="text-zinc-400 mr-2">${i + 1}.</span>
-          <em>${s.scientific_name}</em>${s.common_name_es ? ` — ${s.common_name_es}` : ''}
+        <a href="${speciesBase}${encodeURIComponent(s.slug)}" class="text-sm text-zinc-800 dark:text-zinc-200 hover:text-emerald-700">
+          <span class="text-zinc-600 dark:text-zinc-400 mr-2">${i + 1}.</span>
+          <em>${escapeHtml(s.scientific_name ?? '')}</em>${s.common_name_es ? ` — ${escapeHtml(s.common_name_es)}` : ''}
         </a>
-        <span class="text-xs text-zinc-400">${tr.obs_label(Number(s.obs_count))}</span>
+        <span class="text-xs text-zinc-600 dark:text-zinc-400">${tr.obs_label(Number(s.obs_count))}</span>
       </li>`
     ).join('');
   }
@@ -307,10 +307,10 @@ const { lang } = Astro.props;
     if (!data || data.length === 0) return;
     list.innerHTML = data.map((u: { avatar_url: string; display_name: string; obs_count: number }, i: number) =>
       `<li class="flex items-center gap-3 py-1.5 border-b border-zinc-100 dark:border-zinc-800 last:border-0">
-        <span class="text-zinc-400 text-sm w-5 text-right">${i + 1}.</span>
-        ${u.avatar_url ? `<img src="${u.avatar_url}" class="w-7 h-7 rounded-full object-cover">` : '<div class="w-7 h-7 rounded-full bg-zinc-200 dark:bg-zinc-700"></div>'}
-        <span class="flex-1 text-sm text-zinc-800 dark:text-zinc-200">${u.display_name ?? '—'}</span>
-        <span class="text-xs text-zinc-400">${tr.obs_label(Number(u.obs_count))}</span>
+        <span class="text-zinc-600 dark:text-zinc-400 text-sm w-5 text-right">${i + 1}.</span>
+        ${u.avatar_url ? `<img src="${escapeHtml(u.avatar_url)}" alt="" loading="lazy" class="w-7 h-7 rounded-full object-cover">` : '<div class="w-7 h-7 rounded-full bg-zinc-200 dark:bg-zinc-700"></div>'}
+        <span class="flex-1 text-sm text-zinc-800 dark:text-zinc-200">${escapeHtml(u.display_name ?? '—')}</span>
+        <span class="text-xs text-zinc-600 dark:text-zinc-400">${tr.obs_label(Number(u.obs_count))}</span>
       </li>`
     ).join('');
   }
@@ -330,9 +330,9 @@ const { lang } = Astro.props;
     if (!places || places.length === 0) return;
     const base = lang === 'es' ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     list.innerHTML = places.map((p: { slug: string; name: string; obs_count: number }) =>
-      `<a href="${base}${encodeURIComponent(p.slug)}" class="flex items-center justify-between py-2 border-b border-zinc-100 dark:border-zinc-800 last:border-0 hover:text-emerald-600">
-        <span class="text-sm">📍 ${p.name}</span>
-        <span class="text-xs text-zinc-400">${tr.obs_label(p.obs_count)}</span>
+      `<a href="${base}${encodeURIComponent(p.slug)}" class="flex items-center justify-between py-2 border-b border-zinc-100 dark:border-zinc-800 last:border-0 hover:text-emerald-700">
+        <span class="text-sm">📍 ${escapeHtml(p.name)}</span>
+        <span class="text-xs text-zinc-600 dark:text-zinc-400">${tr.obs_label(p.obs_count)}</span>
       </a>`
     ).join('');
   }

@@ -87,6 +87,7 @@ const sharePathBase = '/share/obs/';
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { nameColumn } from '../lib/member-name';
   import { sourceTrustRank } from '../lib/source-trust';
   import type { ValidationQueueRow } from '../lib/types';
   import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
@@ -185,10 +186,10 @@ const sharePathBase = '/share/obs/';
       } else if (hasId) {
         const conf_btn_label = (labels.labelConfirm ?? '').replace('{name}', escapeText(r.current_scientific_name!));
         cta = `
-          <button type="button" data-action="confirm" data-obs="${r.observation_id}" data-name="${escapeText(r.current_scientific_name!)}" data-observer="${observerName ?? ''}" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white">${conf_btn_label}</button>
-          <button type="button" data-action="suggest" data-obs="${r.observation_id}" data-observer="${observerName ?? ''}" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">${labels.labelSuggestDifferent ?? ''}</button>`;
+          <button type="button" data-action="confirm" data-obs="${r.observation_id}" data-name="${escapeText(r.current_scientific_name!)}" data-observer="${escapeText(observerName ?? '')}" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white">${conf_btn_label}</button>
+          <button type="button" data-action="suggest" data-obs="${r.observation_id}" data-observer="${escapeText(observerName ?? '')}" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">${labels.labelSuggestDifferent ?? ''}</button>`;
       } else {
-        cta = `<button type="button" data-action="suggest" data-obs="${r.observation_id}" data-observer="${observerName ?? ''}" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white">${labels.labelSuggest ?? ''}</button>`;
+        cta = `<button type="button" data-action="suggest" data-obs="${r.observation_id}" data-observer="${escapeText(observerName ?? '')}" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white">${labels.labelSuggest ?? ''}</button>`;
       }
 
       return `<li class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 overflow-hidden">
@@ -202,7 +203,7 @@ const sharePathBase = '/share/obs/';
               ${conf !== null ? `<span class="not-italic font-normal text-xs text-zinc-600 dark:text-zinc-300 ml-1">${conf}%</span>` : ''}
             </p>
             <p class="text-xs text-zinc-600 dark:text-zinc-300 truncate">${reviewBadge}${expertiseBadge}${sourceBadge}${date}${region}</p>
-            <p class="text-xs text-zinc-400">${observer}${votes ? ' · ' + votes : ''}</p>
+            <p class="text-xs text-zinc-600 dark:text-zinc-400">${observer}${votes ? ' · ' + votes : ''}</p>
           </div>
         </div>
         <div class="flex items-center gap-2 p-3 pt-0 flex-wrap">
@@ -353,9 +354,10 @@ const sharePathBase = '/share/obs/';
         // Side-fetch primary media (url + media_type) + observer username for each row.
         const obsIds = rows.map(r => r.observation_id);
         const observerIds = Array.from(new Set(rows.map(r => r.observer_id)));
+        const nameCol = await nameColumn();
         const [{ data: media }, { data: users }, flags, viewer] = await Promise.all([
           supabase.from('media_files').select('observation_id, url, is_primary, media_type').in('observation_id', obsIds),
-          supabase.from('users').select('id, username, display_name').in('id', observerIds),
+          supabase.from('users').select(`id, username${nameCol}`).in('id', observerIds),
           fetchSensitiveFlags(obsIds),
           getSensitiveViewer(),
         ]);

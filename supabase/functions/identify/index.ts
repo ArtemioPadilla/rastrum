@@ -53,6 +53,8 @@ import {
 import { recordFunctionError, reportFunctionError } from '../_shared/error-reporter.ts';
 import { defaultClaudeModel } from '../_shared/model-config.ts';
 import { checkAnonRateLimit } from '../_shared/anon-rate-limit.ts';
+import { fetchImageBytes, IMAGE_FETCH_HINT, ImageFetchError, imageHostPolicy } from './image-fetch.ts';
+import { GUEST_LIMIT_PER_HOUR, GUEST_LIMIT_WINDOW_SEC, needsAnonRateLimit } from './anon-limit-policy.ts';
 
 type IdentifyRequest = {
   observation_id: string;
@@ -191,12 +193,6 @@ async function resolvePersonalCredential(
 
 // ─────────────── pure helpers ───────────────
 
-async function fetchImageAsBytes(url: string): Promise<Uint8Array> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Failed to fetch image: ${res.status}`);
-  return new Uint8Array(await res.arrayBuffer());
-}
-
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -213,9 +209,6 @@ async function callPlantNet(
   signal?: AbortSignal,
 ): Promise<IDResult | null> {
   const key = clientKey || Deno.env.get('PLANTNET_API_KEY');
-  // TODO(security): rotate PLANTNET_API_KEY — old key 2b10E7bp6hVnxBvvJWc3IGv9ae was exposed
-  // in browser traffic pre-PR#1037 (window.__RASTRUM_PLANTNET_KEY__ / PUBLIC_PLANTNET_KEY).
-  // Rotate via the PlantNet dashboard: https://my.plantnet.org/account/settings
   if (!key) {
     // Why: a missing key returns null silently, which presents to the user
     // as "no plant suggestion" indistinguishable from "PlantNet found nothing".
@@ -493,61 +486,8 @@ export async function handler(req: Request): Promise<Response> {
     return corsResponse('Method not allowed', { status: 405 });
   }
 
-  // Per-IP rate limit for unauthenticated callers — guests on the
-  // /es/identificar page can otherwise mass-drain the shared PlantNet
-  // 500/day quota. Signed-in users (with an Authorization header) are
-  // assumed to be paying their own quota cost via BYO key or are
-  // already gated by RLS on the resulting INSERT. See runbook #10.
   const hasAuth = req.headers.has('authorization')
     && req.headers.get('authorization')!.toLowerCase().startsWith('bearer ');
-  if (!hasAuth) {
-    // Persistent rate-limit (#581): the previous globalThis Map reset on
-    // every V8 cold start and was per-isolate. Now backed by Postgres
-    // (anon_rate_limit table + 6h cleanup cron).
-    const ip = req.headers.get('cf-connecting-ip')
-      ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-      ?? 'unknown';
-    const ANON_LIMIT = 10;
-    const WINDOW_SEC = 60 * 60;
-    const supabaseUrlForRl = Deno.env.get('SUPABASE_URL');
-    const serviceRoleForRl = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    if (supabaseUrlForRl && serviceRoleForRl) {
-      const dbForRl = createClient(supabaseUrlForRl, serviceRoleForRl, { auth: { persistSession: false, autoRefreshToken: false } });
-      const allowed = await checkAnonRateLimit(dbForRl, ip, 'identify', ANON_LIMIT, WINDOW_SEC);
-      if (!allowed) {
-        return corsResponse(
-          JSON.stringify({ error: 'rate_limited', retry_after_seconds: WINDOW_SEC }),
-          { status: 429, headers: { 'content-type': 'application/json' } },
-        );
-      }
-    }
-    // If env is not set we fail open — better to serve traffic than to
-    // brick the EF when env is misconfigured. Misconfiguration is loud
-    // elsewhere (the function would 500 on serviceRole reads anyway).
-  }
-
-  let body: IdentifyRequest;
-  try {
-    body = await req.json();
-  } catch {
-    return corsResponse('Invalid JSON', { status: 400 });
-  }
-
-  if (!body.observation_id || (!body.image_url && !body.image_data)) {
-    return corsResponse('Missing observation_id and image_url or image_data', { status: 400 });
-  }
-
-  // observation_id is 'cascade-only' or an observation UUID. Anything else
-  // would only reach the owner lookup as a Postgres cast error.
-  if (body.observation_id !== CASCADE_ONLY && !UUID_RE.test(String(body.observation_id))) {
-    return corsResponse(
-      JSON.stringify({ error: 'invalid_observation_id' }),
-      { status: 400, headers: { 'content-type': 'application/json' } },
-    );
-  }
-
-  const byoPlantnet = body.client_keys?.plantnet;
-  const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
 
   // Service-role client for sponsorship lookups, vault decryption, usage
   // writes, and the eventual identifications insert. Created lazily so
@@ -580,6 +520,53 @@ export async function handler(req: Request): Promise<Response> {
       beneficiaryId = null;
     }
   }
+
+  // Per-IP rate limit for every caller that is neither a verified user nor
+  // the service caller: guests on the /identify page (supabase-js sends the
+  // anon key as the bearer), a missing header, or a token that does not
+  // resolve to a user. Otherwise they could drain the shared PlantNet quota.
+  if (needsAnonRateLimit({ isServiceCaller, userId: beneficiaryId })) {
+    // Persistent rate-limit (#581): backed by Postgres (anon_rate_limit
+    // table + 6h cleanup cron), not per-isolate memory.
+    const ip = req.headers.get('cf-connecting-ip')
+      ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+      ?? 'unknown';
+    if (supabaseUrl && serviceRole) {
+      const allowed = await checkAnonRateLimit(db(), ip, 'identify', GUEST_LIMIT_PER_HOUR, GUEST_LIMIT_WINDOW_SEC);
+      if (!allowed) {
+        return corsResponse(
+          JSON.stringify({ error: 'rate_limited', retry_after_seconds: GUEST_LIMIT_WINDOW_SEC }),
+          { status: 429, headers: { 'content-type': 'application/json' } },
+        );
+      }
+    }
+    // If env is not set we fail open — better to serve traffic than to
+    // brick the EF when env is misconfigured. Misconfiguration is loud
+    // elsewhere (the function would 500 on serviceRole reads anyway).
+  }
+
+  let body: IdentifyRequest;
+  try {
+    body = await req.json();
+  } catch {
+    return corsResponse('Invalid JSON', { status: 400 });
+  }
+
+  if (!body.observation_id || (!body.image_url && !body.image_data)) {
+    return corsResponse('Missing observation_id and image_url or image_data', { status: 400 });
+  }
+
+  // observation_id is 'cascade-only' or an observation UUID. Anything else
+  // would only reach the owner lookup as a Postgres cast error.
+  if (body.observation_id !== CASCADE_ONLY && !UUID_RE.test(String(body.observation_id))) {
+    return corsResponse(
+      JSON.stringify({ error: 'invalid_observation_id' }),
+      { status: 400, headers: { 'content-type': 'application/json' } },
+    );
+  }
+
+  const byoPlantnet = body.client_keys?.plantnet;
+  const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
 
   // Write gate: decide up front whether a result may be written onto
   // body.observation_id, so a caller who may not write is refused before
@@ -624,14 +611,14 @@ export async function handler(req: Request): Promise<Response> {
       imageBytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) imageBytes[i] = binary.charCodeAt(i);
     } else {
-      imageBytes = await fetchImageAsBytes(body.image_url!);
+      imageBytes = await fetchImageBytes(body.image_url!, imageHostPolicy((k) => Deno.env.get(k)));
     }
   } catch (e) {
+    const hint = e instanceof ImageFetchError
+      ? IMAGE_FETCH_HINT[e.code]
+      : 'Could not decode the image. Re-upload a JPEG or PNG.';
     return corsResponse(
-      JSON.stringify({
-        error: 'image_unreadable',
-        hint: `Could not read the image (${e instanceof Error ? e.message : 'decode failed'}). Re-upload a JPEG or PNG.`,
-      }),
+      JSON.stringify({ error: 'image_unreadable', hint }),
       { status: 422, headers: { 'content-type': 'application/json' } },
     );
   }

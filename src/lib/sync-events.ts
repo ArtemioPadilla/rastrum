@@ -21,7 +21,16 @@ export const SYNC_EVENTS = {
   done:     'rastrum:sync-done',
   /** Pending Dexie row count changed (write or sync transition). */
   pendingChanged: 'rastrum:pending-changed',
+  /** The server refused one media file for good; the observation synced
+   *  without it. Payload: MediaRejectedDetail. */
+  mediaRejected: 'rastrum:sync-media-rejected',
 } as const;
+
+export interface MediaRejectedDetail {
+  observation_id: string;
+  blob_id: string;
+  reason: 'unsupported_type' | 'too_large';
+}
 
 export type SyncDoneDetail = {
   synced: number;

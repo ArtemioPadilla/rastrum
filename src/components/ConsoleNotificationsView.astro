@@ -167,7 +167,7 @@ const labels = {
       label: 'Payload',
       cellClass: 'max-w-[260px]',
       render: r => {
-        if (!r.payload) return '<span class="text-zinc-400">—</span>';
+        if (!r.payload) return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
         const json = JSON.stringify(r.payload);
         const trimmed = json.length > 80 ? json.slice(0, 78) + '…' : json;
         return `<code class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 break-words">${escapeHtml(trimmed)}</code>`;

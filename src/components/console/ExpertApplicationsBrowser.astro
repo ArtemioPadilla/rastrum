@@ -33,7 +33,7 @@ const isEs = lang === 'es';
       <div class="absolute right-0 top-0 bottom-0 w-full max-w-md bg-white dark:bg-zinc-900 border-l border-zinc-200 dark:border-zinc-800 shadow-xl overflow-y-auto p-6 space-y-4">
         <div class="flex items-center justify-between">
           <h3 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100" id="ea-detail-heading"></h3>
-          <button id="ea-close" class="text-zinc-400 hover:text-zinc-600 text-xl" aria-label="Close">&times;</button>
+          <button id="ea-close" class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-600 text-xl" aria-label="Close">&times;</button>
         </div>
         <dl class="space-y-3 text-sm">
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{isEs ? 'Estado' : 'Status'}</dt><dd id="ea-detail-status" class="mt-0.5"></dd></div>
@@ -41,11 +41,13 @@ const isEs = lang === 'es';
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{isEs ? 'Enviado' : 'Submitted'}</dt><dd id="ea-detail-date" class="mt-0.5"></dd></div>
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{c.expert_apps_taxa}</dt><dd id="ea-detail-taxa" class="mt-0.5"></dd></div>
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{c.expert_apps_rationale}</dt><dd id="ea-detail-rationale" class="mt-0.5 whitespace-pre-wrap"></dd></div>
+          <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{isEs ? 'Institución' : 'Institution'}</dt><dd id="ea-detail-institution" class="mt-0.5"></dd></div>
+          <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">ORCID</dt><dd id="ea-detail-orcid" class="mt-0.5 font-mono text-xs"></dd></div>
         </dl>
         <div id="ea-action-section" class="space-y-3 border-t border-zinc-200 dark:border-zinc-800 pt-4">
           <div>
             <label for="ea-note" class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{c.expert_apps_reviewer_note}</label>
-            <p class="text-[10px] text-zinc-400">{c.expert_apps_reviewer_note_required}</p>
+            <p class="text-[10px] text-zinc-600 dark:text-zinc-400">{c.expert_apps_reviewer_note_required}</p>
             <textarea id="ea-note" rows="3" class="mt-1 w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
           </div>
           <div class="flex gap-2">
@@ -121,7 +123,10 @@ const isEs = lang === 'es';
     const u = document.getElementById('ea-detail-user'); if (u) u.textContent = app.user_id as string;
     const d = document.getElementById('ea-detail-date'); if (d) d.textContent = new Date(app.created_at as string).toLocaleString();
     const t = document.getElementById('ea-detail-taxa'); if (t) t.textContent = (app.taxa as string[] ?? []).join(', ');
-    const r = document.getElementById('ea-detail-rationale'); if (r) r.textContent = (app.rationale as string) ?? '';
+    // What the applicant wrote is the `credentials` column.
+    const r = document.getElementById('ea-detail-rationale'); if (r) r.textContent = (app.credentials as string) ?? '';
+    const inst = document.getElementById('ea-detail-institution'); if (inst) inst.textContent = (app.institution as string | null) || '—';
+    const orcid = document.getElementById('ea-detail-orcid'); if (orcid) orcid.textContent = (app.orcid as string | null) || '—';
     const n = document.getElementById('ea-note') as HTMLTextAreaElement | null; if (n) n.value = '';
     const e = document.getElementById('ea-action-error'); if (e) e.classList.add('hidden');
     document.getElementById('ea-action-section')?.classList.toggle('hidden', app.status !== 'pending');

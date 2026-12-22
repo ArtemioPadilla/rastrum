@@ -95,6 +95,18 @@ await adminClient.observation.license_override(
 
 **Note:** Overrides `observations.license` with a valid SPDX identifier. Original license is preserved in `admin_audit.details`.
 
+## Reports: where they show up
+
+A report filed from the app (observation, photo, identification, comment or
+person) lands in `public.reports` as `open`. Moderators and admins work
+through them in **Console → Flag queue** (`/en/console/flag-queue/`,
+`/es/consola/cola-banderas/`): the list, a preview of the target with a
+link to it, and the triage / resolve / dismiss actions below. The weekly
+maintainer digest issue (`maintainer-digest.yml`) gives how many are waiting
+(open or triaged) and the age of the oldest, with a link to the queue. Nothing
+finer: the issue is public and the community small, so a target type or a
+weekly count could point at the reported person.
+
 ## report.triage
 
 **Required role:** moderator

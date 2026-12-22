@@ -52,7 +52,7 @@ export async function handler(req: Request): Promise<Response> {
     .select(`
       id, observed_at, obscure_level, state_province, habitat,
       identifications!inner(scientific_name, is_primary),
-      users!observer_id(display_name, username, profile_public)
+      users!observer_id(username, profile_public)
     `)
     .eq('id', obsId)
     .eq('identifications.is_primary', true)
@@ -67,7 +67,8 @@ export async function handler(req: Request): Promise<Response> {
   const speciesName = ident?.scientific_name ?? 'Unknown species';
   const date = new Date(obs.observed_at as string).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
   const region = obs.state_province ?? '';
-  const observer = (user?.profile_public ? (user?.display_name || user?.username) : 'Anonymous observer') ?? 'Observer';
+  // The card is public, so it carries the username, never the real name.
+  const observer = user?.profile_public ? (user.username ? `@${user.username}` : 'Observer') : 'Anonymous observer';
   const habitat = (obs.habitat as string | null)?.replace(/_/g, ' ') ?? '';
 
   const W = 1200, H = 630;

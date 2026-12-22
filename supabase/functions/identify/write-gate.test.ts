@@ -5,6 +5,7 @@
  */
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { handler } from './index.ts';
+import { GUEST_LIMIT_PER_HOUR } from './anon-limit-policy.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 
 const SB = 'http://supabase.test';
@@ -17,6 +18,8 @@ const JWT = { owner: 'jwt-owner', intruder: 'jwt-intruder' } as const;
 interface World {
   /** observer_id of OBS, or undefined when the row does not exist. */
   observer?: string;
+  /** The caller's IP is already over the guest limit. */
+  overGuestLimit?: boolean;
 }
 
 interface Trace {
@@ -24,6 +27,8 @@ interface Trace {
   lookups: number;
   providerCalls: number;
   imageFetches: number;
+  /** Reads of the guest rate-limit table. */
+  rateLimitChecks: number;
   status: number;
   body: Record<string, unknown>;
 }
@@ -43,10 +48,12 @@ async function call(
   world: World,
   opts: { bearer?: string; observationId?: string; actor?: string; imageUrl?: string },
 ): Promise<Trace> {
-  const t: Trace = { rpcs: [], lookups: 0, providerCalls: 0, imageFetches: 0, status: 0, body: {} };
-  const saved = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  const t: Trace = { rpcs: [], lookups: 0, providerCalls: 0, imageFetches: 0, rateLimitChecks: 0, status: 0, body: {} };
+  const saved = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'R2_PUBLIC_URL'].map((k) => [k, Deno.env.get(k)] as const);
   Deno.env.set('SUPABASE_URL', SB);
   Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', SERVICE_KEY);
+  // The test media host: identify fetches image_url only from media hosts.
+  Deno.env.set('R2_PUBLIC_URL', 'https://images.test');
   const sink: ErrorSinkClient = { from: () => ({ insert: () => Promise.resolve({ error: null }) }) };
   setErrorSinkClientForTests(sink);
   const originalFetch = globalThis.fetch;
@@ -54,7 +61,11 @@ async function call(
     const req = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(req.url);
     if (url.origin === 'https://api.anthropic.com') { t.providerCalls++; return json(CLAUDE_OK); }
-    if (url.origin === 'https://images.test') { t.imageFetches++; return new Response(new Uint8Array([0xff, 0xd8, 0xff])); }
+    if (url.origin === 'https://images.test') {
+      t.imageFetches++;
+      if (url.pathname === '/missing.jpg') return new Response('not found: secret detail', { status: 404 });
+      return new Response(new Uint8Array([0xff, 0xd8, 0xff]));
+    }
     if (url.href.startsWith(`${SB}/auth/v1/user`)) {
       const auth = req.headers.get('authorization') ?? '';
       if (auth === `Bearer ${JWT.owner}`) return json({ id: OWNER, aud: 'authenticated' });
@@ -66,9 +77,12 @@ async function call(
       return json(world.observer === undefined ? [] : [{ observer_id: world.observer }]);
     }
     if (url.pathname === '/rest/v1/anon_rate_limit') {
-      return req.method === 'GET' || req.method === 'HEAD'
-        ? new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'content-range': '*/0' } })
-        : new Response(null, { status: 201 });
+      if (req.method === 'GET' || req.method === 'HEAD') {
+        t.rateLimitChecks++;
+        const n = world.overGuestLimit ? GUEST_LIMIT_PER_HOUR : 0;
+        return new Response('[]', { status: 200, headers: { 'content-type': 'application/json', 'content-range': `*/${n}` } });
+      }
+      return new Response(null, { status: 201 });
     }
     if (url.pathname === '/rest/v1/taxa') return json([{ id: 'taxon-1' }], 201);
     if (url.pathname.startsWith('/rest/v1/rpc/')) { t.rpcs.push(url.pathname.slice('/rest/v1/rpc/'.length)); return json(null); }
@@ -197,4 +211,39 @@ Deno.test('identify write gate: the response says whether the result was saved',
   assertEquals(skipped.body.persist_skipped_reason, 'observation_not_found');
   const cascade = await call({ observer: OWNER }, { bearer: JWT.owner, observationId: 'cascade-only' });
   assertEquals('persisted' in cascade.body, false);
+});
+
+Deno.test('identify guest limit: applies to every caller that is not a verified user or the service caller', async () => {
+  // A verified user and the service caller are not counted.
+  assertEquals((await call({ observer: OWNER }, { bearer: JWT.owner })).rateLimitChecks, 0);
+  assertEquals((await call({ observer: OWNER }, { bearer: SERVICE_KEY })).rateLimitChecks, 0);
+  // No header, the anon key supabase-js sends for guests, or a bad token: counted.
+  for (const bearer of [undefined, 'publishable-anon-key-placeholder', 'not-a-real-jwt']) {
+    const t = await call({ observer: OWNER }, { bearer, observationId: 'cascade-only' });
+    assertEquals(t.rateLimitChecks, 1, String(bearer));
+    assertEquals(t.status, 200, String(bearer));
+  }
+});
+
+Deno.test('identify guest limit: over the limit is a 429 before any provider call, also with a bad token', async () => {
+  for (const bearer of [undefined, 'not-a-real-jwt']) {
+    const t = await call({ observer: OWNER, overGuestLimit: true }, { bearer, observationId: 'cascade-only' });
+    assertEquals(t.status, 429, String(bearer));
+    assertEquals(t.body.error, 'rate_limited');
+    assertEquals(t.providerCalls, 0);
+  }
+  // A verified user is not limited by the guest counter.
+  const user = await call({ observer: OWNER, overGuestLimit: true }, { bearer: JWT.owner });
+  assertEquals(user.status, 200);
+});
+
+Deno.test('identify image_url: only media hosts are fetched; the remote status never reaches the caller', async () => {
+  const foreign = await call({ observer: OWNER }, { bearer: JWT.owner, imageUrl: 'https://elsewhere.test/x.jpg' });
+  assertEquals(foreign.status, 422);
+  assertEquals(foreign.body.error, 'image_unreadable');
+  assertEquals(foreign.imageFetches, 0);
+  assertEquals(foreign.providerCalls, 0);
+  const missing = await call({ observer: OWNER }, { bearer: JWT.owner, imageUrl: 'https://images.test/missing.jpg' });
+  assertEquals(missing.status, 422);
+  assertEquals(String(missing.body.hint).includes('404'), false);
 });

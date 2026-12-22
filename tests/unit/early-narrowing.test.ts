@@ -140,6 +140,7 @@ const RLS_GATED: Record<string, string> = {
   ai_accuracy_public: 'public read is intended: revoked then SELECT re-granted to anon/authenticated',
   community_observers_with_centroid: 'security_invoker view; centroid_geog is gated early by the users block',
   moderator_trust_scores: 'security_invoker view over role-gated tables',
+  nom059_species: 'public read is intended (an official list): revoked then SELECT re-granted; RLS has no write policy',
 };
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {

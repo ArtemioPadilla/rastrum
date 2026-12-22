@@ -53,7 +53,7 @@ const labels = {
     </h2>
     <a
       href={placesBase}
-      class="text-xs text-emerald-600 dark:text-emerald-400 hover:underline"
+      class="text-xs text-emerald-700 dark:text-emerald-400 hover:underline"
     >{labels.seeAll}</a>
   </div>
 
@@ -65,7 +65,7 @@ const labels = {
   </div>
 
   <!-- Empty state -->
-  <p data-pn-state="empty" class="hidden text-xs text-zinc-400 py-4">{labels.empty}</p>
+  <p data-pn-state="empty" class="hidden text-xs text-zinc-600 dark:text-zinc-400 py-4">{labels.empty}</p>
 
   <!-- Place list (populated by script) -->
   <ul data-pn-list class="hidden space-y-1.5"></ul>
@@ -73,6 +73,7 @@ const labels = {
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
 
   interface NearbyPlace {
     id: string;
@@ -109,9 +110,9 @@ const labels = {
         <span class="text-sm font-medium text-zinc-800 dark:text-zinc-200
                      group-hover:text-emerald-700 dark:group-hover:text-emerald-400
                      truncate max-w-[70%]">
-          📍 ${place.name}
+          📍 ${escapeHtml(place.name)}
         </span>
-        <span class="flex items-center gap-2 text-xs text-zinc-400 dark:text-zinc-300 shrink-0">
+        <span class="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300 shrink-0">
           ${lastDate ? `<span>${lastDate}</span>` : ''}
           <span>${(place.obs_count ?? 0).toLocaleString()} ${obs}</span>
         </span>

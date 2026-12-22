@@ -4,16 +4,16 @@
 # regprocedure signature per line, fully qualified as Postgres prints it with
 # search_path = pg_catalog, then `#` and a justification.
 #
-# The schema re-runs `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO
-# authenticated` near the "Security Advisor remediation" block, so a definer
+# Default privileges grant every new function to authenticated, so a definer
 # function that only revokes from PUBLIC stays callable by every signed-in
-# user. A new definer function must either be revoked from authenticated
-# AFTER that blanket grant (see merge_user_accounts / prune_old_notifications)
-# or be listed here with a reason it is safe for signed-in users.
+# user. A new definer function must either be revoked from authenticated by
+# name (see merge_user_accounts) or be listed here with a reason it is safe
+# for signed-in users.
 #
 # This list only shrinks: check 4 also fails on an entry that no longer
 # exists or is no longer executable by anon/authenticated. Remove it then.
 public.chat_find_location(text,integer)  # grandfathered 2026-12-20, review
+public.member_name(uuid)  # returns a name only if its owner's real_name setting lets the caller see it (community_observers, place_top_observers)
 public.claude_eligibility()  # grandfathered 2026-12-20, review
 public.compute_moderator_trust_score(uuid)  # grandfathered 2026-12-20, review
 public.compute_user_impact(uuid)  # grandfathered 2026-12-20, review

@@ -20,9 +20,9 @@ const matrix = [
 ];
 
 function cellDisplay(v: boolean | string) {
-  if (v === true)      return { text: '\u2713', cls: 'text-emerald-600 dark:text-emerald-400 font-bold' };
-  if (v === 'partial') return { text: '~',      cls: 'text-yellow-600 dark:text-yellow-400' };
-  return                       { text: '\u2717', cls: 'text-zinc-600 dark:text-zinc-600 dark:text-zinc-400' };
+  if (v === true)      return { text: '\u2713', cls: 'text-emerald-700 dark:text-emerald-400 font-bold' };
+  if (v === 'partial') return { text: '~',      cls: 'text-yellow-700 dark:text-yellow-400' };
+  return                       { text: '\u2717', cls: 'text-zinc-600 dark:text-zinc-400' };
 }
 ---
 
@@ -43,7 +43,7 @@ function cellDisplay(v: boolean | string) {
           <thead>
             <tr class="border-b border-zinc-200 dark:border-zinc-200 dark:border-zinc-800">
               <th class="text-left py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">Feature</th>
-              <th class="py-2 px-3 text-emerald-600 dark:text-emerald-400 font-semibold">Rastrum</th>
+              <th class="py-2 px-3 text-emerald-700 dark:text-emerald-400 font-semibold">Rastrum</th>
               <th class="py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">iNaturalist</th>
               <th class="py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">Merlin</th>
               <th class="py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">PlantNet</th>
@@ -63,12 +63,12 @@ function cellDisplay(v: boolean | string) {
             ))}
           </tbody>
         </table>
-        <p class="text-xs text-zinc-600 dark:text-zinc-600 dark:text-zinc-400 mt-2">
-          <span class="text-emerald-600 dark:text-emerald-400 font-bold">{'\u2713'}</span> full support
+        <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-2">
+          <span class="text-emerald-700 dark:text-emerald-400 font-bold">{'\u2713'}</span> full support
           <span class="mx-2 text-zinc-700 dark:text-zinc-300 dark:text-zinc-700">|</span>
-          <span class="text-yellow-600 dark:text-yellow-400">~</span> partial
+          <span class="text-yellow-700 dark:text-yellow-400">~</span> partial
           <span class="mx-2 text-zinc-700 dark:text-zinc-300 dark:text-zinc-700">|</span>
-          <span class="text-zinc-600 dark:text-zinc-600 dark:text-zinc-400">{'\u2717'}</span> not supported
+          <span class="text-zinc-600 dark:text-zinc-400">{'\u2717'}</span> not supported
         </p>
       </div>
     </section>
@@ -137,7 +137,7 @@ function cellDisplay(v: boolean | string) {
       </h2>
       <div class="p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-zinc-700 dark:text-zinc-300">
         <p class="mb-3">
-          QR/NFC "Puntos de Informacion Territorial" (PITs) anchors have <span class="font-semibold text-emerald-600 dark:text-emerald-400">zero competition</span>. Whoever installs the most physical nodes in Mexican parks and trails creates the biological version of Foursquare: a network effect where every QR label installed makes the platform more valuable.
+          QR/NFC "Puntos de Informacion Territorial" (PITs) anchors have <span class="font-semibold text-emerald-700 dark:text-emerald-400">zero competition</span>. Whoever installs the most physical nodes in Mexican parks and trails creates the biological version of Foursquare: a network effect where every QR label installed makes the platform more valuable.
         </p>
         <p>
           First-mover advantage is physical (a QR sticker on a tree), not just digital. Each installed PIT links a geographic location to a living, growing species observation page — creating permanent infrastructure that competitors cannot replicate from code alone.

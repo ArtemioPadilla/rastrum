@@ -180,7 +180,6 @@ jobs:
           R2_ENDPOINT_URL:      ${{ secrets.R2_ENDPOINT_URL }}
           PUBLIC_R2_MEDIA_URL:  ${{ secrets.PUBLIC_R2_MEDIA_URL }}
           CF_ACCOUNT_ID:        ${{ secrets.CF_ACCOUNT_ID }}
-          PUBLIC_PLANTNET_KEY:  ${{ secrets.PUBLIC_PLANTNET_KEY }}
           PLANTNET_API_KEY:     ${{ secrets.PLANTNET_API_KEY }}
           # ANTHROPIC_API_KEY removed: identify Edge Function only accepts BYO
           # keys or sponsorship-resolved credentials (module 27, PR #78).
@@ -191,6 +190,7 @@ jobs:
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
           RESEND_API_KEY:       ${{ secrets.RESEND_API_KEY }}
           OPERATOR_EMAIL:       ${{ secrets.OPERATOR_EMAIL }}
+          UNSUBSCRIBE_SECRET:   ${{ secrets.UNSUBSCRIBE_SECRET }}
         run: |
           set -e
 
@@ -221,8 +221,8 @@ jobs:
           push_secret R2_PUBLIC_URL         "${PUBLIC_R2_MEDIA_URL:-}"
           push_secret CF_ACCOUNT_ID         "${CF_ACCOUNT_ID:-}"
 
-          PLANTNET="${PLANTNET_API_KEY:-${PUBLIC_PLANTNET_KEY:-}}"
-          push_secret PLANTNET_API_KEY      "$PLANTNET"
+          # Only the server-side secret. Empty leaves the stored value alone.
+          push_secret PLANTNET_API_KEY      "${PLANTNET_API_KEY:-}"
           # ANTHROPIC_API_KEY no longer synced — module 27 removed the
           # operator-key fallback in identify; only BYO + sponsorship
           # credentials reach Claude now.
@@ -237,6 +237,9 @@ jobs:
           # Module 26 — report function emails the operator via Resend
           push_secret RESEND_API_KEY        "${RESEND_API_KEY:-}"
           push_secret OPERATOR_EMAIL        "${OPERATOR_EMAIL:-}"
+          # Email unsubscribe links (weekly-digest signs, email-unsubscribe
+          # verifies). Unset: both refuse (503), nothing is sent.
+          push_secret UNSUBSCRIBE_SECRET    "${UNSUBSCRIBE_SECRET:-}"
 
       - name: Classify functions (cron vs standard)
         id: classify
@@ -279,10 +282,12 @@ jobs:
           #                  calls auth.getUser(), returns 401 itself. Edge
           #                  verify_jwt gated the OPTIONS preflight before code
           #                  ran → browser "Failed to fetch" (#1093).
+          #    email-unsubscribe — the reader is not signed in: verifies the
+          #                  HMAC token itself; no UNSUBSCRIBE_SECRET → 503.
           #
           # Module 26 functions (follow / react / report) DO verify JWT.
           CRON_ONLY="${{ steps.classify.outputs.cron_only }}"
-          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error"
+          OTHER_NO_JWT="share-card mcp api identify sponsorships delete-observation sync-error email-unsubscribe"
           for fn in ${{ steps.targets.outputs.fns }}; do
             EXTRA_FLAGS=""
             if grep -q " $fn " <<<" $CRON_ONLY "; then

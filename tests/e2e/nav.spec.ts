@@ -76,14 +76,14 @@ test.describe('navigation', () => {
     await page.goto('/en/observe/');
     // The link gets the emerald color class when active.
     const link = page.locator('header nav a[href="/en/observe/"]').first();
-    await expect(link).toHaveClass(/text-emerald-600/);
+    await expect(link).toHaveClass(/text-emerald-700/);
   });
 
   test('active section rail highlights Docs on /docs/*', async ({ page }) => {
     await page.goto('/en/docs/architecture/');
     // The MegaMenu trigger button gets the stone accent classes when active.
     const docsBtn = page.locator('#megamenu-docs-btn');
-    await expect(docsBtn).toHaveClass(/text-stone-600/);
+    await expect(docsBtn).toHaveClass(/text-stone-700/);
   });
 
   test('explore mega-menu reveals biodiversity sub-items + community column (M28)', async ({ page }) => {

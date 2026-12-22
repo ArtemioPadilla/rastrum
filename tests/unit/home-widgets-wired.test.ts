@@ -19,8 +19,9 @@ import { join } from 'node:path';
 describe('home page includes HomeWidgets (#704 / #925)', () => {
   for (const lang of ['en', 'es'] as const) {
     it(`${lang} index.astro imports and uses HomeWidgets`, () => {
-      const path = join(process.cwd(), `src/pages/${lang}/index.astro`);
-      const src = readFileSync(path, 'utf8');
+      const page = readFileSync(join(process.cwd(), `src/pages/${lang}/index.astro`), 'utf8');
+      expect(page).toContain(`<HomeView lang="${lang}" />`);
+      const src = readFileSync(join(process.cwd(), 'src/components/HomeView.astro'), 'utf8');
       // Must have the import
       expect(src).toMatch(/import HomeWidgets from/);
       // Must use the component

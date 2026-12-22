@@ -59,7 +59,7 @@ const l = labels[lang] ?? labels.en;
     <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 col-span-2">
       <p class="text-xs text-zinc-600 dark:text-zinc-400 uppercase tracking-wider mb-2">{l.surveyBreakdown}</p>
       <div id="fb-breakdown" class="flex flex-wrap gap-2">
-        <span class="text-sm text-zinc-400">{l.loading}</span>
+        <span class="text-sm text-zinc-600 dark:text-zinc-400">{l.loading}</span>
       </div>
     </div>
   </div>
@@ -68,7 +68,7 @@ const l = labels[lang] ?? labels.en;
   <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
     <div class="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
       <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{l.recentResponses}</h2>
-      <button id="fb-export" type="button" class="text-xs text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300 font-medium">{l.exportCsv}</button>
+      <button id="fb-export" type="button" class="text-xs text-emerald-700 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300 font-medium">{l.exportCsv}</button>
     </div>
     <div class="overflow-x-auto">
       <table class="w-full text-sm">
@@ -82,7 +82,7 @@ const l = labels[lang] ?? labels.en;
         </thead>
         <tbody id="fb-table-body">
           <tr>
-            <td colspan="4" class="px-4 py-8 text-center text-zinc-400">{l.noData}</td>
+            <td colspan="4" class="px-4 py-8 text-center text-zinc-600 dark:text-zinc-400">{l.noData}</td>
           </tr>
         </tbody>
       </table>
@@ -91,6 +91,7 @@ const l = labels[lang] ?? labels.en;
 </div>
 
 <script>
+  import { escapeHtml } from '../../lib/escape';
   // Load feedback from localStorage (admin-only view; in production this
   // would query the feedback_responses table via Supabase).
   // The ConsoleLayout parent already gates access by role — this view only
@@ -127,9 +128,9 @@ const l = labels[lang] ?? labels.en;
         const recent = all.slice(-20).reverse();
         tableBody.innerHTML = recent.map((r: { surveyId: string; response: Record<string, unknown>; pagePath: string; createdAt: string }) =>
           `<tr class="border-b border-zinc-50 dark:border-zinc-800/50">
-            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${r.surveyId.replace('survey-', '')}</td>
-            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${JSON.stringify(r.response)}</td>
-            <td class="px-4 py-2 text-zinc-600 dark:text-zinc-400 text-xs">${r.pagePath}</td>
+            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${escapeHtml(r.surveyId.replace('survey-', ''))}</td>
+            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${escapeHtml(JSON.stringify(r.response))}</td>
+            <td class="px-4 py-2 text-zinc-600 dark:text-zinc-400 text-xs">${escapeHtml(r.pagePath)}</td>
             <td class="px-4 py-2 text-zinc-600 dark:text-zinc-400 text-xs">${new Date(r.createdAt).toLocaleDateString()}</td>
           </tr>`
         ).join('');

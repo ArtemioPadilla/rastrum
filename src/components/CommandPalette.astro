@@ -38,7 +38,7 @@ const s = tr.search;
     <!-- Input row -->
     <div class="flex items-center gap-3 px-4 py-3 border-b border-zinc-200 dark:border-zinc-800">
       <!-- Search icon -->
-      <svg aria-hidden="true" class="w-5 h-5 text-zinc-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+      <svg aria-hidden="true" class="w-5 h-5 text-zinc-600 dark:text-zinc-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
         <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
       </svg>
       <input
@@ -66,7 +66,7 @@ const s = tr.search;
     ></ul>
 
     <!-- Footer hint -->
-    <div class="hidden sm:flex items-center gap-4 px-4 py-2 border-t border-zinc-200 dark:border-zinc-800 text-[10px] text-zinc-400">
+    <div class="hidden sm:flex items-center gap-4 px-4 py-2 border-t border-zinc-200 dark:border-zinc-800 text-[10px] text-zinc-600 dark:text-zinc-400">
       <span><kbd class="font-mono">↑↓</kbd> navigate</span>
       <span><kbd class="font-mono">↵</kbd> open</span>
       <span><kbd class="font-mono">⌘↵</kbd> new tab</span>
@@ -77,6 +77,7 @@ const s = tr.search;
 
 <script>
   import { loadIndex, search, getEntriesByType } from '../lib/search/index';
+  import { escapeHtml } from '../lib/escape';
   import type { SearchEntry } from '../lib/search/types';
 
   // ---------------------------------------------------------------------------
@@ -180,7 +181,7 @@ const s = tr.search;
         case 'page':        return '<svg aria-hidden="true" class="w-4 h-4 text-teal-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>';
         case 'doc':         return '<svg aria-hidden="true" class="w-4 h-4 text-sky-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>';
         case 'observation': return '<svg aria-hidden="true" class="w-4 h-4 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/></svg>';
-        default:            return '<svg aria-hidden="true" class="w-4 h-4 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>';
+        default:            return '<svg aria-hidden="true" class="w-4 h-4 text-zinc-600 dark:text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/></svg>';
       }
     }
 
@@ -199,8 +200,8 @@ const s = tr.search;
       ].join(' ');
       li.innerHTML = `
         <span class="flex-shrink-0">${typeIcon(entry.type)}</span>
-        <span class="flex-1 truncate">${entry.label}</span>
-        ${entry.description ? `<span class="text-xs text-zinc-400 flex-shrink-0">${entry.description}</span>` : ''}
+        <span class="flex-1 truncate">${escapeHtml(entry.label)}</span>
+        ${entry.description ? `<span class="text-xs text-zinc-600 dark:text-zinc-400 flex-shrink-0">${escapeHtml(entry.description)}</span>` : ''}
       `;
       li.addEventListener('click', (e) => {
         e.preventDefault();
@@ -212,7 +213,7 @@ const s = tr.search;
     function makeGroupHeader(label: string): HTMLLIElement {
       const li = document.createElement('li');
       li.role = 'presentation';
-      li.className = 'px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-300';
+      li.className = 'px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300';
       li.textContent = label;
       return li;
     }
@@ -248,7 +249,7 @@ const s = tr.search;
       if (entries.length === 0) {
         const li = document.createElement('li');
         li.role = 'presentation';
-        li.className = 'px-4 py-6 text-sm text-center text-zinc-400';
+        li.className = 'px-4 py-6 text-sm text-center text-zinc-600 dark:text-zinc-400';
         li.textContent = L.noResults;
         listbox.appendChild(li);
         currentResults = [];

@@ -1,7 +1,7 @@
 {
   "site": {
     "title": "Rastrum",
-    "description": "Open-source biodiversity observation platform built for Latin America. Multi-modal AI species ID, offline-first, indigenous-language ready, GBIF-aligned."
+    "description": "Record plants, animals and fungi with a photo or a sound. Rastrum suggests names and people confirm them. Works offline. Open source, made for Latin America."
   },
   "nav": {
     "home": "Home",
@@ -49,7 +49,7 @@
         "market": "Market"
       },
       "community_items": {
-        "indigenous": "Indigenous",
+        "indigenous": "Indigenous sovereignty",
         "funding": "Funding",
         "contribute": "Contribute",
         "sponsorships": "Sponsorships"
@@ -83,55 +83,66 @@
     }
   },
   "home": {
-    "hero_title": "Identify any living thing — anywhere",
-    "hero_subtitle": "Rastrum exists to make every living thing identifiable by anyone, anywhere — even without cell signal, even without formal training, even in the languages that field guides forgot.",
-    "cta": "Record Observation",
-    "how_title": "How It Works",
+    "hero_title": "Identify plants and birds. Record any living thing.",
+    "hero_subtitle": "Take a photo or record a sound: Rastrum suggests what it is and other people confirm it. It works without signal too.",
+    "cta": "Record an observation",
+    "cta_subtitle": "With a photo or sound, date and place",
+    "explore_cta": "See observations",
+    "docs_cta": "Read the docs",
+    "how_title": "How it works",
     "how_steps": [
       {
         "title": "Observe",
-        "description": "Capture photos, audio, or video of any species in the field — online or offline."
+        "description": "Add a photo, a sound or a video, or record it on the spot. The date and place come from the file or from your phone."
       },
       {
         "title": "Identify",
-        "description": "Our AI pipeline analyzes your evidence using PlantNet, BirdNET, and Claude Vision with regional accuracy."
+        "description": "Pl@ntNet suggests plants from the photo and BirdNET suggests birds from the song. These are suggestions: you choose the name. For other animals you can type it, or leave it blank and ask for help."
       },
       {
-        "title": "Contribute",
-        "description": "Validated observations join a growing open dataset you can export as Darwin Core for GBIF and SNIB-CONABIO."
+        "title": "Share",
+        "description": "Other people confirm or correct the identification. Your records can be downloaded in Darwin Core, the format scientists use."
       }
     ],
-    "why_title": "Why Rastrum",
+    "why_title": "What you get",
     "why_items": [
       {
-        "title": "Offline-First",
-        "description": "Works without cell signal. Regional ML models cached on-device via ONNX + WebAssembly."
+        "key": "offline",
+        "title": "Works without signal",
+        "description": "Record in the field with no connection; everything syncs when you are back online. You can also download models that identify on your phone.",
+        "link": "How it works offline"
       },
       {
-        "title": "Multi-Modal ID",
-        "description": "Photo, audio, video, and ecological evidence — tracks, scat, burrows — all in one platform."
+        "key": "evidence",
+        "title": "More than photos",
+        "description": "Bird songs, tracks, scat, burrows, nests and feathers also count as evidence.",
+        "link": "Record something"
       },
       {
-        "title": "Indigenous Languages",
-        "description": "Zapoteco, Mixteco, Náhuatl, Maya, Tsotsil/Tseltal. Built with CARE principles and community consent."
+        "key": "privacy",
+        "title": "Your location, protected",
+        "description": "Species at risk appear to everyone else in an approximate area. You can also blur any record of yours and choose its licence.",
+        "link": "Read about privacy"
       },
       {
-        "title": "LATAM-Focused",
-        "description": "Trained on megadiverse Neotropical data, not just North American and European species."
+        "key": "latam",
+        "title": "Made for Latin America",
+        "description": "In Spanish and English, with the species protected by Mexico's NOM-059 list.",
+        "link": "See the species"
       },
       {
-        "title": "Open Source",
-        "description": "AGPL-3.0 server, Apache 2.0 SDKs. Every observation strengthens the commons."
+        "key": "data",
+        "title": "Your data is yours",
+        "description": "Download it whenever you like in Darwin Core, with formats for GBIF, SNIB-CONABIO and CONANP.",
+        "link": "Export your data"
       },
       {
-        "title": "Conservation Pipeline",
-        "description": "Darwin Core exports with presets for GBIF, SNIB-CONABIO and CONANP."
+        "key": "open",
+        "title": "Open source",
+        "description": "Anyone can check how it works, report problems and help improve it.",
+        "link": "See the code"
       }
     ],
-    "docs_cta": "Read the Docs",
-    "github_cta": "View on GitHub",
-    "cta_identify": "Identify without saving",
-    "cta_subtitle": "Save with GPS, photo and habitat",
     "widgets": {
       "greeting_madrugada": "Up late",
       "greeting_morning": "Good morning",
@@ -389,9 +400,6 @@
       "privacy": "Privacy",
       "terms": "Terms",
       "faq": "FAQ",
-      "install_pwa": "Install PWA",
-      "mastodon": "Mastodon ↗",
-      "rss": "RSS",
       "contribute": "Contribute",
       "funding": "Funding",
       "metrics": "Public metrics",
@@ -633,6 +641,9 @@
     "leaderboard_window_all": "All time",
     "leaderboard_scope_aria": "Scope",
     "leaderboard_scope_global": "Global",
+    "leaderboard_scope_region": "Country",
+    "leaderboard_country_picker_label": "Country",
+    "leaderboard_country_picker_aria": "Choose a country",
     "leaderboard_scope_friends": "Friends",
     "leaderboard_scope_friends_signin": "Sign in to see friends-only rankings.",
     "leaderboard_scope_friends_empty": "Follow some observers to fill out this leaderboard.",
@@ -647,6 +658,30 @@
     "leaderboard_experts_no_data": "No one has earned expertise yet. Be the first by adding identifications."
   },
   "profile": {
+    "ban_banner_message": "Your account is suspended until {date}. Reason: {reason}.",
+    "ban_banner_message_permanent": "Your account is permanently suspended. Reason: {reason}.",
+    "ban_banner_appeal": "Appeal",
+    "ban_banner_no_reason": "No reason provided.",
+    "appeal_heading": "Appeal your suspension",
+    "appeal_intro": "Explain why you believe this suspension should be lifted. Be specific and respectful.",
+    "appeal_no_active_ban": "You don't have an active suspension.",
+    "appeal_no_active_ban_detail": "Appeals are only available for active suspensions.",
+    "appeal_ban_expires": "Suspended until: {date}",
+    "appeal_ban_permanent": "Suspension: indefinite",
+    "appeal_ban_reason_label": "Suspension reason:",
+    "appeal_message_label": "Your message",
+    "appeal_message_placeholder": "Explain why you believe this suspension should be lifted…",
+    "appeal_message_hint": "Between 20 and 2000 characters.",
+    "appeal_submit": "Submit appeal",
+    "appeal_submitting": "Submitting…",
+    "appeal_success": "Your appeal has been submitted. A moderator will review it shortly.",
+    "appeal_error": "Could not submit your appeal. Please try again.",
+    "appeal_history_heading": "Previous appeals",
+    "appeal_history_empty": "No previous appeals.",
+    "appeal_status_pending": "Under review",
+    "appeal_status_accepted": "Accepted",
+    "appeal_status_rejected": "Rejected",
+    "appeal_status_withdrawn": "Withdrawn",
     "title": "Profile",
     "edit": "Edit profile",
     "view_profile": "View profile",
@@ -1025,30 +1060,6 @@
     "license_label": "License",
     "license_default_hint": "Overrides your default license for this observation only",
     "license_default_option": "Use my default license",
-    "ban_banner_message": "Your account is suspended until {date}. Reason: {reason}.",
-    "ban_banner_message_permanent": "Your account is permanently suspended. Reason: {reason}.",
-    "ban_banner_appeal": "Appeal",
-    "ban_banner_no_reason": "No reason provided.",
-    "appeal_heading": "Appeal your suspension",
-    "appeal_intro": "Explain why you believe this suspension should be lifted. Be specific and respectful.",
-    "appeal_no_active_ban": "You don't have an active suspension.",
-    "appeal_no_active_ban_detail": "Appeals are only available for active suspensions.",
-    "appeal_ban_expires": "Suspended until: {date}",
-    "appeal_ban_permanent": "Suspension: indefinite",
-    "appeal_ban_reason_label": "Suspension reason:",
-    "appeal_message_label": "Your message",
-    "appeal_message_placeholder": "Explain why you believe this suspension should be lifted…",
-    "appeal_message_hint": "Between 20 and 2000 characters.",
-    "appeal_submit": "Submit appeal",
-    "appeal_submitting": "Submitting…",
-    "appeal_success": "Your appeal has been submitted. A moderator will review it shortly.",
-    "appeal_error": "Could not submit your appeal. Please try again.",
-    "appeal_history_heading": "Previous appeals",
-    "appeal_history_empty": "No previous appeals.",
-    "appeal_status_pending": "Under review",
-    "appeal_status_accepted": "Accepted",
-    "appeal_status_rejected": "Rejected",
-    "appeal_status_withdrawn": "Withdrawn",
     "obs_hidden_by_mod_badge": "Hidden by moderation",
     "obs_hidden_by_mod_reason_label": "Reason:",
     "obs_hidden_by_mod_no_reason": "No reason provided.",
@@ -1411,13 +1422,12 @@
     "hide_alternates": "Hide alternatives"
   },
   "pwa": {
-    "install": "Install app",
+    "install": "Install the app",
     "installed": "Installed",
     "update_available": "A new version is available.",
     "update_reload": "Reload",
     "update_dismiss": "Dismiss",
     "ios_hint": "Tap Share, then Add to Home Screen.",
-    "ios_hint_close": "Got it",
     "discovery_title": "Install Rastrum as an app",
     "discovery_body": "Works offline and saves your observations more reliably.",
     "discovery_emoji": "📱",
@@ -1674,7 +1684,17 @@
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
-      "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed."
+      "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
+      "requests_title": "Follow requests",
+      "request_follower": "{{actor}} wants to follow you",
+      "request_collaborator": "{{actor}} wants to follow you as a collaborator, which would let them see your private observations",
+      "request_accept": "Accept",
+      "request_reject": "Reject",
+      "request_accept_aria": "Accept {{actor}}'s follow request",
+      "request_reject_aria": "Reject {{actor}}'s follow request",
+      "request_accepted": "You accepted {{actor}}'s request",
+      "request_rejected": "You rejected {{actor}}'s request",
+      "request_failed": "Could not update this request. Please try again."
     },
     "report": {
       "button": "Report",
@@ -1903,6 +1923,8 @@
     "apply_taxa_required": "Select at least one area of expertise.",
     "apply_credentials_required": "Tell us a bit about your background.",
     "apply_orcid_invalid": "ORCID should look like 0000-0000-0000-0000.",
+    "apply_karma_required": "Applying needs {{min}} karma; you have {{have}}. Karma comes from your observations and from identifications the community confirms.",
+    "apply_failed": "Your application could not be sent. Please try again.",
     "apply_taxa": {
       "Aves": "Birds (Aves)",
       "Mammalia": "Mammals (Mammalia)",
@@ -1922,7 +1944,7 @@
   "admin": {
     "experts": {
       "title": "Expert applications",
-      "subtitle": "Review pending applications. Approving flips users.is_expert and sets expert_taxa.",
+      "subtitle": "Review pending applications. Approving marks the applicant as an expert.",
       "not_authorized": "You don't have access to this admin page.",
       "loading": "Loading applications…",
       "empty": "No pending applications.",
@@ -1940,7 +1962,9 @@
       "approved": "Approved",
       "rejected": "Rejected",
       "error_generic": "Something went wrong — try again.",
-      "back_to_profile": "Back to profile"
+      "back_to_profile": "Back to profile",
+      "reviewer_note_label": "Reason for rejecting",
+      "reviewer_note_required": "Write a reason before rejecting."
     }
   },
   "profile_streak_push": {
@@ -2293,7 +2317,8 @@
       "distance_filter_no_location": "Enable location to filter by distance",
       "distance_filter_locating": "Getting your location…",
       "distance_filter_show": "Show observations near me",
-      "observation_link_aria": "Open observation: {species}",
+      "audio_only": "Audio observation",
+      "no_photo": "No photo",
       "profile_link_aria": "Open profile: {name}"
     },
     "watchlist": {
@@ -2330,6 +2355,7 @@
       "title": "Places",
       "subtitle": "Browse protected areas, H3 zones, and community places on Rastrum.",
       "search_placeholder": "Search by name…",
+      "filter_label": "Place type",
       "filter_all": "All types",
       "filter_protected_area": "Protected areas",
       "filter_h3_cell": "H3 zones",
@@ -4088,7 +4114,8 @@
     "sign_in_hint": "Sign in to get a personalized feed."
   },
   "consent": {
-    "banner_text": "Optional, anonymous usage analytics help us improve Rastrum. No session recording, nothing linked to your account, no personal data sold.",
+    "banner_text": "May we count visits anonymously, to improve Rastrum? We never record your screen or sell data.",
+    "banner_more": "Details",
     "accept": "Accept",
     "decline": "Decline",
     "settings_label": "Analytics",
@@ -4248,5 +4275,23 @@
     "method_body": "Counts come from what an anonymous visitor can read, at the time this page was built. AI accuracy comes from the weekly snapshot of the ai_accuracy view; see the algorithms page.",
     "algorithms_link": "About Rastrum’s algorithms",
     "about_link": "All public metrics"
+  },
+  "unsubscribe": {
+    "page_title": "Unsubscribe",
+    "heading": "Stop the weekly email digest?",
+    "body": "You will stop receiving Rastrum's weekly email digest. Your account and observations are not affected, and you can turn it back on in your notification settings.",
+    "confirm": "Unsubscribe",
+    "working": "Unsubscribing…",
+    "done_heading": "You've been unsubscribed",
+    "done_body": "You will no longer receive the weekly email digest.",
+    "invalid": "This link is not valid. Please use the link from your most recent email.",
+    "error": "Something went wrong. Please try again in a moment.",
+    "manage": "Notification settings"
+  },
+  "not_found": {
+    "title": "This page isn't here",
+    "description": "The link may be mistyped, or the page may have moved.",
+    "home": "Go to the home page",
+    "explore": "See observations"
   }
 }

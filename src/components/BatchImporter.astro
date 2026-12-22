@@ -157,6 +157,7 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
 
 <script>
   import { parse as parseExif } from 'exifr';
+  import { escapeHtml } from '../lib/escape';
   import {
     buildBatchRow, applyBulkSet, isRowReady, summariseRows,
     type BatchRow, type BulkSetPatch,
@@ -274,7 +275,7 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
           <td class="px-3 py-2">
             <img src="${r.thumbUrl}" alt="" class="w-12 h-12 sm:w-14 sm:h-14 object-cover rounded border border-zinc-200 dark:border-zinc-800" loading="lazy" />
           </td>
-          <td class="px-3 py-2 max-w-[12rem] truncate text-xs text-zinc-700 dark:text-zinc-300">${r.fileName}</td>
+          <td class="px-3 py-2 max-w-[12rem] truncate text-xs text-zinc-700 dark:text-zinc-300">${escapeHtml(r.fileName)}</td>
           <td class="px-3 py-2">${loc} ${noGps ? '' : readyDot}</td>
           <td class="px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">${dt}</td>
           <td class="px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">${evLabel}</td>
@@ -311,7 +312,7 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
         <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 flex gap-3 ${excludedClass}" data-card-id="${r.id}">
           <img src="${r.thumbUrl}" alt="" class="w-16 h-16 object-cover rounded shrink-0" loading="lazy" />
           <div class="min-w-0 flex-1">
-            <p class="text-xs text-zinc-700 dark:text-zinc-300 truncate">${r.fileName}</p>
+            <p class="text-xs text-zinc-700 dark:text-zinc-300 truncate">${escapeHtml(r.fileName)}</p>
             <p class="mt-1 text-[11px] text-zinc-600 dark:text-zinc-300">${loc} · ${dt}</p>
             <div class="mt-2 flex items-center gap-3">
               <button data-edit="${r.id}" type="button" class="text-xs text-emerald-700 dark:text-emerald-400 underline">${isEs ? 'Editar' : 'Edit'}</button>

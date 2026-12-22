@@ -162,7 +162,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
         <span class="sr-only">{page.search_placeholder}</span>
         <input
           type="search"
-          class="es-search w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="es-search w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           placeholder={page.search_placeholder}
           autocomplete="off"
         />
@@ -648,7 +648,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     const radialSubPanelSunburst = document.getElementById('es-radial-sub-panel-sunburst');
     const radialSubPanelDendro   = document.getElementById('es-radial-sub-panel-dendro');
     const activeSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-emerald-700','bg-emerald-700','text-white'];
-    const inactiveSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600','dark:text-zinc-300'];
+    const inactiveSub = ['px-2.5','py-1','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600 dark:text-zinc-400','dark:text-zinc-300'];
     function switchRadialSub(sub: string) {
       radialSubBtns?.forEach(btn => {
         const active = btn.dataset.radialSub === sub;

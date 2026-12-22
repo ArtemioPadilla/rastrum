@@ -17,6 +17,11 @@
 --   ids_by_source_kingdom  identifications created in the digest week
 --   ai_accuracy            ai_accuracy_public rows of its latest week
 --                          (n >= 50 by the table's own CHECK)
+--   reports                user reports waiting for a moderator (open or
+--                          triaged), as of now: how many, and the age in
+--                          days of the oldest. Nothing finer: the digest is
+--                          public and the community small, so a type or a
+--                          weekly count could point at the reported person.
 WITH bounds AS (
   SELECT (:'week_start')::date AS w0
 ),
@@ -72,6 +77,17 @@ acc_week AS (
 acc AS (
   SELECT a.source, a.n, a.n_exact, a.exact_rate
     FROM public.ai_accuracy_public a JOIN acc_week aw ON a.iso_week = aw.iso_week
+),
+waiting AS (
+  SELECT r.created_at
+    FROM public.reports r
+   WHERE r.status IN ('open', 'triaged')
+),
+rep AS (
+  SELECT json_build_object(
+    'waiting', (SELECT count(*) FROM waiting),
+    'oldest_waiting_days', (SELECT floor(extract(epoch FROM (now() - min(created_at))) / 86400)::int FROM waiting)
+  ) AS doc
 )
 SELECT json_build_object(
   'weeks', (SELECT json_agg(json_build_object(
@@ -83,5 +99,6 @@ SELECT json_build_object(
               FROM per_week),
   'ids_by_source_kingdom', coalesce((SELECT json_agg(json_build_object('source', source, 'kingdom', kingdom, 'n', n)) FROM ids), '[]'::json),
   'ai_accuracy_week', (SELECT iso_week::text FROM acc_week),
-  'ai_accuracy', coalesce((SELECT json_agg(json_build_object('source', source, 'n', n, 'n_exact', n_exact, 'exact_rate', exact_rate)) FROM acc), '[]'::json)
+  'ai_accuracy', coalesce((SELECT json_agg(json_build_object('source', source, 'n', n, 'n_exact', n_exact, 'exact_rate', exact_rate)) FROM acc), '[]'::json),
+  'reports', (SELECT doc FROM rep)
 );

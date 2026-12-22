@@ -91,7 +91,7 @@ const labels = {
   <div id="disambig-ref-section" class="hidden">
     <h4 class="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">{labels.refPhotos}</h4>
     <div id="disambig-ref-grid" class="grid grid-cols-3 gap-2">
-      <p id="disambig-ref-loading" class="col-span-3 text-xs text-zinc-400 italic">{labels.refLoading}</p>
+      <p id="disambig-ref-loading" class="col-span-3 text-xs text-zinc-600 dark:text-zinc-400 italic">{labels.refLoading}</p>
     </div>
   </div>
 
@@ -118,6 +118,7 @@ const labels = {
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
   import { resolveTaxonId } from '../lib/why-this-species';
   import { showToast } from '../lib/toast';
 
@@ -209,8 +210,8 @@ const labels = {
     grid.innerHTML = selectedFiles.map((entry, i) => {
       const url = URL.createObjectURL(entry.file);
       return `<div class="relative">
-        <img src="${url}" alt="${entry.traitHint}" class="w-full h-20 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700" />
-        <span class="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-[9px] px-1 py-0.5 rounded-b-lg truncate">${entry.traitHint}</span>
+        <img src="${escapeHtml(url)}" alt="${escapeHtml(entry.traitHint)}" class="w-full h-20 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700" />
+        <span class="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-[9px] px-1 py-0.5 rounded-b-lg truncate">${escapeHtml(entry.traitHint)}</span>
         <button
           type="button"
           data-remove-idx="${i}"
@@ -288,7 +289,7 @@ const labels = {
     if (loading) loading.classList.add('hidden');
     if (!data || data.length === 0) {
       const empty = document.createElement('p');
-      empty.className = 'col-span-3 text-xs text-zinc-400 italic';
+      empty.className = 'col-span-3 text-xs text-zinc-600 dark:text-zinc-400 italic';
       empty.textContent = root.dataset.labelRefEmpty ?? 'No reference photos yet.';
       grid.appendChild(empty);
       return;
@@ -301,7 +302,7 @@ const labels = {
       if (!mf) return '';
       const url = mf.thumbnail_url ?? mf.url ?? '';
       return `<a href="/share/obs/?id=${obs.id}" target="_blank" rel="noopener">
-        <img src="${url}" alt="${scientificName}" class="w-full h-20 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700 hover:opacity-80 transition-opacity" loading="lazy" />
+        <img src="${escapeHtml(url)}" alt="${escapeHtml(scientificName)}" class="w-full h-20 object-cover rounded-lg border border-zinc-200 dark:border-zinc-700 hover:opacity-80 transition-opacity" loading="lazy" />
       </a>`;
     }).filter(Boolean).join('');
   }

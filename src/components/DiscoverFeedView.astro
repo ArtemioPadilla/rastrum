@@ -62,7 +62,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
   </div>
 
   <!-- Loading skeleton (shown until JS hydrates) -->
-  <div id="discover-loading" class="px-4 py-8 flex items-center justify-center text-zinc-400 text-sm" aria-live="polite">
+  <div id="discover-loading" class="px-4 py-8 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-sm" aria-live="polite">
     <span class="animate-pulse">{loadingLabel}</span>
   </div>
 
@@ -85,14 +85,14 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         <h2 id="discover-followed-heading" class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">
           {sectionFollowed}
         </h2>
-        <a href={communityHref} class="text-xs text-emerald-600 dark:text-emerald-400 hover:underline">
+        <a href={communityHref} class="text-xs text-emerald-700 dark:text-emerald-400 hover:underline">
           {exploreCommunity}
         </a>
       </div>
       <div id="discover-followed-list" class="space-y-3" role="list">
         <!-- Populated by JS -->
       </div>
-      <p id="discover-followed-empty" class="hidden text-sm text-zinc-400 dark:text-zinc-300 italic">{noFollowsHint}</p>
+      <p id="discover-followed-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-300 italic">{noFollowsHint}</p>
     </section>
 
     <!-- Section: Nearby species -->
@@ -105,7 +105,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
       <div id="discover-nearby-list" class="flex flex-wrap gap-2" role="list">
         <!-- Populated by JS -->
       </div>
-      <p id="discover-nearby-empty" class="hidden text-sm text-zinc-400 dark:text-zinc-300 italic">{noNearbyHint}</p>
+      <p id="discover-nearby-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-300 italic">{noNearbyHint}</p>
     </section>
 
     <!-- Section: Trending this week -->
@@ -114,20 +114,21 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         <h2 id="discover-trending-heading" class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">
           {sectionTrending}
         </h2>
-        <a href={`/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/`} class="text-xs text-emerald-600 dark:text-emerald-400 hover:underline">
+        <a href={`/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/`} class="text-xs text-emerald-700 dark:text-emerald-400 hover:underline">
           {viewAllLabel}
         </a>
       </div>
       <div id="discover-trending-list" class="flex flex-wrap gap-2" role="list">
         <!-- Populated by JS -->
       </div>
-      <p id="discover-trending-empty" class="hidden text-sm text-zinc-400 dark:text-zinc-300 italic">{noTrendingHint}</p>
+      <p id="discover-trending-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-300 italic">{noTrendingHint}</p>
     </section>
   </div>
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveViewer } from '../lib/sensitive-media';
@@ -206,7 +207,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     observer.className = 'text-xs text-zinc-600 dark:text-zinc-400 truncate';
     observer.textContent = obs.observer_username ? `@${obs.observer_username}` : '';
     const date = document.createElement('span');
-    date.className = 'text-xs text-zinc-400 dark:text-zinc-300 mt-0.5';
+    date.className = 'text-xs text-zinc-600 dark:text-zinc-300 mt-0.5';
     date.textContent = obs.observed_at ? new Date(obs.observed_at).toLocaleDateString() : '';
     info.appendChild(name);
     info.appendChild(observer);
@@ -224,7 +225,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     anchor.href = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/?slug=${encodeURIComponent(slug)}`;
     anchor.role = 'listitem';
     anchor.className = 'inline-flex items-center gap-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 px-3 py-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors border border-zinc-200 dark:border-zinc-700';
-    anchor.innerHTML = `<span class="italic">${sp.taxon_name}</span>${sp.common_name ? `<span class="text-zinc-600 dark:text-zinc-300">· ${sp.common_name}</span>` : ''}`;
+    anchor.innerHTML = `<span class="italic">${escapeHtml(sp.taxon_name)}</span>${sp.common_name ? `<span class="text-zinc-600 dark:text-zinc-300">· ${escapeHtml(sp.common_name)}</span>` : ''}`;
     return anchor;
   }
 

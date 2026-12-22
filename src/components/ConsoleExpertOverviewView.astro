@@ -65,6 +65,7 @@ const tr = t(lang);
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
   import { getUserRoles } from '../lib/user-roles';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
@@ -155,8 +156,8 @@ const tr = t(lang);
         const name = taxaObj?.scientific_name ?? r.taxon_id ?? '—';
         const when = new Date(r.created_at).toLocaleDateString();
         return `<div class="flex items-center justify-between rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-2 text-sm">
-          <span class="text-zinc-700 dark:text-zinc-300 font-medium italic">${name}</span>
-          <span class="text-xs text-zinc-400">${when}</span>
+          <span class="text-zinc-700 dark:text-zinc-300 font-medium italic">${escapeHtml(name)}</span>
+          <span class="text-xs text-zinc-600 dark:text-zinc-400">${when}</span>
         </div>`;
       }).join('');
       recentEl.innerHTML = rows;

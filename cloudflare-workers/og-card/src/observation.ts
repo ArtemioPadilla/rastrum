@@ -27,7 +27,7 @@ export const OBSERVATION_SELECT = [
   'obscure_level',
   'state_province',
   'identifications(scientific_name,is_primary)',
-  'users:observer_id(display_name,username,profile_public)',
+  'users:observer_id(username,profile_public)',
 ].join(',');
 
 interface Row {
@@ -37,7 +37,7 @@ interface Row {
   state_province: string | null;
   identifications: { scientific_name: string | null; is_primary: boolean | null }[] | null;
   users:
-    | { display_name: string | null; username: string | null; profile_public: boolean | null }
+    | { username: string | null; profile_public: boolean | null }
     | null;
 }
 
@@ -78,7 +78,8 @@ export async function lookupObservation(
   const ids = Array.isArray(row.identifications) ? row.identifications : [];
   const primary = ids.find((i) => i.is_primary) ?? null;
   const user = row.users;
-  const observer = user?.profile_public ? user.display_name || user.username || null : null;
+  // The card is public, so it carries the username, never the real name.
+  const observer = user?.profile_public && user.username ? `@${user.username}` : null;
 
   return {
     kind: 'found',

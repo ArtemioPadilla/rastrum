@@ -42,7 +42,7 @@ const intro = isEs
   <section>
     <h2 id="overview" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2 flex items-center gap-2">
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">01</span>
-      <a href="#overview" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Vista del sistema' : 'System overview'}</a>
+      <a href="#overview" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Vista del sistema' : 'System overview'}</a>
     </h2>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl mb-4">
       {isEs
@@ -203,7 +203,7 @@ const intro = isEs
     <h2 id="cascade" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2 flex items-center gap-2">
       <span id="identifier-cascade" class="sr-only"></span>
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">02</span>
-      <a href="#cascade" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Cascada de identificación' : 'Identification cascade'}</a>
+      <a href="#cascade" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Cascada de identificación' : 'Identification cascade'}</a>
     </h2>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl mb-4">
       {isEs
@@ -330,7 +330,7 @@ const intro = isEs
       {isEs
         ? 'Primer respondedor con confianza ≥ 0.5 gana; los demás se cancelan. Ver '
         : 'First responder with confidence ≥ 0.5 wins; others abort. See '}
-      <a href="https://github.com/ArtemioPadilla/rastrum/blob/main/docs/specs/modules/21-identify.md" class="underline hover:text-emerald-600 dark:hover:text-emerald-400">{isEs ? 'Módulo 21 — Identify' : 'Module 21 — Identify'}</a>
+      <a href="https://github.com/ArtemioPadilla/rastrum/blob/main/docs/specs/modules/21-identify.md" class="underline hover:text-emerald-700 dark:hover:text-emerald-400">{isEs ? 'Módulo 21 — Identify' : 'Module 21 — Identify'}</a>
       {isEs ? ' para detalles.' : ' for details.'}
     </p>
   </section>
@@ -341,7 +341,7 @@ const intro = isEs
   <section>
     <h2 id="offline" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2 flex items-center gap-2">
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">03</span>
-      <a href="#offline" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Sincronización offline-first' : 'Offline-first sync flow'}</a>
+      <a href="#offline" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Sincronización offline-first' : 'Offline-first sync flow'}</a>
     </h2>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl mb-4">
       {isEs
@@ -443,7 +443,7 @@ const intro = isEs
   <section>
     <h2 id="auth" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2 flex items-center gap-2">
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">04</span>
-      <a href="#auth" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Auth + superficie de tokens' : 'Auth + token surface'}</a>
+      <a href="#auth" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Auth + superficie de tokens' : 'Auth + token surface'}</a>
     </h2>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl mb-4">
       {isEs
@@ -565,7 +565,7 @@ const intro = isEs
     <h2 id="stack" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-3 flex items-center gap-2">
       <span id="in-browser-ai" class="sr-only"></span>
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">05</span>
-      <a href="#stack" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Decisiones de stack' : 'Stack decisions'}</a>
+      <a href="#stack" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Decisiones de stack' : 'Stack decisions'}</a>
     </h2>
     <div class="not-prose overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
       <table class="w-full text-sm">
@@ -580,7 +580,7 @@ const intro = isEs
           {stack.map((row, i) => (
             <tr class:list={["border-b border-zinc-100 dark:border-zinc-900", i % 2 === 0 ? "bg-zinc-50/50 dark:bg-zinc-950/50" : ""]}>
               <td class="py-2 px-3 font-medium text-zinc-900 dark:text-zinc-100 whitespace-nowrap">{row.layer}</td>
-              <td class="py-2 px-3 font-mono text-emerald-600 dark:text-emerald-400">{row.choice}</td>
+              <td class="py-2 px-3 font-mono text-emerald-700 dark:text-emerald-400">{row.choice}</td>
               <td class="py-2 px-3">{row.rationale}</td>
             </tr>
           ))}
@@ -593,7 +593,7 @@ const intro = isEs
   <section>
     <h2 id="external" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-3 flex items-center gap-2">
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">06</span>
-      <a href="#external" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Servicios externos' : 'External services'}</a>
+      <a href="#external" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Servicios externos' : 'External services'}</a>
     </h2>
     <div class="not-prose grid sm:grid-cols-2 gap-3">
       {externals.map(e => (
@@ -609,7 +609,7 @@ const intro = isEs
   <section>
     <h2 id="tradeoffs" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-3 flex items-center gap-2">
       <span class="text-zinc-600 dark:text-zinc-400 font-mono">07</span>
-      <a href="#tradeoffs" class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Compromisos clave' : 'Key trade-offs'}</a>
+      <a href="#tradeoffs" class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">{isEs ? 'Compromisos clave' : 'Key trade-offs'}</a>
     </h2>
     <ul class="space-y-2 text-sm text-zinc-700 dark:text-zinc-300 max-w-3xl list-disc pl-5">
       <li>{isEs ? 'Sitio estático, sin servidor Node. Hosting gratis en GitHub Pages; toda la lógica dinámica corre en navegador o en Edge Functions Deno.' : 'Static site, no Node server. Hosting is free on GitHub Pages; all dynamic logic runs in the browser or in Deno Edge Functions.'}</li>

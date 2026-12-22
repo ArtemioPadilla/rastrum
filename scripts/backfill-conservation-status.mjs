@@ -2,9 +2,10 @@
 /**
  * scripts/backfill-conservation-status.mjs
  *
- * One-time backfill: populates taxa.iucn_category (via GBIF Species API)
- * and taxa.nom059_status (via embedded NOM-059 lookup) for all taxa with
- * a non-NULL gbif_taxon_key.
+ * One-time backfill: populates taxa.iucn_category (IUCN Red List category
+ * as published by GBIF, /v1/species/{key}/iucnRedListCategory) for all taxa
+ * with a non-NULL gbif_taxon_key. taxa.nom059_status comes from the official
+ * list in public.nom059_species (docs/runbooks/sensitive-species.md).
  *
  * Usage:
  *   SUPABASE_URL=https://<ref>.supabase.co \
@@ -25,44 +26,6 @@ import { createClient } from '@supabase/supabase-js';
 const RATE_DELAY_MS = 220;
 const BATCH_SIZE    = 100;
 
-// ── NOM-059 static lookup (same data as Edge Function) ───────────────────────
-const NOM059_LOOKUP = {
-  'panthera onca': 'P',
-  'puma concolor': 'Pr',
-  'leopardus pardalis': 'Pr',
-  'tapirus bairdii': 'P',
-  'trichechus manatus': 'P',
-  'ursus americanus': 'A',
-  'pecari tajacu': 'Pr',
-  'ara macao': 'Pr',
-  'ara militaris': 'P',
-  'amazona oratrix': 'P',
-  'amazona viridigenalis': 'P',
-  'harpia harpyja': 'P',
-  'spizaetus ornatus': 'A',
-  'pharomachrus mocinno': 'P',
-  'crocodylus acutus': 'Pr',
-  'crocodylus moreletii': 'Pr',
-  'dermochelys coriacea': 'P',
-  'caretta caretta': 'A',
-  'chelonia mydas': 'Pr',
-  'lepidochelys olivacea': 'Pr',
-  'eretmochelys imbricata': 'P',
-  'ambystoma mexicanum': 'P',
-  'ambystoma dumerilii': 'P',
-  'agave victoriae-reginae': 'P',
-  'mammillaria magnimamma': 'Pr',
-  'turbinicarpus pseudopectinatus': 'P',
-  'bursera fagaroides': 'Pr',
-  'cedrela odorata': 'A',
-  'swietenia macrophylla': 'A',
-  'taxus globosa': 'P',
-  'lacandonia schismatica': 'P',
-  'laelia speciosa': 'Pr',
-  'totoaba macdonaldi': 'P',
-  'cyprinus carpio': 'Pr',
-};
-
 const IUCN_MAP = {
   LEAST_CONCERN:         'LC',
   NEAR_THREATENED:       'NT',
@@ -75,30 +38,16 @@ const IUCN_MAP = {
   NOT_EVALUATED:         'NE',
 };
 
+// null when GBIF has no category (204); throws on any other failure, so
+// the stored category is kept.
 async function fetchIucn(gbifKey) {
-  try {
-    const res = await fetch(`https://api.gbif.org/v1/species/${gbifKey}`, {
-      headers: { 'User-Agent': 'Rastrum/1.0 (backfill; https://rastrum.app)' },
-    });
-    if (!res.ok) return null;
-    const j = await res.json();
-    if (j.iucnRedListCategory && IUCN_MAP[j.iucnRedListCategory]) {
-      return IUCN_MAP[j.iucnRedListCategory];
-    }
-    if (Array.isArray(j.threatStatuses)) {
-      for (const t of j.threatStatuses) {
-        const s = t.threatStatus?.toUpperCase();
-        if (s && IUCN_MAP[s]) return IUCN_MAP[s];
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function nom059(name) {
-  return NOM059_LOOKUP[name?.toLowerCase().replace(/\s+/g, ' ').trim()] ?? null;
+  const res = await fetch(`https://api.gbif.org/v1/species/${gbifKey}/iucnRedListCategory`, {
+    headers: { 'User-Agent': 'Rastrum/1.0 (backfill; https://rastrum.org)' },
+  });
+  if (res.status === 204) return null;
+  if (!res.ok) throw new Error(`GBIF HTTP ${res.status}`);
+  const j = await res.json();
+  return IUCN_MAP[j.category] ?? null;
 }
 
 async function main() {
@@ -124,7 +73,7 @@ async function main() {
     const batchLimit = Math.min(BATCH_SIZE, limit - offset);
     const { data: taxa, error } = await supabase
       .from('taxa')
-      .select('id, scientific_name, gbif_taxon_key, iucn_category, nom059_status')
+      .select('id, scientific_name, gbif_taxon_key, iucn_category')
       .not('gbif_taxon_key', 'is', null)
       .order('iucn_category', { ascending: true, nullsFirst: true })
       .range(offset, offset + batchLimit - 1);
@@ -134,16 +83,22 @@ async function main() {
 
     for (const t of taxa) {
       total++;
-      const newIucn   = await fetchIucn(t.gbif_taxon_key);
-      const newNom059 = nom059(t.scientific_name);
-      const changed   = newIucn !== t.iucn_category || newNom059 !== t.nom059_status;
+      let newIucn;
+      try {
+        newIucn = await fetchIucn(t.gbif_taxon_key);
+      } catch (e) {
+        console.error(`  ✗ ${t.scientific_name}: ${e.message}`);
+        errors++;
+        await new Promise(r => setTimeout(r, RATE_DELAY_MS));
+        continue;
+      }
+      const changed = newIucn !== t.iucn_category;
 
       if (!dryRun && changed) {
         const { error: upErr } = await supabase
           .from('taxa')
           .update({
             iucn_category:          newIucn,
-            nom059_status:          newNom059,
             conservation_synced_at: new Date().toISOString(),
           })
           .eq('id', t.id);
@@ -152,11 +107,11 @@ async function main() {
           console.error(`  ✗ ${t.scientific_name}: ${upErr.message}`);
           errors++;
         } else {
-          console.log(`  ✓ ${t.scientific_name}: IUCN=${newIucn ?? 'null'} NOM059=${newNom059 ?? 'null'}`);
+          console.log(`  ✓ ${t.scientific_name}: IUCN=${newIucn ?? 'null'}`);
           updated++;
         }
       } else if (dryRun && changed) {
-        console.log(`  [dry] ${t.scientific_name}: IUCN ${t.iucn_category}→${newIucn} NOM059 ${t.nom059_status}→${newNom059}`);
+        console.log(`  [dry] ${t.scientific_name}: IUCN ${t.iucn_category}→${newIucn}`);
         updated++;
       } else {
         process.stdout.write('.');

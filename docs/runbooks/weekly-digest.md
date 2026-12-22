@@ -4,6 +4,31 @@
 **Edge Functions:** `weekly-digest`, `email-unsubscribe`  
 **Trigger:** pg_cron, every hour (`0 * * * *`)
 
+**Status: OFF until the owner turns it on.** Every run answers 200 with
+`sent: 0` and sends nothing unless both are true:
+
+1. the feature flag `weeklyDigest` is on (Console → Feature flags; seeded
+   off, never overwritten by a schema apply), and
+2. `UNSUBSCRIBE_SECRET` is set (see below).
+
+## Turning it on
+
+1. Set `UNSUBSCRIBE_SECRET` (GitHub Actions secret, synced on the next
+   function deploy) and confirm `RESEND_API_KEY` is set.
+2. Console → Feature flags → **Weekly email digest** (`weeklyDigest`) → on.
+   The toggle is audited (`feature_flag_toggle`).
+3. The next Monday at 14:00 in each recipient's time zone (UTC when unknown),
+   the hourly run sends their digest.
+
+Turning the flag off stops all sends at the next hourly run.
+
+**Who receives it:** users with `email_notifications_enabled`, the "Weekly
+digest" email toggle in notification settings on (on unless they turned it
+off), at least one observation and none in the last 7 days
+(`digest_recipients()`). Once a week, Monday 14:00 local, never twice within
+six days (`supabase/functions/weekly-digest/schedule.ts`). Resend's free tier
+allows 100 emails a day; the run warns before a batch would exceed it.
+
 ---
 
 ## Required Environment Variables (Supabase Vault Secrets)
@@ -11,7 +36,7 @@
 | Secret | Description |
 |---|---|
 | `RESEND_API_KEY` | Resend API key for outbound email — already in use |
-| `CRON_SECRET` | Shared secret; sent in `Authorization: Bearer <secret>` header by pg_cron |
+| `CRON_SECRET` | Shared secret; sent in the `X-Cron-Secret` header by pg_cron (from the Vault) |
 | `UNSUBSCRIBE_SECRET` | Random secret used to sign HMAC-SHA256 unsubscribe tokens |
 | `SUPABASE_URL` | Injected automatically by Supabase EF runtime |
 | `SUPABASE_SERVICE_ROLE_KEY` | Injected automatically by Supabase EF runtime |
@@ -22,16 +47,24 @@
 openssl rand -hex 32
 ```
 
-Set it in Supabase Dashboard → **Project Settings → Edge Functions → Secrets**.
+Store it as the GitHub Actions secret `UNSUBSCRIBE_SECRET`; the deploy
+workflow syncs it to the Edge Functions (an empty value leaves the stored
+one alone). Or set it directly in Supabase Dashboard → **Project Settings →
+Edge Functions → Secrets**.
+
+Without it, `weekly-digest` sends nothing and answers 200
+`{ "sent": 0, "disabled": "unsubscribe_secret_missing" }` (so the hourly
+cron does not raise an alert), and `email-unsubscribe` answers 503.
 
 ---
 
 ## Deploy Edge Functions
 
-```bash
-supabase functions deploy weekly-digest
-supabase functions deploy email-unsubscribe
-```
+Deployed by `.github/workflows/deploy-functions.yml` on merge to main (or
+`gh workflow run deploy-functions.yml -f function=weekly-digest`). Both run
+without gateway JWT checks: `weekly-digest` is cron-only (X-Cron-Secret),
+and `email-unsubscribe` is opened by readers who are not signed in (the
+HMAC token is the authorization).
 
 ---
 
@@ -70,26 +103,37 @@ SELECT cron.schedule(
 ```bash
 curl -X POST \
   "https://<project>.supabase.co/functions/v1/weekly-digest" \
-  -H "Authorization: Bearer $CRON_SECRET" \
+  -H "X-Cron-Secret: $CRON_SECRET" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
 
-Expected response:
+Expected response (outside a recipient's Monday 14:00 nobody is due):
 
 ```json
 { "total_eligible": 12, "sent": 12, "failed": 0 }
 ```
 
+While off: `{ "sent": 0, "disabled": "flag_off" }` or
+`{ "sent": 0, "disabled": "unsubscribe_secret_missing" }`.
+
 ---
 
 ## Unsubscribe Flow
 
-1. Each digest email contains a footer link:  
-   `https://rastrum.org/{lang}/unsubscribe?token={hmac}&uid={user_id}`
-2. The HMAC is `HMAC-SHA256(uid + "weekly-digest", UNSUBSCRIBE_SECRET)`, hex-encoded.
-3. `email-unsubscribe` EF validates the HMAC and sets `email_notifications_enabled = false`.
-4. User is redirected to `/en/profile/notifications` (or `/es/...`) on success.
+1. Each digest email contains a footer link to the unsubscribe page:  
+   `https://rastrum.org/en/unsubscribe/?uid={user_id}&token={hmac}` or
+   `https://rastrum.org/es/cancelar-suscripcion/?uid={user_id}&token={hmac}`
+2. The HMAC is `HMAC-SHA256(uid + "weekly-digest", UNSUBSCRIBE_SECRET)`, hex-encoded
+   (`supabase/functions/_shared/unsubscribe-token.ts`).
+3. The page asks the reader to confirm (mail scanners open links, so opening
+   it changes nothing), then POSTs `{ uid, token }` to `email-unsubscribe`.
+4. `email-unsubscribe` verifies the HMAC and turns off the "Weekly digest"
+   email toggle (`notification_prefs.email.weekly_digest = false`), the same
+   switch Profile → Notifications shows, so the user can turn it back on
+   there. The page shows the result; a GET to the function only redirects to
+   the page. `email_notifications_enabled` stays a master switch for all
+   email (only operators change it).
 
 ---
 
@@ -105,11 +149,15 @@ See [`docs/runbooks/cron-secret-rotation.md`](./cron-secret-rotation.md) for the
 
 1. Generate a new secret: `openssl rand -hex 32`
 2. Update the Supabase Vault secret `UNSUBSCRIBE_SECRET`.
-3. Redeploy both Edge Functions: `supabase functions deploy weekly-digest && supabase functions deploy email-unsubscribe`
+3. Sync it to the Edge Functions: update the GitHub secret, then
+   `gh workflow run deploy-functions.yml -f function=all -f sync_secrets=true`.
 
 ---
 
 ## Disable Digest for All Users (Emergency)
+
+Turn the `weeklyDigest` flag off in the Console (takes effect at the next
+hourly run). Harder stops:
 
 ```sql
 -- Disable the cron schedule

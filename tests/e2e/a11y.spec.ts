@@ -1,49 +1,48 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
-// We fail only on serious + critical violations. Moderate hits get logged
-// but don't block — a11y noise from third-party widgets (theme toggles,
-// dropdown menus) tends to surface here; address them deliberately, not
-// in CI.
+// Every WCAG A/AA rule, contrast included, on the pages a visitor sees
+// first, in light and dark. Only serious and critical violations fail;
+// moderate ones are logged.
 const FAIL_IMPACTS = new Set(['serious', 'critical']);
 
 const PAGES = [
-  { path: '/en/',                    name: 'home (en)' },
-  { path: '/en/docs/vision/',        name: 'docs vision (en)' },
-  { path: '/en/observe/',            name: 'observe form (en)' },
+  '/en/',
+  '/es/',
+  '/en/docs/',
+  '/es/docs/',
+  '/en/docs/vision/',
+  '/en/observe/',
+  '/es/explorar/',
+  '/es/explorar/recientes/',
+  '/es/explorar/especies/',
+  '/es/comunidad/observadores/',
+  '/es/ingresar/',
+  '/es/acerca/',
+  '/es/privacidad/',
 ];
 
-for (const { path, name } of PAGES) {
-  test(`a11y: ${name}`, async ({ page }) => {
-    await page.goto(path);
-    await page.waitForLoadState('domcontentloaded');
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(`a11y (${scheme})`, () => {
+    test.use({ colorScheme: scheme });
+    for (const path of PAGES) {
+      test(path, async ({ page }) => {
+        await page.addInitScript((theme) => localStorage.setItem('theme', theme), scheme);
+        await page.goto(path);
+        await page.waitForLoadState('domcontentloaded');
+        await expect(page.locator('html')).toHaveClass(scheme === 'dark' ? /\bdark\b/ : /^(?!.*\bdark\b)/);
 
-    const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-      .disableRules([
-        // color-contrast checks are noisy on emerald/zinc palettes and are
-        // covered visually elsewhere.
-        'color-contrast',
-        // link-in-text-block fires on decorative `#` heading anchors that
-        // appear visually as part of the heading. Track in a design pass,
-        // not in CI.
-        'link-in-text-block',
-        // select-name fires on <select> elements in ObservationForm that
-        // use sibling <label> instead of `for=`/`aria-labelledby`.
-        // TODO(a11y): wire `for`+`id` on every form field and re-enable.
-        'select-name',
-      ])
-      .analyze();
+        const { violations } = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+          .analyze();
 
-    const failing = results.violations.filter(v => FAIL_IMPACTS.has(v.impact ?? ''));
-    if (results.violations.length > 0) {
-      // eslint-disable-next-line no-console
-      console.log(
-        `[a11y] ${name}: ${results.violations.length} violation(s) — ` +
-        `${failing.length} serious/critical`,
-      );
+        const summary = violations.map((v) =>
+          `${v.impact} ${v.id}: ${v.nodes.slice(0, 5).map((n) => n.target.join(' ')).join(' | ')}`);
+        const failing = summary.filter((_, i) => FAIL_IMPACTS.has(violations[i].impact ?? ''));
+        // eslint-disable-next-line no-console
+        if (summary.length > failing.length) console.log(`[a11y] ${path}:\n  ${summary.join('\n  ')}`);
+        expect(failing).toEqual([]);
+      });
     }
-
-    expect(failing, `serious/critical a11y violations on ${name}`).toEqual([]);
   });
 }

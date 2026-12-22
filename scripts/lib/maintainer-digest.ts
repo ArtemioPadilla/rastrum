@@ -92,6 +92,21 @@ export interface PrRef {
   age_days: number;
 }
 
+/**
+ * User reports waiting for a moderator (open or triaged). Only the total and
+ * the age of the oldest: the digest is a public issue and the community is
+ * small, so a target type or a weekly count could point at the reported
+ * person.
+ */
+export interface ReportsSummary {
+  waiting: number;
+  /** Age in days of the oldest waiting report; null when none waits. */
+  oldest_waiting_days: number | null;
+}
+
+/** Where moderators work through reports (the moderator flag queue). */
+export const REPORTS_CONSOLE_URL = 'https://rastrum.org/en/console/flag-queue/';
+
 export interface DigestInput {
   week_start: string;
   /** Index 0 is the digest week, 1..4 the four weeks before it. Null when the database could not be read. */
@@ -99,6 +114,7 @@ export interface DigestInput {
   ids_by_source_kingdom: SourceKingdomCount[] | null;
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
+  reports: ReportsSummary | null;
   ops_alerts: { opened: number; closed: number; open_now: number } | null;
   failed_runs: Array<{ workflow: string; n: number }> | null;
   heartbeat: RunCounts | null;
@@ -136,13 +152,25 @@ export interface DbSection {
   ids_by_source_kingdom: SourceKingdomCount[] | null;
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
+  reports: ReportsSummary | null;
 }
 
-export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null };
+export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null };
+
+/** The reports document (total waiting and oldest age), or null when malformed. */
+export function parseReports(raw: unknown): ReportsSummary | null {
+  if (!isObj(raw)) return null;
+  const waiting = cleanCount(raw.waiting);
+  if (waiting === null) return null;
+  const oldest = raw.oldest_waiting_days === null ? null : cleanCount(raw.oldest_waiting_days);
+  if (oldest === null && raw.oldest_waiting_days !== null) return null;
+  return { waiting, oldest_waiting_days: oldest };
+}
 
 /** Parses the activity/AI JSON document. Anything malformed becomes null. */
 export function parseDbSection(raw: unknown): DbSection {
   if (!isObj(raw)) return EMPTY_DB;
+  const reports = parseReports(raw.reports);
 
   let weeks: WeekActivity[] | null = null;
   if (Array.isArray(raw.weeks) && raw.weeks.length === 5) {
@@ -193,7 +221,7 @@ export function parseDbSection(raw: unknown): DbSection {
     acc = publishableAccuracy(rows);
   }
 
-  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc };
+  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc, reports };
 }
 
 /** Parses the gc-orphan-media JSON document (latest log row), or null. */
@@ -425,6 +453,14 @@ function accuracyLines(week: string | null, rows: AiAccuracyRow[] | null): strin
   ];
 }
 
+function reportLines(r: ReportsSummary | null): string[] {
+  if (r === null) return [`- User reports: ${NO_DATA}`];
+  if (r.waiting === 0) return ['- User reports: none waiting'];
+  return [
+    `- User reports waiting: ${fmtInt(r.waiting)}, oldest ${fmtInt(r.oldest_waiting_days)} d. Review them in the console: ${REPORTS_CONSOLE_URL}`,
+  ];
+}
+
 function prLines(label: string, prs: PrRef[] | null): string[] {
   if (prs === null) return [`- ${label}: ${NO_DATA}`];
   if (prs.length === 0) return [`- ${label}: none`];
@@ -482,6 +518,7 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
     '',
     '## Needs you',
     '',
+    ...reportLines(input.reports),
     ...prLines("Owner's open PRs", input.owner_prs),
     ...prLines('Claude PRs awaiting review', input.claude_prs),
     ...prLines(`Dependabot PRs older than ${DEPENDABOT_STALE_DAYS} days`, input.stale_dependabot),

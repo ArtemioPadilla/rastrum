@@ -115,6 +115,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     type CascadeCandidate,
     type ChatSuggestion,
   } from '../lib/chat-attachment-helpers';
+  import { withoutLocation } from '../lib/media-location';
   import {
     appendTurn,
     clearChatHistory,
@@ -301,7 +302,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 
     return `
       <div class="${align} max-w-[85%] sm:max-w-[75%]" data-bubble="${idx}">
-        <p class="text-[10px] uppercase tracking-wider text-zinc-400 mb-0.5 ${isUser ? 'text-right' : ''}">${escapeHtml(role)}</p>
+        <p class="text-[10px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400 mb-0.5 ${isUser ? 'text-right' : ''}">${escapeHtml(role)}</p>
         <div data-bubble-body class="${bg} rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words">
           ${attachmentHtml}
           <span data-bubble-text>${bodyContent}</span>
@@ -987,12 +988,13 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   }
 
   /** Convert a Blob to a data URL — needed for Phi-3.5-vision and Claude vision payloads. */
-  function blobToDataUrl(blob: Blob): Promise<string> {
+  async function blobToDataUrl(blob: Blob): Promise<string> {
+    const file = await withoutLocation(blob);
     return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result as string);
       r.onerror = () => reject(r.error);
-      r.readAsDataURL(blob);
+      r.readAsDataURL(file);
     });
   }
 

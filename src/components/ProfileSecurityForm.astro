@@ -20,7 +20,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
     <p class="text-xs text-zinc-600 dark:text-zinc-400 mb-4">{tr.profile.identities_hint}</p>
 
     <div id="identity-list" class="space-y-2 mb-4">
-      <p class="text-xs text-zinc-400 italic">{tr.profile.identities_loading}</p>
+      <p class="text-xs text-zinc-600 dark:text-zinc-400 italic">{tr.profile.identities_loading}</p>
     </div>
 
     <div class="flex flex-wrap gap-2">
@@ -69,6 +69,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
 
 <script>
   import { errorMessage } from '../lib/error-message';
+  import { escapeHtml } from '../lib/escape';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   const isEsLang = document.documentElement.lang === 'es';
 
@@ -107,7 +108,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
       if (error) throw error;
       if (pkMsg) {
         pkMsg.textContent = isEsLang ? '✓ Passkey registrada.' : '✓ Passkey registered.';
-        pkMsg.className = 'text-sm text-emerald-600 dark:text-emerald-400';
+        pkMsg.className = 'text-sm text-emerald-700 dark:text-emerald-400';
         pkMsg.classList.remove('hidden');
       }
     } catch (err) {
@@ -159,7 +160,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
     identityStatus.textContent = msg;
     identityStatus.className = isError
       ? 'mt-3 text-sm text-red-600 dark:text-red-400'
-      : 'mt-3 text-sm text-emerald-600 dark:text-emerald-400';
+      : 'mt-3 text-sm text-emerald-700 dark:text-emerald-400';
     identityStatus.classList.remove('hidden');
   }
 
@@ -169,7 +170,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
       const { listMyIdentities } = await import('../lib/auth');
       const identities = await listMyIdentities();
       if (identities.length === 0) {
-        identityList.innerHTML = '<p class="text-xs text-zinc-400 italic">No linked methods found.</p>';
+        identityList.innerHTML = '<p class="text-xs text-zinc-600 dark:text-zinc-400 italic">No linked methods found.</p>';
         return;
       }
       const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString() : '—';
@@ -177,14 +178,14 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
         <div class="flex items-start justify-between rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2" data-identity-provider="${id.provider}">
           <div>
             <span class="text-sm font-medium text-zinc-900 dark:text-zinc-100">${PROVIDERS_LABEL[id.provider] ?? id.provider}</span>
-            ${id.email ? `<span class="ml-2 text-xs text-zinc-600 dark:text-zinc-300">${id.email}</span>` : ''}
-            <div class="text-xs text-zinc-400">Added ${fmtDate(id.created_at)} · Last sign-in ${fmtDate(id.last_sign_in_at)}</div>
+            ${id.email ? `<span class="ml-2 text-xs text-zinc-600 dark:text-zinc-300">${escapeHtml(id.email)}</span>` : ''}
+            <div class="text-xs text-zinc-600 dark:text-zinc-400">Added ${fmtDate(id.created_at)} · Last sign-in ${fmtDate(id.last_sign_in_at)}</div>
           </div>
-          ${identities.length > 1 ? `<button data-unlink-provider="${id.provider}" class="ml-4 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 mt-0.5 shrink-0">Remove</button>` : ''}
+          ${identities.length > 1 ? `<button data-unlink-provider="${id.provider}" class="ml-4 text-xs text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 mt-0.5 shrink-0">Remove</button>` : ''}
         </div>
       `).join('');
     } catch {
-      identityList.innerHTML = '<p class="text-xs text-zinc-400 italic">Could not load sign-in methods.</p>';
+      identityList.innerHTML = '<p class="text-xs text-zinc-600 dark:text-zinc-400 italic">Could not load sign-in methods.</p>';
     }
   }
 

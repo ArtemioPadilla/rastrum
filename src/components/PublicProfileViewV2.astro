@@ -260,6 +260,8 @@ const sponsoringI18n = {
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { nameColumn } from '../lib/member-name';
+  import { escapeHtml } from '../lib/escape';
   import { wireOverflowMenu } from '../lib/overflow-menu';
   import { showToast } from '../lib/toast';
   import { openConfirmDialog } from '../lib/confirm-dialog';
@@ -271,7 +273,7 @@ const sponsoringI18n = {
   type PublicUser = {
     id: string;
     username: string | null;
-    display_name: string | null;
+    display_name?: string | null;
     bio: string | null;
     avatar_url: string | null;
     region_primary: string | null;
@@ -329,10 +331,11 @@ const sponsoringI18n = {
     }
 
     const viewer = await getCachedUser();
+    const nameCol = await nameColumn();
 
     const { data: profile } = await supabase
       .from('users')
-      .select('id, username, display_name, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count')
+      .select(`id, username${nameCol}, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
       .eq('username', username)
       .maybeSingle<PublicUser>();
 
@@ -364,6 +367,12 @@ const sponsoringI18n = {
       viewer: viewer?.id ?? null,
     });
     const facets = (facetData ?? {}) as FacetMap;
+
+    // Signed out, a name shows only when its owner made it public.
+    if (!viewer && facets.real_name) {
+      const { data: publicName } = await supabase.rpc('member_name', { p_user_id: profile.id });
+      profile.display_name = publicName as string | null;
+    }
 
     if (!isOwner && facets.profile === false) {
       hide(root.querySelector('[data-pp-loading]'));
@@ -419,7 +428,7 @@ const sponsoringI18n = {
       if (legend && badgeEl) {
         const c = tierColors(legend.tier);
         const t = legendTitle(legend, lang as 'en' | 'es');
-        badgeEl.innerHTML = `<div class="inline-flex items-center gap-2 rounded-full border ${c.border} ${c.bg} px-3 py-1"><span class="text-xs font-semibold ${c.text}">${t}</span>${legend.region_rank <= 3 ? `<span class="text-[10px] ${c.text} opacity-70">#${legend.region_rank}</span>` : ''}</div>`;
+        badgeEl.innerHTML = `<div class="inline-flex items-center gap-2 rounded-full border ${c.border} ${c.bg} px-3 py-1"><span class="text-xs font-semibold ${c.text}">${escapeHtml(t)}</span>${legend.region_rank <= 3 ? `<span class="text-[10px] ${c.text} opacity-70">#${legend.region_rank}</span>` : ''}</div>`;
         badgeEl.classList.remove('hidden');
       }
       const rows = await getExpertiseCoverage(profile.id);
@@ -427,7 +436,7 @@ const sponsoringI18n = {
       if (coverageEl && rows.length > 0) {
         coverageEl.innerHTML = rows.map(r => {
           const c = tierColors(r.tier);
-          return `<div class="flex flex-col gap-0.5 rounded-lg border ${c.border} ${c.bg} px-3 py-2"><div class="flex items-center gap-1"><span class="text-xs font-semibold ${c.text} truncate flex-1">${r.taxon_family}</span>${r.region_rank <= 10 ? `<span class="text-[10px] font-bold ${c.text} opacity-80">#${r.region_rank}</span>` : ''}</div><span class="text-[10px] ${c.text} opacity-60 truncate">${r.region}</span></div>`;
+          return `<div class="flex flex-col gap-0.5 rounded-lg border ${c.border} ${c.bg} px-3 py-2"><div class="flex items-center gap-1"><span class="text-xs font-semibold ${c.text} truncate flex-1">${escapeHtml(r.taxon_family ?? '')}</span>${r.region_rank <= 10 ? `<span class="text-[10px] font-bold ${c.text} opacity-80">#${r.region_rank}</span>` : ''}</div><span class="text-[10px] ${c.text} opacity-60 truncate">${escapeHtml(r.region ?? '')}</span></div>`;
         }).join('');
       }
     }
@@ -524,10 +533,10 @@ const sponsoringI18n = {
           const sponsorIds = (sponsorships as Array<{ sponsor_id: string }>).map(s => s.sponsor_id);
           const { data: sponsors } = await supabase
             .from('users')
-            .select('id, username, display_name')
+            .select('id, username')
             .in('id', sponsorIds);
           if (sponsors && sponsors.length > 0) {
-            const list = sponsors as Array<{ id: string; username: string; display_name?: string }>;
+            const list = sponsors as Array<{ id: string; username: string }>;
             const text = list.length === 1
               ? `${i18nBag.sponsored_by_label} @${list[0].username}`
               : i18nBag.sponsored_by_multi

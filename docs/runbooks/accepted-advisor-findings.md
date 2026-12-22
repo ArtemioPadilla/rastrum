@@ -192,16 +192,16 @@ for v in mv_views:
 | **Severity** | Warning |
 | **Accepted since** | PR #828 (2026-05-08) |
 
-**Rationale:** The blanket `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public
-TO authenticated` at line ~563 gives every signed-in user `EXECUTE` on every
-SECURITY DEFINER function in `public`. This is the design trade-off documented
+**Rationale:** `ALTER DEFAULT PRIVILEGES … GRANT EXECUTE ON FUNCTIONS TO
+authenticated` gives every signed-in user `EXECUTE` on each new function in
+`public`, except the ones the schema revokes by name (server-only functions). This is the design trade-off documented
 in issue #834.
 
 Every one of these ~80 functions does its own **internal authorization**:
 - Functions that require admin/moderator check `has_role(auth.uid(), 'admin')`
   or `has_role(auth.uid(), 'moderator')` at the start of the function body.
 - Functions that operate on user-owned data check `auth.uid() = owner_id`.
-- The blanket grant does not bypass these per-function checks — it only allows
+- That grant does not bypass these per-function checks — it only allows
   the function to be **called**, not to succeed without authorization.
 
 The alternative (per-function explicit grants) was evaluated in issue #834 and

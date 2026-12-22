@@ -5,6 +5,8 @@
  * Issue #868: Weekly email digest for inactive users.
  */
 
+import { unsubscribeUrl } from './unsubscribe-token.ts';
+
 export interface DigestUser {
   id: string;
   display_name: string | null;
@@ -195,7 +197,8 @@ export function renderDigest(data: DigestData): RenderedDigest {
   const statsText = `${statsHeading}\n  ${community_stats.total_obs_week} ${statsTotalLabel}\n  ${community_stats.new_species_week} ${statsNewLabel}\n`;
 
   // ── Unsubscribe footer ────────────────────────────────────────────────────
-  const unsubUrl = `https://rastrum.org/${lang}/unsubscribe?token=PLACEHOLDER`;
+  // weekly-digest replaces PLACEHOLDER with the user's signed token.
+  const unsubUrl = unsubscribeUrl(lang, user.id, 'PLACEHOLDER');
   const unsubLabel = isEs ? 'Cancelar suscripción' : 'Unsubscribe';
   const unsubNote = isEs
     ? 'Recibiste este correo porque tienes notificaciones por email activadas.'
@@ -204,7 +207,7 @@ export function renderDigest(data: DigestData): RenderedDigest {
   const unsubHtml = `
     <p style="font-size:12px;color:#94a3b8;margin-top:24px;">
       ${unsubNote}<br>
-      <a href="${unsubUrl}" style="color:#94a3b8;">${unsubLabel}</a>
+      <a href="${escapeHtml(unsubUrl)}" style="color:#94a3b8;">${unsubLabel}</a>
     </p>`;
 
   const unsubText = `\n--\n${unsubNote}\n${unsubLabel}: ${unsubUrl}`;

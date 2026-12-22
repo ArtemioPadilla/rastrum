@@ -216,7 +216,7 @@ export function renderUserPill(
   id: string | null,
   ctx: RenderContext,
 ): string {
-  if (!id) return '<span class="text-zinc-400">—</span>';
+  if (!id) return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
   const meta = ctx.users[id];
   if (meta?.username) return `<span class="text-zinc-700 dark:text-zinc-300">@${escapeHtml(meta.username)}</span>`;
   if (meta?.display_name) return `<span class="text-zinc-700 dark:text-zinc-300">${escapeHtml(meta.display_name)}</span>`;
@@ -228,7 +228,7 @@ export function renderTaxonPill(id: string | null, fallback: string | null, ctx:
     return `<span class="italic">${escapeHtml(ctx.taxa[id].scientific_name!)}</span>`;
   }
   if (fallback) return `<span class="italic text-zinc-600 dark:text-zinc-300">${escapeHtml(fallback)}</span>`;
-  return '<span class="text-zinc-400">—</span>';
+  return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
 }
 
 /** Format ISO timestamp for table display. */
@@ -251,7 +251,7 @@ export function fmtBytes(n: number | null | undefined): string {
 }
 
 export function confidencePill(c: number | null): string {
-  if (c === null) return '<span class="text-zinc-400">—</span>';
+  if (c === null) return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
   let cls = 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
   if (c >= 0.8) cls = 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300';
   else if (c >= 0.5) cls = 'bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300';

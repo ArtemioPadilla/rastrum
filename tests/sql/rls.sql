@@ -1656,9 +1656,7 @@ ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- merge_user_accounts(): service_role only. It is SECURITY DEFINER, rewrites
--- any two users' data and trusts its p_actor argument. The blanket
--- `GRANT EXECUTE ON ALL FUNCTIONS … TO authenticated` re-runs on every apply,
--- so this also catches the revoke being placed before it.
+-- any two users' data and trusts its p_actor argument.
 -- ────────────────────────────────────────────────────────────────────────────
 BEGIN;
 
@@ -3953,6 +3951,442 @@ BEGIN
   DELETE FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000c3';
   IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d003') THEN
     RAISE EXCEPTION 'FAIL [mod-karma-2]: the account''s observations outlived it';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Sensitive species (2026-12): taxon levels from conservation status.
+-- policy:public.nom059_species.nom059_species_public_read
+-- The official list is loaded and readable; a taxon takes the listed
+-- category and the mapped level on insert; levels never go down on their
+-- own; a change of level reaches the taxon's observations, and the public
+-- point anon and another user read moves with it; a listed name with no
+-- taxa row gets one when it is identified.
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+DECLARE
+  v_obs   CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000a1';
+  v_other CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000b1';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (v_obs, 'sensitive-obs@test.rastrum'), (v_other, 'sensitive-other@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (v_obs, 'sensitive_obs', 'Sensitive Observer'), (v_other, 'sensitive_other', 'Sensitive Other')
+  ON CONFLICT (id) DO NOTHING;
+END $$;
+
+-- The list, the name keys and the mapping.
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.nom059_species WHERE source = 'dof-2019-11-14') <> 2675 THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-1]: the list has % rows, expected 2675',
+      (SELECT count(*) FROM public.nom059_species WHERE source = 'dof-2019-11-14');
+  END IF;
+  IF public.nom059_category_for(ARRAY['Panthera onca (Linnaeus, 1758)'], NULL) IS DISTINCT FROM 'P'
+     OR public.nom059_category_for(ARRAY['Canis lupus subsp. baileyi'], NULL) IS DISTINCT FROM 'P'
+     OR public.nom059_category_for(ARRAY['Canis lupus baileyi Nelson & Goldman, 1929'], NULL) IS DISTINCT FROM 'P'
+     OR public.nom059_category_for(ARRAY['Siredon pisciformis'], NULL) IS DISTINCT FROM 'P'
+     OR public.nom059_category_for(ARRAY['Danaus plexippus'], NULL) IS DISTINCT FROM 'Pr' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-1]: a listed name, author form, subspecies or synonym does not match';
+  END IF;
+  -- A subspecies listing does not make its species sensitive, and a
+  -- listing limited to some populations matches no name.
+  IF public.nom059_category_for(ARRAY['Canis lupus'], NULL) IS NOT NULL
+     OR public.nom059_category_for(ARRAY['Haemorhous mexicanus'], NULL) IS NOT NULL
+     OR public.nom059_category_for(ARRAY['Oncorhynchus mykiss'], NULL) IS NOT NULL
+     OR public.nom059_category_for(ARRAY['Gossypium hirsutum'], NULL) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-1]: a species matched a subspecies or population listing';
+  END IF;
+  IF public.taxon_name_key('Ara macao (Linnaeus, 1758)') IS DISTINCT FROM 'ara macao'
+     OR public.taxon_name_key('Pelexia olivacea subsp. Congesta') IS DISTINCT FROM 'pelexia olivacea congesta'
+     OR public.taxon_name_key('Ara') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-1]: taxon_name_key';
+  END IF;
+  IF public.taxon_obscure_level_for('E', NULL, NULL, NULL) <> 'full'
+     OR public.taxon_obscure_level_for('P', NULL, NULL, NULL) <> '0.2deg'
+     OR public.taxon_obscure_level_for('A', NULL, NULL, NULL) <> '0.2deg'
+     OR public.taxon_obscure_level_for('Pr', NULL, NULL, NULL) <> '0.1deg'
+     OR public.taxon_obscure_level_for(NULL, 'I', NULL, NULL) <> '0.2deg'
+     OR public.taxon_obscure_level_for(NULL, 'II', NULL, NULL) <> 'none'
+     OR public.taxon_obscure_level_for(NULL, NULL, 'VU', NULL) <> '0.2deg'
+     OR public.taxon_obscure_level_for(NULL, NULL, 'NT', NULL) <> 'none'
+     OR public.taxon_obscure_level_for(NULL, NULL, NULL, 'Cactaceae') <> '0.2deg'
+     OR public.taxon_obscure_level_for(NULL, NULL, NULL, 'Orchidaceae') <> '0.2deg'
+     OR public.taxon_obscure_level_for('Pr', NULL, NULL, 'Orchidaceae') <> '0.2deg'
+     OR public.taxon_obscure_level_for('E', 'I', 'CR', 'Cactaceae') <> 'full'
+     OR public.taxon_obscure_level_for(NULL, NULL, NULL, 'Fagaceae') <> 'none' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-2]: taxon_obscure_level_for does not follow the policy';
+  END IF;
+END $$;
+
+-- Taxa take the listed category and the mapped level when written.
+DO $$
+DECLARE r record;
+BEGIN
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, family) VALUES
+    ('d2000000-0000-0000-0000-0000000000c1', 'Panthera onca', 'species', 'Felidae'),
+    ('d2000000-0000-0000-0000-0000000000c2', 'Sensitivia plana', 'species', 'Fabaceae'),
+    ('d2000000-0000-0000-0000-0000000000c3', 'Sensitivia spinosa', 'species', 'Cactaceae'),
+    ('d2000000-0000-0000-0000-0000000000c4', 'Siredon pisciformis', 'species', NULL),
+    ('d2000000-0000-0000-0000-0000000000c5', 'Canis lupus', 'species', 'Canidae');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, gbif_taxon_key)
+  SELECT 'd2000000-0000-0000-0000-0000000000c6', 'Sensitivia gbifiana', 'species', s.gbif_key
+    FROM public.nom059_species s WHERE s.listed_name = 'Panthera onca';
+  FOR r IN SELECT id, nom059_status, obscure_level FROM public.taxa WHERE id::text LIKE 'd2000000-%' LOOP
+    IF (r.id = 'd2000000-0000-0000-0000-0000000000c1' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM ('P'::text, '0.2deg'::text))
+       OR (r.id = 'd2000000-0000-0000-0000-0000000000c2' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM (NULL::text, 'none'::text))
+       OR (r.id = 'd2000000-0000-0000-0000-0000000000c3' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM (NULL::text, '0.2deg'::text))
+       OR (r.id = 'd2000000-0000-0000-0000-0000000000c4' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM ('P'::text, '0.2deg'::text))
+       OR (r.id = 'd2000000-0000-0000-0000-0000000000c5' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM (NULL::text, 'none'::text))
+       OR (r.id = 'd2000000-0000-0000-0000-0000000000c6' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM ('P'::text, '0.2deg'::text)) THEN
+      RAISE EXCEPTION 'FAIL [sensitive-species-3]: taxon % has status % and level %', r.id, r.nom059_status, r.obscure_level;
+    END IF;
+  END LOOP;
+
+  -- Nothing loosens a level on its own; a stricter level set by hand stays.
+  UPDATE public.taxa SET nom059_status = NULL WHERE id = 'd2000000-0000-0000-0000-0000000000c1';
+  UPDATE public.taxa SET obscure_level = 'none' WHERE id = 'd2000000-0000-0000-0000-0000000000c3';
+  UPDATE public.taxa SET iucn_category = 'VU' WHERE id = 'd2000000-0000-0000-0000-0000000000c2';
+  UPDATE public.taxa SET iucn_category = 'LC' WHERE id = 'd2000000-0000-0000-0000-0000000000c2';
+  UPDATE public.taxa SET obscure_level = 'full' WHERE id = 'd2000000-0000-0000-0000-0000000000c4';
+  UPDATE public.taxa SET family = 'Felidae', common_name_en = 'x' WHERE id = 'd2000000-0000-0000-0000-0000000000c4';
+  IF (SELECT (nom059_status, obscure_level) FROM public.taxa WHERE id = 'd2000000-0000-0000-0000-0000000000c1') IS DISTINCT FROM ('P'::text, '0.2deg'::text)
+     OR (SELECT obscure_level FROM public.taxa WHERE id = 'd2000000-0000-0000-0000-0000000000c3') <> '0.2deg'
+     OR (SELECT obscure_level FROM public.taxa WHERE id = 'd2000000-0000-0000-0000-0000000000c2') <> '0.2deg'
+     OR (SELECT obscure_level FROM public.taxa WHERE id = 'd2000000-0000-0000-0000-0000000000c4') <> 'full' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-4]: a level or status went down without anyone lowering it';
+  END IF;
+  -- Lowered by hand, it stops at the mapped level.
+  UPDATE public.taxa SET obscure_level = 'none' WHERE id = 'd2000000-0000-0000-0000-0000000000c4';
+  IF (SELECT obscure_level FROM public.taxa WHERE id = 'd2000000-0000-0000-0000-0000000000c4') <> '0.2deg' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-4]: a level set by hand went below the mapped one';
+  END IF;
+END $$;
+
+-- Observations follow their taxon: at insert, and when the taxon changes.
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000a1';
+  p1 geography := ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id) VALUES
+    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1'),
+    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level) VALUES
+    ('d2000000-0000-0000-0001-000000000003', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'full');
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000001') <> '0.2deg' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-5]: an observation inserted with a listed taxon is not obscured';
+  END IF;
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000002') <> 'none' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-5]: an unlisted taxon was obscured';
+  END IF;
+
+  -- The taxon becomes sensitive: its observations follow; the observer's
+  -- stricter choice stays, and so does what they asked for.
+  UPDATE public.taxa SET cites_appendix = 'I' WHERE id = 'd2000000-0000-0000-0000-0000000000c5';
+  IF (SELECT (obscure_level, obscure_level_requested) FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000002')
+       IS DISTINCT FROM ('0.2deg'::text, 'none'::text)
+     OR (SELECT location_obscured FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000002') IS NULL THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-6]: a taxon level change did not reach its observation';
+  END IF;
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000003') <> 'full' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-6]: the observer''s stricter level was loosened';
+  END IF;
+END $$;
+
+-- What others read: anon and another signed-in user get no point within
+-- 1 km of the real one for either observation.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations
+              WHERE id::text LIKE 'd2000000-0000-0000-0001-%'
+                AND ST_DWithin(location_public, ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography, 1000)) THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-7]: anon reads a point within 1 km of a sensitive observation';
+  END IF;
+  IF (SELECT count(*) FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000002') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-7]: anon cannot see the coarsened observation at all';
+  END IF;
+  IF (SELECT category FROM public.nom059_species WHERE listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-8]: anon cannot read the official list';
+  END IF;
+END $$;
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.nom059_species (source, listed_name, category) VALUES ('x', 'Fakeus fakeus', 'E');
+    RAISE EXCEPTION 'FAIL [sensitive-species-8]: anon wrote to the official list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'd2000000-0000-0000-0000-0000000000b1';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations
+              WHERE id::text LIKE 'd2000000-0000-0000-0001-%'
+                AND ST_DWithin(location_public, ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography, 1000)) THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-7]: another user reads a point within 1 km of a sensitive observation';
+  END IF;
+  BEGIN
+    UPDATE public.nom059_species SET category = 'Pr' WHERE listed_name = 'Panthera onca';
+    RAISE EXCEPTION 'FAIL [sensitive-species-8]: a signed-in user wrote to the official list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  IF (SELECT category FROM public.nom059_species WHERE listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-8]: a signed-in user cannot read the official list';
+  END IF;
+END $$;
+
+-- The observer inserts with the taxon, as the PWA does: obscured from the
+-- first write.
+SET LOCAL "request.jwt.claim.sub" = 'd2000000-0000-0000-0000-0000000000a1';
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id)
+VALUES ('d2000000-0000-0000-0001-000000000004', 'd2000000-0000-0000-0000-0000000000a1', now(),
+        ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography, 'synced', 'd2000000-0000-0000-0000-0000000000c1');
+RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000004') <> '0.2deg' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: the observer''s own insert with a listed taxon is not obscured';
+  END IF;
+END $$;
+
+-- A listed name with no taxa row gets one when identified; other names do not.
+DO $$
+DECLARE v_obs CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000a1';
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('d2000000-0000-0000-0001-000000000005', v_obs, now(), ST_SetSRID(ST_MakePoint(-99.2, 19.5), 4326)::geography, 'synced'),
+    ('d2000000-0000-0000-0001-000000000006', v_obs, now(), ST_SetSRID(ST_MakePoint(-99.2, 19.5), 4326)::geography, 'synced'),
+    ('d2000000-0000-0000-0001-000000000007', v_obs, now(), ST_SetSRID(ST_MakePoint(-99.2, 19.5), 4326)::geography, 'synced');
+  DELETE FROM public.taxa WHERE scientific_name IN ('Ara macao', 'Sensitivia ignota');
+  INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary) VALUES
+    ('d2000000-0000-0000-0001-000000000005', 'Ara macao', 0.9, 'human', true),
+    ('d2000000-0000-0000-0001-000000000006', 'Sensitivia ignota', 0.9, 'human', true),
+    ('d2000000-0000-0000-0001-000000000007', 'Ara macao (some text)', 0.9, 'human', true);
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000005') <> '0.2deg'
+     OR (SELECT nom059_status FROM public.taxa WHERE scientific_name = 'Ara macao') IS DISTINCT FROM 'P' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-10]: an identified listed name did not get its taxon and level';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.taxa WHERE scientific_name IN ('Sensitivia ignota', 'Ara macao (some text)')) THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-10]: a taxa row was created for an unlisted or unclean name';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ── Member names: member_name() follows each member's real_name setting ──────
+-- community_observers, community_observers_with_centroid and
+-- place_top_observers() read names only through it.
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('a6000000-0000-0000-0000-0000000000a1', 'name-default@example.test'),
+  ('a6000000-0000-0000-0000-0000000000a2', 'name-public@example.test'),
+  ('a6000000-0000-0000-0000-0000000000a3', 'name-private@example.test')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id) VALUES
+  ('a6000000-0000-0000-0000-0000000000a1'), ('a6000000-0000-0000-0000-0000000000a2'),
+  ('a6000000-0000-0000-0000-0000000000a3')
+ON CONFLICT (id) DO NOTHING;
+UPDATE public.users SET username = 'name_default', display_name = 'Default Name', hide_from_leaderboards = false
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a1';
+UPDATE public.users SET username = 'name_public', display_name = 'Public Name', hide_from_leaderboards = false,
+       profile_privacy = profile_privacy || '{"real_name":"public"}'
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a2';
+UPDATE public.users SET username = 'name_private', display_name = 'Private Name', hide_from_leaderboards = false,
+       profile_privacy = profile_privacy || '{"real_name":"private"}'
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a3';
+INSERT INTO public.places (id, slug, name, place_type, source, geometry) VALUES
+  ('a6000000-0000-0000-0000-0000000000f1', 'member-name-test', 'Member name test', 'custom', 'user',
+   'SRID=4326;POLYGON((-99.2 19.3, -99.0 19.3, -99.0 19.5, -99.2 19.5, -99.2 19.3))');
+
+CREATE FUNCTION pg_temp.names_seen() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(coalesce(display_name, '-'), ',' ORDER BY username)
+    FROM public.community_observers WHERE username LIKE 'name\_%';
+$$;
+
+-- Test member-name-1: signed out, only the name its owner made public shows.
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF pg_temp.names_seen() IS DISTINCT FROM '-,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-1]: anon sees % in community_observers', pg_temp.names_seen();
+  END IF;
+  IF public.member_name('a6000000-0000-0000-0000-0000000000a1') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-name-1]: anon got a name through member_name()';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test member-name-2: signed in, default names show and private ones do not;
+-- the owner of a private name sees it.
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF pg_temp.names_seen() IS DISTINCT FROM 'Default Name,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: a signed-in member sees % in community_observers', pg_temp.names_seen();
+  END IF;
+  IF (SELECT string_agg(coalesce(display_name, '-'), ',' ORDER BY username)
+        FROM public.community_observers_with_centroid WHERE username LIKE 'name\_%') IS DISTINCT FROM 'Default Name,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: wrong names in community_observers_with_centroid';
+  END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a3', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF public.member_name('a6000000-0000-0000-0000-0000000000a3') IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: the owner cannot see their own private name';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test member-name-3: place_top_observers() falls back to the username.
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+  ('a6000000-0000-0000-0000-00000000d001', 'a6000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced');
+UPDATE public.observations SET place_id = 'a6000000-0000-0000-0000-0000000000f1', hidden = false, obscure_level = 'none'
+ WHERE id = 'a6000000-0000-0000-0000-00000000d001';
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+DECLARE v text;
+BEGIN
+  SELECT display_name INTO v FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5);
+  IF v IS DISTINCT FROM 'name_default' THEN
+    RAISE EXCEPTION 'FAIL [member-name-3]: anon sees % in place_top_observers', v;
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Reports reach a moderator: who reads a report, and how one is closed.
+-- policy:public.reports.reports_owner_read
+-- policy:public.reports.reports_mod_read
+-- policy:public.reports.reports_admin_read
+-- The console flag queue reads reports with the reporter's username as a
+-- moderator or admin; the reporter reads their own; anyone else, signed in
+-- or not, reads none. Clients cannot change a report's status: the admin
+-- Edge Function does it with the service role and writes an audit row.
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('d3000000-0000-0000-0000-0000000000a1', 'rep-reporter@test.rastrum'),
+    ('d3000000-0000-0000-0000-0000000000a2', 'rep-other@test.rastrum'),
+    ('d3000000-0000-0000-0000-0000000000a3', 'rep-mod@test.rastrum'),
+    ('d3000000-0000-0000-0000-0000000000a4', 'rep-admin@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('d3000000-0000-0000-0000-0000000000a1', 'rep_reporter'),
+    ('d3000000-0000-0000-0000-0000000000a2', 'rep_other'),
+    ('d3000000-0000-0000-0000-0000000000a3', 'rep_mod'),
+    ('d3000000-0000-0000-0000-0000000000a4', 'rep_admin')
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username;
+  INSERT INTO public.user_roles (user_id, role) VALUES
+    ('d3000000-0000-0000-0000-0000000000a3', 'moderator'),
+    ('d3000000-0000-0000-0000-0000000000a4', 'admin')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.reports (id, reporter_id, target_type, target_id, reason, note) VALUES
+    ('d3000000-0000-0000-0001-000000000001', 'd3000000-0000-0000-0000-0000000000a1', 'user',
+     'd3000000-0000-0000-0000-0000000000a2', 'harassment', 'private note');
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- The reporter reads their own report.
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [reports-1]: the reporter cannot read their own report';
+  END IF;
+END $$;
+
+-- Another signed-in user (here the reported one) reads nothing.
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 0 THEN
+    RAISE EXCEPTION 'FAIL [reports-2]: a user who is not the reporter or a moderator reads a report';
+  END IF;
+END $$;
+
+-- A moderator and an admin read it with the reporter's username, as the
+-- flag queue does, and cannot change its status directly.
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a3';
+DO $$
+DECLARE v_name text;
+BEGIN
+  SELECT u.username INTO v_name
+    FROM public.reports r JOIN public.users u ON u.id = r.reporter_id
+   WHERE r.id = 'd3000000-0000-0000-0001-000000000001';
+  IF v_name IS DISTINCT FROM 'rep_reporter' THEN
+    RAISE EXCEPTION 'FAIL [reports-3]: a moderator cannot read the report and its reporter (got %)', v_name;
+  END IF;
+  BEGIN
+    UPDATE public.reports SET status = 'resolved' WHERE id = 'd3000000-0000-0000-0001-000000000001';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'd3000000-0000-0000-0000-0000000000a4';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [reports-3]: an admin cannot read a report';
+  END IF;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF (SELECT status FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 'open' THEN
+    RAISE EXCEPTION 'FAIL [reports-3]: a moderator changed a report''s status without the admin function';
+  END IF;
+END $$;
+
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.reports) <> 0 THEN
+    RAISE EXCEPTION 'FAIL [reports-2]: anon reads reports';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- What the admin function does for report.resolve: the status change and
+-- its audit row. It runs as the service role, which bypasses RLS in
+-- Supabase; the CI stub's service_role does not, so this runs as the owner.
+DO $$
+BEGIN
+  UPDATE public.reports SET status = 'resolved' WHERE id = 'd3000000-0000-0000-0001-000000000001';
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason)
+  VALUES ('d3000000-0000-0000-0000-0000000000a3', 'report_resolved', 'report', 'd3000000-0000-0000-0001-000000000001', 'handled in test');
+  IF (SELECT status FROM public.reports WHERE id = 'd3000000-0000-0000-0001-000000000001') <> 'resolved' THEN
+    RAISE EXCEPTION 'FAIL [reports-4]: the service role could not resolve a report';
   END IF;
 END $$;
 

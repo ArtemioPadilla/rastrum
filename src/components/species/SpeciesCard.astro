@@ -42,7 +42,7 @@ const pillLabel = pill ? sc[pill.label] ?? pill.label : null;
 
 const toneClass: Record<string, string> = {
   'amber':       'bg-white/95 text-amber-700',
-  'amber-light': 'bg-white/95 text-amber-600',
+  'amber-light': 'bg-white/95 text-amber-700 dark:text-amber-400',
   'lime':        'bg-lime-100/95 text-lime-900',
   'orange':      'bg-white/95 text-orange-700',
 };
@@ -60,7 +60,7 @@ const tagAttrs = href ? { href } : {};
         class="absolute inset-0 w-full h-full object-cover"
       />
     ) : (
-      <span class="absolute inset-0 flex items-center justify-center text-xs text-zinc-400">{sc.no_photo}</span>
+      <span class="absolute inset-0 flex items-center justify-center text-xs text-zinc-600 dark:text-zinc-400">{sc.no_photo}</span>
     )}
     {pill && pillLabel && (
       <span class={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold shadow-sm ${toneClass[pill.tone]}`}>
@@ -68,7 +68,7 @@ const tagAttrs = href ? { href } : {};
       </span>
     )}
     {inDex && (
-      <span class="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center shadow-sm" aria-label={sc.in_dex} title={sc.in_dex}>✓</span>
+      <span class="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-700 text-white text-xs flex items-center justify-center shadow-sm" aria-label={sc.in_dex} title={sc.in_dex}>✓</span>
     )}
   </div>
   <div class="p-3">
