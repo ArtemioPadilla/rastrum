@@ -758,6 +758,11 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       cancelLabel: isEsLang ? 'Cancelar' : 'Cancel',
     });
     if (!soOk) return;
+    // This device too: observations not uploaded yet are said first.
+    const goAhead = await import('../lib/unsynced')
+      .then((m) => m.confirmSignOutWithUnsynced(isEsLang ? 'es' : 'en'))
+      .catch(() => true);
+    if (!goAhead) return;
     soBtn.disabled = true;
     soLabel.textContent = SO_BUSY;
     const { signOutEverywhere } = await import('../lib/auth');
