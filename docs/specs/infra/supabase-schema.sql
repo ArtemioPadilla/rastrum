@@ -5975,6 +5975,7 @@ VALUES
   ('darwinCoreExport',       'Darwin Core Archive export',            'Allow authenticated users to download their observations as a DwC-A ZIP via the export-dwca Edge Function.',                                                            true,  'admin'),
   ('socialGraph',            'Social graph (follows / reactions)',    'Module 26 social surfaces: follow/unfollow, notification bell, reactions strip on observation cards.',                                                                     true,  'social'),
   ('bioblitzEvents',         'Bioblitz events UI',                    'Public listing and participation UI for bioblitz events. Ships when the first organizer requests an event.',                                                              false, 'admin'),
+  ('weeklyDigest',           'Weekly email digest',                   'Send the weekly digest email (Monday 14:00 local) to users who opted in and have been inactive for 7 days. Also needs UNSUBSCRIBE_SECRET. Off until the owner turns it on.', false, 'notifications'),
   ('enforce_two_person_irreversible', 'Enforce two-person rule on irreversible ops', 'When enabled, the admin dispatcher rejects direct calls to role.revoke / user.ban / observation.hide / badge.revoke unless the call is invoked from proposal.approve. Off by default; flip after operators trust the Proposals queue.', false, 'admin')
 ON CONFLICT (key) DO UPDATE
   SET name        = EXCLUDED.name,
@@ -13358,14 +13359,18 @@ SELECT cron.schedule(
 -- users.email and 500'd every run). This SECURITY DEFINER RPC joins the
 -- two tables and applies the eligibility filter in one place. preferred_lang
 -- is aliased to preferred_language to match the EF's existing row shape.
-CREATE OR REPLACE FUNCTION public.digest_recipients()
+-- The return shape changed (last_digest_sent_at), which CREATE OR REPLACE
+-- cannot do: drop first (only the weekly-digest Edge Function calls it).
+DROP FUNCTION IF EXISTS public.digest_recipients();
+CREATE FUNCTION public.digest_recipients()
 RETURNS TABLE (
-  id                 uuid,
-  display_name       text,
-  email              text,
-  preferred_language text,
-  country_code       text,
-  timezone           text
+  id                  uuid,
+  display_name        text,
+  email               text,
+  preferred_language  text,
+  country_code        text,
+  timezone            text,
+  last_digest_sent_at timestamptz
 )
 LANGUAGE sql
 SECURITY DEFINER
@@ -13376,10 +13381,14 @@ AS $$
          au.email::text,
          u.preferred_lang AS preferred_language,
          u.country_code,
-         u.timezone
+         u.timezone,
+         u.last_digest_sent_at
   FROM public.users u
   JOIN auth.users au ON au.id = u.id
   WHERE u.email_notifications_enabled = true
+    -- The "weekly digest" email toggle in notification settings (on unless
+    -- the user turned it off, as NotificationPrefsView shows it).
+    AND COALESCE(u.notification_prefs #>> '{email,weekly_digest}', 'true') <> 'false'
     AND u.last_observation_at < now() - interval '7 days'
     AND au.email IS NOT NULL
 $$;

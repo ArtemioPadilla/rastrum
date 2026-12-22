@@ -418,6 +418,50 @@ BEGIN
   ASSERT r.pct = 66.7, format('expected 66.7%%, got %s', r.pct);
 END $$;
 
+-- digest_recipients(): email on, the weekly-digest email toggle not off,
+-- inactive for 7 days; returns last_digest_sent_at for the schedule.
+DO $$
+DECLARE
+  n int;
+  sent timestamptz;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('dddddddd-0000-0000-0000-000000000001', 'digest1@test.rastrum'),
+    ('dddddddd-0000-0000-0000-000000000002', 'digest2@test.rastrum'),
+    ('dddddddd-0000-0000-0000-000000000003', 'digest3@test.rastrum'),
+    ('dddddddd-0000-0000-0000-000000000004', 'digest4@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('dddddddd-0000-0000-0000-000000000001', 'digest_default'),
+    ('dddddddd-0000-0000-0000-000000000002', 'digest_toggled_off'),
+    ('dddddddd-0000-0000-0000-000000000003', 'digest_email_off'),
+    ('dddddddd-0000-0000-0000-000000000004', 'digest_active')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET last_observation_at = now() - interval '10 days', email_notifications_enabled = true,
+         notification_prefs = '{}'::jsonb, last_digest_sent_at = '2026-12-14 20:00+00'
+   WHERE id::text LIKE 'dddddddd-%';
+  UPDATE public.users SET notification_prefs = '{"email":{"weekly_digest":false}}'::jsonb WHERE id = 'dddddddd-0000-0000-0000-000000000002';
+  UPDATE public.users SET email_notifications_enabled = false WHERE id = 'dddddddd-0000-0000-0000-000000000003';
+  UPDATE public.users SET last_observation_at = now() - interval '1 day' WHERE id = 'dddddddd-0000-0000-0000-000000000004';
+
+  SELECT count(*) INTO n FROM public.digest_recipients() WHERE id::text LIKE 'dddddddd-%';
+  ASSERT n = 1, format('digest_recipients: expected only the default-on inactive user, got %s', n);
+  SELECT last_digest_sent_at INTO sent FROM public.digest_recipients() WHERE id = 'dddddddd-0000-0000-0000-000000000001';
+  ASSERT sent = '2026-12-14 20:00+00'::timestamptz, 'digest_recipients returns last_digest_sent_at';
+
+  -- An explicit true is on too.
+  UPDATE public.users SET notification_prefs = '{"email":{"weekly_digest":true}}'::jsonb WHERE id = 'dddddddd-0000-0000-0000-000000000002';
+  SELECT count(*) INTO n FROM public.digest_recipients() WHERE id::text LIKE 'dddddddd-%';
+  ASSERT n = 2, format('digest_recipients: weekly_digest=true should be included, got %s', n);
+END $$;
+
+-- The weekly digest ships off.
+DO $$
+BEGIN
+  ASSERT (SELECT value FROM public.app_feature_flags WHERE key = 'weeklyDigest') = false,
+    'weeklyDigest flag must be seeded off';
+END $$;
+
 ROLLBACK;
 
 \echo 'edge-function-rpcs.sql: all assertions passed'

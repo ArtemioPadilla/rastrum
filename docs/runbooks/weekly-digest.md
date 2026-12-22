@@ -4,6 +4,31 @@
 **Edge Functions:** `weekly-digest`, `email-unsubscribe`  
 **Trigger:** pg_cron, every hour (`0 * * * *`)
 
+**Status: OFF until the owner turns it on.** Every run answers 200 with
+`sent: 0` and sends nothing unless both are true:
+
+1. the feature flag `weeklyDigest` is on (Console → Feature flags; seeded
+   off, never overwritten by a schema apply), and
+2. `UNSUBSCRIBE_SECRET` is set (see below).
+
+## Turning it on
+
+1. Set `UNSUBSCRIBE_SECRET` (GitHub Actions secret, synced on the next
+   function deploy) and confirm `RESEND_API_KEY` is set.
+2. Console → Feature flags → **Weekly email digest** (`weeklyDigest`) → on.
+   The toggle is audited (`feature_flag_toggle`).
+3. The next Monday at 14:00 in each recipient's time zone (UTC when unknown),
+   the hourly run sends their digest.
+
+Turning the flag off stops all sends at the next hourly run.
+
+**Who receives it:** users with `email_notifications_enabled`, the "Weekly
+digest" email toggle in notification settings on (on unless they turned it
+off), at least one observation and none in the last 7 days
+(`digest_recipients()`). Once a week, Monday 14:00 local, never twice within
+six days (`supabase/functions/weekly-digest/schedule.ts`). Resend's free tier
+allows 100 emails a day; the run warns before a batch would exceed it.
+
 ---
 
 ## Required Environment Variables (Supabase Vault Secrets)
@@ -11,7 +36,7 @@
 | Secret | Description |
 |---|---|
 | `RESEND_API_KEY` | Resend API key for outbound email — already in use |
-| `CRON_SECRET` | Shared secret; sent in `Authorization: Bearer <secret>` header by pg_cron |
+| `CRON_SECRET` | Shared secret; sent in the `X-Cron-Secret` header by pg_cron (from the Vault) |
 | `UNSUBSCRIBE_SECRET` | Random secret used to sign HMAC-SHA256 unsubscribe tokens |
 | `SUPABASE_URL` | Injected automatically by Supabase EF runtime |
 | `SUPABASE_SERVICE_ROLE_KEY` | Injected automatically by Supabase EF runtime |
@@ -78,16 +103,19 @@ SELECT cron.schedule(
 ```bash
 curl -X POST \
   "https://<project>.supabase.co/functions/v1/weekly-digest" \
-  -H "Authorization: Bearer $CRON_SECRET" \
+  -H "X-Cron-Secret: $CRON_SECRET" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
 
-Expected response:
+Expected response (outside a recipient's Monday 14:00 nobody is due):
 
 ```json
 { "total_eligible": 12, "sent": 12, "failed": 0 }
 ```
+
+While off: `{ "sent": 0, "disabled": "flag_off" }` or
+`{ "sent": 0, "disabled": "unsubscribe_secret_missing" }`.
 
 ---
 
@@ -127,6 +155,9 @@ See [`docs/runbooks/cron-secret-rotation.md`](./cron-secret-rotation.md) for the
 ---
 
 ## Disable Digest for All Users (Emergency)
+
+Turn the `weeklyDigest` flag off in the Console (takes effect at the next
+hourly run). Harder stops:
 
 ```sql
 -- Disable the cron schedule

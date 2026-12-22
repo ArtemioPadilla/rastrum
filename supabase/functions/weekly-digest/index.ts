@@ -1,9 +1,15 @@
 /**
  * /functions/v1/weekly-digest — hourly cron Edge Function.
  *
- * Sends weekly digest emails to inactive users (last_observation_at < 7 days ago)
- * who have email notifications enabled. Buckets by timezone so each user
- * receives the email at approximately 14:00 local time.
+ * OFF until the owner turns it on: the admin-console feature flag
+ * `weeklyDigest` (app_feature_flags, default false) and UNSUBSCRIBE_SECRET
+ * must both be set; otherwise every run answers 200 with sent: 0 before any
+ * recipient query or send.
+ *
+ * When on: users with email notifications on, the "weekly digest" email
+ * toggle on (notification_prefs.email.weekly_digest, default on) and no
+ * observation in 7 days (digest_recipients) get one digest a week, on
+ * Monday at 14:00 their time, never twice within six days (schedule.ts).
  *
  * Issue #868: Weekly email digest for inactive users.
  *
@@ -17,6 +23,7 @@ import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
 import { signUnsubscribeToken } from '../_shared/unsubscribe-token.ts';
+import { isDigestDue, observationShareUrl } from './schedule.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { checkResendBudget, emailErrorCode, recordResendSends } from '../_shared/email-budget.ts';
 
@@ -31,68 +38,31 @@ interface UserRow {
   preferred_language: string | null;
   country_code: string | null;
   timezone: string | null;
+  last_digest_sent_at: string | null;
 }
 
-interface ObsRow {
-  scientific_name: string | null;
-  observer_id: string;
-  created_at: string;
-  share_token: string | null;
-  users?: { display_name: string | null } | null;
-}
-
-interface TaxonRow {
-  scientific_name: string;
-  common_name_en: string | null;
-  common_name_es: string | null;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Returns the UTC hour that corresponds to ~14:00 in the given IANA timezone.
- * Falls back to 14 (UTC) if timezone is invalid/unknown.
- */
-function localNoonUtcHour(timezone: string | null): number {
-  if (!timezone) return 14;
-  try {
-    // Find the UTC offset by formatting a known time and parsing the difference
-    const now = new Date();
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      hour: 'numeric',
-      hour12: false,
-    }).formatToParts(now);
-    const localHour = parseInt(parts.find((p) => p.type === 'hour')?.value ?? '14', 10);
-    const currentUtcHour = now.getUTCHours();
-    // offset = currentUtcHour - localHour  → target UTC = 14 - offset = 14 - (utc - local) = 14 + local - utc
-    const offset = currentUtcHour - localHour;
-    return ((14 + offset) % 24 + 24) % 24;
-  } catch {
-    return 14;
-  }
-}
-
-const DEFAULT_LANGUAGE = 'en' as const;
+/** The admin-console flag that turns the digest on (off by default). */
+export const DIGEST_FLAG = 'weeklyDigest';
+const TOP_TAXA = 50;
 
 function toLanguage(raw: string | null): 'en' | 'es' {
-  if (raw === 'es') return 'es';
-  return DEFAULT_LANGUAGE;
+  return raw === 'es' ? 'es' : 'en';
 }
 
-function buildShareUrl(shareToken: string | null, obsId: string): string {
-  const base = 'https://rastrum.org';
-  if (shareToken) return `${base}/share/${shareToken}`;
-  return `${base}/obs/${obsId}`;
+function ok(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 }
 
 // ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
 
-export async function handler(req: Request): Promise<Response> {
+export function handler(req: Request): Promise<Response> {
+  return runDigest(req, new Date());
+}
+
+/** The handler with the clock passed in (tests). */
+export async function runDigest(req: Request, now: Date): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -115,110 +85,114 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   const db = createClient(url, role);
-  const currentUtcHour = new Date().getUTCHours();
 
-  // Fetch all eligible users and bucket by timezone. Email lives in
-  // auth.users (not denormalised into public.users), so the eligibility
-  // filter + join are done server-side by the digest_recipients() RPC.
-  const { data: users, error: usersError } = await db.rpc('digest_recipients');
-
-  if (usersError) {
-    console.error('[weekly-digest] digest_recipients RPC error:', usersError.message);
-    return new Response(JSON.stringify({ error: usersError.message }), { status: 500 });
+  // Off until the owner turns it on (Console → Feature flags → weeklyDigest).
+  // Checked before any recipient query or send.
+  const { data: flag, error: flagError } = await db
+    .from('app_feature_flags').select('value').eq('key', DIGEST_FLAG).maybeSingle();
+  if (flagError) {
+    console.warn('[weekly-digest] feature flag read failed');
+    return new Response(JSON.stringify({ error: 'flag_read_failed' }), { status: 500 });
   }
+  if ((flag as { value?: boolean } | null)?.value !== true) return ok({ sent: 0, disabled: 'flag_off' });
 
-  // Filter to users whose local time is ~14:00 right now (±30 min tolerance = same UTC hour)
-  const targetUsers = (users as UserRow[]).filter((u) => {
-    const targetUtcHour = localNoonUtcHour(u.timezone);
-    return targetUtcHour === currentUtcHour;
-  });
+  // Recipients: email on, the digest toggle in notification settings on,
+  // inactive for 7 days (digest_recipients). Due now: Monday 14:00 their
+  // time, not sent in the last six days (schedule.ts).
+  const { data: users, error: usersError } = await db.rpc('digest_recipients');
+  if (usersError) {
+    console.warn('[weekly-digest] digest_recipients failed');
+    return new Response(JSON.stringify({ error: 'recipients_failed' }), { status: 500 });
+  }
+  const targetUsers = ((users ?? []) as UserRow[]).filter((u) => isDigestDue(now, u.timezone, u.last_digest_sent_at));
 
   let sent = 0;
   let failed = 0;
-  const errors: string[] = [];
   const failureCodes: Record<string, number> = {};
+  if (targetUsers.length === 0) return ok({ total_eligible: 0, sent: 0, failed: 0 });
 
   // S11: Resend allows 100/day. Warn before this hour's batch would go
   // over; sending itself is unchanged.
-  if (targetUsers.length > 0) {
-    await checkResendBudget(db, 'weekly-digest', targetUsers.length);
+  await checkResendBudget(db, 'weekly-digest', targetUsers.length);
+
+  // ── Shared for every recipient ───────────────────────────────────────────
+  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const { count: totalObsWeek } = await db
+    .from('observations')
+    .select('id', { count: 'exact', head: true })
+    .eq('sync_status', 'synced').eq('hidden', false)
+    .gte('created_at', weekAgo);
+  const { count: newSpeciesWeek } = await db
+    .from('observations')
+    .select('primary_taxon_id', { count: 'exact', head: true })
+    .eq('sync_status', 'synced').eq('hidden', false)
+    .gte('created_at', weekAgo)
+    .not('primary_taxon_id', 'is', null);
+  const community_stats = { total_obs_week: totalObsWeek ?? 0, new_species_week: newSpeciesWeek ?? 0 };
+
+  // Most-observed taxa (taxon_rarity), for the "missing species" suggestion.
+  const { data: topRaw } = await db
+    .from('taxon_rarity').select('taxon_id').order('obs_count', { ascending: false }).limit(TOP_TAXA);
+  const topIds = ((topRaw ?? []) as Array<{ taxon_id: string }>).map((r) => r.taxon_id);
+  const taxonNames = new Map<string, { scientific_name: string; common_name_en: string | null; common_name_es: string | null }>();
+  if (topIds.length > 0) {
+    const { data: taxa } = await db.from('taxa').select('id, scientific_name, common_name_en, common_name_es').in('id', topIds);
+    for (const t of (taxa ?? []) as Array<{ id: string; scientific_name: string; common_name_en: string | null; common_name_es: string | null }>) {
+      taxonNames.set(t.id, t);
+    }
   }
 
   for (const u of targetUsers) {
     try {
       const lang = toLanguage(u.preferred_language);
 
-      // ── Follower observations (top 3) ────────────────────────────────────
-      const { data: followerObsRaw } = await db
-        .from('observations')
-        .select('scientific_name, observer_id, created_at, share_token, users!observer_id(display_name)')
-        .in(
-          'observer_id',
-          db
-            .from('follows')
-            .select('followee_id')
-            .eq('follower_id', u.id) as unknown as string[]
-        )
-        .order('created_at', { ascending: false })
-        .limit(3);
-
-      // PostgREST types the many-to-one embed as an array; at runtime it is
-      // the single row ObsRow describes.
-      const follower_obs = ((followerObsRaw ?? []) as unknown as ObsRow[]).map((obs) => ({
-        scientific_name: obs.scientific_name ?? 'Unknown',
-        observer_name: obs.users?.display_name ?? 'Unknown',
-        observed_at: obs.created_at,
-        share_url: buildShareUrl(obs.share_token ?? null, obs.observer_id),
-      }));
-
-      // ── Missing species (1 suggestion) ───────────────────────────────────
-      // Get user's observed taxon ids first
-      const { data: userTaxonIds } = await db
-        .from('observations')
-        .select('primary_taxon_id')
-        .eq('observer_id', u.id)
-        .not('primary_taxon_id', 'is', null);
-
-      const observedIds = (userTaxonIds ?? [])
-        .map((r: { primary_taxon_id: string | null }) => r.primary_taxon_id)
-        .filter(Boolean) as string[];
-
-      let missing_species: { scientific_name: string; common_name: string | null }[] = [];
-      {
-        let taxaQuery = db
-          .from('taxa')
-          .select('scientific_name, common_name_en, common_name_es')
-          .order('observation_count', { ascending: false })
-          .limit(1);
-
-        if (observedIds.length > 0) {
-          taxaQuery = taxaQuery.not('id', 'in', `(${observedIds.join(',')})`);
-        }
-
-        const { data: taxa } = await taxaQuery;
-        missing_species = ((taxa ?? []) as TaxonRow[]).map((t) => ({
-          scientific_name: t.scientific_name,
-          common_name: lang === 'es' ? (t.common_name_es ?? t.common_name_en ?? null) : (t.common_name_en ?? null),
-        }));
+      // ── Recent public observations by people they follow (top 3) ─────────
+      const { data: followRows } = await db
+        .from('follows').select('followee_id').eq('follower_id', u.id).eq('status', 'accepted');
+      const followees = ((followRows ?? []) as Array<{ followee_id: string }>).map((r) => r.followee_id);
+      let follower_obs: DigestData['follower_obs'] = [];
+      if (followees.length > 0) {
+        // Same rows obs_public_read shows anyone (the service role bypasses RLS).
+        const { data: obsRows } = await db
+          .from('observations')
+          .select('id, observer_id, observed_at, primary_taxon_id')
+          .in('observer_id', followees)
+          .eq('sync_status', 'synced').eq('hidden', false)
+          .or('obscure_level.eq.none,location_obscured.not.is.null')
+          .not('primary_taxon_id', 'is', null)
+          .order('observed_at', { ascending: false })
+          .limit(3);
+        const rows = (obsRows ?? []) as Array<{ id: string; observer_id: string; observed_at: string; primary_taxon_id: string }>;
+        const [{ data: names }, { data: people }] = await Promise.all([
+          db.from('taxa').select('id, scientific_name').in('id', rows.map((r) => r.primary_taxon_id)),
+          db.from('users').select('id, display_name, username').in('id', rows.map((r) => r.observer_id)),
+        ]);
+        const nameOf = new Map(((names ?? []) as Array<{ id: string; scientific_name: string }>).map((t) => [t.id, t.scientific_name]));
+        const personOf = new Map(((people ?? []) as Array<{ id: string; display_name: string | null; username: string | null }>)
+          .map((p) => [p.id, p.display_name ?? p.username ?? '']));
+        follower_obs = rows.map((r) => ({
+          scientific_name: nameOf.get(r.primary_taxon_id) ?? '',
+          observer_name: personOf.get(r.observer_id) ?? '',
+          observed_at: r.observed_at,
+          share_url: observationShareUrl(r.id),
+        })).filter((o) => o.scientific_name !== '');
       }
 
-      // ── Community stats (this week) ───────────────────────────────────────
-      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-      const { count: totalObsWeek } = await db
-        .from('observations')
-        .select('id', { count: 'exact', head: true })
-        .gte('created_at', weekAgo);
-
-      const { count: newSpeciesWeek } = await db
-        .from('observations')
-        .select('primary_taxon_id', { count: 'exact', head: true })
-        .gte('created_at', weekAgo)
-        .not('primary_taxon_id', 'is', null);
-
-      const community_stats = {
-        total_obs_week: totalObsWeek ?? 0,
-        new_species_week: newSpeciesWeek ?? 0,
-      };
+      // ── A common species they have not recorded yet ─────────────────────
+      let missing_species: DigestData['missing_species'] = [];
+      if (topIds.length > 0) {
+        const { data: mine } = await db
+          .from('observations').select('primary_taxon_id').eq('observer_id', u.id).in('primary_taxon_id', topIds);
+        const seen = new Set(((mine ?? []) as Array<{ primary_taxon_id: string }>).map((r) => r.primary_taxon_id));
+        const pick = topIds.find((id) => !seen.has(id) && taxonNames.has(id));
+        if (pick) {
+          const t = taxonNames.get(pick)!;
+          missing_species = [{
+            scientific_name: t.scientific_name,
+            common_name: lang === 'es' ? (t.common_name_es ?? t.common_name_en) : t.common_name_en,
+          }];
+        }
+      }
 
       // ── Unsubscribe token (the footer link carries uid + token) ───────────
       const unsubToken = await signUnsubscribeToken(u.id, unsubscribeSecret);
@@ -261,15 +235,14 @@ export async function handler(req: Request): Promise<Response> {
           .eq('id', u.id);
       } else if (!result.skipped) {
         failed++;
-        errors.push(`${u.id}: ${result.error}`);
         const code = emailErrorCode(result.error);
         failureCodes[code] = (failureCodes[code] ?? 0) + 1;
       }
-    } catch (e) {
+    } catch {
+      // Counts and codes only: no recipient ids or addresses in logs.
       failed++;
-      errors.push(`${u.id}: ${(e as Error).message}`);
       failureCodes.exception = (failureCodes.exception ?? 0) + 1;
-      console.error('[weekly-digest] error for user', u.id, e);
+      console.warn('[weekly-digest] digest for one recipient failed');
     }
   }
 
@@ -288,7 +261,7 @@ export async function handler(req: Request): Promise<Response> {
       total_eligible: targetUsers.length,
       sent,
       failed,
-      ...(errors.length > 0 ? { errors } : {}),
+      ...(failed > 0 ? { reasons: failureCodes } : {}),
     }),
     { headers: { 'content-type': 'application/json' } }
   );
