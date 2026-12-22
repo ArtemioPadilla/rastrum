@@ -11,6 +11,7 @@
  * fires regardless of the UI sign-in check.
  */
 import {getCachedUser, getSupabase} from './supabase';
+import { logLoadFailure } from './load-error';
 import type { CommunityFilters, CommunitySort } from './community-url';
 
 export interface CommunityObserver {
@@ -137,11 +138,13 @@ export async function viewerHasCentroid(): Promise<boolean> {
   const supabase = getSupabase();
   const user = await getCachedUser();
   if (!user) return false;
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('community_observers_with_centroid')
     .select('id')
     .eq('id', user.id)
     .maybeSingle();
+  // A failed read is not "no observations yet": the caller says it failed.
+  if (error) throw error;
   return data != null;
 }
 
@@ -161,11 +164,17 @@ export async function loadViewerCommunityMeta(): Promise<ViewerCommunityMeta> {
     const user = await getCachedUser();
     if (!user) return { signedIn: false, profilePublic: null, countryCode: null };
     // TODO(#251): migrate to profile_privacy matrix check (v1.1)
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('profile_public, country_code')
       .eq('id', user.id)
       .maybeSingle();
+    if (error) {
+      // Unknown, not "private" or "no country": reported as signed out, which
+      // keeps both the privacy explainer and the country hint hidden.
+      logLoadFailure('community viewer settings', error);
+      return { signedIn: false, profilePublic: null, countryCode: null };
+    }
     return {
       signedIn: true,
       profilePublic: (data?.profile_public as boolean | undefined) ?? null,
@@ -196,11 +205,13 @@ export async function loadViewerRegion(): Promise<ViewerRegion> {
     const supabase = getSupabase();
     const user = await getCachedUser();
     if (!user) return { countryCode: null, regionPrimary: null };
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('country_code, region_primary')
       .eq('id', user.id)
       .maybeSingle();
+    // No region means no banner, which is the right fallback here.
+    if (error) logLoadFailure('home region', error);
     return {
       countryCode: (data?.country_code as string | null | undefined) ?? null,
       regionPrimary: (data?.region_primary as string | null | undefined) ?? null,

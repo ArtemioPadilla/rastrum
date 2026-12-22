@@ -25,6 +25,10 @@ concurrency:
   group: nightly-visitor
   cancel-in-progress: false
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   visitor:
     runs-on: ubuntu-24.04

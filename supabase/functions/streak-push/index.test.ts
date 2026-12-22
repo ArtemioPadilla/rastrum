@@ -120,3 +120,23 @@ Deno.test('streak-push: quiet hours hold the push', async () => {
   const r = await run({ rpc: true, prefs: { quiet_hours: { start: 19, end: 21 } } });
   assertEquals([r.sent, r.body.quiet_hours], [[], 1]);
 });
+
+// A run that cannot do its job must not answer 200: the ops heartbeat only
+// sees non-2xx answers from the cron.
+Deno.test('streak-push: VAPID keys missing → 503, nothing sent', async () => {
+  const env: Record<string, string | undefined> = { CRON_SECRET: 'cron', SUPABASE_URL: 'http://pg.test', SUPABASE_SERVICE_ROLE_KEY: 'role', VAPID_PUBLIC_KEY: undefined, VAPID_PRIVATE_KEY: undefined };
+  const saved = Object.keys(env).map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k, v] of Object.entries(env)) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = () => { calls++; return Promise.reject(new Error('no network expected')); };
+  try {
+    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }));
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).error, 'vapid_unconfigured');
+    assertEquals(calls, 0);
+  } finally {
+    globalThis.fetch = original;
+    for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  }
+});

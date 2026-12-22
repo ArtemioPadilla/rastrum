@@ -188,9 +188,11 @@ export async function handler(
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
+  // 503, not 200: a run that cannot send anything must show up in the ops
+  // heartbeat (it alerts on non-2xx) instead of looking like "0 to send".
   if (!vapidPub || !vapidPriv) {
     return new Response(JSON.stringify({ error: 'vapid_unconfigured', sent: 0 }), {
-      status: 200, headers: { 'content-type': 'application/json' },
+      status: 503, headers: { 'content-type': 'application/json' },
     });
   }
 

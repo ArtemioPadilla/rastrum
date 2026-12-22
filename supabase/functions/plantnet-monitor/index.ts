@@ -370,8 +370,10 @@ export async function handler(req: Request): Promise<Response> {
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const apiKey = Deno.env.get('PLANTNET_API_KEY');
   if (!url || !role) return new Response('Function not configured', { status: 500 });
+  // 503, not 200: without the key nothing is monitored, and the ops
+  // heartbeat only sees a non-2xx answer (no function_errors row is written).
   if (!apiKey) {
-    return json({ error: 'no_plantnet_key', skipped: true });
+    return json({ error: 'no_plantnet_key', skipped: true }, 503);
   }
 
   const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });

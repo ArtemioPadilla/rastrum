@@ -51,7 +51,9 @@ async function authedFetch(path: string, init?: RequestInit): Promise<Response> 
   // error. Fail loudly with a clearer message + force re-auth.
   const token = session.access_token;
   if (typeof token !== 'string' || !/^[\x20-\x7E]+$/.test(token)) {
-    await getSupabase().auth.signOut().catch(() => {});
+    // Local scope: a global sign-out needs the server to accept this
+    // token, fails, and then leaves the corrupted session in place.
+    await getSupabase().auth.signOut({ scope: 'local' }).catch(() => {});
     throw new Error('session_token_corrupted_please_sign_in_again');
   }
   return fetch(`${FN_BASE}${path}`, {

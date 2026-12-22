@@ -1663,10 +1663,73 @@ CREATE INDEX IF NOT EXISTS idx_comments_obs ON observation_comments(observation_
 
 ALTER TABLE public.observation_comments ENABLE ROW LEVEL SECURITY;
 
+-- Whether the caller may comment on or react to an observation, or to one
+-- of its photos or identifications, or reply to one of its comments: the
+-- observer always may; anyone else only on an observation they can see
+-- (synced, not hidden, not fully obscured unless they collaborate,
+-- observations facet open to them) and when neither has blocked the other.
+-- A reply also needs no block either way with the comment's author. SECURITY DEFINER because blocks and
+-- private rows are not readable by the caller; it answers only for
+-- auth.uid(), which a refused write would tell them anyway. plpgsql so the
+-- body (hidden, blocks, is_collaborator_of come later in this file) is
+-- resolved when called.
+CREATE OR REPLACE FUNCTION public.may_interact_with(p_target text, p_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_me     uuid := auth.uid();
+  v_obs    uuid;
+  v_author uuid;
+  o        record;
+BEGIN
+  IF v_me IS NULL OR p_id IS NULL THEN RETURN false; END IF;
+  IF p_target = 'comment' THEN
+    SELECT c.observation_id, c.author_id INTO v_obs, v_author
+      FROM public.observation_comments c WHERE c.id = p_id;
+    IF v_author IS DISTINCT FROM v_me AND EXISTS (
+      SELECT 1 FROM public.blocks b
+       WHERE (b.blocker_id = v_author AND b.blocked_id = v_me)
+          OR (b.blocker_id = v_me AND b.blocked_id = v_author)
+    ) THEN
+      RETURN false;
+    END IF;
+  ELSE
+    v_obs := CASE p_target
+      WHEN 'observation'    THEN p_id
+      WHEN 'media'          THEN (SELECT m.observation_id FROM public.media_files m WHERE m.id = p_id)
+      WHEN 'identification' THEN (SELECT i.observation_id FROM public.identifications i WHERE i.id = p_id)
+    END;
+  END IF;
+  SELECT observer_id, hidden, sync_status, obscure_level INTO o
+    FROM public.observations WHERE id = v_obs;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF o.observer_id = v_me THEN RETURN true; END IF;
+  RETURN o.hidden = false
+     AND o.sync_status = 'synced'
+     AND (
+       (o.obscure_level <> 'full' AND public.can_see_facet(o.observer_id, 'observations', v_me))
+       OR public.is_collaborator_of(v_me, o.observer_id)
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = o.observer_id AND b.blocked_id = v_me)
+           OR (b.blocker_id = v_me AND b.blocked_id = o.observer_id)
+     );
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.may_interact_with(text, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.may_interact_with(text, uuid) TO authenticated;
+
 DROP POLICY IF EXISTS comments_authenticated_insert ON public.observation_comments;
 CREATE POLICY comments_authenticated_insert ON public.observation_comments FOR INSERT
   TO authenticated
-  WITH CHECK ((SELECT auth.uid()) = author_id);
+  WITH CHECK (
+    (SELECT auth.uid()) = author_id
+    AND public.may_interact_with('observation', observation_id)
+    AND (parent_id IS NULL OR public.may_interact_with('comment', parent_id))
+  );
 
 DROP POLICY IF EXISTS comments_self_update ON public.observation_comments;
 CREATE POLICY comments_self_update ON public.observation_comments FOR UPDATE
@@ -4067,7 +4130,7 @@ CREATE POLICY obsreact_read ON public.observation_reactions FOR SELECT
 
 DROP POLICY IF EXISTS obsreact_write ON public.observation_reactions;
 CREATE POLICY obsreact_write ON public.observation_reactions FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND public.may_interact_with('observation', observation_id));
 
 DROP POLICY IF EXISTS obsreact_delete ON public.observation_reactions;
 CREATE POLICY obsreact_delete ON public.observation_reactions FOR DELETE
@@ -4112,7 +4175,7 @@ CREATE POLICY photoreact_read ON public.photo_reactions FOR SELECT
 
 DROP POLICY IF EXISTS photoreact_write ON public.photo_reactions;
 CREATE POLICY photoreact_write ON public.photo_reactions FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND public.may_interact_with('media', media_file_id));
 
 DROP POLICY IF EXISTS photoreact_delete ON public.photo_reactions;
 CREATE POLICY photoreact_delete ON public.photo_reactions FOR DELETE
@@ -4157,7 +4220,7 @@ CREATE POLICY idreact_read ON public.identification_reactions FOR SELECT
 
 DROP POLICY IF EXISTS idreact_write ON public.identification_reactions;
 CREATE POLICY idreact_write ON public.identification_reactions FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND public.may_interact_with('identification', identification_id));
 
 DROP POLICY IF EXISTS idreact_delete ON public.identification_reactions;
 CREATE POLICY idreact_delete ON public.identification_reactions FOR DELETE
@@ -4706,7 +4769,19 @@ BEGIN
       RAISE EXCEPTION 'observation_comments: a comment is locked by moderators only'
         USING ERRCODE = '42501';
     END IF;
+    IF NEW.parent_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.observation_comments p
+       WHERE p.id = NEW.parent_id AND p.observation_id = NEW.observation_id
+    ) THEN
+      RAISE EXCEPTION 'observation_comments: a reply belongs to its comment''s observation'
+        USING ERRCODE = '42501';
+    END IF;
   ELSE
+    -- A comment stays where it was written.
+    IF (NEW.observation_id, NEW.parent_id) IS DISTINCT FROM (OLD.observation_id, OLD.parent_id) THEN
+      RAISE EXCEPTION 'observation_comments: a comment cannot be moved'
+        USING ERRCODE = '42501';
+    END IF;
     -- A removed or locked comment is frozen as the moderator left it.
     IF (OLD.deleted_at IS NOT NULL OR OLD.locked)
        AND (NEW.body, NEW.edited_at, NEW.parent_id, NEW.observation_id)
@@ -9316,6 +9391,17 @@ ALTER TABLE public.observations
   CHECK (identification_status IN ('pending', 'abandoned'))
   DEFAULT 'pending';
 
+-- When retry-unidentified last picked the observation. The cron takes the
+-- never-tried and longest-ago rows first and leaves a row alone for a day
+-- after trying it, so rows it skips (owner active, no photo) or cannot
+-- identify do not fill every batch, and a failing row is not re-sent to
+-- identify every run. Written by the service role only.
+ALTER TABLE public.observations
+  ADD COLUMN IF NOT EXISTS identify_retried_at timestamptz;
+CREATE INDEX IF NOT EXISTS observations_identify_retry_idx
+  ON public.observations (identify_retried_at NULLS FIRST)
+  WHERE primary_taxon_id IS NULL AND sync_status = 'synced';
+
 CREATE OR REPLACE FUNCTION public.touch_user_activity()
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
@@ -13479,6 +13565,12 @@ CREATE INDEX IF NOT EXISTS idx_obs_synced_at
 -- Add tracking column so the monthly delta job skips recently-synced rows.
 ALTER TABLE public.taxa
   ADD COLUMN IF NOT EXISTS conservation_synced_at timestamptz;
+-- When refresh-conservation-status last asked GBIF about the taxon,
+-- whatever the answer. Rows are taken never-asked / longest-ago first, so
+-- a taxon whose request keeps failing goes to the back of the queue
+-- instead of holding the front of every batch.
+ALTER TABLE public.taxa
+  ADD COLUMN IF NOT EXISTS conservation_attempted_at timestamptz;
 
 -- Monthly cron: triggers the refresh-conservation-status Edge Function.
 -- Runs on the 1st of each month at 03:00 UTC.
