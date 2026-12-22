@@ -66,11 +66,12 @@ export async function resolveTaxonIdByName(scientificName: string): Promise<stri
   if (!scientificName || !scientificName.trim()) return null;
   try {
     const supabase = getSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('taxa')
       .select('id')
       .eq('scientific_name', scientificName.trim())
       .maybeSingle();
+    if (error) return null; // no alert rather than a wrong one
     const row = data as { id?: string } | null;
     return typeof row?.id === 'string' ? row.id : null;
   } catch {

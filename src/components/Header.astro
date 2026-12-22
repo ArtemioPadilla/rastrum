@@ -385,11 +385,13 @@ const docColumns = [
       const supabase = getSupabase();
       const userId = sessionUser?.id;
       if (!userId) return;
-      const { data: profile } = await supabase
+      const { data: profile, error: profileError } = await supabase
         .from('users')
         .select('username,display_name,avatar_url,karma_total')
         .eq('id', userId)
         .maybeSingle<Pick<UserProfile,'username'|'display_name'|'avatar_url'> & { karma_total?: number | null }>();
+      // Without the profile the avatar falls back to the initials.
+      if (profileError) console.warn('[rastrum] header profile failed to load');
       const name = profile?.display_name || profile?.username || sessionUser?.email?.split('@')[0] || '?';
       const finalSrc = profile?.avatar_url || avatarImg.src || initialsAvatar(name);
       avatarImg.src = finalSrc;

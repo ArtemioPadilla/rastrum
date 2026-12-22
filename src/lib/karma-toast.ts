@@ -195,7 +195,8 @@ export function subscribeToKarmaEvents(
   void loadMilestones(supabase);
   void (async () => {
     try {
-      const { data } = await supabase.from('users').select('karma_total').eq('id', userId).maybeSingle();
+      const { data, error } = await supabase.from('users').select('karma_total').eq('id', userId).maybeSingle();
+      if (error) throw error;
       const v = (data as { karma_total?: number | null } | null)?.karma_total;
       if (typeof v === 'number') runningTotal = v;
     } catch {

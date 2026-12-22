@@ -95,6 +95,7 @@ const i18nBag = {
 <script>
   import { listSponsorships, getUsage, patchSponsorship, revokeSponsorship } from '../lib/sponsorships';
   import { showToast } from '../lib/toast';
+  import { logLoadFailure } from '../lib/load-error';
 
   const escHtml = (s: string): string => s
     .replace(/&/g, '&amp;')
@@ -250,7 +251,9 @@ const i18nBag = {
     const ids = Array.from(new Set(requests.map(r => r.target_sponsor_id)));
     let usersMap: Record<string, { username: string; display_name?: string }> = {};
     if (ids.length > 0) {
-      const { data: users } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      // Without names the requests still list, with a short id.
+      if (usersError) logLoadFailure('sponsor usernames', usersError);
       const userRows = (users ?? []) as Array<{ id: string; username: string; display_name?: string }>;
       usersMap = Object.fromEntries(userRows.map(u => [u.id, u]));
     }
