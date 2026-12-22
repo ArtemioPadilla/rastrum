@@ -33,16 +33,27 @@ describe('error messages in src', () => {
     for (const f of files(join(ROOT, 'src')).filter((x) => x.endsWith('.astro'))) {
       const s = readFileSync(f, 'utf8');
       // Real script blocks only: a self-closing <script … /> has no body.
-      for (const m of s.matchAll(/<script(\s[^>]*?)?(\/?)>/g)) {
-        if (m[2] === '/') continue;
-        const end = s.indexOf('</script>', m.index! + m[0].length);
-        const body = s.slice(m.index! + m[0].length, end);
+      // Astro source is not HTML input: this only splits a file into
+      // script bodies and the rest.
+      let template = '';
+      let pos = 0;
+      for (const m of s.matchAll(/<script(\s[^>]*?)?(\/?)>/gi)) {
+        if (m.index! < pos) continue;
+        template += s.slice(pos, m.index);
+        const open = m.index! + m[0].length;
+        if (m[2] === '/') { pos = open; continue; }
+        const close = s.toLowerCase().indexOf('</script', open);
+        const end = close === -1 ? s.length : close;
+        const body = s.slice(open, end);
         if (/\berrorMessage\(/.test(body) && !/import \{[^}]*\berrorMessage\b[^}]*\} from/.test(body)) {
           bad.push(`${relative(ROOT, f)}:${s.slice(0, m.index).split('\n').length}`);
         }
+        const gt = close === -1 ? s.length : s.indexOf('>', close);
+        pos = gt === -1 ? s.length : gt + 1;
       }
-      const fm = s.match(/^---\n([\s\S]*?)\n---/);
-      const template = s.replace(/<script[\s\S]*?<\/script>/g, '').replace(fm?.[0] ?? '', '');
+      template += s.slice(pos);
+      const fm = template.match(/^---\n([\s\S]*?)\n---/);
+      if (fm) template = template.slice(fm[0].length);
       if (/\berrorMessage\(/.test(template)) bad.push(`${relative(ROOT, f)}: used outside a script block`);
     }
     expect(bad).toEqual([]);
