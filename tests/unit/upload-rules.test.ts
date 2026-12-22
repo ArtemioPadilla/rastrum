@@ -121,8 +121,9 @@ describe('wiring', () => {
   });
 
   it('the PWA and the CLI send the size', () => {
-    expect(read('src/lib/upload.ts')).toContain('body: { key, contentType, size: blob.size }');
-    expect(read('cli/src/cli.ts')).toContain('client.uploadUrl(ext, contentType, bytes.byteLength)');
+    expect(read('src/lib/upload.ts')).toContain('size: blob.size');
+    expect(read('cli/src/cli.ts')).toContain('client.uploadUrl(ext, contentType, size)');
+    expect(read('cli/src/cli.ts')).toContain('bytes.byteLength,');
   });
 });
 
@@ -151,5 +152,48 @@ describe('PWA: a refused file does not hold back the observation', () => {
     // own index, so a refused file does not shift the primary photo.
     expect(src).toContain('.map((b, idx) => ({ b, idx }))\n      .filter(({ b }) => b.upload_url)');
     expect(src).toContain('is_primary: idx === obs.primaryPhotoIndex');
+  });
+});
+
+describe('PWA: a refused signed size falls back once to an unsigned URL', () => {
+  it('first PUT 403 → second URL without size → second PUT ok; one retry only', async () => {
+    const { presignAndPut, R2PutError } = await import('../../src/lib/upload');
+    const asked: boolean[] = [];
+    const puts: string[] = [];
+    const url = await presignAndPut(
+      async (withSize) => { asked.push(withSize); return { uploadUrl: `u${asked.length}`, publicUrl: `p${asked.length}` }; },
+      async (u) => { puts.push(u); if (puts.length === 1) throw new R2PutError(403, 'denied'); },
+    );
+    expect(asked).toEqual([true, false]);
+    expect(puts).toEqual(['u1', 'u2']);
+    expect(url).toBe('p2');
+
+    // Second failure: thrown, no third try.
+    asked.length = 0;
+    await expect(presignAndPut(
+      async (withSize) => { asked.push(withSize); return { uploadUrl: 'u', publicUrl: 'p' }; },
+      async () => { throw new R2PutError(403, 'denied'); },
+    )).rejects.toBeInstanceOf(R2PutError);
+    expect(asked).toEqual([true, false]);
+  });
+
+  it('also on status 0 (a 403 hidden by CORS), never on other errors', async () => {
+    const { presignAndPut, R2PutError } = await import('../../src/lib/upload');
+    let n = 0;
+    await presignAndPut(async () => ({ uploadUrl: `u${++n}`, publicUrl: 'p' }),
+      async (u) => { if (u === 'u1') throw new R2PutError(0, 'cors'); });
+    expect(n).toBe(2);
+    for (const err of [new R2PutError(500, 'x'), new Error('other')]) {
+      n = 0;
+      await expect(presignAndPut(async () => ({ uploadUrl: `u${++n}`, publicUrl: 'p' }), async () => { throw err; })).rejects.toBe(err);
+      expect(n).toBe(1);
+    }
+  });
+
+  it('the upload path uses it, and the server keeps size optional', () => {
+    const src = readFileSync(join(__dirname, '../../src/lib/upload.ts'), 'utf8');
+    expect(src).toContain('return presignAndPut(getUrl, (url) => xhrPut(url, blob, contentType, opts.onProgress));');
+    expect(src).toContain('body: withSize ? { key, contentType, size: blob.size } : { key, contentType }');
+    expect(checkSize('observation', 'image/jpeg', undefined)).toEqual({ ok: true, size: null });
   });
 });

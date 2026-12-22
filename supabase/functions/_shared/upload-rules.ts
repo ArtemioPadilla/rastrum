@@ -97,9 +97,10 @@ export function classifyKey(key: unknown, userId: string): KeyClass | null {
 export type SizeCheck = { ok: true; size: number | null } | { ok: false; reason: 'bad_size' | 'too_large' };
 
 /**
- * The declared size. Clients from before this change send none: they are
- * still served (unsigned length) so installed apps keep syncing, and the
- * current PWA and CLI always send one, which is then signed.
+ * The declared size. It stays optional: clients from before this change
+ * send none, and the PWA and CLI ask again without a size if R2 refuses
+ * the signed one (403). Keep it optional until real uploads have been seen
+ * working with a signed Content-Length; then it can be required.
  */
 export function checkSize(kind: UploadKind, baseType: string, raw: unknown): SizeCheck {
   if (raw === undefined || raw === null) return { ok: true, size: null };

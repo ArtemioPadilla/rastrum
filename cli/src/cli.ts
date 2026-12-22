@@ -8,7 +8,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { walkMedia, classifyExt, type MediaEntry } from './walker.js';
 import { readExif } from './exif.js';
-import { ApiClient, putBytes, type ApiClientOpts } from './api-client.js';
+import { ApiClient, putBytes, uploadWithSizeFallback, type ApiClientOpts } from './api-client.js';
 import { isAlreadyUploaded, loadLog, recordEntry, saveLog, summary, type ImportLog } from './log.js';
 
 export interface RunOpts {
@@ -96,22 +96,20 @@ async function processOne(
     return;
   }
 
-  // 2. Get presigned URL.
+  // 2–3. Get a presigned URL (size signed) and PUT the bytes, with one
+  //      retry without a signed size if R2 refuses it.
   let presigned;
+  let stage = 'upload-url';
   try {
-    presigned = await client.uploadUrl(ext, contentType, bytes.byteLength);
+    presigned = await uploadWithSizeFallback(
+      (size) => { stage = 'upload-url'; return client.uploadUrl(ext, contentType, size); },
+      (url) => { stage = 'put'; return putBytes(url, bytes, contentType); },
+      bytes.byteLength,
+      (msg) => logLine(`WARN   ${entry.path}  (${msg})`),
+    );
   } catch (err) {
-    recordEntry(log, entry.path, { status: 'failed', error: `upload-url: ${(err as Error).message}` });
-    logLine(`FAIL   ${entry.path}  (upload-url: ${(err as Error).message})`);
-    return;
-  }
-
-  // 3. PUT bytes.
-  try {
-    await putBytes(presigned.upload_url, bytes, contentType);
-  } catch (err) {
-    recordEntry(log, entry.path, { status: 'failed', error: `put: ${(err as Error).message}` });
-    logLine(`FAIL   ${entry.path}  (put: ${(err as Error).message})`);
+    recordEntry(log, entry.path, { status: 'failed', error: `${stage}: ${(err as Error).message}` });
+    logLine(`FAIL   ${entry.path}  (${stage}: ${(err as Error).message})`);
     return;
   }
 
