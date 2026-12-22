@@ -481,13 +481,13 @@ const tr = t(lang);
       const obscureEl = document.getElementById('obs-filter-obscure') as HTMLSelectElement | null;
       const licenseEl = document.getElementById('obs-filter-license') as HTMLSelectElement | null;
       const hiddenEl = document.getElementById('obs-filter-hidden') as HTMLSelectElement | null;
-      const ownerEl = document.getElementById('obs-filter-owner') as HTMLInputElement | null;
       writeFilterState({
         status: statusEl?.value ?? '',
         obscure: obscureEl?.value ?? '',
         license: licenseEl?.value ?? '',
         hidden: hiddenEl?.value ?? '',
-        q: ownerEl?.value ?? '',
+        // Not the owner search: it can be someone's name, and the address
+        // bar ends up in the browser's history.
       });
       loadObs();
     }, 300);
