@@ -1,8 +1,12 @@
 -- =====================================================================
 -- M01-traits — curated field-mark seed (issue #736)
 --
--- 20 commonly-observed MX species, EN + ES per row, 3-5 marks each.
--- Idempotent (ON CONFLICT DO UPDATE). Apply after supabase-schema.sql.
+-- 18 commonly-observed MX species, EN + ES, 3-5 marks each.
+-- Idempotent (ON CONFLICT DO UPDATE). Applied by db-apply.yml after the
+-- schema, like seed-badges.sql (docs/runbooks/seeds.md); run it after
+-- supabase-schema.sql. Rows go into taxon_traits_curated by scientific
+-- name; link_curated_taxon_traits() and a trigger on taxa copy them into
+-- taxon_traits whenever the taxon exists, now or later.
 --
 -- Picking criteria for v1 — well-known to MX observers, taxonomically
 -- diverse (plants / mammals / birds / reptiles / insects / fungi),
@@ -15,17 +19,18 @@
 -- where possible (Naturalista, EncicloVida, Flora del Bajío).
 -- =====================================================================
 
--- Helper: insert traits for (scientific_name, lang, marks[], source_url).
--- Looks up taxon_id by scientific_name; skips silently if the taxon
--- isn't yet in the DB. The cascade will populate taxa rows lazily, so
--- repeated runs of this script eventually fill the table.
-DO $$
-DECLARE
-  rec record;
-  v_taxon_id uuid;
-BEGIN
-  FOR rec IN
-    SELECT * FROM (VALUES
+-- One transaction: the file's rows go into a temporary table first, so
+-- rows removed from this file can be removed from the database too.
+BEGIN;
+
+CREATE TEMP TABLE taxon_traits_seed (
+  scientific_name text NOT NULL,
+  lang            text NOT NULL,
+  trait_marks     text[] NOT NULL,
+  source_url      text
+) ON COMMIT DROP;
+
+INSERT INTO taxon_traits_seed (scientific_name, lang, trait_marks, source_url) VALUES
       -- ── Mammals ─────────────────────────────────────────────
       ('Didelphis virginiana', 'en', ARRAY[
         'Naked, hairless ears with white tips',
@@ -301,21 +306,31 @@ BEGIN
         'Anillo en forma de falda en el tallo; base bulbosa',
         'Micorrícico con pinos y abedules'
       ], 'https://www.naturalista.mx/taxa/49158')
-    ) AS s(scientific_name, lang, marks, source_url)
-  LOOP
-    SELECT id INTO v_taxon_id FROM public.taxa
-      WHERE scientific_name = rec.scientific_name
-      LIMIT 1;
-    IF v_taxon_id IS NULL THEN
-      -- Taxon not yet in DB — cascade will create it on first observation.
-      -- Skip; re-run this seed after the taxon row exists.
-      CONTINUE;
-    END IF;
-    INSERT INTO public.taxon_traits (taxon_id, lang, trait_marks, source_url, updated_at)
-    VALUES (v_taxon_id, rec.lang, rec.marks, rec.source_url, now())
-    ON CONFLICT (taxon_id, lang) DO UPDATE
-    SET trait_marks = EXCLUDED.trait_marks,
-        source_url  = EXCLUDED.source_url,
-        updated_at  = now();
-  END LOOP;
-END$$;
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.taxon_traits_curated (scientific_name, lang, trait_marks, source_url)
+SELECT scientific_name, lang, trait_marks, source_url FROM taxon_traits_seed
+ON CONFLICT (scientific_name, lang) DO UPDATE
+SET trait_marks = EXCLUDED.trait_marks,
+    source_url  = EXCLUDED.source_url,
+    updated_at  = now()
+WHERE (public.taxon_traits_curated.trait_marks, public.taxon_traits_curated.source_url)
+      IS DISTINCT FROM (EXCLUDED.trait_marks, EXCLUDED.source_url);
+
+-- A row removed from this file stops being curated, and the copy it made
+-- goes with it unless an expert edited that copy (updated_by set).
+DELETE FROM public.taxon_traits tt
+ USING public.taxa t, public.taxon_traits_curated c
+ WHERE tt.taxon_id = t.id
+   AND c.scientific_name = t.scientific_name
+   AND c.lang = tt.lang
+   AND tt.updated_by IS NULL
+   AND NOT EXISTS (SELECT 1 FROM taxon_traits_seed s WHERE s.scientific_name = c.scientific_name AND s.lang = c.lang);
+DELETE FROM public.taxon_traits_curated c
+ WHERE NOT EXISTS (SELECT 1 FROM taxon_traits_seed s WHERE s.scientific_name = c.scientific_name AND s.lang = c.lang);
+
+-- Copy into taxon_traits for every taxon that exists now; taxa created
+-- later are linked by taxa_link_curated_traits_trigger.
+SELECT public.link_curated_taxon_traits();
+
+COMMIT;
