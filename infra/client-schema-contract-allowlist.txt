@@ -1,0 +1,34 @@
+# Client <-> schema contract: known failures on the day the gate was added
+# (scripts/check-client-schema-contract.mjs, db-validate 'contracts' job).
+#
+# This list may only shrink. A new failure fails the job; so does an entry
+# here that no longer fails (delete it in the PR that fixes it). Add an entry
+# only with a reason, and prefer fixing the call.
+#
+# Format: <file> | <code> | <detail>   # reason
+
+src/components/AdminExpertsView.astro | no-update-grant | users.is_expert   # browser writes a privileged column; should go through the admin Edge Function (console rule 2)
+src/components/ConsoleExpertTaxonNotesView.astro | unknown-relation | taxon_notes   # console stub for a table that was never created (deferred stub)
+src/components/ConsoleModDisputesView.astro | unknown-relation | license_disputes   # console stub for a table that was never created (deferred stub)
+src/components/DisambiguationView.astro | unknown-column | observations.quality_grade (order)   # no such column; ordering fails, reference photos never load
+src/components/PlacesNearby.astro | unknown-rpc | places_near_point   # RPC not in the schema
+src/components/SuggestIdModal.astro | unknown-column | user_streaks.current_streak   # column not in user_streaks
+src/components/UserListDetailView.astro | unknown-column | taxa.name_en   # fixed by #1347 (common_name_en)
+src/components/UserListDetailView.astro | unknown-column | taxa.name_es   # fixed by #1347 (common_name_es)
+src/lib/pool-analytics.ts | unknown-rpc | pool_unique_users   # RPC not in the schema
+src/pages/share/obs/index.astro | unknown-relation | reactions   # table is observation_reactions / identification_reactions
+supabase/functions/_shared/sponsorship.ts | unknown-column | users.email   # email lives in auth.users, not public.users
+supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license   # column is on users (observer_license), observations has license
+supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license (update)   # column is on users (observer_license), observations has license
+supabase/functions/api/index.ts | unknown-column | identifications.identifier_id (insert)   # fixed by #1347 (no identifier column)
+supabase/functions/generate-wrapped/index.ts | unknown-column | taxa.thumbnail_url   # column not in taxa
+supabase/functions/generate-wrapped/index.ts | unknown-embed | observations -> observation_photos   # no such relation (media_files)
+supabase/functions/generate-wrapped/index.ts | unknown-relation | export_jobs   # table not in the schema
+supabase/functions/kairos-fire/index.ts | value-not-allowed | kairos_subscriptions.kind = 'day3_nudge'   # fixed by #1344 (CHECK gains day3_nudge)
+supabase/functions/mcp/index.ts | unknown-column | identifications.identifier_id (insert)   # fixed by #1347 (no identifier column)
+supabase/functions/sponsorships/index.ts | value-not-allowed | admin_audit.op = 'ai_pool_delete'   # admin_audit.op CHECK lacks this value; the audit row is rejected
+supabase/functions/sponsorships/index.ts | value-not-allowed | admin_audit.op = 'ai_pool_update'   # admin_audit.op CHECK lacks this value; the audit row is rejected
+supabase/functions/stripe-webhook/index.ts | unknown-column | users.subscription_tier (update)   # column not in users
+supabase/functions/weekly-digest/index.ts | unknown-column | observations.scientific_name   # name is on taxa / identifications, not observations
+supabase/functions/weekly-digest/index.ts | unknown-column | observations.share_token   # column not in observations
+supabase/functions/weekly-digest/index.ts | unknown-column | taxa.observation_count (order)   # column not in taxa
