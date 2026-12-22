@@ -77,6 +77,7 @@ duplicate observations on the server.
 | `FAIL upload-url: 500` | R2 not configured on deploy | Verify `CF_ACCOUNT_ID` / `R2_BUCKET_NAME` / `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` / `R2_PUBLIC_URL` Edge Function secrets |
 | Files with EXIF GPS upload as `lat=null lng=null` | EXIF stripped by camera or third-party tool | Run `exiftool -GPSLatitude -GPSLongitude photo.jpg` to confirm; if blank, the photo lost its metadata before reaching the CLI |
 | The published photo has no GPS | By design: the CLI reads the location first, sends it with the observation and clears it from the uploaded copy (`src/media-location.ts`). Files on the card are not changed | None |
+| `FAIL … location data that cannot be removed` | The file claims a position the CLI cannot blank (an unreadable GPS block, compressed PNG text, nested XMP). It is not uploaded | Export the photo without location (or as a plain JPEG) and import that copy. See [`media-location.md`](media-location.md) |
 | `OK` but no `project_id` assigned | Polygon doesn't cover the EXIF coords (≤1 km tolerance), or project visibility excludes the importing user | Verify polygon via `make db-psql` + `SELECT id FROM projects WHERE ST_Covers(polygon, ST_SetSRID(ST_MakePoint(<lng>,<lat>), 4326))` |
 | Spinner "Identifying…" hangs on a photo | Identify EF timed out | Re-run with `--skip-identify`; identify selectively from the UI |
 
