@@ -1,5 +1,6 @@
 ---
 import { t, getDocPath, docPages } from '../i18n/utils';
+import { isDocListed } from '../lib/hidden-features';
 
 interface Props {
   lang: string;
@@ -24,7 +25,7 @@ const tr = t(lang);
       {tr.docs.back_to_docs}
     </a>
     <div class="border-t border-zinc-200 dark:border-zinc-800 my-2"></div>
-    {docPages.map((page) => (
+    {docPages.filter(isDocListed).map((page) => (
       <a
         href={getDocPath(lang, page)}
         class:list={[

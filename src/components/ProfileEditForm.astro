@@ -1,5 +1,6 @@
 ---
 import { t, routes } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 import DownloadChooser from "./DownloadChooser.astro";
 
 interface Props {
@@ -289,9 +290,11 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
     <!-- Cross-link to sponsorships surface (issue #656) -->
     <aside class="mb-6 border-l-2 border-emerald-300 dark:border-emerald-700/60 pl-3 py-1 text-xs text-zinc-600 dark:text-zinc-400">
-      {crosslink.from_ai_label}{' '}
+      {/* While sponsoring others is hidden (src/lib/hidden-features.ts), the
+          link says what the page still holds instead of inviting to sponsor. */}
+      {isHidden('thirdPartySponsorship') ? tr.hidden_features.saved_keys_label : crosslink.from_ai_label}{' '}
       <a href={sponsoringHref} class="font-medium text-emerald-700 dark:text-emerald-400 hover:underline">
-        {crosslink.from_ai_link} →
+        {isHidden('thirdPartySponsorship') ? tr.hidden_features.saved_keys_link : crosslink.from_ai_link} →
       </a>
     </aside>
 

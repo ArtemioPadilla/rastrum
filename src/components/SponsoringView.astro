@@ -1,5 +1,6 @@
 ---
 import { t, routes } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 import { MODEL_COSTS, formatCostBadge } from '../lib/model-costs';
 import PoolDashboardView from './PoolDashboardView.astro';
 import LoadError from './LoadError.astro';
@@ -69,35 +70,49 @@ const i18nBag = {
 };
 const modelCostsJson = JSON.stringify(MODEL_COSTS);
 const langJson = JSON.stringify(lang);
+// Taken out of the product (src/lib/hidden-features.ts): no new pools, no new
+// sponsorship of another person; what exists stays manageable here.
+const poolsClosed = isHidden('sponsorPools');
+const thirdPartyClosed = isHidden('thirdPartySponsorship');
 ---
 
-<section class="max-w-4xl mx-auto p-6 space-y-10">
-  <aside id="sponsorship-tour" class="hidden mb-6 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-5">
-    <div class="flex items-start justify-between gap-4">
-      <div class="space-y-3">
-        <h2 class="text-lg font-semibold text-emerald-900 dark:text-emerald-200">{tr.sponsoring.tour_welcome_title}</h2>
-        <p class="text-sm text-emerald-800 dark:text-emerald-300">{tr.sponsoring.tour_welcome_intro}</p>
-        <ul class="text-sm text-emerald-800 dark:text-emerald-300 space-y-1">
-          <li>{tr.sponsoring.tour_step_1}</li>
-          <li>{tr.sponsoring.tour_step_2}</li>
-          <li>{tr.sponsoring.tour_step_3}</li>
-        </ul>
+<section
+  class="max-w-4xl mx-auto p-6 space-y-10"
+  data-sponsoring-root
+  data-third-party-closed={thirdPartyClosed ? '' : undefined}
+  data-pools-closed={poolsClosed ? '' : undefined}
+  data-pool-cap-no-raise={tr.hidden_features.pool_cap_no_raise}
+>
+  {!thirdPartyClosed && (
+    <aside id="sponsorship-tour" class="hidden mb-6 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-5">
+      <div class="flex items-start justify-between gap-4">
+        <div class="space-y-3">
+          <h2 class="text-lg font-semibold text-emerald-900 dark:text-emerald-200">{tr.sponsoring.tour_welcome_title}</h2>
+          <p class="text-sm text-emerald-800 dark:text-emerald-300">{tr.sponsoring.tour_welcome_intro}</p>
+          <ul class="text-sm text-emerald-800 dark:text-emerald-300 space-y-1">
+            <li>{tr.sponsoring.tour_step_1}</li>
+            <li>{tr.sponsoring.tour_step_2}</li>
+            <li>{tr.sponsoring.tour_step_3}</li>
+          </ul>
+        </div>
+        <button id="dismiss-tour" type="button" class="shrink-0 rounded-lg border border-emerald-600 px-3 py-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/30">
+          {tr.sponsoring.tour_dismiss}
+        </button>
       </div>
-      <button id="dismiss-tour" type="button" class="shrink-0 rounded-lg border border-emerald-600 px-3 py-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/30">
-        {tr.sponsoring.tour_dismiss}
-      </button>
-    </div>
-  </aside>
+    </aside>
+  )}
 
   <header>
     <h1 class="text-2xl md:text-3xl font-bold text-zinc-900 dark:text-zinc-100">
       {tr.sponsoring.page_title}
     </h1>
     <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-      {tr.sponsoring.page_subtitle}
-      <button id="replay-tour" type="button" class="ml-2 text-xs underline text-emerald-700 dark:text-emerald-400 hover:text-emerald-900">
-        {tr.sponsoring.tour_show_again}
-      </button>
+      {thirdPartyClosed ? tr.hidden_features.sponsoring_subtitle : tr.sponsoring.page_subtitle}
+      {!thirdPartyClosed && (
+        <button id="replay-tour" type="button" class="ml-2 text-xs underline text-emerald-700 dark:text-emerald-400 hover:text-emerald-900">
+          {tr.sponsoring.tour_show_again}
+        </button>
+      )}
     </p>
   </header>
 
@@ -122,11 +137,16 @@ const langJson = JSON.stringify(lang);
   <section id="pools-section" class="space-y-4">
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <h2 class="text-lg font-semibold">{lang === 'es' ? 'Pool de la plataforma' : 'Platform pool'}</h2>
-      <button id="pool-add-btn" type="button"
-        class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-sm font-medium min-h-[36px]">
-        {lang === 'es' ? 'Donar al pool' : 'Donate to pool'}
-      </button>
+      {!poolsClosed && (
+        <button id="pool-add-btn" type="button"
+          class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-sm font-medium min-h-[36px]">
+          {lang === 'es' ? 'Donar al pool' : 'Donate to pool'}
+        </button>
+      )}
     </div>
+    {poolsClosed && (
+      <p id="pools-closed" class="text-sm text-zinc-700 dark:text-zinc-300 max-w-2xl">{tr.hidden_features.pools_closed}</p>
+    )}
     <p class="text-xs text-zinc-600 dark:text-zinc-400 max-w-2xl">
       {lang === 'es'
         ? 'Dona N llamadas a un pool compartido. Cualquier usuario puede consumirlo (con un cap diario por persona). Tú sólo ves estadísticas agregadas — los beneficiarios son anónimos.'
@@ -234,16 +254,25 @@ const langJson = JSON.stringify(lang);
   <!-- Section A.5: Pending requests from beneficiaries -->
   <section id="requests-section" class="space-y-4">
     <h2 class="text-lg font-semibold">{tr.sponsoring.requests_section}</h2>
+    {thirdPartyClosed && (
+      <p id="requests-closed" class="text-sm text-zinc-700 dark:text-zinc-300 max-w-2xl">{tr.hidden_features.donations_closed}</p>
+    )}
     <ul id="requests-list" class="divide-y divide-zinc-200 dark:divide-zinc-800"></ul>
   </section>
 
   <!-- Section B: Beneficiaries -->
   <section id="bens-section" data-empty-msg={tr.sponsoring.beneficiaries_empty} class="space-y-4">
     <h2 class="text-lg font-semibold">{tr.sponsoring.beneficiaries_section}</h2>
-    <button id="add-ben-btn" type="button"
-      class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-sm font-medium">
-      {tr.sponsoring.add_beneficiary}
-    </button>
+    {thirdPartyClosed ? (
+      <p id="bens-closed" class="text-sm text-zinc-700 dark:text-zinc-300 max-w-2xl">
+        {tr.hidden_features.donations_closed} {tr.hidden_features.own_key_only}
+      </p>
+    ) : (
+      <button id="add-ben-btn" type="button"
+        class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-sm font-medium">
+        {tr.sponsoring.add_beneficiary}
+      </button>
+    )}
     <table class="min-w-full text-sm">
       <thead>
         <tr class="text-left text-zinc-600 dark:text-zinc-300">
@@ -418,6 +447,13 @@ const langJson = JSON.stringify(lang);
   import { showToast } from '../lib/toast';
   import { withMemberNames } from '../lib/member-name';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+
+  // Sponsoring others is taken out of the product (src/lib/hidden-features.ts):
+  // existing sponsorships stay manageable, approving a request is not offered.
+  const rootData = document.querySelector<HTMLElement>('[data-sponsoring-root]')?.dataset ?? {};
+  const thirdPartyClosed = rootData.thirdPartyClosed !== undefined;
+  // No new pool donations: an existing pool's total can go down, not up.
+  const poolsClosed = rootData.poolsClosed !== undefined;
 
   type I18nBag = {
     below_engagement_threshold: string;
@@ -976,12 +1012,14 @@ const langJson = JSON.stringify(lang);
     (document.getElementById('edit-pool-id')    as HTMLInputElement).value = input.id;
     (document.getElementById('edit-pool-cap')   as HTMLInputElement).value = String(input.cap);
     (document.getElementById('edit-pool-cap')   as HTMLInputElement).min   = String(input.used);
+    (document.getElementById('edit-pool-cap')   as HTMLInputElement).max   = poolsClosed ? String(input.cap) : '1000000';
+    (document.getElementById('edit-pool-cap')   as HTMLInputElement).dataset.current = String(input.cap);
     (document.getElementById('edit-pool-model') as HTMLInputElement).value = input.model;
     (document.getElementById('edit-pool-daily') as HTMLInputElement).value = String(input.daily);
     const hint = document.getElementById('edit-pool-cap-hint');
-    if (hint) hint.textContent = pageLang === 'es'
+    if (hint) hint.textContent = (pageLang === 'es'
       ? `Mínimo: ${input.used} (ya consumido).`
-      : `Minimum: ${input.used} (already used).`;
+      : `Minimum: ${input.used} (already used).`) + (poolsClosed ? ` ${rootData.poolCapNoRaise ?? ''}` : '');
     const errEl = document.getElementById('edit-pool-error');
     errEl?.classList.add('hidden');
     if (errEl) errEl.textContent = '';
@@ -997,6 +1035,11 @@ const langJson = JSON.stringify(lang);
     if (!id || !Number.isFinite(cap) || !model) return;
     const submit = document.getElementById('edit-pool-submit') as HTMLButtonElement;
     const errEl  = document.getElementById('edit-pool-error');
+    const current = Number((document.getElementById('edit-pool-cap') as HTMLInputElement).dataset.current);
+    if (poolsClosed && Number.isFinite(current) && cap > current) {
+      if (errEl) { errEl.textContent = rootData.poolCapNoRaise ?? ''; errEl.classList.remove('hidden'); }
+      return;
+    }
     submit.disabled = true;
     submit.textContent = tr.pool_mgmt_saving;
     try {
@@ -1468,7 +1511,7 @@ const langJson = JSON.stringify(lang);
           ${req.message ? `<div class="text-sm text-zinc-600 dark:text-zinc-400 mt-1 italic">"${escHtml(req.message)}"</div>` : ''}
         </div>
         <div class="flex gap-2 shrink-0">
-          <button data-approve="${escHtml(req.id)}" class="text-sm text-emerald-700 hover:text-emerald-900">${escHtml(tr.request_approve)}</button>
+          ${thirdPartyClosed ? '' : `<button data-approve="${escHtml(req.id)}" class="text-sm text-emerald-700 hover:text-emerald-900">${escHtml(tr.request_approve)}</button>`}
           <button data-reject="${escHtml(req.id)}" class="text-sm text-red-600 dark:text-red-400 hover:text-red-800">${escHtml(tr.request_reject)}</button>
         </div>`;
       list.appendChild(li);

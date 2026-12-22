@@ -4514,5 +4514,14 @@
       "long": "la Lista de Especies en Riesgo de la NOM-059-SEMARNAT-2026 (DOF, 21 de diciembre de 2026)",
       "source": "la lista de la NOM-059-SEMARNAT-2026"
     }
+  },
+  "hidden_features": {
+    "donations_closed": "Rastrum ya no acepta nuevas donaciones de identificaciones con IA de una persona a otra. Los patrocinios que ya existen siguen funcionando, y quienes participan en ellos todavía pueden verlos, pausarlos o revocarlos aquí.",
+    "pools_closed": "Rastrum ya no acepta nuevas donaciones al fondo de la comunidad. Los fondos que ya existen siguen funcionando hasta agotarse, y quienes donaron todavía pueden pausarlos aquí.",
+    "own_key_only": "Todavía puedes usar una clave guardada para tus propias identificaciones.",
+    "saved_keys_label": "Claves guardadas en el servidor y patrocinios existentes:",
+    "saved_keys_link": "Administrar",
+    "sponsoring_subtitle": "Tus claves de IA guardadas en el servidor, y los patrocinios y fondos que ya tienes.",
+    "pool_cap_no_raise": "El total se puede bajar, no subir: Rastrum ya no acepta nuevas donaciones al fondo."
   }
 }
