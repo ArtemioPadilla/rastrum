@@ -7,6 +7,7 @@
  *
  * Happy-path (real Supabase scan + identify EF fan-out) is skipped.
  */
+import { setErrorSinkClientForTests } from '../_shared/error-reporter.ts';
 import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
@@ -58,7 +59,12 @@ type RWorld = {
   failMark?: boolean;
   failOwnerRead?: boolean;
   old?: string[];
+  /** What identify answers (default: no result, {}). */
+  identify?: IdentifyStub;
+  /** Per observation, over `identify`. */
+  identifyFor?: Record<string, IdentifyStub>;
 };
+type IdentifyStub = { status: number; body: unknown } | { throws: unknown } | { bodyThrows: unknown };
 
 async function runRetry(w: RWorld) {
   const env = { CRON_SECRET: CRON, SUPABASE_URL: 'http://pg.test', SUPABASE_SERVICE_ROLE_KEY: 'role' };
@@ -74,8 +80,15 @@ async function runRetry(w: RWorld) {
     const req = input instanceof Request ? input : new Request(String(input), init);
     const u = new URL(req.url);
     if (u.pathname === '/functions/v1/identify') {
-      log.push(`identify:${(await req.json()).observation_id}`);
-      return reply({});
+      const id = (await req.json()).observation_id;
+      log.push(`identify:${id}`);
+      const stub = w.identifyFor?.[id] ?? w.identify ?? { status: 200, body: {} };
+      if ('throws' in stub) throw stub.throws;
+      if ('bodyThrows' in stub) {
+        const why = stub.bodyThrows;
+        return new Response(new ReadableStream({ start(c) { c.error(why); } }), { status: 200 });
+      }
+      return reply(stub.body, stub.status);
     }
     if (u.pathname === '/rest/v1/observations' && req.method === 'GET') {
       query = u.searchParams;
@@ -100,11 +113,16 @@ async function runRetry(w: RWorld) {
     if (u.pathname === '/rest/v1/media_files') return reply({ url: 'https://media.rastrum.org/x.jpg', media_type: 'photo' });
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
+  const errors: Array<Record<string, unknown>> = [];
+  setErrorSinkClientForTests({
+    from: () => ({ insert: (row) => { errors.push(row); return Promise.resolve({ error: null }); } }),
+  });
   try {
     const res = await handler(authedPost());
     await new Promise((r) => setTimeout(r, 0));
-    return { status: res.status, body: await res.json(), log, query: query as URLSearchParams | null, abandonQuery: abandonQuery as URLSearchParams | null };
+    return { status: res.status, body: await res.json(), log, errors, query: query as URLSearchParams | null, abandonQuery: abandonQuery as URLSearchParams | null };
   } finally {
+    setErrorSinkClientForTests(undefined);
     globalThis.fetch = original;
     for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
   }
@@ -162,4 +180,135 @@ Deno.test('retry-unidentified: abandons every row past 30 days in one update, wh
   assertEquals(Math.abs(cut - 30 * 86_400_000) < 60_000, true);
   // The batch itself only holds rows younger than that.
   assertEquals((r.query!.getAll('observed_at')).some((v) => v.startsWith('gte.')), true);
+});
+
+for (const [label, identify, status, field] of [
+  ['identify saved it', { status: 200, body: { persisted: true } }, 200, 'identified'],
+  ['identify answered without saving it', { status: 200, body: { persisted: false, persist_skipped_reason: 'write_failed' } }, 500, 'not_saved'],
+  ['identify failed', { status: 502, body: { error: 'upstream' } }, 500, 'identify_failed'],
+  ['identify recognised nothing', { status: 200, body: { error: 'identification_failed' } }, 200, null],
+  ['no engine could be used', { status: 200, body: { error: 'no_id_engine_available' } }, 200, 'no_engine'],
+  ['the only photo sent cannot be read', { status: 422, body: { error: 'image_unreadable' } }, 200, 'unusable'],
+  ['the only request sent was rejected as invalid', { status: 400, body: { error: 'invalid_observation_id' } }, 200, 'unusable'],
+  ['the only provider has no key', { status: 200, body: { error: 'plantnet_no_result', cascade_attempts: [{ provider: 'plantnet', confidence: null, error: 'no key' }] } }, 200, 'no_engine'],
+  ['the gateway refused the call', { status: 401, body: { msg: 'invalid jwt' } }, 500, 'identify_failed'],
+  ['identify is rate limited', { status: 429, body: { error: 'rate_limited' } }, 500, 'identify_failed'],
+  ['a provider errored', { status: 200, body: { error: 'identification_failed', cascade_attempts: [{ provider: 'plantnet', confidence: null, error: 'HTTP 429' }] } }, 500, 'identify_failed'],
+  ['every provider ran and found nothing', { status: 200, body: { error: 'identification_failed', cascade_attempts: [{ provider: 'claude_haiku', confidence: null }] } }, 200, null],
+  ['the only call ran out of time', { throws: new DOMException('timed out', 'TimeoutError') }, 200, 'timed_out'],
+  ['the only call ran out of time while answering', { bodyThrows: new DOMException('timed out', 'TimeoutError') }, 200, 'timed_out'],
+  ['the answer from identify broke off', { bodyThrows: new TypeError('connection reset') }, 500, 'identify_failed'],
+  ['the call to identify failed', { throws: new TypeError('connection reset') }, 500, 'identify_failed'],
+  ['the observation was deleted meanwhile', { status: 200, body: { persisted: false, persist_skipped_reason: 'observation_not_found' } }, 200, null],
+] as const) {
+  Deno.test(`retry-unidentified: when ${label}, the run says so (${status})`, async () => {
+    const r = await runRetry({ obs: [{ id: 'o1', observer_id: 'dormant', observed_at: recent() }], identify });
+    assertEquals(r.status, status);
+    assertEquals(r.body.queued, 1);
+    for (const f of ['identified', 'not_saved', 'identify_failed', 'timed_out', 'no_engine', 'unusable']) assertEquals(r.body[f], f === field ? 1 : 0, f);
+  });
+}
+
+Deno.test('retry-unidentified: classifyIdentifyAnswer', async () => {
+  const { classifyIdentifyAnswer } = await import('./index.ts');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: true }), 'identified');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: false, persist_skipped_reason: 'write_failed' }), 'not_saved');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: false, persist_skipped_reason: 'owner_lookup_failed' }), 'not_saved');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: false, persist_skipped_reason: 'observation_not_found' }), 'gone');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'plantnet_no_result' }), 'no_result');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'no_id_engine_available' }), 'no_engine');
+  assertEquals(classifyIdentifyAnswer(200, null), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(422, { error: 'image_unreadable' }), 'unusable');
+  assertEquals(classifyIdentifyAnswer(400, {}), 'unusable');
+  assertEquals(classifyIdentifyAnswer(403, {}), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(404, {}), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(503, {}), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'identification_failed', cascade_attempts: [{ error: 'x' }] }), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'identification_failed', cascade_attempts: [{ confidence: 0.1 }] }), 'no_result');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'plantnet_no_result', cascade_attempts: [{ error: 'no key' }] }), 'no_engine');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'no_id_engine_available', cascade_attempts: [{ error: 'HTTP 429' }] }), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'identification_failed', cascade_attempts: [{ error: 'no key' }, { error: 'HTTP 529' }] }), 'identify_failed');
+});
+
+Deno.test('retry-unidentified: classifyIdentifyError', async () => {
+  const { classifyIdentifyError } = await import('./index.ts');
+  assertEquals(classifyIdentifyError(new DOMException('t', 'TimeoutError')), 'timed_out');
+  assertEquals(classifyIdentifyError(new DOMException('a', 'AbortError')), 'identify_failed');
+  assertEquals(classifyIdentifyError(new TypeError('reset')), 'identify_failed');
+  assertEquals(classifyIdentifyError('x'), 'identify_failed');
+});
+
+const three = () => ['o1', 'o2', 'o3'].map((id) => ({ id, observer_id: 'dormant', observed_at: recent() }));
+Deno.test('retry-unidentified: when every call of the batch timed out, the run fails (500, error row)', async () => {
+  const r = await runRetry({ obs: three(), identify: { throws: new DOMException('timed out', 'TimeoutError') } });
+  assertEquals(r.status, 500);
+  assertEquals(r.body.timed_out, 3);
+  assertEquals((r.errors[0].context as Record<string, unknown>).severity, 'error');
+});
+
+Deno.test('retry-unidentified: every photo of the batch unreadable is a warning (a blob can be gone)', async () => {
+  const r = await runRetry({ obs: three(), identify: { status: 422, body: { error: 'image_unreadable' } } });
+  assertEquals(r.status, 200);
+  assertEquals(r.body.unusable, 3);
+  assertEquals((r.errors[0].context as Record<string, unknown>).severity, 'warn');
+});
+
+Deno.test('retry-unidentified: no engine configured is a warning row, the run stays 200', async () => {
+  const r = await runRetry({ obs: three(), identify: { status: 200, body: { error: 'no_id_engine_available' } } });
+  assertEquals(r.status, 200);
+  assertEquals(r.body.no_engine, 3);
+  assertEquals(r.errors.length, 1);
+  assertEquals((r.errors[0].context as Record<string, unknown>).severity, 'warn');
+  assertEquals((r.errors[0].context as Record<string, unknown>).no_engine, 3);
+});
+
+Deno.test('retry-unidentified: some unreadable photos are a warning, the run stays 200', async () => {
+  const r = await runRetry({
+    obs: [
+      { id: 'o1', observer_id: 'dormant', observed_at: recent() },
+      { id: 'o2', observer_id: 'dormant', observed_at: recent() },
+    ],
+    identifyFor: {
+      o1: { status: 422, body: { error: 'image_unreadable' } },
+      o2: { status: 200, body: { persisted: true } },
+    },
+  });
+  assertEquals(r.status, 200);
+  assertEquals([r.body.unusable, r.body.identified], [1, 1]);
+  assertEquals(r.errors.length, 1);
+  assertEquals((r.errors[0].context as Record<string, unknown>).severity, 'warn');
+});
+
+Deno.test('retry-unidentified: callTimeoutMs shares one deadline, with a floor', async () => {
+  const { callTimeoutMs } = await import('./index.ts');
+  assertEquals(callTimeoutMs(100_000, 0), 100_000);
+  assertEquals(callTimeoutMs(100_000, 40_000), 60_000);
+  assertEquals(callTimeoutMs(100_000, 99_000), 5_000);
+  assertEquals(callTimeoutMs(100_000, 120_000), 5_000);
+});
+
+Deno.test('retry-unidentified: some calls timing out is a warning, the run stays 200', async () => {
+  const r = await runRetry({
+    obs: [
+      { id: 'o1', observer_id: 'dormant', observed_at: recent() },
+      { id: 'o2', observer_id: 'dormant', observed_at: recent() },
+    ],
+    identifyFor: {
+      o1: { throws: new DOMException('timed out', 'TimeoutError') },
+      o2: { status: 200, body: { persisted: true } },
+    },
+  });
+  assertEquals(r.status, 200);
+  assertEquals([r.body.timed_out, r.body.identified], [1, 1]);
+  assertEquals(r.errors.length, 1);
+  assertEquals(r.errors[0].code, 'identify_not_saved');
+  assertEquals((r.errors[0].context as Record<string, unknown>).severity, 'warn');
+});
+
+Deno.test('retry-unidentified: a failed call records an error row; a clean run records none', async () => {
+  const bad = await runRetry({ obs: [{ id: 'o1', observer_id: 'dormant', observed_at: recent() }], identify: { status: 502, body: {} } });
+  assertEquals(bad.errors.length, 1);
+  assertEquals((bad.errors[0].context as Record<string, unknown>).severity, 'error');
+  const ok = await runRetry({ obs: [{ id: 'o1', observer_id: 'dormant', observed_at: recent() }], identify: { status: 200, body: { persisted: true } } });
+  assertEquals(ok.errors.length, 0);
 });

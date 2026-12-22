@@ -119,3 +119,96 @@ Deno.test('identify: the AI provider gets an approximate place, never the precis
   for (const body of sent) assert(!/19\.43|99\.13/.test(body), 'precise coordinates sent');
   assert(!sent[1].includes('location'));
 });
+
+// A forced PlantNet call that PlantNet could not answer (auth, quota, 5xx)
+// says so in cascade_attempts; a 4xx about the photo stays a plain no-result.
+for (const [plantnetStatus, attempts] of [
+  [401, [{ provider: 'plantnet', confidence: null, error: 'HTTP 401' }]],
+  [429, [{ provider: 'plantnet', confidence: null, error: 'HTTP 429' }]],
+  [503, [{ provider: 'plantnet', confidence: null, error: 'HTTP 503' }]],
+  [404, undefined],
+  [400, undefined],
+  [413, undefined],
+] as const) {
+  Deno.test(`identify: forced PlantNet answering ${plantnetStatus} → plantnet_no_result, attempts ${attempts ? 'carry the failure' : 'absent'}`, async () => {
+    const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+    for (const [k] of savedEnv) Deno.env.delete(k);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response('{}', { status: plantnetStatus }));
+    let body: Record<string, unknown>;
+    try {
+      const res = await handler(new Request(URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          observation_id: 'cascade-only',
+          image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+          force_provider: 'plantnet',
+          client_keys: { plantnet: 'pn-test-key' },
+        }),
+      }));
+      assertEquals(res.status, 200);
+      body = await res.json();
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+    }
+    assertEquals(body.error, 'plantnet_no_result');
+    assertEquals(body.cascade_attempts, attempts);
+    assert(!JSON.stringify(body).includes('pn-test-key'), 'key must never be answered');
+  });
+}
+
+Deno.test('identify: forced PlantNet with no key → the attempt says "no key", nothing is fetched', async () => {
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'PLANTNET_API_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
+  const originalFetch = globalThis.fetch;
+  let fetched = 0;
+  globalThis.fetch = () => { fetched++; return Promise.resolve(new Response('{}', { status: 500 })); };
+  let body: Record<string, unknown>;
+  try {
+    const res = await handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        observation_id: 'cascade-only',
+        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        force_provider: 'plantnet',
+      }),
+    }));
+    body = await res.json();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+  }
+  assertEquals(fetched, 0);
+  assertEquals(body.cascade_attempts, [{ provider: 'plantnet', confidence: null, error: 'no key' }]);
+});
+
+Deno.test('identify: cascade with a plant hint — a PlantNet that could not answer is an errored attempt', async () => {
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response('{}', { status: 429 }));
+  let body: Record<string, unknown>;
+  try {
+    const res = await handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        observation_id: 'cascade-only',
+        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        cascade: true,
+        user_hint: 'fungi',
+        client_keys: { plantnet: 'pn-test-key' },
+      }),
+    }));
+    body = await res.json();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+  }
+  const attempts = body.cascade_attempts as Array<{ provider: string; error?: string }>;
+  assertEquals(attempts.find((a) => a.provider === 'plantnet')?.error, 'HTTP 429');
+  assert(!JSON.stringify(body).includes('pn-test-key'), 'key must never be answered');
+});

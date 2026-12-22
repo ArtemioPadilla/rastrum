@@ -42,6 +42,11 @@ const tr = t(lang);
 
   <ul class="watchlist-list space-y-2"></ul>
 
+  <div class="watchlist-error hidden rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 p-4 text-center text-sm" role="alert">
+    <p class="text-red-800 dark:text-red-300">{tr.common.load_error}</p>
+    <button type="button" class="watchlist-retry mt-2 underline font-medium text-red-800 dark:text-red-300">{tr.common.retry}</button>
+  </div>
+
   <p class="watchlist-empty hidden rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
     {tr.social.no_activity}
   </p>
@@ -49,6 +54,7 @@ const tr = t(lang);
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { formatTimeAgo } from '../lib/social';
   import { memberNames } from '../lib/member-name';
 
@@ -109,6 +115,23 @@ const tr = t(lang);
     const markBtn = root.querySelector('.watchlist-mark-read') as HTMLButtonElement | null;
     const skeletonEl = root.querySelector('.watchlist-skeleton') as HTMLElement | null;
     const hideSkeleton = () => skeletonEl?.classList.add('hidden');
+    const errorEl = root.querySelector('.watchlist-error') as HTMLElement | null;
+    errorEl?.classList.add('hidden');
+    // A failed read is not "no activity": say so, and "Try again" reloads.
+    // Everything that can fail runs before any listener is wired.
+    const failed = (what: string, err: unknown) => {
+      hideSkeleton();
+      logLoadFailure(what, err);
+      errorEl?.classList.remove('hidden');
+      const retry = root.querySelector('.watchlist-retry') as HTMLButtonElement | null;
+      if (retry) {
+        retry.onclick = () => {
+          errorEl?.classList.add('hidden');
+          skeletonEl?.classList.remove('hidden');
+          wire(root).catch((e) => failed('watchlist', e));
+        };
+      }
+    };
 
     let supabase;
     try { supabase = getSupabase(); } catch { hideSkeleton(); return; }
@@ -119,10 +142,12 @@ const tr = t(lang);
     const since = new Date();
     since.setDate(since.getDate() - 30);
 
-    const { data: follows } = await supabase
+    const { data: follows, error: followsError } = await supabase
       .from('follows')
       .select('followee_id')
       .eq('follower_id', user.id);
+    // Without the follows the feed would quietly show only this person's own.
+    if (followsError) { failed('watchlist follows', followsError); return; }
     const followeeIds = (follows ?? []).map(f => f.followee_id as string);
 
     const actorPool = Array.from(new Set([user.id, ...followeeIds]));
@@ -132,13 +157,14 @@ const tr = t(lang);
       return;
     }
 
-    const { data: events } = await supabase
+    const { data: events, error: eventsError } = await supabase
       .from('activity_events')
       .select('id, actor_id, subject_id, kind, payload, created_at, read_at')
       .in('actor_id', actorPool)
       .gte('created_at', since.toISOString())
       .order('created_at', { ascending: false })
       .limit(50);
+    if (eventsError) { failed('watchlist activity', eventsError); return; }
 
     const rows = (events ?? []) as ActivityRow[];
     hideSkeleton();
@@ -148,10 +174,12 @@ const tr = t(lang);
     }
 
     const authorIds = Array.from(new Set(rows.map(r => r.actor_id)));
-    const { data: usersData } = await supabase
+    const { data: usersData, error: usersError } = await supabase
       .from('users')
       .select('id, username, avatar_url')
       .in('id', authorIds);
+    // Without names the activity still lists.
+    if (usersError) logLoadFailure('watchlist authors', usersError);
     const authorNames = await memberNames(authorIds);
     const authors: Record<string, Author> = {};
     for (const u of usersData ?? []) {

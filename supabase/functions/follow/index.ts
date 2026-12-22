@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { isNoRow } from '../_shared/no-row.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -80,7 +81,7 @@ export async function handler(req: Request): Promise<Response> {
       .from('users').select('profile_privacy').eq('id', target).single();
     // Without the target's privacy setting, an approval-only profile would be
     // followed at once; "no such user" (PGRST116) keeps today's answer.
-    if (targetErr && targetErr.code !== 'PGRST116') return json({ error: 'target_read_failed' }, 503);
+    if (targetErr && !isNoRow(targetErr)) return json({ error: 'target_read_failed' }, 503);
 
     const profileMode = (target_user?.profile_privacy as Record<string, string> | null)
       ?.profile ?? 'signed_in';
