@@ -47,7 +47,7 @@ const tr = t(lang) as any;
       <div>
         <label class="block text-sm font-medium mb-1">{tr.tokens.scopes_label}</label>
         <div class="flex flex-wrap gap-3">
-          {['observe', 'identify', 'export', 'status', 'admin', 'read_all'].map(scope => (
+          {['observe', 'identify', 'export', 'status', 'admin'].map(scope => (
             <label
               class:list={['flex items-center gap-2 text-sm cursor-pointer', scope === 'admin' && 'hidden']}
               data-admin-scope={scope === 'admin' ? '' : undefined}

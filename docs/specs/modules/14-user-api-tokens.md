@@ -46,8 +46,10 @@ Example: `rst_a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4`
 | `observe` | Create / read own observations |
 | `identify` | Call photo ID pipeline |
 | `export` | Export Darwin Core / CONANP CSV |
-| `read_all` | Read public observations (no write) |
+| `status` | Aggregate public platform counts (MCP `get_platform_status`) |
 | `admin` | Offered to admins only: the tokens function checks `has_role(uid, 'admin')` on create, and the tokens page shows it to admins only |
+
+The list lives in `supabase/functions/_shared/token-scopes.ts`. `read_all` is retired: it is no longer offered and nothing checks it, but tokens that carry it keep working. Every API route and MCP tool checks one of the scopes above (`api/index.test.ts`, `mcp/index.test.ts`).
 
 ---
 
