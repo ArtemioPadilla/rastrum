@@ -256,7 +256,7 @@ function batchStub(queue: unknown[] | 'error', weather: (u: URL) => Response, op
       seen.updates.push({ id: (u.searchParams.get('id') ?? '').replace(/^eq\./, ''), body: await req.json() });
       return new Response(null, { status: 204 });
     }
-    if (u.pathname === '/rest/v1/api_usage' && req.method === 'POST') {
+    if (u.pathname === '/rest/v1/job_heartbeats' && req.method === 'POST') {
       if (opts.failMark) return json(500, { message: 'x' });
       const b = await req.json();
       seen.marks.push(...(Array.isArray(b) ? b : [b]));
@@ -381,9 +381,9 @@ Deno.test({ name: 'enrich-environment batch: a failed update is not counted agai
 Deno.test({ name: 'enrich-environment batch: a run that did its work leaves a mark for the heartbeat; a failed one does not', ...loose, fn: async () => {
   const empty = await runBatch([]);
   assertEquals(empty.status, 200);
-  assertEquals(empty.seen.marks.map((m) => [m.provider, m.used, (m.raw as Record<string, number>).processed]), [['open-meteo-enrich', 0, 0]]);
+  assertEquals(empty.seen.marks.map((m) => [m.job, (m.detail as Record<string, number>).processed]), [['enrich-environment-nightly', 0]]);
   const two = await runBatch([qrow(ID(1)), qrow(ID(2), { observed_at: '2026-05-02T12:00:00Z' })]);
-  assertEquals(two.seen.marks[0].used, 2);
+  assertEquals((two.seen.marks[0].detail as Record<string, number>).weather_requests, 2);
   const q = await runBatch('error');
   assertEquals([q.status, q.seen.marks.length], [500, 0]);
   const down = await runBatch([qrow(ID(1))], () => new Response('busy', { status: 503 }));

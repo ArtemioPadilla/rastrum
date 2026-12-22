@@ -63,6 +63,9 @@
 --                     bar happen once the account comes of age.
 --   v17 (2026-12-22): added 'enrich-environment-nightly' (02:47 UTC): moon and
 --                     weather for up to 50 observations still missing them.
+--   v18 (2026-12-22): added 'github-scheduler-watch-daily' (09:37 UTC), plain
+--                     SQL: tells admins in the app when GitHub's scheduler
+--                     stops running ops-heartbeat.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -339,6 +342,18 @@ BEGIN
     $$ SELECT public.recheck_pending_research_grade(); $$
   );
 
+  -- 18. github-scheduler-watch-daily — 09:37 UTC
+  --     Plain SQL: Supabase's clock watching GitHub's. If ops-heartbeat.yml
+  --     has not written its job_heartbeats row for 24 h, admins get one
+  --     in-app notification per outage (docs/runbooks/ops-alerts.md).
+  PERFORM cron.unschedule('github-scheduler-watch-daily')
+    FROM cron.job WHERE jobname = 'github-scheduler-watch-daily';
+  PERFORM cron.schedule(
+    'github-scheduler-watch-daily',
+    '37 9 * * *',
+    $$ SELECT public.check_github_scheduler_heartbeat(); $$
+  );
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -356,7 +371,8 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'recompute-taxa-cache-nightly',
                   'ai-accuracy-weekly',
                   'sync-gbif-regional-baseline-nightly',
-                  'weekly-validator-thanks', 'research-grade-recheck-daily')
+                  'weekly-validator-thanks', 'research-grade-recheck-daily',
+                  'enrich-environment-nightly', 'github-scheduler-watch-daily')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.

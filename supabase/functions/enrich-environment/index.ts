@@ -106,21 +106,18 @@ type Db = ReturnType<typeof createClient>;
 
 /**
  * The run's mark for the ops heartbeat (scripts/sql/heartbeat-stale-artefacts.sql):
- * one api_usage row per day, written by a run that did its work (an empty
- * queue counts; a failed queue read, an outage or a failed write does not),
- * so a job that keeps failing goes stale there too. Counts only. Hidden from
- * the console's API-quota view.
+ * this job's job_heartbeats row, written by a run that did its work (an
+ * empty queue counts; a failed queue read, an outage or a failed write does
+ * not), so a job that keeps failing goes stale there too. Counts only.
  */
-export const RUN_MARK_PROVIDER = 'open-meteo-enrich';
+export const HEARTBEAT_JOB = 'enrich-environment-nightly';
 
-async function markRun(db: Db, now: Date, requests: number, counts: Record<string, number>): Promise<boolean> {
-  const { error } = await db.from('api_usage').upsert({
-    date: now.toISOString().slice(0, 10),
-    provider: RUN_MARK_PROVIDER,
-    used: requests,
-    raw: counts,
-    recorded_at: now.toISOString(),
-  }, { onConflict: 'date,provider' });
+async function markRun(db: Db, now: Date, counts: Record<string, number>): Promise<boolean> {
+  const { error } = await db.from('job_heartbeats').upsert({
+    job: HEARTBEAT_JOB,
+    last_ok_at: now.toISOString(),
+    detail: counts,
+  }, { onConflict: 'job' });
   if (error) await recordFunctionError(FN, 'run_mark_failed', { err: error.message });
   return !error;
 }
@@ -214,7 +211,7 @@ async function runBatch(db: Db, now: Date): Promise<Response> {
 
   // Not 2xx when the run could not do its work: the ops heartbeat alerts on it.
   const workFailed = outages > 0 || c.update_failed > 0 || c.attempt_write_failed > 0;
-  const marked = workFailed ? false : await markRun(db, now, c.weather_requests, c);
+  const marked = workFailed ? false : await markRun(db, now, c);
   const failed = workFailed || !marked;
   return json({ ok: !failed, ...c }, failed ? 502 : 200);
 }

@@ -147,3 +147,21 @@ describe('cron jobs that ran but left no result', () => {
     expect(job).toContain('want="admin-health-digest-weekly enrich-environment-nightly gc_orphan_media plantnet-quota-daily refresh-taxon-rarity-nightly"');
   });
 });
+
+describe('each side watches the other', () => {
+  const run = stepRun('ops-heartbeat.yml', 'Check cron, pg_net and function_errors');
+  const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8');
+  const cron = readFileSync(join(ROOT, 'docs/specs/infra/cron-schedules.sql'), 'utf8');
+
+  it('ops-heartbeat writes its job_heartbeats row after every check, before it exits', () => {
+    const write = run.indexOf("VALUES ('ops-heartbeat', now()");
+    expect(write).toBeGreaterThan(run.lastIndexOf('report "'));
+    expect(write).toBeLessThan(run.lastIndexOf('exit "$status"'));
+    expect(run).toContain('ON CONFLICT (job) DO UPDATE');
+  });
+
+  it('pg_cron checks that row daily with the function the SQL tests exercise', () => {
+    expect(cron).toMatch(/cron\.schedule\(\s*'github-scheduler-watch-daily',\s*'\d+ \d+ \* \* \*',\s*\$\$ SELECT public\.check_github_scheduler_heartbeat\(\); \$\$/);
+    expect(schema).toContain('CREATE OR REPLACE FUNCTION public.check_github_scheduler_heartbeat(');
+  });
+});

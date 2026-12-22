@@ -12268,6 +12268,92 @@ REVOKE EXECUTE ON FUNCTION public.environment_backfill_queue(integer) FROM PUBLI
 GRANT EXECUTE ON FUNCTION public.environment_backfill_queue(integer) TO service_role;
 
 -- ====================================================================
+-- Each side watches the other (docs/runbooks/ops-alerts.md).
+-- One row per watched job: the last time it ran and did its work. Written
+-- by enrich-environment-nightly (pg_cron) and by ops-heartbeat.yml (GitHub's
+-- scheduler); read by the GitHub heartbeat (heartbeat-stale-artefacts.sql)
+-- and by check_github_scheduler_heartbeat() below (pg_cron). detail holds
+-- counts only. alerted_at: when admins were told this row went stale.
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.job_heartbeats (
+  job         text        PRIMARY KEY,
+  last_ok_at  timestamptz NOT NULL,
+  detail      jsonb       NOT NULL DEFAULT '{}',
+  alerted_at  timestamptz
+);
+ALTER TABLE public.job_heartbeats ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.job_heartbeats FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.job_heartbeats TO service_role;
+-- The first apply starts each watched job's clock, so the heartbeat does not
+-- report a job that simply has not had its first run yet; a job that never
+-- writes is reported one window later. Later applies change nothing.
+INSERT INTO public.job_heartbeats (job, last_ok_at)
+VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now())
+ON CONFLICT (job) DO NOTHING;
+
+-- Daily, from pg_cron (plain SQL, no Edge Function): is GitHub's scheduler
+-- still running ops-heartbeat? When its row is older than p_max_age, every
+-- active admin gets one 'ops_watch_stale' notification (the header bell,
+-- on every page), once per outage. When the row is fresh again those
+-- notifications are marked read. A missing row starts the clock, so a
+-- heartbeat that never reports alerts p_max_age later. Raises when there
+-- is no admin to tell, so the cron run fails instead of passing silently.
+-- Returns what it did: ok | started | alerted:<n> | already_told | cleared.
+CREATE OR REPLACE FUNCTION public.check_github_scheduler_heartbeat(p_max_age interval DEFAULT interval '24 hours')
+RETURNS text
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r       public.job_heartbeats%ROWTYPE;
+  v_told  integer;
+  v_out   text;
+BEGIN
+  SELECT * INTO r FROM public.job_heartbeats WHERE job = 'ops-heartbeat' FOR UPDATE;
+  IF NOT FOUND THEN
+    INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+    VALUES ('ops-heartbeat', now(), '{"started_by":"pg_cron"}')
+    ON CONFLICT (job) DO NOTHING;
+    v_out := 'started';
+  ELSIF r.last_ok_at >= now() - p_max_age THEN
+    IF r.alerted_at IS NOT NULL THEN
+      UPDATE public.notifications SET read_at = now()
+       WHERE kind = 'ops_watch_stale' AND read_at IS NULL;
+      UPDATE public.job_heartbeats SET alerted_at = NULL WHERE job = 'ops-heartbeat';
+      v_out := 'cleared';
+    ELSE
+      v_out := 'ok';
+    END IF;
+  ELSIF r.alerted_at IS NOT NULL THEN
+    v_out := 'already_told';
+  ELSE
+    INSERT INTO public.notifications (user_id, kind, payload)
+    SELECT DISTINCT ur.user_id, 'ops_watch_stale',
+           jsonb_build_object('job', 'ops-heartbeat', 'last_ok_at', r.last_ok_at)
+      FROM public.user_roles ur
+     WHERE ur.role = 'admin'
+       AND (ur.revoked_at IS NULL OR ur.revoked_at > now())
+       AND (ur.expires_at IS NULL OR ur.expires_at > now());
+    GET DIAGNOSTICS v_told = ROW_COUNT;
+    IF v_told = 0 THEN
+      RAISE EXCEPTION 'check_github_scheduler_heartbeat: ops-heartbeat is stale and there is no admin to tell';
+    END IF;
+    UPDATE public.job_heartbeats SET alerted_at = now() WHERE job = 'ops-heartbeat';
+    v_out := 'alerted:' || v_told;
+  END IF;
+
+  -- The watcher's own row, so the GitHub side can see pg_cron running it.
+  INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+  VALUES ('github-scheduler-watch', now(), jsonb_build_object('outcome', split_part(v_out, ':', 1)))
+  ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
+  RETURN v_out;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.check_github_scheduler_heartbeat(interval) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_github_scheduler_heartbeat(interval) TO service_role;
+
+-- ====================================================================
 -- #852 — daily_challenge_for_user RPC
 -- Returns ONE taxon per UTC day per user: region-filtered, rarity<=3,
 -- deterministic via md5 seeding so device-refreshes get same result.
@@ -14124,7 +14210,8 @@ ALTER TABLE public.notifications
     'identification','badge','digest',
     'vertex_token_expiring',
     'ban_received','ban_lifted','appeal_rejected',
-    'expert_id_lottery_win'
+    'expert_id_lottery_win',
+    'ops_watch_stale'
   ));
 
 -- One lottery winner per ISO week, enforced by the database: the EF's own

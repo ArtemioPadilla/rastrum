@@ -1705,6 +1705,7 @@
       "kind_follow_accepted": "{{actor}} accepted your follow request",
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
+      "kind_ops_watch_stale": "GitHub has not run the ops heartbeat for over a day, so Rastrum's scheduled checks may have stopped. Open GitHub Actions to look.",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
       "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
       "requests_title": "Follow requests",

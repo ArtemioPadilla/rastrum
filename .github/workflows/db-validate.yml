@@ -624,6 +624,10 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/species-lists.sql
 
+      - name: Run job-heartbeats suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/job-heartbeats.sql
+
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert
         # weight on an ancestor, research-grade floor). Rolled back.
