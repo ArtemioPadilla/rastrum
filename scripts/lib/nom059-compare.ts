@@ -147,7 +147,7 @@ export function compare(oldCsv: string, newCsv: string): Comparison {
 
 const byName = (a: Nom059Row, b: Nom059Row) =>
   a.group.localeCompare(b.group) || publishedName(a).localeCompare(publishedName(b));
-const cell = (s: string) => s.replace(/\|/g, '\\|');
+const cell = (s: string) => s.replace(/[\\|]/g, (ch) => '\\' + ch);
 const nm = (r: Nom059Row) => `*${cell(publishedName(r))}*`;
 
 export function renderComparison(c: Comparison, oldLabel: string, newLabel: string): string {
