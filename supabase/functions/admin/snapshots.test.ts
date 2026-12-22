@@ -82,7 +82,7 @@ Deno.test({ name: 'admin snapshots: a failed before read stops an action that wo
 } });
 
 Deno.test({ name: 'admin snapshots: a target that does not exist is still "not found", not a failed read', ...loose, fn: async () => {
-  const s = stub({ '/rest/v1/observation_comments': [{ status: 406, body: { code: 'PGRST116', message: 'no rows' } }] });
+  const s = stub({ '/rest/v1/observation_comments': [{ status: 406, body: { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: 'The result contains 0 rows' } }] });
   try {
     const res = await call('comment.hide', { comment_id: COMMENT });
     assertEquals(res.status, 500);

@@ -10,7 +10,7 @@
  *     not undone or reported as failed for it.
  */
 
-export type ReadError = { message: string; code?: string } | null;
+export type ReadError = { message: string; code?: string; details?: string | null } | null;
 
 export interface SnapshotUnavailable {
   snapshot_unavailable: true;
@@ -18,9 +18,14 @@ export interface SnapshotUnavailable {
   code: string | null;
 }
 
-/** .single() reports "no row" as PGRST116: that is not a failed read. */
+/**
+ * .single() reports "no row" as PGRST116 ("The result contains 0 rows"):
+ * that is not a failed read. PGRST116 for more than one row is.
+ */
 export function readFailed(error: ReadError): boolean {
-  return !!error && error.code !== 'PGRST116';
+  if (!error) return false;
+  if (error.code !== 'PGRST116') return true;
+  return !/\b0 rows\b/.test(`${error.details ?? ''} ${error.message}`);
 }
 
 /** Before an action writes: a failed read stops it. */
