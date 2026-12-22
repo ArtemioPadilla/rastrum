@@ -115,6 +115,47 @@ smoke script will treat it as "not configured" and skip it. Don't
 delete the env-var line from the workflows — that's a permanent change
 that's harder to undo cleanly.
 
+## Nightly visitor test (production)
+
+`nightly-visitor.yml` ("Nightly visitor test", 04:23 UTC) runs
+`tests/e2e/prod-visitor.spec.ts` against https://rastrum.org as a signed-out
+visitor:
+
+1. opens the first species page listed on `/en/species/`;
+2. puts `public/demo/dahlia-coccinea.jpg` (CC0, see
+   `onboarding-events.md`) through `/en/identify/`, and expects a name or
+   PlantNet's own "no result" message;
+3. opens the first observation on `/en/explore/recent/`;
+4. checks its own guard: a database write, a paid-AI request and any
+   identify call past the first are refused, at no cost.
+
+**What it may not do, enforced in the test.** The page's network is routed.
+Reads go through. `identify` goes through once, and only as the free
+PlantNet request (`observation_id: 'cascade-only'`, `force_provider:
+'plantnet'`, no keys). Writes (anything but GET/HEAD/OPTIONS to the
+database, storage, auth or another Edge Function, except RPC reads) and
+paid AI hosts are refused, and a refused request fails the test by name. The
+photo goes to `identify` only; it is never stored. So a run costs at most one free
+PlantNet call and writes nothing.
+
+**Re-running.**
+- Playwright retries are off.
+- The workflow is not in `RERUN_SAFE`, so ops-alert never re-runs it.
+- A manual run (Actions → Nightly visitor test → Run workflow) spends one
+  more call.
+
+**When it fails**, the `ops-alert: Nightly visitor test` issue opens. The
+failure line names the stop that broke:
+- a species page that did not render;
+- `identify answered with an error status`, or neither a name nor
+  `plantnet_no_result`;
+- an observation page that showed its error block;
+- a refused request, such as `POST /rest/v1/...`, meaning the visitor flow
+  started writing.
+
+Screenshots are uploaded as `nightly-visitor-results` (7 days); traces are
+off, so no request bodies are kept.
+
 ## See also
 
 - `infra/smoke-model-assets.sh` — the script itself
