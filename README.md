@@ -96,7 +96,7 @@ no manipulative variable rewards, no toxic leaderboards.
 - **Golden-hour kairos** — opt-in Web Push 30 min before sunset; max 1/day; cron `kairos-fire-15min`. Other triggers (after-rain, migration, lunar) are tracked v1.1 follow-ups.
 - **Field surprises** — opt-in catalog of 3 fixed kinds (`dato_curioso`, `rarito`, `comunidad_activa_hoy`); 1/day cap; rules disclosed at `/docs/surprises`.
 
-Roadmap details: [`docs/progress.json`](docs/progress.json) v1.1.5 phase. Conventions: [`CLAUDE.md`](CLAUDE.md) "Persuasive Tech (Fogg) — v1.1.5".
+Roadmap details: [`docs/progress.json`](docs/progress.json) v1.1.5 phase. Conventions: [`AGENTS.md`](AGENTS.md) "Persuasive Tech (Fogg) — v1.1.5".
 
 ## Tech Stack
 
@@ -156,7 +156,7 @@ npm run preview   # preview the build locally
 
 ```bash
 npm run typecheck   # tsc --noEmit
-npm run test        # vitest run (~680 tests today)
+npm run test        # vitest run
 npm run test:e2e    # Playwright on chromium + mobile-chrome
 npm run test:lhci   # Lighthouse CI against ./dist
 npm run test:audit  # build + e2e + lhci
@@ -220,7 +220,7 @@ documented for any LLM coding agent working on the codebase:
 - [`AGENTS.md`](AGENTS.md) — primary briefing (Astro JSX `Record<…>`
   rule, EN/ES parity, identifier plugin contract, RLS invariants,
   pre-PR checklist).
-- [`CLAUDE.md`](CLAUDE.md) — kept in lockstep with `AGENTS.md`.
+- [`CLAUDE.md`](CLAUDE.md) — imports `AGENTS.md` for Claude Code; nothing else in it.
 - [`docs/specs/modules/15-mcp-server.md`](docs/specs/modules/15-mcp-server.md) —
   agent-facing MCP server. The same `rst_*` token an end-user uses for
   curl scripts works for AI agents reading and writing through the MCP
