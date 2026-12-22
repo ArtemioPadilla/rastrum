@@ -38,10 +38,6 @@ interface RpcDailyRow {
   calls: number;
 }
 
-/** Shape returned by the pool_unique_users RPC. */
-interface RpcUniqueUsersRow {
-  unique_users: number;
-}
 
 /**
  * Fetch analytics for a single sponsor pool.
@@ -70,11 +66,12 @@ export async function fetchPoolAnalytics(
   // Daily usage histogram
   const { data: daily } = await supabase.rpc('pool_daily_usage', { p_pool_id: poolId });
 
-  // Unique beneficiary count
-  const { data: usersData } = await supabase.rpc('pool_unique_users', { p_pool_id: poolId });
-
-  const uniqueUsersRow = (usersData as RpcUniqueUsersRow[] | null)?.[0];
-  const uniqueUsers = uniqueUsersRow?.unique_users ?? 0;
+  // Unique beneficiaries since the pool began: pool_beneficiaries returns
+  // one row per user, and only to the pool's sponsor.
+  const { data: usersData } = await supabase.rpc('pool_beneficiaries', {
+    p_pool_id: poolId, p_since: '2000-01-01',
+  });
+  const uniqueUsers = (usersData as unknown[] | null)?.length ?? 0;
 
   const topTaxa: PoolAnalytics['topTaxa'] = ((taxa as RpcTaxaRow[] | null) ?? [])
     .slice(0, 10)
