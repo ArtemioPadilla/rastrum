@@ -102,7 +102,7 @@ const s = lang === 'es'
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type Place = {
-    id: string; name: string; obs_count: number | null; species_count: number | null; observer_count: number | null;
+    id: string; slug: string; name: string; obs_count: number | null; species_count: number | null; observer_count: number | null;
     geometry_geojson: object | null; centroid_geojson: { coordinates: [number, number] } | null;
   };
   type TopSpecies = { scientific_name: string; obs_count: number };
