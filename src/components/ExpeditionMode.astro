@@ -38,7 +38,7 @@ const isEs = lang === 'es';
         <span id="expedition-stage-title">{isEs ? 'Modo Expedición' : 'Expedition Mode'}</span>
       </h2>
       <button id="expedition-close" type="button" aria-label={isEs ? 'Cerrar' : 'Close'}
-        class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 p-1">
+        class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 p-1">
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
         </svg>
@@ -109,7 +109,7 @@ const isEs = lang === 'es';
           {isEs ? 'Especies observadas' : 'Species observed'}
         </p>
         <div id="expedition-species-chips" class="flex flex-wrap gap-1 min-h-[28px]">
-          <span class="text-xs text-zinc-400">{isEs ? '(ninguna aún)' : '(none yet)'}</span>
+          <span data-placeholder class="text-xs text-zinc-600 dark:text-zinc-400">{isEs ? '(ninguna aún)' : '(none yet)'}</span>
         </div>
       </div>
       <button
@@ -130,7 +130,7 @@ const isEs = lang === 'es';
       <button
         id="expedition-finish-btn"
         type="button"
-        class="w-full text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 py-1"
+        class="w-full text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 py-1"
       >
         {isEs ? 'Terminar expedición →' : 'Finish expedition →'}
       </button>
@@ -157,7 +157,7 @@ const isEs = lang === 'es';
       <button
         id="expedition-pause-finish-btn"
         type="button"
-        class="w-full text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 py-1"
+        class="w-full text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 py-1"
       >
         {isEs ? 'Terminar aquí →' : 'Finish here →'}
       </button>
@@ -460,7 +460,7 @@ const isEs = lang === 'es';
       // Update chip
       const chips = document.getElementById('expedition-species-chips');
       if (chips) {
-        chips.querySelector('span.text-zinc-400')?.remove();
+        chips.querySelector('[data-placeholder]')?.remove();
         const chip = document.createElement('span');
         chip.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 italic';
         chip.textContent = detail.scientific_name;

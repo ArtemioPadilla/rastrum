@@ -116,7 +116,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
       groupsEl!.innerHTML = groups.map((g) => {
         const label = labels[g.bucketKey][isEs ? 'es' : 'en'];
         const items = g.rows.map((r) => `<li class="text-sm text-zinc-700 dark:text-zinc-300">
-            <span class="text-xs text-zinc-400">${new Date(r.created_at).toLocaleDateString()}</span>
+            <span class="text-xs text-zinc-600 dark:text-zinc-400">${new Date(r.created_at).toLocaleDateString()}</span>
             <span class="ml-2 font-medium">${escAttr(r.event_kind)}</span>
           </li>`).join('');
         return `<div>

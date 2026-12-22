@@ -83,7 +83,7 @@ const tr = t(lang);
           <dd id="flagq-detail-target" class="font-medium text-zinc-800 dark:text-zinc-200"></dd>
         </dl>
 
-        <p id="flagq-preview-loading" class="hidden text-xs text-zinc-400 italic">{tr.console.flagq_preview_loading}</p>
+        <p id="flagq-preview-loading" class="hidden text-xs text-zinc-600 dark:text-zinc-400 italic">{tr.console.flagq_preview_loading}</p>
         <div id="flagq-detail-preview" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
           <a id="flagq-preview-link" href="#" target="_blank" rel="noopener" class="flex gap-3 p-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
             <img id="flagq-preview-thumb" class="hidden h-20 w-20 rounded object-cover bg-zinc-100 dark:bg-zinc-800 shrink-0" loading="lazy" alt="" />
@@ -114,7 +114,7 @@ const tr = t(lang);
           </button>
         </div>
 
-        <a id="flagq-view-target" href="#" target="_blank" rel="noopener" class="hidden text-xs text-sky-600 dark:text-sky-400 underline">
+        <a id="flagq-view-target" href="#" target="_blank" rel="noopener" class="hidden text-xs text-sky-700 dark:text-sky-400 underline">
           {tr.console.flagq_view_target}
         </a>
       </div>
@@ -253,7 +253,7 @@ const tr = t(lang);
           <span class="text-[10px] text-zinc-600 dark:text-zinc-300">${escHtml(r.target_type)}</span>
         </div>
         <div class="text-sm text-zinc-800 dark:text-zinc-200 truncate">${escHtml(r.reason)}</div>
-        <div class="text-xs text-zinc-400">${escHtml(fmtDate(r.created_at))}</div>
+        <div class="text-xs text-zinc-600 dark:text-zinc-400">${escHtml(fmtDate(r.created_at))}</div>
       </li>`;
     }).join('');
   }

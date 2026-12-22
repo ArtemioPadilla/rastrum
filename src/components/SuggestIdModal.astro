@@ -27,7 +27,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
   data-label-submitting={v.submitting}
   data-label-failed={v.submit_failed}
   data-label-no-taxon-match={v.no_taxon_match}
-  data-label-target-tpl={v.submit_target_pl}
+  data-label-target-tpl={v.submit_target_tpl}
   data-label-karma-gate-validate={v.karma_gate_validate}
   data-label-karma-gate-expert={v.karma_gate_expert}
   class="hidden fixed inset-0 z-50 items-center justify-center bg-black/60 px-4"
@@ -37,7 +37,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
       <h2 id="suggest-id-modal-title" class="text-lg font-bold text-zinc-900 dark:text-zinc-100">
         {v.suggest_id}
       </h2>
-      <button id="sid-close" type="button" aria-label={v.cancel} class="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 -mt-1">
+      <button id="sid-close" type="button" aria-label={v.cancel} class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 -mt-1">
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
       </button>
     </div>
@@ -47,7 +47,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
       {v.karma_microcopy_loading}
     </p>
     <!-- Karma gate warning (#558): shown as soft warning when user is below threshold -->
-    <p id="suggest-id-karma-gate" class="hidden text-xs text-amber-600 dark:text-amber-400 mb-3" role="status"></p>
+    <p id="suggest-id-karma-gate" class="hidden text-xs text-amber-700 dark:text-amber-400 mb-3" role="status"></p>
 
     <form id="suggest-id-form" class="space-y-3" novalidate>
       <div>

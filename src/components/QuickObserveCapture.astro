@@ -57,7 +57,7 @@ const homeHref      = lang === 'es' ? '/es/' : '/en/';
 
   <div class="max-w-md w-full text-center space-y-5">
     <div class="mx-auto w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-900/40 flex items-center justify-center">
-      <svg class="w-8 h-8 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <svg class="w-8 h-8 text-emerald-700 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 0 1 2-2h2l1.5-2h7L17 7h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
         <circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="1.6" />
       </svg>
@@ -68,13 +68,13 @@ const homeHref      = lang === 'es' ? '/es/' : '/en/';
       <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{subheading}</p>
     </div>
 
-    <p id="quick-observe-tip" class="text-xs text-zinc-400 dark:text-zinc-300">{tipLabel}</p>
+    <p id="quick-observe-tip" class="text-xs text-zinc-600 dark:text-zinc-300">{tipLabel}</p>
 
     <div class="flex flex-col gap-2">
       <button
         id="quick-observe-camera-btn"
         type="button"
-        class="w-full min-h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-base flex items-center justify-center gap-2 active:scale-95 transition-transform"
+        class="w-full min-h-12 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-base flex items-center justify-center gap-2 active:scale-95 transition-transform"
       >
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="M3 9a2 2 0 0 1 2-2h2l1.5-2h7L17 7h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -141,7 +141,7 @@ const homeHref      = lang === 'es' ? '/es/' : '/en/';
       if (!toast) return;
       toast.textContent = message;
       const palette =
-        kind === 'success' ? 'bg-emerald-600 text-white'
+        kind === 'success' ? 'bg-emerald-700 text-white'
         : kind === 'error' ? 'bg-red-600 text-white'
         : 'bg-zinc-800 text-white';
       toast.className = `fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] rounded-full px-4 py-2 text-sm font-medium shadow-lg ${palette}`;

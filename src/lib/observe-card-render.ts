@@ -54,7 +54,7 @@ function traceBtn(label: string): string {
 
 function actionBtn(action: CardAction, label: string, primary: boolean): string {
   const cls = primary
-    ? 'rounded-md bg-emerald-600 text-white text-xs px-2 py-1'
+    ? 'rounded-md bg-emerald-700 text-white text-xs px-2 py-1'
     : 'rounded-md border border-zinc-300 dark:border-zinc-600 text-xs px-2 py-1';
   return `<button type="button" data-card-action="${action}" class="${cls}">${esc(label)}</button>`;
 }
@@ -116,7 +116,7 @@ function renderS2(vm: CardViewModel, s: CardStrings): string {
 
 function renderS2prime(vm: CardViewModel, s: CardStrings): string {
   const h = esc(vm.headline);
-  return `<p class="font-semibold italic">${h} <span class="text-emerald-600 dark:text-emerald-400 text-xs">— ${s.yourId} ✓</span></p>
+  return `<p class="font-semibold italic">${h} <span class="text-emerald-700 dark:text-emerald-400 text-xs">— ${s.yourId} ✓</span></p>
 <div data-card-cloud-suggestion class="rounded-md border border-zinc-200 dark:border-zinc-700 p-2 mt-1 text-xs text-zinc-600 dark:text-zinc-300">${s.cloudSuggests}</div>`;
 }
 

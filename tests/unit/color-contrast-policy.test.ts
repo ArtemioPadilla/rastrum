@@ -1,7 +1,7 @@
 /**
  * Regression test for PBI 3.1 + 3.1.1 + 3.1.2 — WCAG AA color-contrast policy.
  *
- * Three rules, all enforced by source-grep:
+ * Four rules, all enforced by source-grep:
  *
  *   1. Zero `text-zinc-500` defaults (#71717a on white = 3.2:1 — fails AA).
  *   2. Zero `dark:text-zinc-500` (on bg-zinc-900 ≈ 3.5:1 — also fails AA).
@@ -13,9 +13,11 @@
  * stripped before scanning — those are bound to state changes, not
  * default render colors.
  *
- * Decorative `text-zinc-400` (em-dashes, loading placeholders, hover
- * states) is allowed — the audit treats it case-by-case, this test
- * doesn't regulate it.
+ *   4. No light-mode text in a pale shade: `text-zinc-400` (2.6:1 on
+ *      white) or a 500/600 of emerald, teal, sky, amber or yellow (3.8:1
+ *      at best). Use `text-zinc-600` / `text-<color>-700`, each with its
+ *      own `dark:` variant. Lines that draw an <svg> or its <path>, or name an icon
+ *      colour are exempt: decorative graphics carry no text.
  *
  * To add a legitimate exception, append to the allowlist with a `// WHY`
  * comment. The bar is high: each new entry weakens the policy.
@@ -44,6 +46,8 @@ const STATE_PREFIX_RE =
 const ALLOWED_TEXT_ZINC_500: string[] = [];
 const ALLOWED_DARK_TEXT_ZINC_500: string[] = [];
 const ALLOWED_BARE_TEXT_RED: string[] = [];
+// WHY: the yearly Wrapped slides are dark in both themes.
+const ALWAYS_DARK_FILES = /[\\/]wrapped[\\/]index\.astro$/;
 
 describe('color-contrast policy', () => {
   it('has no `text-zinc-500` default class anywhere in src/ (PBI 3.1)', () => {
@@ -108,6 +112,7 @@ describe('color-contrast policy', () => {
         // State-prefix exempt: hover:text-red-600 etc. are state-bound colors
         const cleaned = line.replace(STATE_PREFIX_RE, '');
         if (!redRe.test(cleaned)) return;
+        if (darkRe.test(cleaned)) return;
         if (ALLOWED_BARE_TEXT_RED.some((s) => line.includes(s))) return;
         violations.push({ file, line: idx + 1, text: line.trim() });
       });
@@ -121,6 +126,33 @@ describe('color-contrast policy', () => {
           `Append \`dark:text-red-400\` (\`text-red-400\` on bg-zinc-900 ≈ 6.9:1, passes AA). ` +
           `For \`classList.toggle\` callers, split into two single-token calls.\n\n${sample}${more}`,
       );
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('has no pale light-mode text colour (rule 4)', () => {
+    const paleRe = /(?<![\w:-])text-(?:zinc-400|(?:emerald|teal|sky|amber|yellow)-(?:500|600))\b/;
+    const violations: string[] = [];
+    for (const file of ALL_FILES.filter((f) => !ALWAYS_DARK_FILES.test(f))) {
+      readFileSync(file, 'utf8').split('\n').forEach((line, idx) => {
+        if (!paleRe.test(line)) return;
+        if (/<svg|<path|iconColor/.test(line)) return;
+        violations.push(`${file.slice(ROOT.length + 1)}:${idx + 1}  ${line.trim().slice(0, 140)}`);
+      });
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('has no white text on `bg-emerald-600` (3.8:1): use `bg-emerald-700`', () => {
+    const violations: string[] = [];
+    for (const file of ALL_FILES) {
+      readFileSync(file, 'utf8').split('\n').forEach((line, idx) => {
+        for (const cls of line.match(/"[^"]*"|'[^']*'|`[^`]*`/g) ?? []) {
+          if (/(?<![\w:-])bg-emerald-600\b(?!\/)/.test(cls) && /(?<![\w:-])text-white\b/.test(cls)) {
+            violations.push(`${file.slice(ROOT.length + 1)}:${idx + 1}  ${cls.slice(0, 140)}`);
+          }
+        }
+      });
     }
     expect(violations).toEqual([]);
   });

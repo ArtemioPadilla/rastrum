@@ -185,7 +185,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
     style="left: 50%; top: 50%; transform: translate(-50%, -50%);"
   >
     <!-- Step indicator -->
-    <p id="onb-step-label" class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-3" aria-live="polite"></p>
+    <p id="onb-step-label" class="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider mb-3" aria-live="polite"></p>
 
     <!-- Step content -->
     <h2 id="onb-tooltip-title" class="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100 mb-2"></h2>
@@ -199,7 +199,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
         role="group"
         aria-label="Tour language"
       >
-        <span class="text-zinc-400 dark:text-zinc-300" aria-hidden="true">🌐</span>
+        <span class="text-zinc-600 dark:text-zinc-300" aria-hidden="true">🌐</span>
         <button
           type="button"
           data-tour-locale="es"
@@ -645,7 +645,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
         const check = document.createElement('span');
         check.textContent = '✓';
         check.setAttribute('aria-hidden', 'true');
-        check.className = 'text-emerald-600 dark:text-emerald-400 font-bold';
+        check.className = 'text-emerald-700 dark:text-emerald-400 font-bold';
         btn.appendChild(check);
       }
       setPresetButtonActive(btn, key === chosenPreset);
@@ -685,7 +685,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
     // Header
     const header = document.createElement('div');
     header.className = 'bg-zinc-100 dark:bg-zinc-800 px-3 py-2 font-semibold text-zinc-700 dark:text-zinc-300 flex items-center gap-2';
-    header.innerHTML = `<span class="text-emerald-600">⚡</span> ${labelFirstObsDemoCascade}`;
+    header.innerHTML = `<span class="text-emerald-700 dark:text-emerald-400">⚡</span> ${labelFirstObsDemoCascade}`;
     wrap.appendChild(header);
 
     // Cascade rows
@@ -697,11 +697,11 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       const r = document.createElement('div');
       r.className = 'flex items-center gap-2 px-3 py-2 border-t border-zinc-100 dark:border-zinc-700';
       const stateClass = row.state === 'done'
-        ? 'text-emerald-600 font-semibold'
-        : 'text-zinc-400 dark:text-zinc-300';
+        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+        : 'text-zinc-600 dark:text-zinc-300';
       r.innerHTML = `<span>${row.icon}</span><span class="${stateClass}">${row.label}</span>`;
       if (row.state === 'done') {
-        r.innerHTML += '<span class="ml-auto text-emerald-600">✓</span>';
+        r.innerHTML += '<span class="ml-auto text-emerald-700 dark:text-emerald-400">✓</span>';
       } else {
         r.innerHTML += '<span class="ml-auto opacity-50">—</span>';
       }

@@ -171,12 +171,12 @@ const tr = t(lang);
           <td class="px-3 py-2 text-xs">
             ${r.user_id
               ? `<a href="/console/users/?focus=${escHtml(r.user_id)}" class="text-emerald-700 dark:text-emerald-400 underline text-xs">${escHtml(viewUserLabel)}</a>`
-              : '<span class="text-zinc-400">—</span>'}
+              : '<span class="text-zinc-600 dark:text-zinc-400">—</span>'}
           </td>
-          <td class="px-3 py-2 text-xs text-zinc-400">${r.blob_count ?? 0}</td>
+          <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">${r.blob_count ?? 0}</td>
           <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300 font-mono">${r.last_seen_at ? escHtml(new Date(r.last_seen_at).toISOString().replace('T', ' ').slice(0, 19)) : '—'}</td>
           <td class="px-3 py-2">
-            <button disabled title="${escHtml(retryLabel)}" class="rounded px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-400 cursor-not-allowed">${escHtml(retryLabel)}</button>
+            <button disabled title="${escHtml(retryLabel)}" class="rounded px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">${escHtml(retryLabel)}</button>
           </td>
         </tr>
       `).join('');

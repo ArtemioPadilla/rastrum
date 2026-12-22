@@ -91,7 +91,7 @@ const labels = {
   <div id="disambig-ref-section" class="hidden">
     <h4 class="text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-2">{labels.refPhotos}</h4>
     <div id="disambig-ref-grid" class="grid grid-cols-3 gap-2">
-      <p id="disambig-ref-loading" class="col-span-3 text-xs text-zinc-400 italic">{labels.refLoading}</p>
+      <p id="disambig-ref-loading" class="col-span-3 text-xs text-zinc-600 dark:text-zinc-400 italic">{labels.refLoading}</p>
     </div>
   </div>
 
@@ -289,7 +289,7 @@ const labels = {
     if (loading) loading.classList.add('hidden');
     if (!data || data.length === 0) {
       const empty = document.createElement('p');
-      empty.className = 'col-span-3 text-xs text-zinc-400 italic';
+      empty.className = 'col-span-3 text-xs text-zinc-600 dark:text-zinc-400 italic';
       empty.textContent = root.dataset.labelRefEmpty ?? 'No reference photos yet.';
       grid.appendChild(empty);
       return;

@@ -21,7 +21,7 @@ const tr = t(lang) as any;
     data-label-create-failed-tmpl={tr.tokens.create_failed_tmpl}
   >
     <h1 class="text-2xl font-bold mb-1">{tr.tokens.title}</h1>
-    <p class="text-sm text-gray-500 mb-8">{tr.tokens.desc}</p>
+    <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-8">{tr.tokens.desc}</p>
 
     <!-- New token banner (shown after creation) -->
     <div id="new-token-banner" class="hidden mb-6 rounded-lg border border-green-300 bg-green-50 p-4">
@@ -38,7 +38,7 @@ const tr = t(lang) as any;
 
     <!-- Token list -->
     <section id="token-list" class="mb-8 space-y-3">
-      <div class="animate-pulse text-sm text-gray-400">{tr.tokens.loading}</div>
+      <div class="animate-pulse text-sm text-zinc-600 dark:text-zinc-400">{tr.tokens.loading}</div>
     </section>
 
     <!-- Create form -->
@@ -133,11 +133,11 @@ const tr = t(lang) as any;
     name.textContent = t.name ?? '';
 
     const prefix = document.createElement('p');
-    prefix.className = 'text-xs text-gray-400 font-mono';
+    prefix.className = 'text-xs text-zinc-600 dark:text-zinc-400 font-mono';
     prefix.textContent = `${t.prefix ?? ''}…`;
 
     const meta = document.createElement('p');
-    meta.className = 'text-xs text-gray-400 mt-0.5';
+    meta.className = 'text-xs text-zinc-600 dark:text-zinc-400 mt-0.5';
     const scopes = Array.isArray(t.scopes) ? t.scopes.join(', ') : '';
     const lastUsed = t.last_used_at
       ? `Último uso: ${new Date(t.last_used_at).toLocaleDateString()}`
@@ -179,7 +179,7 @@ const tr = t(lang) as any;
 
     if (!res.ok) {
       const empty = document.createElement('p');
-      empty.className = 'text-sm text-red-500 dark:text-red-400';
+      empty.className = 'text-sm text-red-600 dark:text-red-400';
       empty.textContent = `Error al cargar tokens (${res.status}). Verifica que hayas iniciado sesión.`;
       list.replaceChildren(empty);
       return;
@@ -188,7 +188,7 @@ const tr = t(lang) as any;
     const tokens = await res.json();
     if (!Array.isArray(tokens) || tokens.length === 0) {
       const empty = document.createElement('p');
-      empty.className = 'text-sm text-gray-400';
+      empty.className = 'text-sm text-zinc-600 dark:text-zinc-400';
       empty.textContent = 'No hay tokens todavía.';
       list.replaceChildren(empty);
       return;

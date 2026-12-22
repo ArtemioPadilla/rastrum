@@ -212,7 +212,7 @@ const tr = t(lang);
       return `<li data-comment-id="${escHtml(c.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="flex items-center gap-1 mb-0.5">${hiddenChip}${lockedChip}<span class="text-[10px] text-zinc-600 dark:text-zinc-300">${escHtml(author)}</span></div>
         <div class="text-sm text-zinc-700 dark:text-zinc-300 truncate italic">${escHtml(bodyPreview)}</div>
-        <div class="text-xs text-zinc-400">${escHtml(fmtDate(c.created_at))}</div>
+        <div class="text-xs text-zinc-600 dark:text-zinc-400">${escHtml(fmtDate(c.created_at))}</div>
       </li>`;
     }).join('');
   }
@@ -246,10 +246,10 @@ const tr = t(lang);
       statusEl.className = 'font-medium text-red-600 dark:text-red-400';
     } else if (c.locked) {
       statusEl.textContent = 'Locked';
-      statusEl.className = 'font-medium text-amber-600 dark:text-amber-400';
+      statusEl.className = 'font-medium text-amber-700 dark:text-amber-400';
     } else {
       statusEl.textContent = 'Visible';
-      statusEl.className = 'font-medium text-emerald-600 dark:text-emerald-400';
+      statusEl.className = 'font-medium text-emerald-700 dark:text-emerald-400';
     }
 
     const hideBtn = document.getElementById('modcom-action-hide')!;

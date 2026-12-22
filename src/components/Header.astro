@@ -31,10 +31,10 @@ const aboutActive = isActiveSection(currentPath, 'about',   lang);
 // Explore = teal-500, Chat = sky-500, Docs/About = stone-500. The active
 // rail picks the right token. PR 1 wires the rail; refinement is in PR 5.
 const railClass = (active: boolean, accent: 'emerald' | 'teal' | 'sky' | 'stone') => active
-  ? `text-${accent}-600 dark:text-${accent}-400 after:bg-${accent}-500 after:scale-x-100`
-  : 'text-zinc-700 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 after:scale-x-0';
+  ? `text-${accent}-700 dark:text-${accent}-400 after:bg-${accent}-500 after:scale-x-100`
+  : 'text-zinc-700 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 after:scale-x-0';
 
-// Safelist note: the dynamic section-accent class strings (`text-teal-600`,
+// Safelist note: the dynamic section-accent class strings (`text-teal-700`,
 // `after:bg-sky-500`, etc.) must be kept reachable for Tailwind. The
 // safelist is wired in `tailwind.config.mjs`; if a build emits unstyled
 // rails, check that file.
@@ -139,7 +139,7 @@ const docColumns = [
   <div class="max-w-5xl mx-auto px-4 py-3 flex items-center gap-4">
     <!-- Lockup -->
     <a href={getLocalizedPath(lang, '/')} class="flex flex-col leading-tight">
-      <span class="flex items-center gap-2 text-lg font-bold text-emerald-600 dark:text-emerald-400">
+      <span class="flex items-center gap-2 text-lg font-bold text-emerald-700 dark:text-emerald-400">
         <RastrumLogo class="w-7 h-7" width={28} height={28} />
         Rastrum
       </span>

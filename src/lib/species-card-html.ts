@@ -23,7 +23,7 @@ export type CardLabels = {
 
 const TONE_CLASS: Record<string, string> = {
   'amber':       'bg-white/95 text-amber-700',
-  'amber-light': 'bg-white/95 text-amber-600',
+  'amber-light': 'bg-white/95 text-amber-700 dark:text-amber-400',
   'lime':        'bg-lime-100/95 text-lime-900',
   'orange':      'bg-white/95 text-orange-700',
 };
@@ -38,12 +38,12 @@ export function renderSpeciesCard(d: CardData, labels: CardLabels): string {
     <div class="relative aspect-[16/10] bg-gradient-to-br from-emerald-50 to-cyan-50 dark:from-zinc-800 dark:to-zinc-900">
       ${d.thumbnailUrl
         ? `<img src="${escAttr(d.thumbnailUrl)}" alt="${escAttr(d.scientificName)}" loading="lazy" class="absolute inset-0 w-full h-full object-cover">`
-        : `<span class="absolute inset-0 flex items-center justify-center text-xs text-zinc-400">${escAttr(labels.no_photo)}</span>`}
+        : `<span class="absolute inset-0 flex items-center justify-center text-xs text-zinc-600 dark:text-zinc-400">${escAttr(labels.no_photo)}</span>`}
       ${pill && pillLabel
         ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold shadow-sm ${TONE_CLASS[pill.tone]}">${star}${escAttr(pillLabel)}</span>`
         : ''}
       ${d.inDex
-        ? `<span class="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center shadow-sm" aria-label="${escAttr(labels.in_dex)}" title="${escAttr(labels.in_dex)}">✓</span>`
+        ? `<span class="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-700 text-white text-xs flex items-center justify-center shadow-sm" aria-label="${escAttr(labels.in_dex)}" title="${escAttr(labels.in_dex)}">✓</span>`
         : ''}
     </div>
     <div class="p-3">

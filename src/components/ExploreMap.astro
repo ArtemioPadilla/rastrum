@@ -17,7 +17,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   <h1 class="text-2xl font-bold tracking-tight mb-2">{tr.map.title}</h1>
   <p class="text-xs text-zinc-600 dark:text-zinc-400 mb-3">
     {tr.map.cross_link.prompt}{' '}
-    <a href={observersMapHref} class="text-emerald-600 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500">
+    <a href={observersMapHref} class="text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500">
       {tr.map.cross_link.cta}
     </a>
   </p>
@@ -603,7 +603,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
             if (!props?.slug) return;
             new maplibregl.Popup({ closeButton: true, maxWidth: '240px' })
               .setLngLat(e.lngLat)
-              .setHTML(`<div class="text-sm font-medium">${escapeHtml(props.name ?? props.slug)}</div><div class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${props.obs_count ?? 0} obs</div><a href="${placeBase}${encodeURIComponent(props.slug)}" class="text-xs text-emerald-600 underline decoration-emerald-300 underline-offset-2 mt-1 block">${isEs ? 'Ver lugar →' : 'View place →'}</a>`)
+              .setHTML(`<div class="text-sm font-medium">${escapeHtml(props.name ?? props.slug)}</div><div class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${props.obs_count ?? 0} obs</div><a href="${placeBase}${encodeURIComponent(props.slug)}" class="text-xs text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 underline-offset-2 mt-1 block">${isEs ? 'Ver lugar →' : 'View place →'}</a>`)
               .addTo(map);
           });
           map.on('mouseenter', 'places-fill', () => { map.getCanvas().style.cursor = 'pointer'; });

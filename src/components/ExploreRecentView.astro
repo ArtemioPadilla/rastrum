@@ -72,11 +72,12 @@ const distancePage = page as unknown as Record<string, string>;
   data-label-distance-no-location={distancePage.distance_filter_no_location ?? 'Enable location to filter by distance'}
   data-label-distance-locating={distancePage.distance_filter_locating ?? 'Getting your location…'}
   data-label-distance-show={distancePage.distance_filter_show ?? 'Show observations near me'}
-  data-label-observation-link-aria={distancePage.observation_link_aria ?? 'Open observation: {species}'}
+  data-label-audio-only={distancePage.audio_only}
+  data-label-no-photo={distancePage.no_photo}
   data-label-profile-link-aria={distancePage.profile_link_aria ?? 'Open profile: {name}'}
 >
   <header class="space-y-3 py-6">
-    <div class="flex items-start justify-between gap-3">
+    <div class="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
       <div class="space-y-3 min-w-0">
         <h1 class="text-3xl font-bold tracking-tight">{page.title}</h1>
         <p class="text-zinc-600 dark:text-zinc-400">{page.subtitle}</p>
@@ -156,10 +157,10 @@ const distancePage = page as unknown as Record<string, string>;
         <span aria-hidden="true">📍</span>
         <span>{distancePage.distance_filter_show ?? 'Show observations near me'}</span>
       </button>
-      <p class="er-distance-locating hidden text-xs text-zinc-400 dark:text-zinc-300">
+      <p class="er-distance-locating hidden text-xs text-zinc-600 dark:text-zinc-300">
         {distancePage.distance_filter_locating ?? 'Getting your location…'}
       </p>
-      <p class="er-distance-no-loc hidden text-xs text-zinc-400 dark:text-zinc-300">
+      <p class="er-distance-no-loc hidden text-xs text-zinc-600 dark:text-zinc-300">
         {distancePage.distance_filter_no_location ?? 'Enable location to filter by distance'}
       </p>
       <div class="er-distance-btns hidden flex flex-wrap gap-1.5"></div>
@@ -322,6 +323,13 @@ const distancePage = page as unknown as Record<string, string>;
     return !!observer.profile_public;
   }
 
+  // The link covers the card instead of wrapping it, so the observer's own
+  // link and the media controls can sit above it (a link inside a link
+  // breaks the card).
+  function cardLink(shareBase: string, id: string, name: string): string {
+    return `<a href="${shareBase}?id=${encodeURIComponent(id)}" aria-label="${escapeText(name)}" class="absolute inset-0 z-[1] rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500"></a>`;
+  }
+
   function rowMarkup(r: Row, lang: Lang, anonLabel: string, unknownLabel: string, shareBase: string, profileBase: string, rgLabel: string, rgTitle: string, viewerAuthed: boolean, viewerId: string | null, labels: Record<string, string>, isLCPCandidate: boolean = false): string {
     const ident = pickIdent(r);
     const observer = pickObserver(r);
@@ -363,13 +371,12 @@ const distancePage = page as unknown as Record<string, string>;
       ? `<img src="${escapeText(avatarUrl)}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.parentElement.innerHTML='<span class=\'text-[8px] font-bold text-emerald-700 dark:text-emerald-300\'>${escapeText(initials)}</span>'" />`
       : `<span class="text-[8px] font-bold text-emerald-700 dark:text-emerald-300">${escapeText(initials)}</span>`;
     const avatarWrapClass = `er-observer-avatar inline-flex h-5 w-5 shrink-0 rounded-full items-center justify-center overflow-hidden bg-emerald-100 dark:bg-emerald-950 ${karmaRingClass} ring-offset-1 ring-offset-white dark:ring-offset-zinc-900`;
-    const avatarAriaLabel = labels.profileLinkAria.replace('{name}', observerName || observerUsername);
     const avatarHtml = isPublic && observerUsername
-      ? `<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="shrink-0" tabindex="-1" aria-label="${escapeText(avatarAriaLabel)}"><span class="${avatarWrapClass}">${avatarImgHtml}</span></a>`
+      ? `<span class="shrink-0 ${avatarWrapClass}" aria-hidden="true">${avatarImgHtml}</span>`
       : '';
 
     const observerHtml = isPublic && observerUsername
-      ? `${avatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500" data-stop>${escapeText(observerName || observerUsername)}</a>`
+      ? `${avatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="relative z-[2] text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500" data-stop>${escapeText(observerName || observerUsername)}</a>`
       : `<span class="text-zinc-600 dark:text-zinc-300">${escapeText(anonLabel)}</span>`;
 
     const confidencePill = confidence !== null
@@ -448,25 +455,21 @@ const distancePage = page as unknown as Record<string, string>;
         : `<img ${imgAttrs} />`;
     }
 
-    const obsAriaLabel = labels.observationLinkAria.replace('{species}', sci);
     return `<li class="relative">
       ${overflowHtml}
-      <a
-        href="${shareBase}?id=${encodeURIComponent(r.id)}"
-        class="er-card block overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors"
-        aria-label="${escapeText(obsAriaLabel)}"
-      >
+      <div class="er-card relative overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors">
+        ${cardLink(shareBase, r.id, sci)}
         <div class="relative aspect-square w-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
           ${photo
             ? photoHtml
             : hasAudioOnly
-              ? `<div class="w-full h-full media-player-mount" data-media-url="${escapeText(firstAudioUrl)}" data-media-kind="audio"></div>`
+              ? `<div class="relative z-[2] w-full h-full media-player-mount" data-media-url="${escapeText(firstAudioUrl)}" data-media-kind="audio"></div>`
               : hasVideoOnly
                 ? (blurredImageHtml(r, sensitiveViewer, { src: firstVideoUrl, alt: sci, imgClass: 'w-full h-full', variant: 'compact' })
-                  ?? `<div class="w-full h-full media-player-mount" data-media-url="${escapeText(firstVideoUrl)}" data-media-kind="video"></div>`)
+                  ?? `<div class="relative z-[2] w-full h-full media-player-mount" data-media-url="${escapeText(firstVideoUrl)}" data-media-kind="video"></div>`)
                 : audioMedia.length > 0
-                  ? `<div class="w-full h-full flex items-center justify-center text-zinc-400 dark:text-zinc-300" role="img" aria-label="Audio observation"><svg class="w-12 h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></div>`
-                  : `<div class="w-full h-full flex items-center justify-center text-zinc-400 dark:text-zinc-300" role="img" aria-label="No photo"><svg class="w-12 h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4.97 0 9-4.03 9-9 0-3.5-2-6.5-5-8 .5 3-1.5 4.5-3.5 6S9 14 9.5 17C7.5 16 6 13.5 6 11c0 0-2 2-2 5 0 3.31 3.58 6 8 6z"/></svg></div>`}
+                  ? `<div class="w-full h-full flex items-center justify-center text-zinc-600 dark:text-zinc-300" role="img" aria-label="${escapeText(labels.audioOnly)}"><svg class="w-12 h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></div>`
+                  : `<div class="w-full h-full flex items-center justify-center text-zinc-600 dark:text-zinc-300" role="img" aria-label="${escapeText(labels.noPhoto)}"><svg class="w-12 h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4.97 0 9-4.03 9-9 0-3.5-2-6.5-5-8 .5 3-1.5 4.5-3.5 6S9 14 9.5 17C7.5 16 6 13.5 6 11c0 0-2 2-2 5 0 3.31 3.58 6 8 6z"/></svg></div>`}
           ${mediaBadgeHtml}
         </div>
         <div class="p-3 space-y-1">
@@ -480,7 +483,7 @@ const distancePage = page as unknown as Record<string, string>;
           </div>
           <p class="text-xs text-zinc-600 dark:text-zinc-400 truncate flex items-center gap-1.5">${observerHtml}</p>
         </div>
-      </a>
+      </div>
       ${blurPair ? blurPair.overlay : ''}
     </li>`;
   }
@@ -508,8 +511,8 @@ const distancePage = page as unknown as Record<string, string>;
       faveAriaOther: root.dataset.labelFaveAriaOther ?? '{{count}} people favorited this',
       timelineToday: root.dataset.labelTimelineToday ?? (lang === 'es' ? 'Hoy' : 'Today'),
       timelineYesterday: root.dataset.labelTimelineYesterday ?? (lang === 'es' ? 'Ayer' : 'Yesterday'),
-      observationLinkAria: root.dataset.labelObservationLinkAria ?? 'Open observation: {species}',
-      profileLinkAria: root.dataset.labelProfileLinkAria ?? 'Open profile: {name}',
+      audioOnly: root.dataset.labelAudioOnly ?? 'Audio observation',
+      noPhoto: root.dataset.labelNoPhoto ?? 'No photo',
     };
 
     const listEl = root.querySelector('.er-list') as HTMLUListElement | null;
@@ -683,7 +686,7 @@ const distancePage = page as unknown as Record<string, string>;
         ? `<span class="inline-flex h-6 w-6 shrink-0 rounded-full items-center justify-center overflow-hidden bg-emerald-100 dark:bg-emerald-950 ${listRingClass} ring-offset-1 ring-offset-white dark:ring-offset-zinc-900">${listAvatarUrl ? `<img src="${escapeText(listAvatarUrl)}" alt="" class="w-full h-full object-cover" loading="lazy" />` : `<span class="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">${escapeText(listInitials)}</span>`}</span>`
         : '';
       const observerHtml = isPublic && observerUsername
-        ? `${listAvatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500">${escapeText(observerName || observerUsername)}</a>`
+        ? `${listAvatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="relative z-[2] text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500">${escapeText(observerName || observerUsername)}</a>`
         : `<span class="text-zinc-600 dark:text-zinc-300">${escapeText(anonLabel)}</span>`;
       // Media type badge for list thumbnail
       const mediaBadge = hasAudioOnly
@@ -712,18 +715,17 @@ const distancePage = page as unknown as Record<string, string>;
       const thumb = photo
         ? listThumbHtml
         : hasAudioOnly
-          ? `<div class="relative w-14 h-14 rounded-lg shrink-0 bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center" role="img" aria-label="Audio observation"><svg class="w-5 h-5 text-zinc-400 dark:text-zinc-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg></div>`
-          : `<div class="w-14 h-14 rounded-lg shrink-0 bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 dark:text-zinc-300" role="img" aria-label="No photo"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4.97 0 9-4.03 9-9 0-3.5-2-6.5-5-8 .5 3-1.5 4.5-3.5 6S9 14 9.5 17C7.5 16 6 13.5 6 11c0 0-2 2-2 5 0 3.31 3.58 6 8 6z"/></svg></div>`;
-      const listObsAriaLabel = labels.observationLinkAria.replace('{species}', sciText);
-      return `<a href="${shareBase}?id=${encodeURIComponent(r.id)}" class="flex items-center gap-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors px-3 py-2" aria-label="${escapeText(listObsAriaLabel)}">
-
+          ? `<div class="relative w-14 h-14 rounded-lg shrink-0 bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center" role="img" aria-label="${escapeText(labels.audioOnly)}"><svg class="w-5 h-5 text-zinc-600 dark:text-zinc-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg></div>`
+          : `<div class="w-14 h-14 rounded-lg shrink-0 bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-300" role="img" aria-label="${escapeText(labels.noPhoto)}"><svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4.97 0 9-4.03 9-9 0-3.5-2-6.5-5-8 .5 3-1.5 4.5-3.5 6S9 14 9.5 17C7.5 16 6 13.5 6 11c0 0-2 2-2 5 0 3.31 3.58 6 8 6z"/></svg></div>`;
+      return `<div class="relative flex items-center gap-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors px-3 py-2">
+        ${cardLink(shareBase, r.id, sciText)}
         ${thumb}
         <div class="min-w-0 flex-1">
           <p class="text-sm italic font-semibold text-zinc-900 dark:text-zinc-100 truncate">${escapeText(sciText)}</p>
           ${common ? `<p class="text-xs text-zinc-600 dark:text-zinc-400 truncate">${escapeText(common)}</p>` : ''}
           <p class="text-xs text-zinc-600 dark:text-zinc-400 truncate flex items-center gap-1.5">${observerHtml}${isPublic && observerUsername ? ` · ${escapeText(ago)}` : escapeText(ago)}</p>
         </div>
-      </a>`;
+      </div>`;
     }
 
     function renderListBlock(rows: Row[]) {

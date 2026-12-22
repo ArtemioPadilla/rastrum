@@ -140,7 +140,7 @@ const isEs = lang === 'es';
               ${statusPill(flag.status as string)}
             </div>
             <p class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 truncate">${escapeHtml(String(flag.reason ?? (isEs ? 'Sin razón' : 'No reason')))}</p>
-            <p class="text-xs text-zinc-400 mt-0.5">${escapeHtml(String(reporterName))} · ${escapeHtml(date)}</p>
+            <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">${escapeHtml(String(reporterName))} · ${escapeHtml(date)}</p>
           </div>
         `;
         listEl.appendChild(row);

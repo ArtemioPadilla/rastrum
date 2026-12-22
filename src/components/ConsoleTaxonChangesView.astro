@@ -149,7 +149,7 @@ const labels = {
       key: 'taxon',
       label: 'Taxon',
       render: (r, ctx: RenderContext) =>
-        r.target_id && isUuid(r.target_id) ? renderTaxonPill(r.target_id, null, ctx) : '<span class="text-zinc-400">—</span>',
+        r.target_id && isUuid(r.target_id) ? renderTaxonPill(r.target_id, null, ctx) : '<span class="text-zinc-600 dark:text-zinc-400">—</span>',
     },
     {
       key: 'op',

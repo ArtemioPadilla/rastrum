@@ -104,9 +104,9 @@ const poolTr = tr.sponsoring.pool_dashboard;
     const items = taxa.map((taxon, idx) => {
       const rank = idx + 1;
       const common = taxon.common_name ? ` <span class="text-zinc-600 dark:text-zinc-300">(${escHtml(taxon.common_name)})</span>` : '';
-      const kingdom = taxon.kingdom ? ` <span class="text-[10px] text-zinc-400 uppercase">${escHtml(taxon.kingdom)}</span>` : '';
+      const kingdom = taxon.kingdom ? ` <span class="text-[10px] text-zinc-600 dark:text-zinc-400 uppercase">${escHtml(taxon.kingdom)}</span>` : '';
       return `<li class="flex items-center justify-between text-sm">
-        <span><span class="text-zinc-400 mr-1.5">${rank}.</span> <span class="italic">${escHtml(taxon.scientific_name)}</span>${common}${kingdom}</span>
+        <span><span class="text-zinc-600 dark:text-zinc-400 mr-1.5">${rank}.</span> <span class="italic">${escHtml(taxon.scientific_name)}</span>${common}${kingdom}</span>
         <span class="text-zinc-600 dark:text-zinc-300 tabular-nums">${taxon.count}</span>
       </li>`;
     }).join('');
@@ -123,7 +123,7 @@ const poolTr = tr.sponsoring.pool_dashboard;
       const dayLabel = d.date.slice(8);
       return `<div class="flex flex-col items-center gap-0.5 flex-1 min-w-0" title="${escHtml(d.date)}: ${d.calls}">
         <div class="w-full max-w-[12px] rounded-t bg-emerald-500 dark:bg-emerald-400" style="height: ${heightPct}%"></div>
-        <span class="text-[9px] text-zinc-400 leading-none">${dayLabel}</span>
+        <span class="text-[9px] text-zinc-600 dark:text-zinc-400 leading-none">${dayLabel}</span>
       </div>`;
     }).join('');
     return `<div class="flex items-end gap-px h-16">${bars}</div>`;
@@ -137,7 +137,7 @@ const poolTr = tr.sponsoring.pool_dashboard;
             <span class="text-sm font-mono font-medium text-zinc-700 dark:text-zinc-300">${escHtml(pool.preferred_model)}</span>
             <span class="text-[10px] px-1.5 py-0.5 rounded uppercase tracking-wider ${statusBadgeClass(pool.status)}">${escHtml(pool.status)}</span>
           </div>
-          <span class="text-[10px] font-mono text-zinc-400">${escHtml(pool.id.slice(0, 8))}…</span>
+          <span class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400">${escHtml(pool.id.slice(0, 8))}…</span>
         </div>
         ${renderCapacityBar(analytics.used, analytics.totalCap, analytics.pctUsed)}
         ${renderUniqueUsers(analytics.uniqueUsers)}

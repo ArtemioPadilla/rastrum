@@ -23,7 +23,7 @@ const tr = t(lang);
     <div class="flex items-center gap-3">
       <button
         id="exp-val-filter-my"
-        class="rounded px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white"
+        class="rounded px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white"
       >
         {tr.console.exp_val_filter_my_taxa}
       </button>
@@ -201,7 +201,7 @@ const tr = t(lang);
 
     myBtn.addEventListener('click', () => {
       myTaxaOnly = true;
-      myBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white';
+      myBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white';
       allBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
       writeFilterState({ scope: 'my' });
       renderTable();
@@ -209,7 +209,7 @@ const tr = t(lang);
 
     allBtn.addEventListener('click', () => {
       myTaxaOnly = false;
-      allBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white';
+      allBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white';
       myBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
       writeFilterState({ scope: 'all' });
       renderTable();
