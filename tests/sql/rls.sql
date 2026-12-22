@@ -4850,3 +4850,97 @@ SELECT pg_temp.rd_expect('rd-7', 'comments', '1:4,1:5,1:6,1:7');
 RESET ROLE;
 
 ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Phone and computer alerts: a person's devices and field-alert choices
+-- are their own, and a device already stored can be stored again the way
+-- src/lib/push.ts does it (delete, then insert).
+-- policy:public.push_subscriptions.push_subs_select_own
+-- policy:public.push_subscriptions.push_subs_insert_own
+-- policy:public.push_subscriptions.push_subs_delete_own
+-- policy:public.kairos_subscriptions.kairos_subs_select_own
+-- policy:public.kairos_subscriptions.kairos_subs_insert_own
+-- policy:public.kairos_subscriptions.kairos_subs_update_own
+-- policy:public.kairos_subscriptions.kairos_subs_delete_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('ea000000-0000-0000-0000-0000000000a1', 'push-a@test.local'),
+  ('ea000000-0000-0000-0000-0000000000a2', 'push-b@test.local');
+INSERT INTO public.users (id, username) VALUES
+  ('ea000000-0000-0000-0000-0000000000a1', 'push_a'),
+  ('ea000000-0000-0000-0000-0000000000a2', 'push_b')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+VALUES ('ea000000-0000-0000-0000-0000000000a2', 'https://push.test/b', 'k', 'a');
+INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+VALUES ('ea000000-0000-0000-0000-0000000000a2', 'golden_hour', true);
+
+SELECT set_config('request.jwt.claim.sub', 'ea000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- Test push-subs-1: storing this device twice works; an upsert would not.
+DO $$
+BEGIN
+  FOR i IN 1..2 LOOP
+    DELETE FROM public.push_subscriptions
+     WHERE user_id = 'ea000000-0000-0000-0000-0000000000a1' AND endpoint = 'https://push.test/a';
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+    VALUES ('ea000000-0000-0000-0000-0000000000a1', 'https://push.test/a', 'k', 'a');
+  END LOOP;
+  BEGIN
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+    VALUES ('ea000000-0000-0000-0000-0000000000a1', 'https://push.test/a', 'k', 'a')
+    ON CONFLICT (user_id, endpoint) DO UPDATE SET last_seen_at = now();
+    RAISE EXCEPTION 'FAIL [push-subs-1]: an upsert is allowed now: src/lib/push.ts and its test can use one';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test push-subs-2: only their own rows, to read, add and delete.
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.push_subscriptions;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [push-subs-2]: reads % device rows, expected their own 1', n; END IF;
+  DELETE FROM public.push_subscriptions WHERE user_id = 'ea000000-0000-0000-0000-0000000000a2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [push-subs-2]: deleted another person''s device'; END IF;
+  BEGIN
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+    VALUES ('ea000000-0000-0000-0000-0000000000a2', 'https://push.test/a', 'k', 'a');
+    RAISE EXCEPTION 'FAIL [push-subs-2]: added a device to another person''s account';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test kairos-subs-1: a field alert is turned on and off by its owner only.
+DO $$
+DECLARE n int; v boolean;
+BEGIN
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+  VALUES ('ea000000-0000-0000-0000-0000000000a1', 'after_rain', true);
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+  VALUES ('ea000000-0000-0000-0000-0000000000a1', 'after_rain', false)
+  ON CONFLICT (user_id, kind) DO UPDATE SET opt_in = EXCLUDED.opt_in;
+  SELECT count(*), bool_or(opt_in) INTO n, v FROM public.kairos_subscriptions;
+  IF n <> 1 OR v THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: reads % rows (opt_in %), expected their own 1, off', n, v; END IF;
+  UPDATE public.kairos_subscriptions SET opt_in = false WHERE user_id = 'ea000000-0000-0000-0000-0000000000a2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: changed another person''s field alert'; END IF;
+  DELETE FROM public.kairos_subscriptions WHERE user_id = 'ea000000-0000-0000-0000-0000000000a2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: deleted another person''s field alert'; END IF;
+  BEGIN
+    INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+    VALUES ('ea000000-0000-0000-0000-0000000000a2', 'lunar_event', true);
+    RAISE EXCEPTION 'FAIL [kairos-subs-1]: turned on an alert for another person';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  DELETE FROM public.kairos_subscriptions WHERE user_id = 'ea000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: could not delete their own field alert'; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;

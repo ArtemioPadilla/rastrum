@@ -78,13 +78,10 @@ opens `/profile/notifications/`.
 ## UI
 
 `/profile/notifications` (EN) and `/perfil/notificaciones` (ES) —
-bound to `routes.profileNotifications`. Sections:
-
-- **Field-time prompts (kairos)** — toggle for golden_hour.
-- **Streak reminders** — existing section, moved here for grouping.
-
-The Preferences settings tab still hosts the streak toggle and
-links to `/profile/notifications/` for the kairos toggle.
+bound to `routes.profileNotifications`. One switch per alert that is
+really sent (streak, golden hour, after rain, lunar events, day-3 nudge),
+on only when it will arrive; email, inbox and quiet hours below. The
+Preferences settings tab links here. Rules: `docs/runbooks/push-consent.md`.
 
 ## Tests
 
