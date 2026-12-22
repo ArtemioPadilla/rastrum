@@ -294,7 +294,15 @@ function prefSet(channel: string, trigger: string, value: boolean) {
   changes.set(`${channel}.${trigger}`, { path: [channel, trigger], value });
 }
 
-async function savePrefs() {
+let saving: Promise<void> = Promise.resolve();
+
+/** Saves run one at a time, so an older one can never land after a newer one. */
+function savePrefs(): Promise<void> {
+  saving = saving.then(savePrefsNow, savePrefsNow);
+  return saving;
+}
+
+async function savePrefsNow() {
   const sb = getSupabase();
   const user = await getCachedUser();
   if (!user) return;
@@ -304,10 +312,11 @@ async function savePrefs() {
 
   // Only the toggles changed here, on top of what is stored now (another
   // tab or the email unsubscribe link may have changed other keys).
-  const pending = [...changes.values()];
+  const pending = [...changes.entries()];
+  if (pending.length === 0) return;
   const fresh = await getMyProfile({ fresh: true });
   if (!fresh) { showToast(errorMsg, true); return; }
-  const merged = applyPrefChanges(fresh.notification_prefs, pending);
+  const merged = applyPrefChanges(fresh.notification_prefs, pending.map(([, c]) => c));
 
   const { error } = await sb
     .from('users')
@@ -315,8 +324,10 @@ async function savePrefs() {
     .eq('id', user.id);
   invalidateMyProfile();
   if (!error) {
-    for (const c of pending) changes.delete(c.path.join('.'));
-    prefs = merged as NotifPrefs;
+    // Forget only what this save wrote: a toggle flipped again meanwhile is
+    // a newer change and stays pending (and in the page state).
+    for (const [key, c] of pending) if (changes.get(key) === c) changes.delete(key);
+    prefs = applyPrefChanges(merged, changes.values()) as NotifPrefs;
   }
   showToast(error ? errorMsg : savedMsg, !!error);
 }

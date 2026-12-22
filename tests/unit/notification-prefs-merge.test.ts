@@ -28,10 +28,15 @@ describe('applyPrefChanges', () => {
 describe('NotificationPrefsView', () => {
   const src = readFileSync(join(__dirname, '../../src/components/NotificationPrefsView.astro'), 'utf8');
   it('re-reads the stored prefs and writes the merge, never the page copy', () => {
-    const save = src.slice(src.indexOf('async function savePrefs()'), src.indexOf('function scheduleSave()'));
+    const save = src.slice(src.indexOf('async function savePrefsNow()'), src.indexOf('function scheduleSave()'));
     expect(save).toContain('const fresh = await getMyProfile({ fresh: true });');
-    expect(save).toContain('applyPrefChanges(fresh.notification_prefs, pending)');
+    expect(save).toContain('applyPrefChanges(fresh.notification_prefs, pending.map(([, c]) => c))');
     expect(save).toContain('.update({ notification_prefs: merged })');
     expect(save).not.toContain('.update({ notification_prefs: prefs })');
+    // A change made while this save was in flight is kept.
+    expect(save).toContain('if (changes.get(key) === c) changes.delete(key);');
+    expect(save).toContain('prefs = applyPrefChanges(merged, changes.values()) as NotifPrefs;');
+    // Saves are serialized.
+    expect(src).toContain('saving = saving.then(savePrefsNow, savePrefsNow);');
   });
 });

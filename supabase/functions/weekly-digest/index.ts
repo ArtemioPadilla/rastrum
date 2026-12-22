@@ -126,12 +126,12 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
 
   // ── Shared for every recipient ───────────────────────────────────────────
   const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const { count: totalObsWeek } = await db
+  const { count: totalObsWeek, error: totalError } = await db
     .from('observations')
     .select('id', { count: 'exact', head: true })
     .eq('sync_status', 'synced').eq('hidden', false)
     .gte('created_at', weekAgo);
-  const { count: newSpeciesWeek } = await db
+  const { count: newSpeciesWeek, error: speciesError } = await db
     .from('observations')
     .select('primary_taxon_id', { count: 'exact', head: true })
     .eq('sync_status', 'synced').eq('hidden', false)
@@ -140,15 +140,24 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
   const community_stats = { total_obs_week: totalObsWeek ?? 0, new_species_week: newSpeciesWeek ?? 0 };
 
   // Most-observed taxa (taxon_rarity), for the "missing species" suggestion.
-  const { data: topRaw } = await db
+  const { data: topRaw, error: topError } = await db
     .from('taxon_rarity').select('taxon_id').order('obs_count', { ascending: false }).limit(TOP_TAXA);
   const topIds = ((topRaw ?? []) as Array<{ taxon_id: string }>).map((r) => r.taxon_id);
   const taxonNames = new Map<string, { scientific_name: string; common_name_en: string | null; common_name_es: string | null }>();
+  let taxaError: unknown = null;
   if (topIds.length > 0) {
-    const { data: taxa } = await db.from('taxa').select('id, scientific_name, common_name_en, common_name_es').in('id', topIds);
+    const { data: taxa, error } = await db.from('taxa').select('id, scientific_name, common_name_en, common_name_es').in('id', topIds);
+    taxaError = error;
     for (const t of (taxa ?? []) as Array<{ id: string; scientific_name: string; common_name_en: string | null; common_name_es: string | null }>) {
       taxonNames.set(t.id, t);
     }
+  }
+
+  // A digest with wrong shared numbers cannot be corrected (the claim lasts
+  // six days): if any shared read failed, send nothing; the next hour retries.
+  if (totalError || speciesError || topError || taxaError) {
+    console.warn('[weekly-digest] shared reads failed; nothing sent');
+    return new Response(JSON.stringify({ error: 'shared_reads_failed' }), { status: 500 });
   }
 
   for (const u of targetUsers) {

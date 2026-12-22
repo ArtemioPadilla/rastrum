@@ -18,6 +18,8 @@ interface World {
   resendStatus?: number;
   /** Extra due recipients. */
   more?: number;
+  /** taxon_rarity read fails. */
+  sharedFails?: boolean;
 }
 interface Trace { rpc: number; sends: Array<{ to: string; html: string }>; marked: string[]; released: string[]; resendCalls: number }
 
@@ -69,7 +71,7 @@ async function run(world: World, now = MONDAY_14_MX): Promise<{ status: number; 
     if (p === '/rest/v1/observations' && (req.method === 'HEAD' || url.searchParams.get('select')?.startsWith('id,') === false && req.headers.get('prefer')?.includes('count'))) {
       return new Response(null, { status: 200, headers: { 'content-range': '*/7' } });
     }
-    if (p === '/rest/v1/taxon_rarity') return json([{ taxon_id: 't1' }, { taxon_id: 't2' }]);
+    if (p === '/rest/v1/taxon_rarity') return world.sharedFails ? json({ message: 'down' }, 503) : json([{ taxon_id: 't1' }, { taxon_id: 't2' }]);
     if (p === '/rest/v1/taxa') return json([{ id: 't1', scientific_name: 'Quercus rugosa', common_name_en: 'Netleaf oak', common_name_es: 'Encino' }, { id: 't2', scientific_name: 'Zea mays', common_name_en: 'Maize', common_name_es: 'Maíz' }]);
     if (p === '/rest/v1/observations') return json([]);
     if (p === '/rest/v1/follows') return json([]);
@@ -142,4 +144,11 @@ Deno.test({ name: 'weekly-digest: outside Monday 14:00 local nobody is sent', ..
   const { body, t } = await run({ flag: true }, new Date('2026-12-22T20:00:00Z'));
   assertEquals(body.sent, 0);
   assertEquals(t.sends, []);
+} });
+
+Deno.test({ name: 'weekly-digest: a failed shared read sends nothing (claims untouched)', ...opts, fn: async () => {
+  const { status, t } = await run({ flag: true, sharedFails: true });
+  assertEquals(status, 500);
+  assertEquals(t.resendCalls, 0);
+  assertEquals(t.marked, []);
 } });
