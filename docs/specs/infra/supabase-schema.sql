@@ -714,7 +714,19 @@ GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO anon;
 -- Authenticated: full CRUD — RLS gates rows. Functions need EXECUTE.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES    IN SCHEMA public TO authenticated;
 GRANT USAGE,  SELECT                  ON ALL SEQUENCES IN SCHEMA public TO authenticated;
-GRANT EXECUTE                         ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
+-- Functions: only those nobody has set permissions on yet (a first install).
+-- Every other one keeps the permissions it has, so an apply never widens
+-- them, not even until a REVOKE further down.
+DO $grant_functions_without_acl$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT p.oid::regprocedure AS fn FROM pg_proc p
+            WHERE p.pronamespace = 'public'::regnamespace AND p.proacl IS NULL
+  LOOP
+    EXECUTE format('GRANT EXECUTE ON ROUTINE %s TO authenticated', r.fn);
+  END LOOP;
+END
+$grant_functions_without_acl$;
 
 -- Future tables/sequences/functions inherit the same grants automatically.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
@@ -5333,10 +5345,9 @@ CREATE POLICY notifications_sent_no_client_delete ON public.notifications_sent
 -- 9. resolve_sponsorship — devuelve la mejor credencial activa con cuota.
 -- M27.1 (#116, PR #143) added two columns to the OUT-table
 -- (preferred_model, endpoint). `CREATE OR REPLACE FUNCTION` can't
--- change a function's return type, so on environments where the
--- pre-M27.1 signature already exists (production) we must DROP first.
--- Idempotent — a no-op on first install.
-DROP FUNCTION IF EXISTS public.resolve_sponsorship(uuid, public.ai_provider);
+-- change a function's return type, so a database still on the pre-M27.1
+-- signature needs that version dropped by hand once. No DROP here: it would
+-- reset the function's permissions to the defaults on every apply.
 CREATE OR REPLACE FUNCTION public.resolve_sponsorship(
   p_beneficiary uuid, p_provider public.ai_provider
 ) RETURNS TABLE (
@@ -5371,7 +5382,6 @@ GRANT EXECUTE ON FUNCTION public.resolve_sponsorship(uuid, public.ai_provider) T
 -- has_active_sponsorship: lightweight boolean wrapper used by the client-side
 -- claude.ts isAvailable() check. Returns TRUE when at least one active,
 -- non-exhausted sponsorship exists for the calling user and given provider.
-DROP FUNCTION IF EXISTS public.has_active_sponsorship(public.ai_provider);
 CREATE OR REPLACE FUNCTION public.has_active_sponsorship(
   p_provider public.ai_provider
 ) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
@@ -9020,8 +9030,6 @@ RETURNS json LANGUAGE sql STABLE SECURITY DEFINER AS $$
   WHERE o.primary_taxon_id = p_taxon_id AND o.sync_status = 'synced';
 $$;
 
-GRANT EXECUTE ON FUNCTION public.get_species_stats(uuid) TO authenticated, anon;
-
 -- recompute_species_hero: pick the best photo for a taxon (most best_shot reactions, then newest)
 CREATE OR REPLACE FUNCTION public.recompute_species_hero(p_taxon_id uuid)
 RETURNS void LANGUAGE plpgsql AS $$
@@ -12499,8 +12507,8 @@ GRANT EXECUTE ON FUNCTION public.chat_find_location(text, int) TO authenticated,
 --      defence and stops the underlying-table-bypass class.
 --   2. PUBLIC role EXECUTE on user-defined SECURITY DEFINER functions —
 --      revoked surgically (definer-only, not all functions, so PostGIS /
---      pgcrypto / etc. stay PUBLIC-callable). The blanket grant to
---      `authenticated` upstream stays untouched. Net effect: every
+--      pgcrypto / etc. stay PUBLIC-callable). `authenticated` keeps the
+--      grant it got when the function was created. Net effect: every
 --      definer function now requires an explicit role grant — anon can't
 --      escalate via the "PUBLIC default ACL" path.
 --   3. Function search_path — every public-schema function gets
@@ -12547,9 +12555,8 @@ ALTER VIEW public.validation_queue                   SET (security_invoker = tru
 -- ─────────────────────────────────────────────────────────────────────────
 -- Postgres' default ACL grants EXECUTE on new functions to PUBLIC, which is
 -- why ~50 trigger / internal helpers showed up as "Public Can Execute
--- SECURITY DEFINER Function" in the advisor. The blanket grant to
--- `authenticated` upstream (line ~563) is unaffected — `authenticated` is a
--- distinct role from PUBLIC.
+-- SECURITY DEFINER Function" in the advisor. `authenticated`, a distinct
+-- role from PUBLIC, keeps the grant it got when the function was created.
 --
 -- Surgical: we only revoke from SECURITY DEFINER functions, not all
 -- functions. PostGIS, pgcrypto, and other extension-provided functions
@@ -12648,38 +12655,27 @@ END
 $$;
 
 -- ─────────────────────────────────────────────────────────────────────────
--- 5. Reassert the authenticated-role blanket grant
--- ─────────────────────────────────────────────────────────────────────────
--- The REVOKE FROM PUBLIC above doesn't touch `authenticated`'s grants,
--- but reapplying the blanket grant here is defensive: any function added
--- between the line ~563 grant and this remediation block (e.g., via a
--- `CREATE OR REPLACE FUNCTION` declared above) gets re-granted explicitly.
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
-
--- ─────────────────────────────────────────────────────────────────────────
 -- Phase 2 (#834): restrict cron-only SECURITY DEFINER functions
 -- ─────────────────────────────────────────────────────────────────────────
 -- prune_old_notifications is a cron-only entry point (see cron-schedules.sql
 -- 'prune_old_notifications' job). It is never called via supabase.rpc() from
--- the front-end. Restrict to service_role; revoke the blanket authenticated
--- grant that was reasserted two lines above.
+-- the front-end. Restrict to service_role; revoke the authenticated grant
+-- that default privileges give every new function.
 --
 -- Trigger functions (RETURNS trigger) are intentionally excluded: Postgres
 -- prevents direct rpc() calls to trigger-returning functions regardless of
--- ACLs, so their blanket-only state is cosmetically imperfect but safe.
+-- ACLs, so their default grant is cosmetically imperfect but safe.
 -- Per-function grants on them would be defensive noise.
 REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM authenticated;
 GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
 
 -- merge_user_accounts() rewrites any two users' data and trusts its p_actor
--- argument, so only the admin dispatcher (service_role) may call it. It must
--- be revoked HERE, after the blanket re-grant above: a REVOKE next to its
--- definition would be undone by that grant on every apply.
+-- argument, so only the admin dispatcher (service_role) may call it.
 REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
 
 -- recheck_pending_research_grade() is the daily research-grade catch-up
--- (cron-only), revoked here for the same reason.
+-- (cron-only).
 REVOKE EXECUTE ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_role;
 
@@ -15200,10 +15196,10 @@ GRANT EXECUTE ON FUNCTION public.snapshot_ai_accuracy(date) TO service_role;
 -- ════════════════════════════════════════════════════════════════════════
 -- Functions whose definition grants EXECUTE only to service_role (or that
 -- are only called from Edge Functions with the service-role client, from
--- pg_cron, or from other SECURITY DEFINER functions). The blanket grant above
--- re-adds `authenticated` on every apply, so service_role-only EXECUTE is
--- restored here, after it and after every definition (some of these are
--- created further down the file than the blanket grant). Verified per function: every Edge Function caller
+-- pg_cron, or from other SECURITY DEFINER functions). Default privileges
+-- grant every new function to `authenticated`, so it is taken back here,
+-- after every definition. An apply does not re-grant it
+-- (tests/sql/apply-window-watch.sql). Verified per function: every Edge Function caller
 -- uses a service-role client; no SECURITY INVOKER function, view, policy or
 -- trigger running as anon/authenticated calls it; src/ has no .rpc() to it.
 -- The three sponsorship karma trigger functions are listed too: they are
@@ -15499,8 +15495,6 @@ AS $$
   );
 $$;
 
--- After the blanket GRANT EXECUTE ON ALL FUNCTIONS ... TO authenticated
--- (remediation block above), which would otherwise re-grant on every apply.
 REVOKE EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO service_role;
 
@@ -15508,8 +15502,7 @@ GRANT EXECUTE ON FUNCTION public.notification_prefs_get(uuid, text, text) TO ser
 -- Edge Function RPCs that were called but never defined
 -- ============================================================
 -- Found by tests/unit/edge-function-rpcs-exist.test.ts. Both are service_role
--- only, revoked here, after the blanket GRANT ... TO authenticated above,
--- which would otherwise re-grant them on every apply.
+-- only.
 
 -- ── observations.country_code (#867, adopted 2026-12-21) ─────────────────
 -- #867 (May 2026) was applied to production by hand: this column, a trigger

@@ -1656,9 +1656,7 @@ ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- merge_user_accounts(): service_role only. It is SECURITY DEFINER, rewrites
--- any two users' data and trusts its p_actor argument. The blanket
--- `GRANT EXECUTE ON ALL FUNCTIONS … TO authenticated` re-runs on every apply,
--- so this also catches the revoke being placed before it.
+-- any two users' data and trusts its p_actor argument.
 -- ────────────────────────────────────────────────────────────────────────────
 BEGIN;
 
