@@ -273,17 +273,19 @@ const labels = {
     const taxonId = await resolveTaxonId(supabase, scientificName);
     if (!taxonId) { if (loading) loading.classList.add('hidden'); return; }
 
-    // Fetch up to 3 validated reference photos for this taxon
+    // Up to 3 research-grade reference photos for this taxon, newest first.
     const { data } = await supabase
       .from('observations')
-      .select('id, media_files(url, thumbnail_url, is_primary)')
+      .select('id, media_files(url, thumbnail_url, is_primary), identifications!inner(is_research_grade)')
       .eq('primary_taxon_id', taxonId)
+      .eq('identifications.is_primary', true)
+      .eq('identifications.is_research_grade', true)
       .eq('sync_status', 'synced')
       // #1221: reference photos are examples; never graphic / dead-organism ones.
       .eq('content_sensitive', false)
       .or('vital_status.is.null,vital_status.neq.dead')
       .not('media_files', 'is', null)
-      .order('quality_grade', { ascending: false })
+      .order('observed_at', { ascending: false })
       .limit(3);
 
     if (loading) loading.classList.add('hidden');

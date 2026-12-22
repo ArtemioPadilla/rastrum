@@ -1,5 +1,11 @@
 import { assertEquals } from '@std/assert';
-import { handler } from './index.ts';
+import { handler, KIND_BY_TARGET } from './index.ts';
+
+Deno.test('react: best_shot is a photo kind only', () => {
+  assertEquals(KIND_BY_TARGET.photo.includes('best_shot'), true);
+  assertEquals(KIND_BY_TARGET.observation.includes('best_shot'), false);
+  assertEquals(KIND_BY_TARGET.identification.includes('best_shot'), false);
+});
 
 Deno.test('react: rejects GET with 405', async () => {
   const res = await handler(new Request('http://localhost/', { method: 'GET' }));

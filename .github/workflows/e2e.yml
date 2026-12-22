@@ -15,6 +15,10 @@ concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   test:
     # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.59 cannot

@@ -1663,10 +1663,73 @@ CREATE INDEX IF NOT EXISTS idx_comments_obs ON observation_comments(observation_
 
 ALTER TABLE public.observation_comments ENABLE ROW LEVEL SECURITY;
 
+-- Whether the caller may comment on or react to an observation, or to one
+-- of its photos or identifications, or reply to one of its comments: the
+-- observer always may; anyone else only on an observation they can see
+-- (synced, not hidden, not fully obscured unless they collaborate,
+-- observations facet open to them) and when neither has blocked the other.
+-- A reply also needs no block either way with the comment's author. SECURITY DEFINER because blocks and
+-- private rows are not readable by the caller; it answers only for
+-- auth.uid(), which a refused write would tell them anyway. plpgsql so the
+-- body (hidden, blocks, is_collaborator_of come later in this file) is
+-- resolved when called.
+CREATE OR REPLACE FUNCTION public.may_interact_with(p_target text, p_id uuid)
+RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_me     uuid := auth.uid();
+  v_obs    uuid;
+  v_author uuid;
+  o        record;
+BEGIN
+  IF v_me IS NULL OR p_id IS NULL THEN RETURN false; END IF;
+  IF p_target = 'comment' THEN
+    SELECT c.observation_id, c.author_id INTO v_obs, v_author
+      FROM public.observation_comments c WHERE c.id = p_id;
+    IF v_author IS DISTINCT FROM v_me AND EXISTS (
+      SELECT 1 FROM public.blocks b
+       WHERE (b.blocker_id = v_author AND b.blocked_id = v_me)
+          OR (b.blocker_id = v_me AND b.blocked_id = v_author)
+    ) THEN
+      RETURN false;
+    END IF;
+  ELSE
+    v_obs := CASE p_target
+      WHEN 'observation'    THEN p_id
+      WHEN 'media'          THEN (SELECT m.observation_id FROM public.media_files m WHERE m.id = p_id)
+      WHEN 'identification' THEN (SELECT i.observation_id FROM public.identifications i WHERE i.id = p_id)
+    END;
+  END IF;
+  SELECT observer_id, hidden, sync_status, obscure_level INTO o
+    FROM public.observations WHERE id = v_obs;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF o.observer_id = v_me THEN RETURN true; END IF;
+  RETURN o.hidden = false
+     AND o.sync_status = 'synced'
+     AND (
+       (o.obscure_level <> 'full' AND public.can_see_facet(o.observer_id, 'observations', v_me))
+       OR public.is_collaborator_of(v_me, o.observer_id)
+     )
+     AND NOT EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = o.observer_id AND b.blocked_id = v_me)
+           OR (b.blocker_id = v_me AND b.blocked_id = o.observer_id)
+     );
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.may_interact_with(text, uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.may_interact_with(text, uuid) TO authenticated;
+
 DROP POLICY IF EXISTS comments_authenticated_insert ON public.observation_comments;
 CREATE POLICY comments_authenticated_insert ON public.observation_comments FOR INSERT
   TO authenticated
-  WITH CHECK ((SELECT auth.uid()) = author_id);
+  WITH CHECK (
+    (SELECT auth.uid()) = author_id
+    AND public.may_interact_with('observation', observation_id)
+    AND (parent_id IS NULL OR public.may_interact_with('comment', parent_id))
+  );
 
 DROP POLICY IF EXISTS comments_self_update ON public.observation_comments;
 CREATE POLICY comments_self_update ON public.observation_comments FOR UPDATE
@@ -3810,7 +3873,7 @@ CREATE POLICY obsreact_read ON public.observation_reactions FOR SELECT
 
 DROP POLICY IF EXISTS obsreact_write ON public.observation_reactions;
 CREATE POLICY obsreact_write ON public.observation_reactions FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND public.may_interact_with('observation', observation_id));
 
 DROP POLICY IF EXISTS obsreact_delete ON public.observation_reactions;
 CREATE POLICY obsreact_delete ON public.observation_reactions FOR DELETE
@@ -3821,7 +3884,7 @@ CREATE TABLE IF NOT EXISTS public.photo_reactions (
   id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id         uuid        NOT NULL REFERENCES public.users(id)       ON DELETE CASCADE,
   media_file_id   uuid        NOT NULL REFERENCES public.media_files(id) ON DELETE CASCADE,
-  kind            text        NOT NULL CHECK (kind IN ('fave','helpful')),
+  kind            text        NOT NULL CHECK (kind IN ('fave','helpful','best_shot')),
   created_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE(user_id, media_file_id, kind)
 );
@@ -3855,7 +3918,7 @@ CREATE POLICY photoreact_read ON public.photo_reactions FOR SELECT
 
 DROP POLICY IF EXISTS photoreact_write ON public.photo_reactions;
 CREATE POLICY photoreact_write ON public.photo_reactions FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND public.may_interact_with('media', media_file_id));
 
 DROP POLICY IF EXISTS photoreact_delete ON public.photo_reactions;
 CREATE POLICY photoreact_delete ON public.photo_reactions FOR DELETE
@@ -3900,7 +3963,7 @@ CREATE POLICY idreact_read ON public.identification_reactions FOR SELECT
 
 DROP POLICY IF EXISTS idreact_write ON public.identification_reactions;
 CREATE POLICY idreact_write ON public.identification_reactions FOR INSERT
-  WITH CHECK (user_id = auth.uid());
+  WITH CHECK (user_id = auth.uid() AND public.may_interact_with('identification', identification_id));
 
 DROP POLICY IF EXISTS idreact_delete ON public.identification_reactions;
 CREATE POLICY idreact_delete ON public.identification_reactions FOR DELETE
@@ -4449,7 +4512,19 @@ BEGIN
       RAISE EXCEPTION 'observation_comments: a comment is locked by moderators only'
         USING ERRCODE = '42501';
     END IF;
+    IF NEW.parent_id IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.observation_comments p
+       WHERE p.id = NEW.parent_id AND p.observation_id = NEW.observation_id
+    ) THEN
+      RAISE EXCEPTION 'observation_comments: a reply belongs to its comment''s observation'
+        USING ERRCODE = '42501';
+    END IF;
   ELSE
+    -- A comment stays where it was written.
+    IF (NEW.observation_id, NEW.parent_id) IS DISTINCT FROM (OLD.observation_id, OLD.parent_id) THEN
+      RAISE EXCEPTION 'observation_comments: a comment cannot be moved'
+        USING ERRCODE = '42501';
+    END IF;
     -- A removed or locked comment is frozen as the moderator left it.
     IF (OLD.deleted_at IS NOT NULL OR OLD.locked)
        AND (NEW.body, NEW.edited_at, NEW.parent_id, NEW.observation_id)
@@ -7861,14 +7936,20 @@ WITH DATA;
 CREATE UNIQUE INDEX IF NOT EXISTS species_taxonomy_counts_taxon_id_idx
   ON public.species_taxonomy_counts (taxon_id);
 
--- Allow best_shot reactions (community hero photo nominations)
+-- Allow best_shot photo reactions (community hero photo nominations).
+-- Databases created before this kind existed get the wider check here.
 DO $$ BEGIN
-  ALTER TABLE public.reactions
-    DROP CONSTRAINT IF EXISTS reactions_reaction_type_check;
-  ALTER TABLE public.reactions
-    ADD CONSTRAINT reactions_reaction_type_check
-    CHECK (reaction_type IN ('thumbs_up','thumbs_down','heart','expert','best_shot'));
-EXCEPTION WHEN others THEN NULL; END $$;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.photo_reactions'::regclass
+       AND conname = 'photo_reactions_kind_check'
+       AND pg_get_constraintdef(oid) LIKE '%best_shot%'
+  ) THEN
+    ALTER TABLE public.photo_reactions DROP CONSTRAINT IF EXISTS photo_reactions_kind_check;
+    ALTER TABLE public.photo_reactions ADD CONSTRAINT photo_reactions_kind_check
+      CHECK (kind IN ('fave','helpful','best_shot'));
+  END IF;
+END $$;
 
 -- ── Location update via RPC ──────────────────────────────────────────────────
 -- PostgREST cannot cast jsonb → geography implicitly (requires owning both
@@ -8381,7 +8462,7 @@ BEGIN
   SELECT mf.id, o.id INTO v_media_id, v_obs_id
   FROM media_files mf
   JOIN observations o ON o.id = mf.observation_id
-  LEFT JOIN reactions r ON r.target_id = mf.id AND r.reaction_type = 'best_shot'
+  LEFT JOIN photo_reactions r ON r.media_file_id = mf.id AND r.kind = 'best_shot'
   WHERE o.primary_taxon_id = p_taxon_id
     AND o.sync_status = 'synced'
     AND mf.deleted_at IS NULL

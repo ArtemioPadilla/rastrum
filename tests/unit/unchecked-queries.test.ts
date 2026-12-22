@@ -45,6 +45,8 @@ describe('classifyQueries', () => {
     ['then ignoring error', "sb.from('t').select('a').then(({ data }) => use(data));", 'unchecked'],
     ['stored query awaited without error', "let q = sb.from('t').select('a'); const { data } = await q;", 'unchecked'],
     ['Promise.all element without error', "const [{ data: a }] = await Promise.all([sb.from('t').select('a')]);", 'unchecked'],
+    ['conditional Promise.all element, checked', "const [r] = await Promise.all([on ? sb.from('t').select('a') : Promise.resolve(null)]); if (r?.error) show();", 'checked'],
+    ['conditional Promise.all element, unchecked', "const [r] = await Promise.all([on ? sb.from('t').select('a') : Promise.resolve(null)]); use(r?.data);", 'unchecked'],
     ['returned promise', "function f() { return sb.from('t').select('a'); }", 'passed'],
     ['another query\'s error does not count', "const { data: a, error } = await sb.from('t').select(); const { data: b, error: e2 } = await sb.from('u').select(); if (e2) show();", ['unchecked', 'checked']],
     ['a property called error does not count', "const { data, error } = await sb.from('t').select('a'); log(other.error, { error: 1 });", 'unchecked'],
