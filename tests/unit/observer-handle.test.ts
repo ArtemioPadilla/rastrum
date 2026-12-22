@@ -78,7 +78,7 @@ describe('wiring', () => {
 
   it('the map\'s unsynced points carry the viewer\'s handle', () => {
     const pending = map.slice(map.indexOf("where('sync_status').anyOf('pending', 'error')"), map.indexOf('Dexie unavailable'));
-    expect(pending).toContain('observer_handle: pointHandle(null, uid, viewer),');
+    expect(pending).toContain("observer_handle: pointHandle(null, rec.observer_kind === 'user' ? rec.data?.observerRef?.id : null, viewer),");
     expect(map).toMatch(/username: \(await getMyProfile\(\)\.catch\(\(\) => null\)\)\?\.username \?\? null/);
   });
 

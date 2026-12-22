@@ -103,14 +103,18 @@ test('a signed-in observer\'s own name finds their points, unsynced ones include
   await setup(page, { signedIn: true, points });
   await page.goto('/en/explore/map/');
   await expect.poll(() => lastCount(page), { timeout: 20_000 }).toBe(points.length);
-  const waiting = (id: string, owner: string, lng: number) => ({
-    id, observer_kind: 'user', sync_status: 'pending', created_at: '2026-12-21T00:00:00Z',
-    data: { observerRef: { kind: 'user', id: owner }, location: { lat: 19.4, lng }, createdAt: '2026-12-21T00:00:00Z' },
+  const waiting = (id: string, owner: string | null, lng: number) => ({
+    id, observer_kind: owner ? 'user' : 'guest', sync_status: 'pending', created_at: '2026-12-21T00:00:00Z',
+    data: { observerRef: owner ? { kind: 'user', id: owner } : { kind: 'guest', id: 'guest-1' }, location: { lat: 19.4, lng }, createdAt: '2026-12-21T00:00:00Z' },
   });
-  await seedOutbox(page, { observations: [waiting('local-1', ME, -98.1), waiting('local-2', ME, -98.2), waiting('theirs', 'someone-else', -98.3)] });
+  await seedOutbox(page, { observations: [
+    waiting('local-1', ME, -98.1), waiting('local-2', ME, -98.2),
+    waiting('theirs', 'someone-else', -98.3), waiting('guest', null, -98.4),
+  ] });
   await page.reload();
-  // The other account's waiting row is not on the map at all.
-  await expect.poll(() => lastCount(page), { timeout: 20_000 }).toBe(points.length + 2);
+  // The other account's waiting row is not on the map at all; the guest row
+  // is, but it is nobody's, so the viewer's name does not find it.
+  await expect.poll(() => lastCount(page), { timeout: 20_000 }).toBe(points.length + 3);
   await filterBy(page, '@e2e_tester');
   await expect.poll(() => lastCount(page)).toBe(3);
   // Signed in, a signed-in-only profile is found; a private one still is not.

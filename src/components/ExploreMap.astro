@@ -343,8 +343,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
             id: rec.id,
             kingdom: 'Unknown',
             observed_month: observedMonth,
-            // Only this account's rows get here: they are the viewer's own.
-            observer_handle: pointHandle(null, uid, viewer),
+            // A guest row saved on this device is nobody's: no handle.
+            observer_handle: pointHandle(null, rec.observer_kind === 'user' ? rec.data?.observerRef?.id : null, viewer),
             pending: true,
           },
         });
