@@ -13,7 +13,8 @@ name: Ops heartbeat
 #   3. function_errors: any unacknowledged row with context.severity 'error'
 #      or a monitored code (daily monitors write one row), else bursts of
 #      ≥ 5 of one function+code (queries in scripts/sql/heartbeat-fn-errors-*)
-#   4. daily-or-faster cron jobs that have not run in 26 hours
+#   4. daily-or-faster cron jobs that have not run in 26 hours (a new job:
+#      26 hours after the commit that added it)
 # and, in a second job that needs no secret, when rastrum.org has not served
 # a commit of main for more than 8 days (deploys green but shipping nothing),
 # and in a third (also secret-free) when an Edge Function stops answering
@@ -43,6 +44,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # scripts/heartbeat-new-jobs.sh dates new cron jobs from git history.
+          fetch-depth: 0
 
       - name: Check cron, pg_net and function_errors
         env:
@@ -82,8 +85,10 @@ jobs:
           fn_single=$(qf scripts/sql/heartbeat-fn-errors-single.sql)
           fn_errors=$(qf scripts/sql/heartbeat-fn-errors-burst.sql)
 
-          # Matching rules and why: scripts/sql/heartbeat-stalled-jobs.sql
-          stalled=$(qf scripts/sql/heartbeat-stalled-jobs.sql)
+          # Matching rules and why: scripts/sql/heartbeat-stalled-jobs.sql. A job
+          # that has never run is reported only 26 h after the commit that added
+          # it (scripts/heartbeat-new-jobs.sh); until then it is a notice.
+          stalled=$(qf scripts/sql/heartbeat-stalled-jobs.sql | scripts/heartbeat-new-jobs.sh)
           # Jobs that ran but left no result (scripts/sql/heartbeat-stale-artefacts.sql).
           stale=$(qf scripts/sql/heartbeat-stale-artefacts.sql)
 

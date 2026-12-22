@@ -56,6 +56,39 @@ export const WRAPPERS = [
   { name: '@aws-sdk/s3-request-presigner', file: 'aws-s3-request-presigner.ts', from: 'aws-s3.js', exports: '{ getSignedUrl }' },
 ];
 
+/**
+ * Package files the build replaces: with another file of the package
+ * (`use`) or with fixed source (`source`). The build fails if a replacement
+ * no longer happens (the package moved the file), so a rebuild cannot
+ * quietly bring the original back.
+ */
+export const OVERRIDES = [
+  // The "browser" field swaps in a parser that needs DOMParser, which Deno
+  // does not have; the other one is plain JS with no dependencies (S3
+  // responses: DeleteObjects).
+  { pkg: '@aws-sdk/xml-builder', file: 'dist-es/xml-parser.browser.js', use: 'dist-es/xml-parser.js' },
+  // `z.locales` re-exports all 60 message locales (about 0.5 MB); the
+  // functions use none of them. English, the default, is loaded by the
+  // schemas directly (v4/classic/schemas.js) and stays available here.
+  { pkg: 'zod', file: 'v4/locales/index.js', source: 'export { default as en } from "./en.js";\n' },
+];
+
+function overrides(work, hits) {
+  return {
+    name: 'rastrum-overrides',
+    load(id) {
+      const path = id.split('\\').join('/');
+      for (const o of OVERRIDES) {
+        if (path.endsWith(`/node_modules/${o.pkg}/${o.file}`)) {
+          hits.add(o.pkg);
+          return o.source ?? readFileSync(join(work, 'node_modules', o.pkg, o.use), 'utf8');
+        }
+      }
+      return null;
+    },
+  };
+}
+
 const HEADER = [
   '// Do not edit: CI rebuilds this file and fails on any difference.',
 ].join('\n');
@@ -88,10 +121,12 @@ async function buildAll(outDir) {
       const entryPath = join(work, `entry-${entry.file}`);
       writeFileSync(entryPath, entry.source + '\n');
       const versions = entry.packages.map((p) => `${p}@${installedVersion(work, p)}`).join(', ');
+      const hits = new Set();
       const result = await build({
         input: entryPath,
         cwd: work,
         platform: 'browser',
+        plugins: [overrides(work, hits)],
         treeshake: true,
         write: false,
         logLevel: 'warn',
@@ -109,6 +144,10 @@ async function buildAll(outDir) {
       });
       const chunks = result.output.filter((o) => o.type === 'chunk');
       if (chunks.length !== 1) throw new Error(`${entry.file}: expected one chunk, got ${chunks.length}`);
+      for (const o of OVERRIDES) {
+        const bundled = existsSync(join(work, 'node_modules', o.pkg)) && chunks[0].moduleIds.some((m) => m.includes(`/node_modules/${o.pkg}/`));
+        if (bundled && !hits.has(o.pkg)) throw new Error(`${entry.file}: ${o.pkg} is bundled but ${o.file} was not replaced; update OVERRIDES`);
+      }
       writeFileSync(join(outDir, entry.file), chunks[0].code);
     }
     for (const w of WRAPPERS) {

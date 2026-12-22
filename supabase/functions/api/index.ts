@@ -10,9 +10,10 @@
  * See docs/specs/modules/14-user-api-tokens.md
  */
 import { createClient } from '@supabase/supabase-js';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { r2Client } from '../_shared/r2-client.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
 import { allowedContentType, checkSize } from '../_shared/upload-rules.ts';
@@ -249,11 +250,7 @@ export async function handler(req: Request): Promise<Response> {
     // get-upload-url uses, so RLS / cleanup tooling sees one shape.
     const blobId = crypto.randomUUID();
     const key = `observations/${auth.user_id}/${blobId}.${ext}`;
-    const s3 = new S3Client({
-      region: 'auto',
-      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
-      credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
-    });
+    const s3 = r2Client(`https://${accountId}.r2.cloudflarestorage.com`, { accessKeyId: accessKey, secretAccessKey: secretKey });
     const command = new PutObjectCommand({
       Bucket: bucket, Key: key, ContentType: contentType,
       ...(sized.size !== null ? { ContentLength: sized.size } : {}),

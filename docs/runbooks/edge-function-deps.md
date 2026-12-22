@@ -40,11 +40,28 @@ built file and carries `// @ts-types="npm:<pkg>@<version>"`, so `deno check`
 sees the package's own types; the deploy bundler does not load types.
 
 The AWS client and presigner are one file (`aws-s3.js`) so the presigner
-works on the client's own internals. It is the SDK's browser build: requests
-go through `fetch` (so an abort signal works) and XML through
-fast-xml-parser. PUT presigns and the DeleteObjects request are identical to
-the esm.sh build's for the same inputs and clock, apart from headers that
-name the runtime and a random request id.
+works on the client's own internals. It is the SDK's browser build, so
+requests go through `fetch` (an abort signal works), with one exception
+listed in `OVERRIDES`: the browser XML parser needs `DOMParser`,
+which Deno does not have, so the build uses the SDK's plain-JS parser in its
+place. The build fails if any entry in `OVERRIDES` stops applying.
+
+zod 4 (`zod.js`, used by the admin dispatcher's payload schemas) re-exports
+all 60 message locales through `z.locales`; `OVERRIDES` keeps only English,
+which is the default and the only one used, so `z.locales.xx` is undefined
+for any other language. `admin/payload-schemas.test.ts` pins what every
+admin action accepts and rejects.
+
+Every S3 client comes from `_shared/r2-client.ts` (a unit test keeps it that
+way). Since 3.729 the SDK adds a CRC32 checksum to requests by default,
+which in a presigned PUT ends up in the URL and breaks the browser upload;
+the helper sets `requestChecksumCalculation` and
+`responseChecksumValidation` to `WHEN_REQUIRED`. DeleteObjects still
+requires a checksum, and the SDK now sends CRC32 there; R2 rejected that in
+January 2025 and its docs do not list it for DeleteObjects, so the helper
+sends Content-MD5 for DeleteObjects as older versions did.
+`_vendor/vendor.test.ts` pins the presigned PUT URLs and the DeleteObjects
+body and headers.
 
 ## The locks
 
@@ -86,15 +103,23 @@ CodeQL skips `supabase/functions/_vendor/` (third-party code).
 ## Changing a version
 
 1. Edit the version in `supabase/functions/_vendor/package.json`, then
-   `npm install --package-lock-only --ignore-scripts` in that directory.
+   `npm install --package-lock-only --ignore-scripts --before=<date>` in
+   that directory, with a date at least a few days back: Deno refuses npm
+   versions under 24 hours old for the types lock, and the transitive
+   packages must be as old as the one you chose.
 2. `node scripts/build-functions-vendor.mjs`, then
    `scripts/functions-deps.sh lock` (Deno 2.9, for the types lock).
 3. `scripts/functions-deps.sh check` and `boot`, `npm run test:functions`,
    `npm run test`.
 4. Commit `package.json`, `package-lock.json`, the rebuilt `_vendor` files
    and both locks together, one package per commit, with the reason.
-   Dependabot opens these bumps monthly; its PRs fail `verify` until the
-   rebuilt files are committed.
+   Dependabot opens no version PRs for this directory
+   (`open-pull-requests-limit: 0`): they could never pass on their own.
+   Security updates still open. The `vendor-advisories` job in
+   `scheduled-scans.yml` runs `npm audit` weekly and fails on a high or
+   critical advisory, which opens an `ops-alert` issue.
+5. If `_vendor/vendor.test.ts` fails, the new version changed what the
+   functions send: find out why before changing the pinned values.
 
 A function that starts importing a new name from a vendored package: add it
 to `ENTRIES` and `WRAPPERS` in the build script and rebuild (the boot check
