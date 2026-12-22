@@ -1448,6 +1448,11 @@ CREATE TABLE IF NOT EXISTS public.user_badges (
 
 CREATE INDEX IF NOT EXISTS idx_user_badges_user ON user_badges(user_id, awarded_at DESC);
 
+-- Hidden badges (easter eggs) are left out of catalogue surfaces such as the
+-- home "next badge" card; once earned they show like any other. Set by
+-- seed-badges.sql.
+ALTER TABLE public.badges ADD COLUMN IF NOT EXISTS hidden boolean NOT NULL DEFAULT false;
+
 ALTER TABLE public.badges      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.user_badges ENABLE ROW LEVEL SECURITY;
 

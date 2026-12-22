@@ -1,6 +1,9 @@
 -- Seed catalogue of badges (v0.5).
--- Apply with: make db-seed-badges
--- Idempotent: ON CONFLICT updates the metadata, never the rule.
+-- Applied by db-apply.yml after the schema on every push that changes this
+-- file or the schema (and by `make db-seed-badges` by hand). db-validate.yml
+-- applies it twice on every PR. Run it after supabase-schema.sql.
+-- Idempotent: ON CONFLICT updates the metadata, never the rule. To change a
+-- rule, see docs/runbooks/badges.md.
 
 INSERT INTO public.badges (key, name_es, name_en, description_es, description_en, category, tier, rule_json) VALUES
 
@@ -124,3 +127,8 @@ SET name_es = EXCLUDED.name_es,
     description_en = EXCLUDED.description_en,
     category = EXCLUDED.category,
     tier = EXCLUDED.tier;
+
+-- Easter eggs stay out of the catalogue until earned.
+UPDATE public.badges
+   SET hidden = (key IN ('midnight_owl'))
+ WHERE hidden IS DISTINCT FROM (key IN ('midnight_owl'));

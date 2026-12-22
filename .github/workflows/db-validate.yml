@@ -536,6 +536,16 @@ jobs:
               | psql "$DATABASE_URL" -v ON_ERROR_STOP=1
           fi
 
+      - name: Apply seed-badges.sql twice and check its keys
+        # db-apply.yml applies the seed after the schema on every relevant
+        # push; applying it twice here proves it parses and is replay-safe.
+        # --exact: the ephemeral DB holds only seeded badges, so the key
+        # count read from the file must match the table exactly.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/seed-badges.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/seed-badges.sql
+          bash scripts/check-badge-seed.sh --exact "$DATABASE_URL"
+
       - name: Sentinel verify on the ephemeral DB
         # Single source of truth in scripts/db-sentinel.sql — same script
         # the production db-apply workflow runs. Adding a new module's

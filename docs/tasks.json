@@ -1,5 +1,5 @@
 {
-  "updated": "2026-05-12",
+  "updated": "2026-12-22",
   "schema_version": 1,
   "notes_en": "Per-item task breakdown. Each entry mirrors docs/tasks.md. Subtasks: 'done'|'in_progress'|'blocked'|'planned'. The page at /{lang}/docs/tasks/ renders this with progress bars + commit/spec links.",
   "notes_es": "Desglose por ítem. Cada entrada refleja docs/tasks.md. Subtareas: 'done'|'in_progress'|'blocked'|'planned'. La página /{lang}/docs/tasks/ la renderiza con barras de progreso y enlaces a commits y specs.",
@@ -583,12 +583,16 @@
         {
           "label_en": "pgTAP RLS test suite",
           "label_es": "Suite pgTAP de RLS",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "tests/sql/rls.sql",
+          "ref_es": "tests/sql/rls.sql"
         },
         {
           "label_en": "Playwright E2E suite",
           "label_es": "Suite Playwright E2E",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "tests/e2e/",
+          "ref_es": "tests/e2e/"
         }
       ]
     },
@@ -668,7 +672,9 @@
         {
           "label_en": "Accessible aria-label announcing unread count to screen readers",
           "label_es": "aria-label accesible anunciando conteo a lectores de pantalla",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/BellIcon.astro",
+          "ref_es": "src/components/BellIcon.astro"
         }
       ]
     },
@@ -703,7 +709,9 @@
         {
           "label_en": "Per-species look-up at form-submit time",
           "label_es": "Look-up por especie al enviar",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (taxon_obscure_level_for)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (taxon_obscure_level_for)"
         }
       ]
     },
@@ -828,7 +836,9 @@
         {
           "label_en": "Translate + Auto-narrative buttons in observation form",
           "label_es": "Botones Translate + Auto-narrativa en form",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ObservationForm.astro",
+          "ref_es": "src/components/ObservationForm.astro"
         }
       ]
     },
@@ -943,7 +953,9 @@
         {
           "label_en": "Vitest coverage for trigger edge cases (null confidence, exact 0.4 boundary)",
           "label_es": "Cobertura Vitest para casos borde del trigger",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "tests/sql/consensus.sql",
+          "ref_es": "tests/sql/consensus.sql"
         },
         {
           "label_en": "Documentation in module spec for quality-gate thresholds and rationale",
@@ -973,7 +985,9 @@
         {
           "label_en": "Validator UI for community input",
           "label_es": "UI de validador para la comunidad",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ValidationQueueView.astro",
+          "ref_es": "src/components/ValidationQueueView.astro"
         },
         {
           "label_en": "AFTER INSERT/UPDATE auto-recompute trigger",
@@ -1291,7 +1305,9 @@
         {
           "label_en": "Expert badges surfaced on profile page (insignia visual when is_expert + per-kingdom chips)",
           "label_es": "Insignias de experto visibles en página de perfil (badge visual cuando is_expert + chips por reino)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/PublicProfileViewV2.astro",
+          "ref_es": "src/components/PublicProfileViewV2.astro"
         }
       ]
     },
@@ -1469,7 +1485,7 @@
       ]
     },
     "scout-v0": {
-      "phase": "v0.5",
+      "phase": "v1.5",
       "title_en": "Rastrum Scout v0 (conversational ID, pgvector RAG)",
       "title_es": "Rastrum Scout v0 (ID conversacional, RAG con pgvector)",
       "modules": [],
@@ -1591,7 +1607,7 @@
       ]
     },
     "onnx-regional": {
-      "phase": "v0.5",
+      "phase": "v2.0",
       "title_en": "Regional ONNX packs (Oaxaca, Yucatán)",
       "title_es": "Paquetes ONNX regionales (Oaxaca, Yucatán)",
       "modules": [],
@@ -1606,22 +1622,22 @@
         {
           "label_en": "Curated training set per region (~1K species each)",
           "label_es": "Set de entrenamiento por región",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Convert to ONNX int8",
           "label_es": "Convertir a ONNX int8",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Download cards in profile/edit",
           "label_es": "Cards de descarga en perfil",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Region-aware cascade routing (lat/lng → pack)",
           "label_es": "Routing del cascade por región",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -1892,7 +1908,7 @@
         {
           "label_en": "Optional Modal/Lambda/Replicate variants for server-side fallback",
           "label_es": "Variantes Modal/Lambda/Replicate opcionales para fallback server-side",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -1918,7 +1934,9 @@
         {
           "label_en": "Sibling plugin in src/lib/identifiers/ following birdnet-cache pattern",
           "label_es": "Plugin hermano en src/lib/identifiers/ siguiendo el patrón birdnet-cache",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/lib/identifiers/speciesnet.ts",
+          "ref_es": "src/lib/identifiers/speciesnet.ts"
         },
         {
           "label_en": "Cascade ordering: prefer for evidence_type=camera_trap when MegaDetector found an animal",
@@ -1928,7 +1946,7 @@
       ]
     },
     "ux-onboarding-v2": {
-      "phase": "v1.0.x",
+      "phase": "v1.1",
       "title_en": "Onboarding overhaul — pipeline setup + a11y + replay + telemetry",
       "title_es": "Renovación del onboarding — configuración del pipeline + a11y + replay + telemetría",
       "modules": [],
@@ -2044,22 +2062,22 @@
         {
           "label_en": "Capacitor scaffolding + platform/ios",
           "label_es": "Andamiaje Capacitor + platform/ios",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Native plugins (Camera, Geo, FS, Network)",
           "label_es": "Plugins nativos",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "App Store metadata + screenshots",
           "label_es": "Metadatos + screenshots para App Store",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "First TestFlight build",
           "label_es": "Primer build de TestFlight",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -2107,7 +2125,9 @@
         {
           "label_en": "trails table (start/end, route LineString, observer)",
           "label_es": "Tabla trails",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (trails)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (trails)"
         },
         {
           "label_en": "Trail recording UI (start/stop, waypoints)",
@@ -2117,7 +2137,9 @@
         {
           "label_en": "Per-trail observation linking (FK trail_id)",
           "label_es": "Vinculación observaciones-sendero",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (observations.trail_id)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (observations.trail_id)"
         },
         {
           "label_en": "Diversity metrics per trail (S, H', D)",
@@ -2127,7 +2149,9 @@
         {
           "label_en": "Trail detail page + map render",
           "label_es": "Página de detalle + render en mapa",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/TrailDetailView.astro",
+          "ref_es": "src/components/TrailDetailView.astro"
         }
       ]
     },
@@ -2140,17 +2164,23 @@
         {
           "label_en": "pits table (slug, polygon, install_location)",
           "label_es": "Tabla pits",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (pits)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (pits)"
         },
         {
           "label_en": "/{lang}/pit/<slug>/ page (obs in polygon)",
           "label_es": "Página por PIT con observaciones",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/PitLandingView.astro",
+          "ref_es": "src/components/PitLandingView.astro"
         },
         {
           "label_en": "QR generator for printing",
           "label_es": "Generador QR para impresión",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/PitLandingView.astro",
+          "ref_es": "src/components/PitLandingView.astro"
         },
         {
           "label_en": "NFC tag write protocol docs",
@@ -2188,12 +2218,16 @@
         {
           "label_en": "Layer toggle in MapLibre",
           "label_es": "Toggle de capas en MapLibre",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreMap.astro",
+          "ref_es": "src/components/ExploreMap.astro"
         },
         {
           "label_en": "PostGIS ST_Within queries (obs within ANP X)",
           "label_es": "Consultas PostGIS ST_Within",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (place_id assignment)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (place_id assignment)"
         }
       ]
     },
@@ -2211,7 +2245,9 @@
         {
           "label_en": "Math: Shannon-Wiener, Simpson, Chao1, Pielou",
           "label_es": "Cálculos matemáticos",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/lib/diversity-indices.ts",
+          "ref_es": "src/lib/diversity-indices.ts"
         },
         {
           "label_en": "Rarefaction curves",
@@ -2234,7 +2270,7 @@
         {
           "label_en": "Server-side PDF rendering (Puppeteer or react-pdf)",
           "label_es": "Render PDF server-side",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Cover map, species list, diversity stats",
@@ -2244,12 +2280,9 @@
         {
           "label_en": "Bilingual templates",
           "label_es": "Plantillas bilingües",
-          "status": "planned"
-        },
-        {
-          "label_en": "PDF layout engine selection (Puppeteer headless vs react-pdf/pdfkit)",
-          "label_es": "Seleccion de motor PDF (Puppeteer vs react-pdf/pdfkit)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/pages/{en,es}/explore*/*/field-guide",
+          "ref_es": "src/pages/{en,es}/explore*/*/field-guide"
         },
         {
           "label_en": "Cover page with trail map snapshot (MapLibre static image API)",
@@ -2259,22 +2292,14 @@
         {
           "label_en": "Species checklist table with thumbnails, scientific + common names, confidence",
           "label_es": "Tabla checklist de especies con miniaturas y nombres",
-          "status": "planned"
-        },
-        {
-          "label_en": "Diversity statistics section (species richness, Shannon index, observation count)",
-          "label_es": "Seccion de estadisticas de diversidad (riqueza, Shannon, conteo)",
-          "status": "planned"
-        },
-        {
-          "label_en": "Bilingual EN/ES PDF templates with locale-aware date formatting",
-          "label_es": "Plantillas PDF bilingues EN/ES con formato de fecha por locale",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/TrailFieldGuideView.astro",
+          "ref_es": "src/components/TrailFieldGuideView.astro"
         },
         {
           "label_en": "Edge Function endpoint for on-demand PDF generation with auth check",
           "label_es": "Endpoint Edge Function para generacion PDF bajo demanda con auth",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Download button in ExportView component alongside CSV options",
@@ -2305,24 +2330,11 @@
           "status": "planned"
         },
         {
-          "label_en": "Occupancy modelling pipeline (R or Python) with detection/non-detection matrices",
-          "label_es": "Pipeline de modelado de ocupacion con matrices de deteccion",
-          "status": "planned"
-        },
-        {
-          "label_en": "Activity histogram visualization by species and time-of-day (24h polar chart)",
-          "label_es": "Histograma de actividad por especie y hora del dia (grafico polar 24h)",
-          "status": "planned"
-        },
-        {
-          "label_en": "Multi-camera grid analysis aggregating detections across camera_stations",
-          "label_es": "Analisis de grilla multi-camara agregando detecciones entre estaciones",
-          "status": "planned"
-        },
-        {
           "label_en": "Trap-night effort calculation from camera_station_active_periods (M31 dependency)",
           "label_es": "Calculo de esfuerzo noches-trampa desde periodos activos (dep. M31)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (station_trap_nights)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (station_trap_nights)"
         },
         {
           "label_en": "RAI (Relative Abundance Index) per species per station with confidence intervals",
@@ -2358,29 +2370,11 @@
           "status": "planned"
         },
         {
-          "label_en": "Automated DwC-A ZIP generation via export-dwca Edge Function on schedule",
-          "label_es": "Generacion automatica de ZIP DwC-A via Edge Function programada",
-          "status": "planned"
-        },
-        {
           "label_en": "Dataset metadata EML file with contact, citation, and license fields",
           "label_es": "Archivo EML de metadatos del dataset con contacto, cita y licencia",
-          "status": "planned"
-        },
-        {
-          "label_en": "Versioned dataset releases with semantic versioning and changelog",
-          "label_es": "Releases versionados del dataset con versionado semantico y changelog",
-          "status": "planned"
-        },
-        {
-          "label_en": "DOI minting via Zenodo or DataCite API integration",
-          "label_es": "Acunacion de DOI via integracion con API de Zenodo o DataCite",
-          "status": "planned"
-        },
-        {
-          "label_en": "Citation generator producing BibTeX + APA + RIS formats",
-          "label_es": "Generador de citas en formatos BibTeX + APA + RIS",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/export-dwca/index.ts (eml.xml)",
+          "ref_es": "supabase/functions/export-dwca/index.ts (eml.xml)"
         },
         {
           "label_en": "GBIF IPT registration and endpoint configuration",
@@ -2405,22 +2399,22 @@
         {
           "label_en": "Continuous fine-tuning on validated observations",
           "label_es": "Fine-tuning continuo",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Federated learning across institutional partners",
           "label_es": "Aprendizaje federado",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Model card publication per release",
           "label_es": "Model cards por release",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "License gate: only CC BY / CC0 enter training",
           "label_es": "Compuerta de licencia",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -2433,22 +2427,22 @@
         {
           "label_en": "Separate Astro+React app at b2g.rastrum.app",
           "label_es": "App separada en b2g.rastrum.app",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Per-agency report templates",
           "label_es": "Plantillas por agencia",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Stripe subscriptions",
           "label_es": "Suscripciones Stripe",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Audit logs + SLA monitoring",
           "label_es": "Logs de auditoría + SLA",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Cornell BirdNET commercial license signed",
@@ -2524,47 +2518,32 @@
         {
           "label_en": "WebXR or Capacitor ARKit/ARCore",
           "label_es": "WebXR o Capacitor ARKit/ARCore",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Real-time camera frame → ID → 3D label",
           "label_es": "Frame en vivo → ID → label 3D",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Performance budget: 30fps mobile",
           "label_es": "Presupuesto de performance: 30 fps",
-          "status": "planned"
-        },
-        {
-          "label_en": "WebXR Device API feature detection with Capacitor ARKit/ARCore fallback path",
-          "label_es": "Deteccion WebXR Device API con fallback Capacitor ARKit/ARCore",
-          "status": "planned"
-        },
-        {
-          "label_en": "Real-time camera frame capture and resize to model input dimensions",
-          "label_es": "Captura de frame de camara en tiempo real y resize a dimensiones del modelo",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "On-frame species identification via lightweight ONNX model or server cascade",
           "label_es": "Identificacion por frame via modelo ONNX ligero o cascada servidor",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "3D label overlay anchored to detected organism bounding box",
           "label_es": "Overlay de etiqueta 3D anclado al bounding box del organismo",
-          "status": "planned"
-        },
-        {
-          "label_en": "Performance budget enforcement: 30fps on mid-range mobile (Snapdragon 7xx)",
-          "label_es": "Presupuesto de rendimiento: 30fps en movil gama media (Snapdragon 7xx)",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Tap-to-capture flow: freeze frame + save observation from AR view",
           "label_es": "Flujo tap-to-capture: congelar frame + guardar observacion desde vista AR",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -2577,7 +2556,7 @@
         {
           "label_en": "Whisper-tiny via transformers.js for STT",
           "label_es": "Whisper-tiny para STT",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Custom-trained TTS for Zapoteco/Mixteco",
@@ -2589,39 +2568,22 @@
         {
           "label_en": "Conversation flow in Zapoteco for Sierra Norte pilot",
           "label_es": "Flujo en Zapoteco para piloto Sierra Norte",
-          "status": "planned"
-        },
-        {
-          "label_en": "Whisper-tiny ONNX via transformers.js for client-side STT",
-          "label_es": "Whisper-tiny ONNX via transformers.js para STT en cliente",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Language detection and routing for Zapoteco, Mixteco, Nahuatl, Maya, Tseltal",
           "label_es": "Deteccion de idioma y enrutamiento para Zapoteco, Mixteco, Nahuatl, Maya, Tseltal",
-          "status": "planned"
-        },
-        {
-          "label_en": "Custom-trained TTS model for Zapoteco (Sierra Norte pilot)",
-          "label_es": "Modelo TTS entrenado para Zapoteco (piloto Sierra Norte)",
-          "status": "blocked",
-          "blocker_en": "Requires community partnership and voice corpus",
-          "blocker_es": "Requiere alianza comunitaria y corpus de voz"
-        },
-        {
-          "label_en": "Conversational flow in Zapoteco for observation form field-by-field input",
-          "label_es": "Flujo conversacional en Zapoteco para entrada campo por campo",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Fallback to Spanish STT when indigenous language model confidence is low",
           "label_es": "Fallback a STT en espanol cuando confianza del modelo indigena es baja",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Community governance review and consent protocol before deployment",
           "label_es": "Revision de gobernanza comunitaria y protocolo de consentimiento antes del despliegue",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -2634,47 +2596,32 @@
         {
           "label_en": "MOUs with each agency",
           "label_es": "MOUs con cada agencia",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Whitelisted API endpoints with audit logs",
           "label_es": "Endpoints API con audit logs",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Bidirectional sync agreements",
           "label_es": "Acuerdos de sincronización bidireccional",
-          "status": "planned"
-        },
-        {
-          "label_en": "Draft MOUs with CONABIO, CONANP, and INAH legal teams",
-          "label_es": "Borradores de MOU con equipos legales de CONABIO, CONANP e INAH",
-          "status": "planned"
-        },
-        {
-          "label_en": "Whitelisted REST API endpoints with rst_* token authentication",
-          "label_es": "Endpoints REST API con autenticacion rst_* token",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Structured audit log for all agency API calls (request/response metadata)",
           "label_es": "Log de auditoria estructurado para llamadas API de agencias",
-          "status": "planned"
-        },
-        {
-          "label_en": "Bidirectional sync protocol: push observations to SNIB, pull taxa updates",
-          "label_es": "Protocolo de sync bidireccional: push observaciones a SNIB, pull actualizaciones de taxa",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Rate limiting and quota management per agency partner",
           "label_es": "Limitacion de tasa y gestion de cuota por agencia",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Data format adapters: Rastrum JSON to SNIB CSV and CONANP XML schemas",
           "label_es": "Adaptadores de formato: JSON Rastrum a CSV SNIB y XML CONANP",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -3111,17 +3058,17 @@
         {
           "label_en": "DNS CNAME for auth.rastrum.org",
           "label_es": "CNAME DNS para auth.rastrum.org",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Update Site URL + redirect allow-list in Supabase Auth",
           "label_es": "Actualizar Site URL + allow-list en Supabase Auth",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Re-test Google + GitHub OAuth flows on custom domain",
           "label_es": "Re-probar flujos OAuth Google + GitHub en dominio custom",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -3301,42 +3248,37 @@
         {
           "label_en": "Design server-side parallel-race contract in 21-identify.md",
           "label_es": "Disenar contrato de carrera paralela server-side en 21-identify.md",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/modules/21-identify.md",
+          "ref_es": "docs/specs/modules/21-identify.md"
         },
         {
           "label_en": "Port runParallelIdentify to Deno Edge Function environment",
           "label_es": "Portar runParallelIdentify al entorno Deno de Edge Function",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/identify/index.ts",
+          "ref_es": "supabase/functions/identify/index.ts"
         },
         {
           "label_en": "Deploy + integration test via gh workflow run deploy-functions.yml",
           "label_es": "Desplegar + prueba de integracion via gh workflow run deploy-functions.yml",
-          "status": "planned"
-        },
-        {
-          "label_en": "Design server-side parallel-race contract in 21-identify.md spec",
-          "label_es": "Disenar contrato de carrera paralela servidor en spec 21-identify.md",
-          "status": "planned"
-        },
-        {
-          "label_en": "Port runParallelIdentify logic to Deno Edge Function environment",
-          "label_es": "Portar logica runParallelIdentify a entorno Deno Edge Function",
-          "status": "planned"
+          "status": "done",
+          "ref_en": ".github/workflows/deploy-functions.yml",
+          "ref_es": ".github/workflows/deploy-functions.yml"
         },
         {
           "label_en": "Implement provider timeout and cancellation for losing race participants",
           "label_es": "Implementar timeout y cancelacion de proveedores perdedores",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/identify/index.ts",
+          "ref_es": "supabase/functions/identify/index.ts"
         },
         {
           "label_en": "Wire BYO key forwarding (client_keys.*) through server cascade",
           "label_es": "Conectar reenvio de BYO keys (client_keys.*) a traves de cascada servidor",
-          "status": "planned"
-        },
-        {
-          "label_en": "Integration test via gh workflow run deploy-functions.yml",
-          "label_es": "Test de integracion via gh workflow run deploy-functions.yml",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/identify/index.ts",
+          "ref_es": "supabase/functions/identify/index.ts"
         },
         {
           "label_en": "Fallback behavior when all server providers fail (return partial results vs error)",
@@ -3394,12 +3336,16 @@
         {
           "label_en": "Build /en/profile/admin/experts/ page with pending application list",
           "label_es": "Construir pagina /en/profile/admin/experts/ con lista de solicitudes pendientes",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/pages/en/console/expert-applications/",
+          "ref_es": "src/pages/en/console/expert-applications/"
         },
         {
           "label_en": "Approve/reject actions with confirmation dialog + RLS admin check",
           "label_es": "Acciones de aprobar/rechazar con dialogo de confirmacion + verificacion RLS admin",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/admin/handlers/expert-app-approve.ts",
+          "ref_es": "supabase/functions/admin/handlers/expert-app-approve.ts"
         },
         {
           "label_en": "Email notification to applicant on decision (Supabase Edge Function)",
@@ -3409,7 +3355,9 @@
         {
           "label_en": "Application detail view showing credentials, taxa expertise, and references",
           "label_es": "Vista de detalle mostrando credenciales, expertise taxonomica y referencias",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/AdminExpertsView.astro",
+          "ref_es": "src/components/AdminExpertsView.astro"
         },
         {
           "label_en": "Bulk approve/reject with multi-select checkboxes for batch processing",
@@ -3419,7 +3367,9 @@
         {
           "label_en": "Audit trail logging each admin decision with timestamp and reason",
           "label_es": "Log de auditoria registrando cada decision admin con timestamp y razon",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/admin/ (admin_audit)",
+          "ref_es": "supabase/functions/admin/ (admin_audit)"
         }
       ]
     },
@@ -3432,42 +3382,27 @@
         {
           "label_en": "Event detail page wired to events table + region polygon",
           "label_es": "Pagina de detalle de evento conectada a la tabla events + poligono de region",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Live observation aggregates with Supabase Realtime",
           "label_es": "Agregados de observaciones en vivo con Supabase Realtime",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Participation badge award on bioblitz completion",
           "label_es": "Otorgamiento de insignia de participacion al completar bioblitz",
-          "status": "planned"
-        },
-        {
-          "label_en": "Event detail page wired to events table + region polygon on MapLibre",
-          "label_es": "Pagina de detalle de evento conectada a tabla events + poligono en MapLibre",
-          "status": "planned"
-        },
-        {
-          "label_en": "Live observation aggregates with Supabase Realtime subscriptions",
-          "label_es": "Agregados de observaciones en vivo con suscripciones Supabase Realtime",
-          "status": "planned"
-        },
-        {
-          "label_en": "Participation badge award on bioblitz completion via award-badges function",
-          "label_es": "Insignia de participacion al completar bioblitz via funcion award-badges",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Species leaderboard showing top contributors during event window",
           "label_es": "Tabla de lideres de especies mostrando top contribuidores durante el evento",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Event countdown timer and status banner (upcoming / active / completed)",
           "label_es": "Temporizador de cuenta regresiva y banner de estado del evento",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -3480,12 +3415,16 @@
         {
           "label_en": "Check OPFS / Cache API for existing Phi model before prompting consent",
           "label_es": "Verificar OPFS / Cache API por modelo Phi existente antes de pedir consentimiento",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ChatView.astro",
+          "ref_es": "src/components/ChatView.astro"
         },
         {
           "label_en": "Skip consent re-prompt when model is already cached locally",
           "label_es": "Saltar re-solicitud de consentimiento cuando el modelo ya esta en cache local",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ChatView.astro",
+          "ref_es": "src/components/ChatView.astro"
         },
         {
           "label_en": "Respect LOCAL_AI_OPTIN flag and show inline model-load progress",
@@ -3505,7 +3444,7 @@
       ]
     },
     "chat-improvements-v1-1": {
-      "phase": "v1.1",
+      "phase": "v1.0.x",
       "title_en": "Chat v1.1: Gemma 4 text + entity context + 5 typed tools",
       "title_es": "Chat v1.1: Gemma 4 texto + contexto por entidad + 5 herramientas tipadas",
       "modules": [
@@ -3598,7 +3537,9 @@
         {
           "label_en": "Capture beforeinstallprompt and surface install banner after 2nd page view",
           "label_es": "Capturar beforeinstallprompt y mostrar banner de instalacion tras la 2a visita de pagina",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/InstallDiscoveryHint.astro",
+          "ref_es": "src/components/InstallDiscoveryHint.astro"
         },
         {
           "label_en": "iOS-specific Add-to-Home-Screen overlay with animated GIF walkthrough",
@@ -3608,17 +3549,19 @@
         {
           "label_en": "Persist dismissal flag in localStorage so banner never re-shows after dismiss",
           "label_es": "Persistir flag de rechazo en localStorage para que el banner no vuelva a aparecer tras descartarse",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/InstallDiscoveryHint.astro",
+          "ref_es": "src/components/InstallDiscoveryHint.astro"
         },
         {
           "label_en": "A/B test timing: show after 2nd vs 3rd page view via feature flag",
           "label_es": "Test A/B de timing: mostrar tras 2da vs 3ra vista via feature flag",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Analytics event tracking for install prompt shown / accepted / dismissed",
           "label_es": "Tracking de eventos para prompt mostrado / aceptado / descartado",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -3631,32 +3574,37 @@
         {
           "label_en": "Track PlantNet response headers (X-RateLimit-Remaining) in identify Edge Function",
           "label_es": "Rastrear cabeceras de respuesta PlantNet (X-RateLimit-Remaining) en la Edge Function identify",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/plantnet-monitor/index.ts",
+          "ref_es": "supabase/functions/plantnet-monitor/index.ts"
         },
         {
           "label_en": "Alert operator via email/webhook when daily quota < 50 remaining",
           "label_es": "Alertar al operador por correo/webhook cuando la cuota diaria sea < 50 restantes",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/plantnet-monitor/index.ts",
+          "ref_es": "supabase/functions/plantnet-monitor/index.ts"
         },
         {
           "label_en": "Graceful fallthrough to Claude when quota is exhausted",
           "label_es": "Fallthrough elegante a Claude cuando la cuota esta agotada",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/identify/index.ts",
+          "ref_es": "supabase/functions/identify/index.ts"
         },
         {
           "label_en": "Store daily quota usage in a plantnet_quota_log table or KV store",
           "label_es": "Almacenar uso diario de cuota en tabla plantnet_quota_log o KV",
-          "status": "planned"
-        },
-        {
-          "label_en": "Graceful fallthrough to Claude when PlantNet quota is exhausted",
-          "label_es": "Fallthrough a Claude cuando cuota PlantNet se agota",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (api_usage)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (api_usage)"
         },
         {
           "label_en": "Admin dashboard widget showing 7-day PlantNet usage trend",
           "label_es": "Widget admin mostrando tendencia de uso PlantNet de 7 dias",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ConsoleOverviewView.astro",
+          "ref_es": "src/components/ConsoleOverviewView.astro"
         }
       ]
     },
@@ -3679,11 +3627,6 @@
         {
           "label_en": "Verify consent screen passes Google OAuth verification review",
           "label_es": "Verificar que la pantalla de consentimiento pasa la revision de verificacion OAuth de Google",
-          "status": "planned"
-        },
-        {
-          "label_en": "Set privacy policy URL to https://rastrum.org/en/privacy/ and terms to /en/terms/",
-          "label_es": "Configurar URL de politica de privacidad y terminos",
           "status": "planned"
         },
         {
@@ -3793,12 +3736,16 @@
         {
           "label_en": "Await field confirmation from Eugenio on his specific Android device",
           "label_es": "Esperar confirmacion de campo de Eugenio en su dispositivo Android especifico",
-          "status": "in_progress"
+          "status": "done",
+          "ref_en": "GitHub issue #5 (closed)",
+          "ref_es": "GitHub issue #5 (closed)"
         },
         {
           "label_en": "Close issue-5 once confirmed; re-open with device details if still failing",
           "label_es": "Cerrar issue-5 una vez confirmado; reabrir con detalles del dispositivo si sigue fallando",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "GitHub issue #5 (closed)",
+          "ref_es": "GitHub issue #5 (closed)"
         },
         {
           "label_en": "Document GPS fallback chain (live GPS -> EXIF -> manual) in observation form tooltip",
@@ -3826,12 +3773,16 @@
         {
           "label_en": "Await field confirmation from Eugenio that camera picker opens on tap",
           "label_es": "Esperar confirmacion de campo de Eugenio de que el selector de camara se abre al tocar",
-          "status": "in_progress"
+          "status": "done",
+          "ref_en": "GitHub issue #18 (closed)",
+          "ref_es": "GitHub issue #18 (closed)"
         },
         {
           "label_en": "Close issue-18 once confirmed; log device model + Android version in issue comment",
           "label_es": "Cerrar issue-18 una vez confirmado; registrar modelo del dispositivo + version Android en el comentario del issue",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "GitHub issue #18 (closed)",
+          "ref_es": "GitHub issue #18 (closed)"
         },
         {
           "label_en": "Cross-browser test matrix: Chrome Android, Samsung Internet, Firefox Android",
@@ -3900,12 +3851,16 @@
         {
           "label_en": "Add license selector (CC-BY, CC0, CC-BY-NC, all-rights-reserved) to ObservationForm",
           "label_es": "Agregar selector de licencia (CC-BY, CC0, CC-BY-NC, todos los derechos reservados) a ObservationForm",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ObserveView2.astro",
+          "ref_es": "src/components/ObserveView2.astro"
         },
         {
           "label_en": "Persist selected license on the observations.license column (schema already supports it)",
           "label_es": "Persistir la licencia seleccionada en la columna observations.license (el schema ya lo soporta)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ObserveView2.astro",
+          "ref_es": "src/components/ObserveView2.astro"
         },
         {
           "label_en": "Display license badge on observation detail view and public share card",
@@ -3913,14 +3868,11 @@
           "status": "planned"
         },
         {
-          "label_en": "Persist selected license on observations.license column (schema already supports it)",
-          "label_es": "Persistir licencia seleccionada en columna observations.license",
-          "status": "planned"
-        },
-        {
           "label_en": "Default license preference stored in user profile settings",
           "label_es": "Preferencia de licencia por defecto almacenada en perfil de usuario",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ProfileEditForm.astro",
+          "ref_es": "src/components/ProfileEditForm.astro"
         },
         {
           "label_en": "License tooltip explaining each option in plain language (EN + ES)",
@@ -3930,7 +3882,9 @@
         {
           "label_en": "Darwin Core export respects per-observation license in dcterms:license field",
           "label_es": "Exportacion Darwin Core respeta licencia por observacion en campo dcterms:license",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/export-dwca/occurrence.ts",
+          "ref_es": "supabase/functions/export-dwca/occurrence.ts"
         }
       ]
     },
@@ -3943,32 +3897,37 @@
         {
           "label_en": "Auto-extract h2 headings from doc page content via querySelectorAll in script block",
           "label_es": "Extraer automaticamente los encabezados h2 del contenido via querySelectorAll en bloque script",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/DocToc.astro",
+          "ref_es": "src/components/DocToc.astro"
         },
         {
           "label_en": "Render scrollable pill row fixed below header on mobile (< md breakpoint)",
           "label_es": "Renderizar fila de pildoras desplazable fija bajo el header en movil (< breakpoint md)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/DocToc.astro",
+          "ref_es": "src/components/DocToc.astro"
         },
         {
           "label_en": "IntersectionObserver highlights active h2 pill as user scrolls; click scrolls to section",
           "label_es": "IntersectionObserver resalta la pildora h2 activa mientras el usuario desplaza; clic desplaza a la seccion",
-          "status": "planned"
-        },
-        {
-          "label_en": "IntersectionObserver highlights active h2 pill as user scrolls",
-          "label_es": "IntersectionObserver resalta pill activo del h2 al hacer scroll",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/DocToc.astro",
+          "ref_es": "src/components/DocToc.astro"
         },
         {
           "label_en": "Click pill scrolls to corresponding section with smooth scroll behavior",
           "label_es": "Click en pill hace scroll suave a la seccion correspondiente",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/DocToc.astro",
+          "ref_es": "src/components/DocToc.astro"
         },
         {
           "label_en": "aria-current attribute on active pill for screen reader accessibility",
           "label_es": "Atributo aria-current en pill activo para accesibilidad",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/DocToc.astro",
+          "ref_es": "src/components/DocToc.astro"
         }
       ]
     },
@@ -3981,27 +3940,30 @@
         {
           "label_en": "Query observations table ordered by created_at DESC, limit 20, respecting RLS obs_public_read",
           "label_es": "Consultar tabla observations ordenada por created_at DESC, limite 20, respetando RLS obs_public_read",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreRecentView.astro",
+          "ref_es": "src/components/ExploreRecentView.astro"
         },
         {
           "label_en": "Render photo thumbnail, scientific + common name, confidence, observer link, relative time",
           "label_es": "Renderizar miniatura de foto, nombre cientifico + comun, confianza, enlace al observador, tiempo relativo",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreRecentView.astro",
+          "ref_es": "src/components/ExploreRecentView.astro"
         },
         {
           "label_en": "Load-more button fetches next page; sign-in CTA for anonymous visitors on private obs",
           "label_es": "Boton Cargar mas obtiene la siguiente pagina; CTA de inicio de sesion para visitantes anonimos en obs privadas",
-          "status": "planned"
-        },
-        {
-          "label_en": "Query observations table ordered by created_at DESC, limit 20, respecting RLS",
-          "label_es": "Query tabla observations ordenada por created_at DESC, limite 20, respetando RLS",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreRecentView.astro",
+          "ref_es": "src/components/ExploreRecentView.astro"
         },
         {
           "label_en": "Skeleton loading state while observations are being fetched",
           "label_es": "Estado de carga skeleton mientras se obtienen observaciones",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreRecentView.astro",
+          "ref_es": "src/components/ExploreRecentView.astro"
         },
         {
           "label_en": "Filter chips: evidence type, kingdom, date range",
@@ -4011,7 +3973,9 @@
         {
           "label_en": "Empty state illustration when no public observations exist yet",
           "label_es": "Ilustracion de estado vacio cuando no hay observaciones publicas",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreRecentView.astro",
+          "ref_es": "src/components/ExploreRecentView.astro"
         }
       ]
     },
@@ -4024,32 +3988,37 @@
         {
           "label_en": "Species index: search by common/scientific name against taxa table, paginated",
           "label_es": "Indice de especies: busqueda por nombre comun/cientifico en la tabla taxa, paginada",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreSpeciesView.astro",
+          "ref_es": "src/components/ExploreSpeciesView.astro"
         },
         {
           "label_en": "Species detail (?slug=...): conservation badges (NOM-059/CITES), taxonomy chain, distribution mini-map, recent photo strip",
           "label_es": "Detalle de especie (?slug=...): insignias de conservacion (NOM-059/CITES), cadena taxonomica, mini-mapa de distribucion, tira de fotos recientes",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreSpeciesView.astro",
+          "ref_es": "src/components/ExploreSpeciesView.astro"
         },
         {
           "label_en": "EN/ES parity: locale-aware common names from taxa table; slug routing for both locales",
           "label_es": "Paridad EN/ES: nombres comunes con conciencia de idioma desde la tabla taxa; enrutamiento de slug para ambos idiomas",
-          "status": "planned"
-        },
-        {
-          "label_en": "Species detail: conservation badges (NOM-059/CITES), taxonomy chain, distribution mini-map",
-          "label_es": "Detalle de especie: insignias de conservacion, cadena taxonomica, mini-mapa de distribucion",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreSpeciesView.astro",
+          "ref_es": "src/components/ExploreSpeciesView.astro"
         },
         {
           "label_en": "Recent photo strip showing latest 8 observations of the species",
           "label_es": "Tira de fotos recientes mostrando ultimas 8 observaciones de la especie",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreSpeciesView.astro",
+          "ref_es": "src/components/ExploreSpeciesView.astro"
         },
         {
           "label_en": "Observation count and observer count stats on species detail page",
           "label_es": "Conteo de observaciones y observadores en pagina de detalle de especie",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreSpeciesView.astro",
+          "ref_es": "src/components/ExploreSpeciesView.astro"
         },
         {
           "label_en": "Link to DwC export filtered by species for researchers",
@@ -4067,12 +4036,16 @@
         {
           "label_en": "Wire existing WatchlistView component to /explore/watchlist route (EN + ES)",
           "label_es": "Conectar el componente WatchlistView existente a la ruta /explore/watchlist (EN + ES)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreWatchlistView.astro",
+          "ref_es": "src/components/ExploreWatchlistView.astro"
         },
         {
           "label_en": "Show sign-in CTA with explanation when user is anonymous (session null)",
           "label_es": "Mostrar CTA de inicio de sesion con explicacion cuando el usuario es anonimo (sesion nula)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/ExploreWatchlistView.astro",
+          "ref_es": "src/components/ExploreWatchlistView.astro"
         },
         {
           "label_en": "Redirect /profile/watchlist to /explore/watchlist 301 already in place; verify it persists",
@@ -5712,7 +5685,9 @@
         {
           "label_en": "Follow-up: pin imports in PR #99's 5 new admin handlers once #99 merges (~5 LOC patch)",
           "label_es": "Seguimiento: fijar imports en los 5 nuevos handlers admin de PR #99 cuando #99 mergee (~5 LOC patch)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/deno.json",
+          "ref_es": "supabase/functions/deno.json"
         }
       ]
     },
@@ -5841,7 +5816,9 @@
         {
           "label_en": "v1.1 follow-ups: gc-orphan-media cron (R2 GC of soft-deleted blobs); native vs PhotoSwipe lightbox decision (was native ≤150 lines per spec)",
           "label_es": "Seguimientos v1.1: cron gc-orphan-media (GC R2 de blobs soft-deleted); decisión nativo vs PhotoSwipe del lightbox",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "supabase/functions/gc-orphan-media/",
+          "ref_es": "supabase/functions/gc-orphan-media/"
         }
       ]
     },
@@ -5874,7 +5851,9 @@
         {
           "label_en": "v1.1 follow-up: surface Projects link from chrome (Header MegaMenu Biodiversity column) — currently only reachable via direct URL",
           "label_es": "Seguimiento v1.1: exponer link de Projects desde el chrome (columna Biodiversidad del Explore MegaMenu) — actualmente sólo accesible via URL directa",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/Header.astro",
+          "ref_es": "src/components/Header.astro"
         }
       ]
     },
@@ -5990,32 +5969,32 @@
         {
           "label_en": "Bioblitz events — UI (event detail page, live aggregates, participation badges)",
           "label_es": "Eventos bioblitz — UI (página de detalle, agregados en vivo, insignias de participación)",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Event detail page with title, description, date range, and region polygon on map",
           "label_es": "Pagina de detalle de evento con titulo, descripcion, rango de fechas y poligono en mapa",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Live observation count and species tally aggregated from event polygon",
           "label_es": "Conteo en vivo de observaciones y especies agregado del poligono del evento",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Participation badge awarded on bioblitz completion via award-badges function",
           "label_es": "Insignia de participacion otorgada al completar bioblitz via funcion award-badges",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Event listing page at /explore/events with upcoming/active/past filters",
           "label_es": "Pagina de listado de eventos en /explore/events con filtros proximo/activo/pasado",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Join event button with auth check and participant count display",
           "label_es": "Boton unirse a evento con verificacion auth y conteo de participantes",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -6504,34 +6483,29 @@
       ],
       "subtasks": [
         {
-          "label_en": "Indigenous-language taxon search (Zapoteco / Náhuatl / Maya / Mixteco / Tseltal → scientific name); requires corpus + governance per local-contexts",
-          "label_es": "Búsqueda de taxón en lenguas indígenas (Zapoteco / Náhuatl / Maya / Mixteco / Tseltal → nombre científico); requiere corpus + gobernanza per local-contexts",
-          "status": "planned"
-        },
-        {
           "label_en": "Corpus partnership with CONABIO and community Co-PIs for indigenous name data",
           "label_es": "Alianza de corpus con CONABIO y Co-PIs comunitarios para datos de nombres indigenas",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Indigenous name lookup table: Zapoteco, Nahuatl, Maya, Mixteco, Tseltal to scientific name",
           "label_es": "Tabla de busqueda de nombres indigenas a nombre cientifico",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Search autocomplete supporting indigenous language input alongside Spanish/Latin",
           "label_es": "Autocompletado de busqueda soportando entrada en lengua indigena",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Governance review and community consent protocol before deployment",
           "label_es": "Revision de gobernanza y protocolo de consentimiento comunitario",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Local Contexts BC/TK notice integration for culturally sensitive taxa",
           "label_es": "Integracion de avisos BC/TK de Local Contexts para taxa culturalmente sensibles",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -6705,14 +6679,11 @@
       ],
       "subtasks": [
         {
-          "label_en": "Karma engagement layers — toast, digest, leaderboards (Phase 2)",
-          "label_es": "Capas de engagement — notificaciones, resumen, leaderboards (Fase 2)",
-          "status": "planned"
-        },
-        {
           "label_en": "Toast notification on karma milestone achievements (100, 500, 1000 points)",
           "label_es": "Notificacion toast en hitos de karma (100, 500, 1000 puntos)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/lib/karma-toast.ts",
+          "ref_es": "src/lib/karma-toast.ts"
         },
         {
           "label_en": "Weekly karma digest email summarizing points earned and rank change",
@@ -6722,17 +6693,21 @@
         {
           "label_en": "Community leaderboard page at /explore/leaderboard with opt-in visibility",
           "label_es": "Pagina de tabla de lideres en /explore/leaderboard con visibilidad opt-in",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/pages/en/community/leaderboard.astro",
+          "ref_es": "src/pages/en/community/leaderboard.astro"
         },
         {
           "label_en": "Karma breakdown tooltip on profile showing points by category",
           "label_es": "Tooltip de desglose de karma en perfil mostrando puntos por categoria",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "src/components/profile/ProfileKarmaSection.astro",
+          "ref_es": "src/components/profile/ProfileKarmaSection.astro"
         },
         {
           "label_en": "Seasonal karma challenges with time-limited bonus multipliers",
           "label_es": "Desafios de karma estacionales con multiplicadores de bonificacion temporales",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -6745,24 +6720,25 @@
       ],
       "subtasks": [
         {
-          "label_en": "Karma conservation bonuses — IUCN/NOM-059 multipliers (Phase 3)",
-          "label_es": "Karma — bonos de conservación IUCN/NOM-059 (Fase 3)",
-          "status": "planned"
-        },
-        {
           "label_en": "IUCN Red List status multiplier (Vulnerable 1.5x, Endangered 2x, CR 3x)",
           "label_es": "Multiplicador por estado Lista Roja IUCN (Vulnerable 1.5x, En Peligro 2x, CR 3x)",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (award_karma)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (award_karma)"
         },
         {
           "label_en": "NOM-059 category multiplier for Mexican endemic threatened species",
           "label_es": "Multiplicador por categoria NOM-059 para especies amenazadas endemicas mexicanas",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (award_karma)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (award_karma)"
         },
         {
           "label_en": "First-observation-of-species bonus for new taxa records in a region",
           "label_es": "Bonificacion por primera observacion de especie para nuevos registros en una region",
-          "status": "planned"
+          "status": "done",
+          "ref_en": "docs/specs/infra/supabase-schema.sql (first_in_rastrum)",
+          "ref_es": "docs/specs/infra/supabase-schema.sql (first_in_rastrum)"
         },
         {
           "label_en": "Protected area observation bonus when GPS falls within ANP polygon (M29)",
@@ -6855,7 +6831,9 @@
         {
           "label_en": "Slack/email notification on deploy failure with function name and error log",
           "label_es": "Notificacion Slack/email en fallo de deploy con nombre de funcion y log de error",
-          "status": "planned"
+          "status": "done",
+          "ref_en": ".github/workflows/ops-alert.yml",
+          "ref_es": ".github/workflows/ops-alert.yml"
         }
       ]
     },
@@ -7463,27 +7441,27 @@
         {
           "label_en": "Pure foundation: observe-card-{state,sovereignty,audit-trace,vm,vm-input,render,actions}.ts + identification-source.ts (R1) — TDD",
           "label_es": "Base pura: observe-card-{state,sovereignty,audit-trace,vm,vm-input,render,actions}.ts + identification-source.ts (R1) — TDD",
-          "done": true
+          "status": "done"
         },
         {
           "label_en": "Render C-1/C-2/C-3/C-4 in ObserveView2: pipeline→CardViewModel seam, six card states, Sí/No-otra/No-sé + sovereignty wiring, ver-traza panel + WhyThisSpecies relocation, cardV2 flag removed (#1122–#1125, PRs #1135/#1139/#1142/#1143)",
           "label_es": "Render C-1/C-2/C-3/C-4 en ObserveView2: costura pipeline→CardViewModel, seis estados, Sí/No-otra/No-sé + soberanía, panel ver-traza + reubicación de WhyThisSpecies, bandera cardV2 eliminada (#1122–#1125, PRs #1135/#1139/#1142/#1143)",
-          "done": true
+          "status": "done"
         },
         {
           "label_en": "review_requested: schema column + RLS, card write-path, validation_queue surfacing + kingdom routing via users.expert_taxa, opt-in expertise filter (#1126, PRs #1140/#1144)",
           "label_es": "review_requested: columna de esquema + RLS, ruta de escritura de la tarjeta, exposición en validation_queue + ruteo por reino vía users.expert_taxa, filtro de experticia opt-in (#1126, PRs #1140/#1144)",
-          "done": true
+          "status": "done"
         },
         {
           "label_en": "Consensus hardening R1 (never write machine as human, #1141), R2 (capConfidence end-to-end at both upsert sites), R3 (source-trust queue ordering) — recompute_consensus + RG floor proven unchanged (#1128, PRs #1141/#1145)",
           "label_es": "Endurecimiento de consenso R1 (nunca escribir máquina como humano, #1141), R2 (capConfidence extremo-a-extremo en ambos upsert), R3 (orden de cola por confianza-fuente) — recompute_consensus + piso RG probados sin cambios (#1128, PRs #1141/#1145)",
-          "done": true
+          "status": "done"
         },
         {
           "label_en": "Downloads-by-capability chooser (DownloadChooser.astro + download-capabilities.ts), power panel relocated behind Advanced <details>; prefix-sync + consensus-untouched + observe-card e2e guards (#1127, PR #1146)",
           "label_es": "Selector de descargas por capacidad (DownloadChooser.astro + download-capabilities.ts), panel reubicado tras <details> Avanzado; guardas prefix-sync + consensus-untouched + e2e observe-card (#1127, PR #1146)",
-          "done": true
+          "status": "done"
         }
       ]
     }

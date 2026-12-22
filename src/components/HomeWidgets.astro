@@ -432,16 +432,22 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
     type UserBadgeRow = { badge_key: string; awarded_at: string | null };
 
     try {
-      const [{ data: allBadges, error: badgesErr }, { data: userBadges, error: mineErr }] = await Promise.all([
-        supabase.from('badges').select('key, name_en, name_es, description_en, description_es, tier').limit(100),
+      const badgeCols = 'key, name_en, name_es, description_en, description_es, tier';
+      const [visible, { data: userBadges, error: mineErr }] = await Promise.all([
+        supabase.from('badges').select(badgeCols).eq('hidden', false).limit(100),
         supabase.from('user_badges').select('badge_key, awarded_at').eq('user_id', userId),
       ]);
+      let { data: allBadges, error: badgesErr } = visible;
+      // The hidden column arrives with the same database apply that seeds the
+      // hidden badges, so a database without it has none to hide.
+      if (badgesErr) ({ data: allBadges, error: badgesErr } = await supabase.from('badges').select(badgeCols).limit(100));
       // Without both lists the "next badge" could be one already earned:
       // the card stays hidden.
       if (badgesErr || mineErr) { logLoadFailure('badges', badgesErr ?? mineErr); return; }
 
       if (!allBadges) return;
-      const earnedKeys = new Set((userBadges ?? []).map((ub: UserBadgeRow) => ub.badge_key));
+      const visibleKeys = new Set((allBadges as BadgeRow[]).map(b => b.key));
+      const earnedKeys = new Set((userBadges ?? []).map((ub: UserBadgeRow) => ub.badge_key).filter(k => visibleKeys.has(k)));
 
       const tierOrder: Record<string, number> = { bronze: 0, silver: 1, gold: 2, platinum: 3 };
       const unearned = (allBadges as BadgeRow[])

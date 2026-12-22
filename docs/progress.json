@@ -1,5 +1,5 @@
 {
-  "updated": "2026-05-12",
+  "updated": "2026-12-22",
   "v0_1_completed": "2026-04-24",
   "notes": "v0.1 → v1.0 code-complete in this push. Items marked done include features whose schema, RLS, Edge Function code, and client UI are all shipped to main. Items marked 'blocked' need an external action: API keys, Cornell BirdNET license, ML model training, Apple Developer account, Cloudflare R2 account + DNS, etc. Phases v1.5–v2.5 remain unchanged from prior plan. | 2026-04-25: First real user onboarding session (Eugenio Padilla). 10 bugs found and fixed, 5 new modules designed. Module 14 (User API Tokens) shipped. WebLLM set as default fallback. Identification block added to obs form. | 2026-04-27: v1.1 cross-cutting drops + on-device camera-trap pipeline. Module 22 community validation, owner observation CRUD, atomic delete-observation Edge Function, suggest-from-share-page, OG pipeline (satori build-time + client-side at sync), onboarding v2 (4-step pipeline setup with WCAG focus trap + replay event + telemetry + Anthropic key live verify), MegaDetector v5a YOLOv5 ONNX on-device camera-trap pre-filter (FilteredFrameError short-circuits cascade for empty/human/vehicle frames), bbox-aware species cascade (Phi-vision pre-crops to MegaDetector's bbox), CI smoke check for model-asset URLs, infra/megadetector hosting recipe (convert.sh + INT8 quantise → ~134 MB R2 upload), share/obs locale-neutral 404 fix. | 2026-05-08: Persuasive Tech (Fogg) audit phases 1-2. New phase v1.1.5 captures the principles-driven UX additions: Tier S (Reduction + Tunnelling + Praise + Self-monitoring + Social Facilitation + Responsiveness) shipped via Quick Observation (#759), EXIF-driven photo praise (#757), falta-dex taxonomic gaps (#760), active-observers banner (#758), public triage SLA dashboard (#761). Tier A (Real-World Feel + Reputed Credibility + Transparency) shipped via Field theme for direct sunlight (#768), humanized About page (#770), WhyAmISeeingThis algorithmic disclosure (#772). Cleanup PR #766 removed disambiguation banner / nearby-similar card / places-near-me whose intent is now better served by Fogg replacements. Ola 2b (Conditioning + Kairos + Cause-and-effect + Suggestion + Normative Influence) is in flight: seasonal theme variants (#769), peer-norm bars on license/privacy (#771), tú-vs-promedio percentile card (#773), contextual species suggestions (#774); badge surprises (#727), golden-hour push (#724), ecological-impact viz (#728) remain as open issues. | 2026-05-09: Ola 2b mostly complete. Six PRs merged in a single push — seasonal theme variants (#769), tú-vs-promedio percentile card (#773), contextual species suggestions (#774), mi impacto ecológico 5-metric retrospective (#775), golden-hour kairos push (#777), and variable-reward sorpresas (#779). v1.1.5 phase now reads 14/16 items done; only PR #771 (peer norms on license/privacy) remains in CI. Two cause-effect / kairos / variable-reward items that had been parked as open issues (#727 / #724 / #728) shipped honestly inside the same window — fixed catalogs, hard daily caps, opt-in default-OFF, rules disclosed in /docs/surprises and /profile/notifications.",
   "notes_es": "v0.1 → v1.0 código completo en este push. Los ítems marcados como done incluyen funcionalidades cuyo schema, RLS, Edge Function y UI ya están desplegados en main. Los ítems marcados como 'blocked' requieren una acción externa: API keys, licencia comercial de BirdNET, entrenamiento ML, cuenta Apple Developer, DNS de Cloudflare R2, etc. Las fases v1.5–v2.5 no cambian respecto al plan anterior. | 2026-05-08: Auditoría Persuasive Tech (Fogg) fases 1-2. Nueva fase v1.1.5 captura los añadidos de UX guiados por principios: Tier S (Reducción + Túnel + Elogio + Auto-monitoreo + Facilitación social + Responsividad) entregado vía Observación rápida (#759), elogio fotográfico desde EXIF (#757), falta-dex de huecos taxonómicos (#760), banner de observadores activos (#758), tablero público de SLA de triage (#761). Tier A (Sensación de mundo real + Credibilidad reputada + Transparencia) entregado vía tema Campo para sol directo (#768), página Acerca humanizada (#770), divulgación algorítmica WhyAmISeeingThis (#772). El PR #766 limpió el banner de desambiguación, la tarjeta de especies similares cercanas y places-near-me, ya superados por sus reemplazos Fogg. Ola 2b (Condicionamiento + Kairos + Causa-efecto + Sugerencia + Influencia normativa) en curso: variantes estacionales de tema (#769), barras de norma de pares en licencia/privacidad (#771), tarjeta tú-vs-promedio (#773), sugerencias contextuales de especies (#774); sorpresas de badges (#727), push de hora dorada (#724), viz de impacto ecológico (#728) siguen como issues abiertos. | 2026-05-09: Ola 2b casi completa. Seis PRs entraron en un solo push — variantes estacionales de tema (#769), tarjeta tú-vs-promedio percentil (#773), sugerencias contextuales de especies (#774), retrospectiva 'mi impacto ecológico' de 5 métricas (#775), push kairos de hora dorada (#777), y sorpresas de recompensa variable (#779). La fase v1.1.5 muestra ahora 14/16 ítems hechos; solo el PR #771 (normas de pares en licencia/privacidad) sigue en CI. Tres ítems causa-efecto / kairos / recompensa variable que estaban estacionados como issues abiertos (#727 / #724 / #728) lanzaron honestamente en la misma ventana — catálogos fijos, topes diarios estrictos, opt-in por defecto OFF, reglas publicadas en /docs/surprises y /profile/notifications.",
@@ -419,7 +419,9 @@
           "id": "identify-server-cascade",
           "label": "Move runParallelIdentify to identify Edge Function for server-side parity (currently client-only)",
           "label_es": "Mover runParallelIdentify a la Edge Function identify para paridad server-side (actualmente solo cliente)",
-          "done": false
+          "done": true,
+          "note": "The identify Edge Function races its providers in parallel with a timeout and forwards BYO keys.",
+          "note_es": "La Edge Function identify corre sus proveedores en paralelo con tiempo límite y reenvía las llaves propias."
         },
         {
           "id": "inapp-camera-secondary",
@@ -432,7 +434,9 @@
           "id": "expert-app-admin-ui",
           "label": "Admin review UI for expert_applications (schema shipped v1.0; admin approve/reject UX missing)",
           "label_es": "UI admin para revisar expert_applications (schema en v1.0; falta UX para aprobar/rechazar)",
-          "done": false
+          "done": true,
+          "note": "Console tab /console/expert-applications/ with approve/reject through the admin function (audited). Decision email and bulk actions remain.",
+          "note_es": "Pestaña de consola /consola/solicitudes-expertos/ con aprobar/rechazar por la función admin (auditado). Faltan el correo de decisión y las acciones en lote."
         },
         {
           "id": "megadetector-bbox-cascade",
@@ -500,7 +504,9 @@
           "id": "plantnet-quota-monitor",
           "label": "Alerting / dashboard for PlantNet daily-quota usage (500/day shared); fall through gracefully when exhausted",
           "label_es": "Alertas / dashboard para uso de cuota diaria de PlantNet (500/día compartido); manejar agotamiento sin romper UX",
-          "done": false
+          "done": true,
+          "note": "plantnet-monitor runs hourly, records the day in api_usage and alerts once when the quota runs low; the identify cascade goes on without PlantNet when it fails.",
+          "note_es": "plantnet-monitor corre cada hora, guarda el día en api_usage y avisa una vez cuando queda poca cuota; la cascada de identificación sigue sin PlantNet si falla."
         },
         {
           "id": "oauth-logo-google",
@@ -526,15 +532,17 @@
           "id": "issue-5-gps-retest",
           "label": "GPS auto-fill retest on Eugenio's Android device — fix shipped, awaiting confirmation",
           "label_es": "Retest del GPS en el Android de Eugenio — fix enviado, esperando confirmación",
-          "done": false,
-          "blocked_by": "Awaits real-device retest — see GitHub issue #5"
+          "done": true,
+          "note": "GitHub issue #5 closed.",
+          "note_es": "Issue #5 de GitHub cerrado."
         },
         {
           "id": "issue-18-camera-retest",
           "label": "'Tomar foto' retest on Eugenio's Android — Android-specific hint shipped, awaiting confirmation",
           "label_es": "Retest de 'Tomar foto' en el Android de Eugenio — hint específico para Android enviado, esperando confirmación",
-          "done": false,
-          "blocked_by": "Awaits real-device retest — see GitHub issue #18"
+          "done": true,
+          "note": "GitHub issue #18 closed.",
+          "note_es": "Issue #18 de GitHub cerrado."
         },
         {
           "id": "smoke-test-nightly",
@@ -547,14 +555,17 @@
           "id": "license-per-record-ui",
           "label": "UI for per-observation license selection (CC-BY default; CC0, CC-BY-NC, all-rights-reserved options)",
           "label_es": "UI para selección de licencia por observación (CC-BY por defecto; opciones CC0, CC-BY-NC, derechos reservados)",
-          "done": false
+          "done": true,
+          "note": "License picker on /observe, default in profile settings, used by the Darwin Core export. A badge on the observation page remains.",
+          "note_es": "Selector de licencia en /observar, predeterminada en el perfil, usada por la exportación Darwin Core. Falta una insignia en la página de la observación."
         },
         {
           "id": "docs-toc-mobile",
           "label": "Sticky scrollspy TOC pill row on mobile doc pages (auto-extracts h2s, IntersectionObserver active state)",
           "label_es": "Barra horizontal sticky con TOC scrollspy en docs móviles (extrae h2 automáticamente, estado activo vía IntersectionObserver)",
-          "done": false,
-          "blocked_by": "Open PR #23 — pending rebase + aria-current fix; reviewed and approved-with-comments"
+          "done": true,
+          "note": "DocToc.astro: sticky pill row on small screens with scrollspy and aria-current.",
+          "note_es": "DocToc.astro: fila de pastillas fija en pantallas pequeñas con seguimiento y aria-current."
         },
         {
           "id": "explore-recent-ui",
@@ -759,13 +770,17 @@
           "id": "karma-phase-2-engagement",
           "label": "Karma engagement layers — toast, digest, leaderboards (Phase 2)",
           "label_es": "Capas de engagement — notificaciones, resumen, leaderboards (Fase 2)",
-          "done": false
+          "done": true,
+          "note": "Karma toast, community leaderboard and karma breakdown on the profile. A karma digest email remains.",
+          "note_es": "Aviso de karma, tabla comunitaria y desglose de karma en el perfil. Falta un correo con el resumen de karma."
         },
         {
           "id": "karma-phase-3-conservation-bonuses",
           "label": "Karma conservation bonuses — IUCN/NOM-059 multipliers (Phase 3)",
           "label_es": "Karma — bonos de conservación IUCN/NOM-059 (Fase 3)",
-          "done": false
+          "done": true,
+          "note": "award_karma applies IUCN and NOM-059 multipliers and the first-in-Rastrum bonus. Protected-area bonus and a conservation leaderboard remain.",
+          "note_es": "award_karma aplica multiplicadores UICN y NOM-059 y el bono de primer registro en Rastrum. Faltan el bono por área protegida y una tabla de conservación."
         },
         {
           "id": "admin-console-foundation",
@@ -777,7 +792,9 @@
           "id": "ai-sponsorships",
           "label": "AI sponsorships — operator/community-sponsored Anthropic key with monthly USD budget, server-side proxy, sponsorships Edge Function, identify cascade integration, BYOK fallback",
           "label_es": "Patrocinios IA — clave Anthropic patrocinada por operador/comunidad con presupuesto mensual en USD, proxy servidor, Edge Function sponsorships, integración con cascada identify y respaldo BYOK",
-          "done": false
+          "done": true,
+          "note": "Shipped; only the optional removal of the server key remains (operator).",
+          "note_es": "Lanzado; solo queda quitar la llave del servidor, opcional (operador)."
         },
         {
           "id": "admin-console-pr2-users-credentials",
@@ -973,8 +990,8 @@
           "label_es": "Seguimientos de review de M26 v1.1 — pulido agrupado de los notes de ArtemIO/Nyx en reviews de PR #100 + #101. 6 ítems pequeños: documentación del alias ?u=, document.title → key i18n, split de runVisitor error vs not-found, componente ConfirmDialog (reemplaza confirm()/alert() en flujo Block), extraer overflow-menu a lib/, estandarización de naming de data-attrs fave_count.",
           "done": true,
           "done_at": "2026-04-29",
-          "status": "shipped — PR #149 (ConfirmDialog component + Block-flow + delete-photo migrations) + PR #150 (?u= alias removal, document.title → i18n, runVisitor error/not-found split, lib/overflow-menu.ts extraction across 3 consumers, fave_count_aria-* naming standardization)",
-          "status_es": "lanzado — PR #149 (componente ConfirmDialog + migraciones flujo Block + delete-photo) + PR #150 (eliminación del alias ?u=, document.title → i18n, split runVisitor error/not-found, extracción lib/overflow-menu.ts a 3 consumidores, estandarización fave_count_aria-*)"
+          "note": "shipped — PR #149 (ConfirmDialog component + Block-flow + delete-photo migrations) + PR #150 (?u= alias removal, document.title → i18n, runVisitor error/not-found split, lib/overflow-menu.ts extraction across 3 consumers, fave_count_aria-* naming standardization)",
+          "note_es": "lanzado — PR #149 (componente ConfirmDialog + migraciones flujo Block + delete-photo) + PR #150 (eliminación del alias ?u=, document.title → i18n, split runVisitor error/not-found, extracción lib/overflow-menu.ts a 3 consumidores, estandarización fave_count_aria-*)"
         },
         {
           "id": "community-discovery-m28",
@@ -982,8 +999,8 @@
           "label_es": "Descubrimiento comunitario (Módulo 28) — MegaMenu de Explorar dividido en columnas Biodiversidad / Comunidad; página /community/observers/ con chips de filtros componibles (orden, país, taxón, sólo expertos, cercanos); contadores denormalizados (species_count, obs_count_7d/30d, centroid_geog, country_code) refrescados cada noche por la Edge Function recompute-user-stats; tabla de referencia ISO-3166 + normalize_country_code(); vistas duales (anon-safe + authenticated-only con centroide); toggle de opt-out + selector de país en Perfil → Editar; reescribe los strings 'no leaderboards' que estaban en producción",
           "done": true,
           "done_at": "2026-04-29",
-          "status": "shipped — PR1 (#92) + PR2 (#96) + PR4 (#102) + PR5+PR6 (#122) on main. Backfill (formerly PR3 operator action) is now automated via the .github/workflows/community-backfill.yml workflow_dispatch button — fire once after deploy",
-          "status_es": "lanzado — PR1 (#92) + PR2 (#96) + PR4 (#102) + PR5+PR6 (#122) en main. El backfill (antes acción manual del operador PR3) está automatizado vía el workflow_dispatch en .github/workflows/community-backfill.yml — disparar una vez tras el deploy"
+          "note": "shipped — PR1 (#92) + PR2 (#96) + PR4 (#102) + PR5+PR6 (#122) on main. Backfill (formerly PR3 operator action) is now automated via the .github/workflows/community-backfill.yml workflow_dispatch button — fire once after deploy",
+          "note_es": "lanzado — PR1 (#92) + PR2 (#96) + PR4 (#102) + PR5+PR6 (#122) en main. El backfill (antes acción manual del operador PR3) está automatizado vía el workflow_dispatch en .github/workflows/community-backfill.yml — disparar una vez tras el deploy"
         },
         {
           "id": "obs-detail-redesign",
@@ -998,8 +1015,8 @@
           "label_es": "Proyectos (Módulo 29) — protocolos de polígono ANP + trigger de auto-tagging. Los investigadores definen un polígono (típicamente ANP, reserva o malla de muestreo) en /{en,es}/projects/<slug>/ y las observaciones cuya ubicación cae dentro se auto-etiquetan vía trigger BEFORE INSERT/UPDATE en observations. Schema: tabla projects + project_members + trigger de asignación automática; visibilidad (público/privado) con RLS; upsert_project() SECURITY DEFINER porque supabase-js no puede escribir geography directamente; vistas con security_invoker = true. Prerrequisito para M30 (CLI batch import) y M31 (camera stations).",
           "done": true,
           "done_at": "2026-04-29",
-          "status": "shipped — PR #132 (schema + RLS + upsert_project SECURITY DEFINER + auto-tagging trigger + UI). v1.1 follow-up: surface Projects link from chrome (Header MegaMenu Biodiversity column or new top-level slot)",
-          "status_es": "lanzado — PR #132 (schema + RLS + upsert_project SECURITY DEFINER + trigger de auto-tagging + UI). Seguimiento v1.1: exponer el link de Projects desde el chrome (columna Biodiversidad del Explore MegaMenu o slot top-level nuevo)"
+          "note": "shipped — PR #132 (schema + RLS + upsert_project SECURITY DEFINER + auto-tagging trigger + UI). v1.1 follow-up: surface Projects link from chrome (Header MegaMenu Biodiversity column or new top-level slot)",
+          "note_es": "lanzado — PR #132 (schema + RLS + upsert_project SECURITY DEFINER + trigger de auto-tagging + UI). Seguimiento v1.1: exponer el link de Projects desde el chrome (columna Biodiversidad del Explore MegaMenu o slot top-level nuevo)"
         },
         {
           "id": "cli-batch-import-m30",
@@ -1007,8 +1024,8 @@
           "label_es": "CLI de importación masiva para tarjetas de cámaras trampa (Módulo 30) — CLI Node 20+ TypeScript (rastrum-import) que recorre un directorio de fotos de cámara trampa, lee GPS + fecha del EXIF, sube cada foto a R2 vía la nueva Edge Function POST /api/upload-url, y crea una observación a través del endpoint con token rst_*. Construido para el flujo CONANP-Oaxaca / DRFSIPS / PROREST 2026 (500–2000 imágenes por deployment). Auto-etiqueta en el polígono del proyecto M29 cuando --project-slug está definido. Reanudable vía un archivo de estado para que las re-ejecuciones omitan fotos ya subidas.",
           "done": true,
           "done_at": "2026-04-29",
-          "status": "shipped — PR #134 (cli/ TypeScript package + /api/upload-url Edge Function endpoint + EXIF walker; depends on M29)",
-          "status_es": "lanzado — PR #134 (paquete TypeScript cli/ + endpoint /api/upload-url + walker de EXIF; depende de M29)"
+          "note": "shipped — PR #134 (cli/ TypeScript package + /api/upload-url Edge Function endpoint + EXIF walker; depends on M29)",
+          "note_es": "lanzado — PR #134 (paquete TypeScript cli/ + endpoint /api/upload-url + walker de EXIF; depende de M29)"
         },
         {
           "id": "camera-stations-m31",
@@ -1016,8 +1033,8 @@
           "label_es": "Estaciones de cámara + seguimiento de esfuerzo de muestreo (Módulo 31) — sólo schema en v1; la UI es seguimiento v1.1. Una camera station es un deployment fijo con uno o más periodos activos (fechas inicio/fin). Índices estandarizados de fauna como el Índice de Abundancia Relativa (RAI), tasa de detección por 100 noches-trampa, y riqueza de especies dependen de saber cuánto tiempo estuvo muestreando la cámara, no sólo qué capturó. Schema: camera_stations (FK project_id + station_key + coords + camera_model) + camera_station_active_periods (inicio/fin). Depende de M29.",
           "done": true,
           "done_at": "2026-04-29",
-          "status": "shipped — PR #141 (schema only; UI = v1.1 follow-up). Standardised wildlife indices (RAI, detection rate per 100 trap-nights, species richness) become computable once UI captures active periods",
-          "status_es": "lanzado — PR #141 (sólo schema; UI = seguimiento v1.1). Los índices estandarizados de fauna (RAI, tasa de detección por 100 noches-trampa, riqueza de especies) se vuelven computables una vez que la UI capture los periodos activos"
+          "note": "shipped — PR #141 (schema only; UI = v1.1 follow-up). Standardised wildlife indices (RAI, detection rate per 100 trap-nights, species richness) become computable once UI captures active periods",
+          "note_es": "lanzado — PR #141 (sólo schema; UI = seguimiento v1.1). Los índices estandarizados de fauna (RAI, tasa de detección por 100 noches-trampa, riqueza de especies) se vuelven computables una vez que la UI capture los periodos activos"
         },
         {
           "id": "multi-provider-vision-m32",
@@ -1025,8 +1042,8 @@
           "label_es": "Visión multi-proveedor + modelo por patrocinador + pool de plataforma (Módulo 32) — agrupa tres extensiones M27 estrechamente acopladas que comparten la misma abstracción de proveedor. (a) Proveedor AWS Bedrock + preferred_model por patrocinador (Haiku/Sonnet/Opus o sus equivalentes Bedrock). (b) Proveedores OpenAI / Azure OpenAI / Google Gemini / Vertex AI. (c) Pool de llamadas a nivel plataforma (tabla sponsor_pools + RPC consume_pool_slot) para que los beneficiarios pesados puedan caer al pool compartido. supabase/functions/_shared/vision-provider.ts exporta una interfaz VisionProvider implementada por 6 proveedores concretos; buildProvider(credential) es el dispatcher único.",
           "done": true,
           "done_at": "2026-04-29",
-          "status": "shipped — PR #143 (closes #115/#116/#118)",
-          "status_es": "lanzado — PR #143 (cierra #115/#116/#118)"
+          "note": "shipped — PR #143 (closes #115/#116/#118)",
+          "note_es": "lanzado — PR #143 (cierra #115/#116/#118)"
         }
       ]
     },
@@ -1044,8 +1061,8 @@
           "label_es": "Reducción — flujo Observación rápida de un toque (foto + GPS + ID asíncrona). Mantén presionado el FAB central u abre ?quick=1 para colapsar el formulario estándar de 5 toques en una sola acción; se guarda en outbox de inmediato, la cascade corre asíncrona, sin GPS se guarda como draft y promoteDraftsWithGps lo promueve cuando llega el fix",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #759 (closes #721)",
-          "status_es": "lanzado — PR #759 (cierra #721)"
+          "note": "shipped — PR #759 (closes #721)",
+          "note_es": "lanzado — PR #759 (cierra #721)"
         },
         {
           "id": "fogg-photo-praise",
@@ -1053,8 +1070,8 @@
           "label_es": "Elogio — elogio contextual al subir foto, basado en EXIF (ISO/FNumber/ExposureTime/FocalLength), nunca estético. Una sola insignia pequeña junto a la miniatura cuando coincide uno de 5 umbrales técnicos (sharp_action, portrait_aperture, long_lens, good_light, balanced_exposure); silencioso cuando falta EXIF o ISO ≥ 800 (criterio de aceptación: no mentir)",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #757 (closes #733)",
-          "status_es": "lanzado — PR #757 (cierra #733)"
+          "note": "shipped — PR #757 (closes #733)",
+          "note_es": "lanzado — PR #757 (cierra #733)"
         },
         {
           "id": "fogg-triage-sla",
@@ -1062,8 +1079,8 @@
           "label_es": "Responsividad — tablero público de SLA de triage de roadmap en /docs/status/. Workflow nocturno corre scripts/fetch-gh-issue-stats.ts vía gh CLI, computa abiertos + mediana de horas a primer comentario + resueltos en 30 días, hace commit de triage-stats.json solo cuando cambia; fallback tolerante preserva el último JSON bueno ante fallo transitorio de gh. Hace visible la vida del proyecto como señal de credibilidad Fogg",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #761 (closes #740)",
-          "status_es": "lanzado — PR #761 (cierra #740)"
+          "note": "shipped — PR #761 (closes #740)",
+          "note_es": "lanzado — PR #761 (cierra #740)"
         },
         {
           "id": "fogg-active-observers-banner",
@@ -1071,8 +1088,8 @@
           "label_es": "Facilitación social — micro-banner de observadores activos en /observar ('Hoy 7 personas observan en Oaxaca · únete'). Nueva RPC community_active_observers_today(p_country) con el mismo predicado de elegibilidad que community_observers (hide_from_leaderboards = false); nunca lee la vista con centroide; sin región el banner no se muestra. El estado vacío se vuelve invitación de baja presión para ser el observador semilla",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #758 (closes #743)",
-          "status_es": "lanzado — PR #758 (cierra #743)"
+          "note": "shipped — PR #758 (closes #743)",
+          "note_es": "lanzado — PR #758 (cierra #743)"
         },
         {
           "id": "fogg-falta-dex",
@@ -1080,8 +1097,8 @@
           "label_es": "Auto-monitoreo — toggle 'Mostrar faltantes' en la Pokédex agrega tarjetas-silueta para especies de la región del usuario que aún no observa. Solo dueño (privacidad: revelar lo que alguien no ha observado es más invasivo que lo que sí). Línea base = Opción A (densidad de observaciones de Rastrum por país) — sin ETL de GBIF; el runbook documenta la ruta de upgrade v1.1. Contadores: 'X de Y especies en tu región'; aviso honesto sobre densidad regional",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #760 (phase-1 of #726, supersedes #561)",
-          "status_es": "lanzado — PR #760 (fase-1 de #726, supera #561)"
+          "note": "shipped — PR #760 (phase-1 of #726, supersedes #561)",
+          "note_es": "lanzado — PR #760 (fase-1 de #726, supera #561)"
         },
         {
           "id": "fogg-field-theme",
@@ -1089,8 +1106,8 @@
           "label_es": "Sensación de mundo real — tema Campo de alto contraste para sol directo en móvil de gama media. Fondo negro puro, texto blanco, sin gradientes, contraste AA; tamaño de hit-target 1.25× en FAB móvil e inputs (48 → 60 px) para sudor/guantes. Se activa automáticamente cuando la preferencia es 'auto' Y AmbientLightSensor reporta > 5 000 lux (solo Chromium, feature-detected); manual vía Ajustes → Preferencias como ruta multiplataforma",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #768",
-          "status_es": "lanzado — PR #768"
+          "note": "shipped — PR #768",
+          "note_es": "lanzado — PR #768"
         },
         {
           "id": "fogg-about-humanized",
@@ -1098,8 +1115,8 @@
           "label_es": "Credibilidad reputada — página Acerca humanizada reemplaza copy auto-generado con secciones de equipo / financiación / gobernanza transparente. Estadísticas en vivo en build-time desde Supabase REST + anon key publicable (placeholder gracioso cuando falta env); sección de financiación explícita sobre los costos (Supabase free, R2 unidades de $/mes, AI BYO/patrocinado); gobernanza enlaza MIT/AGPL-3.0/CC, GitHub Issues, /docs/contribute. Cierra el lazo de credibilidad Fogg sobre quién está detrás",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #770 (closes #739)",
-          "status_es": "lanzado — PR #770 (cierra #739)"
+          "note": "shipped — PR #770 (closes #739)",
+          "note_es": "lanzado — PR #770 (cierra #739)"
         },
         {
           "id": "fogg-why-am-i-seeing-this",
@@ -1107,8 +1124,8 @@
           "label_es": "Transparencia — divulgación algorítmica WhyAmISeeingThis en toda superficie rankeada. Única fuente de verdad en src/lib/algorithms.ts (una entrada por AlgorithmId), pequeño 'i' inline abre modal global WhyAmISeeingThisDialog (focus trap, cerrar con Esc/fondo, restauración de foco). Hoy cableado en community_observers, explore_recent, explore_species_recent. Nueva referencia /docs/algorithms/ enumera el catálogo + los 4 principios ('sin caja negra', 'sin perfilado oculto', 'una palanca por entrada', 'sin cebos de engagement'). Captología con las luces prendidas (Fogg cap. 9)",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #772 (closes #738)",
-          "status_es": "lanzado — PR #772 (cierra #738)"
+          "note": "shipped — PR #772 (closes #738)",
+          "note_es": "lanzado — PR #772 (cierra #738)"
         },
         {
           "id": "fogg-cleanup-superseded",
@@ -1116,8 +1133,8 @@
           "label_es": "Limpieza — eliminar banner de desambiguación (#684), tarjeta de especies similares cercanas (#679) y helper sessionStorage de places-near-me (#678) cuya intención ahora la cubren mejor los reemplazos Fogg. Net -2048 LOC en 18 archivos: se quitaron los componentes DisambiguationBanner / NearbySimilarCard, libs disambiguation/nearby-similar/places-url + tests, la rama handleDisambiguate en la EF identify, y la superficie SQL cascade_config / taxon_pair_disambiguations / nearby_similar_species. Intención de reemplazo: panel #736 '¿Por qué esta especie?' (Tier B), especies contextuales #774 (Tier A en curso), falta-dex #760 (lanzado), y la RPC community_observers_nearby_at del flujo Nearby de M28",
           "done": true,
           "done_at": "2026-05-08",
-          "status": "shipped — PR #766 (supersedes #678 / #679 / #684)",
-          "status_es": "lanzado — PR #766 (supera #678 / #679 / #684)"
+          "note": "shipped — PR #766 (supersedes #678 / #679 / #684)",
+          "note_es": "lanzado — PR #766 (supera #678 / #679 / #684)"
         },
         {
           "id": "fogg-seasonal-themes",
@@ -1125,8 +1142,8 @@
           "label_es": "Condicionamiento (Ola 2b) — variantes estacionales y regionales que reflejan el calendario ecológico de MX: monarca (Oct–Mar, invernación de monarcas, naranjas/ámbar), lluvias (Jun–Sep, temporada de lluvias, verdes más profundos), secas (Abr–May, fin de secas, tonos tierra), default (esmeralda de marca). Script inline antes del primer pintado evita parpadeo; data-season='<tema>' en <html>. Selector de 5 botones en Perfil → Apariencia anula la elección auto. MX-Norte / MX-Sur caen al mapeo de MX-Centro para v1",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #769 (closes #731)",
-          "status_es": "lanzado — PR #769 (cierra #731)"
+          "note": "shipped — PR #769 (closes #731)",
+          "note_es": "lanzado — PR #769 (cierra #731)"
         },
         {
           "id": "fogg-peer-norms",
@@ -1141,8 +1158,8 @@
           "label_es": "Auto-monitoreo (Ola 2b) — tarjeta tú-vs-promedio MX en /perfil/. 4 métricas (Diversidad Shannon H', Hábitats cubiertos, Validaciones aportadas, Extensión geográfica km² convex hull) como barra de percentil + caption 'estás en el percentil X de los observadores activos en MX (n = N)'. Cohorte: usuarios con ≥ 5 obs sincronizadas en 90 días. Fallback honesto cuando n < 50. NUNCA rank crudo, NUNCA copy 'gente por encima de ti' — comparación normativa ética Fogg sobre toxicidad de leaderboard",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #773 (closes #744)",
-          "status_es": "lanzado — PR #773 (cierra #744)"
+          "note": "shipped — PR #773 (closes #744)",
+          "note_es": "lanzado — PR #773 (cierra #744)"
         },
         {
           "id": "fogg-contextual-suggestions",
@@ -1150,8 +1167,8 @@
           "label_es": "Tecnología de sugerencia (Ola 2b) — strip de chips en /observar muestra 5–10 especies probables en la ubicación + mes del usuario. RPC probable_taxa_at(p_lat, p_lng, p_month, p_limit) SECURITY INVOKER: ST_DWithin(50 km) + mes ±1 (con wrap de año) + research-grade-o-confirmada; top-N por COUNT DESC, MIN(distancia) ASC. Tocar pre-llena el input de ID manual, nunca envía automáticamente. Misma línea base Opción A que falta-dex; copy honesto sobre que la precisión mejora con más datos. Capa de caché diferida (RPC en vivo < 300 ms a escala actual)",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #774 (closes #723)",
-          "status_es": "lanzado — PR #774 (cierra #723)"
+          "note": "shipped — PR #774 (closes #723)",
+          "note_es": "lanzado — PR #774 (cierra #723)"
         },
         {
           "id": "fogg-variable-rewards",
@@ -1159,8 +1176,8 @@
           "label_es": "Recompensas variables (Ola 2b) — overlay 'sorpresa de campo' transparente y opt-in con catálogo fijo de 3 tipos: dato_curioso (10% aleatorio por obs sincronizada, requiere dato curado de la especie por idioma), rarito (determinista — dispara cuando el taxón primario tiene taxon_rarity.bucket = 'rare'), comunidad_activa_hoy (determinista — dispara solo cuando ≥ 2 observadores activos en el país del usuario hoy). Tope estricto de 1 sorpresa/día total, aplicado tanto en cliente (localStorage) como en servidor (record_surprise_event SECURITY DEFINER). Toggle opt-in default-OFF en Ajustes → Preferencias; las reglas se publican en /docs/surprises (auditable). Ética Fogg cap. 9 — nunca oscuridad de tragamonedas",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #779 (closes #727)",
-          "status_es": "lanzado — PR #779 (cierra #727)"
+          "note": "shipped — PR #779 (closes #727)",
+          "note_es": "lanzado — PR #779 (cierra #727)"
         },
         {
           "id": "fogg-kairos-prompts",
@@ -1168,8 +1185,8 @@
           "label_es": "Kairos / Avisos al momento justo (Ola 2b) — Web Push opt-in de hora dorada que dispara 15–30 min antes del atardecer local, con tope 1/usuario/día. Nuevo toggle /profile/notifications, tabla kairos_subscriptions (RLS de fila propia), Edge Function kairos-fire (--no-verify-jwt + X-Cron-Secret) programada cada 15 min vía pg_cron. Atardecer/amanecer computados vía helper Meeus / derivado de SunCalc en src/lib/sun.ts + supabase/functions/_shared/sun.ts (15 tests de paridad vs NOAA). Helper VAPID compartido extraído a supabase/functions/_shared/web-push.ts. Handler de push del Service Worker infiere el tema desde la hora local del dispositivo (16:00–21:00 → copy kairos). Disparadores de después-de-lluvia / ventana-migratoria / eventos-lunares se rastrean por separado para v1.1",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #777 (closes #724)",
-          "status_es": "lanzado — PR #777 (cierra #724)"
+          "note": "shipped — PR #777 (closes #724)",
+          "note_es": "lanzado — PR #777 (cierra #724)"
         },
         {
           "id": "fogg-ecological-impact-viz",
@@ -1177,8 +1194,8 @@
           "label_es": "Causa-efecto (Ola 2b) — retrospectiva 'mi impacto ecológico' en /profile/impact (en) / /perfil/impacto (es) con 5 tarjetas honestas y computables hoy: Equivalente de transecto km (sqrt(ST_Area(ST_ConvexHull(obs sincronizadas))::geography)/1000 × 0.5 — km lineales equivalentes conservadores, tooltip explica la heurística), Observaciones en exportaciones de datos abiertos (proxy de research-grade), Observaciones confirmadas por expertos (validated_by tiene rol expert vía has_role()), Observaciones en proyectos de investigación (project_id IS NOT NULL — etiquetado por polígono M29), Especies en riesgo vistas (taxa.nom059_status IN ('E','P','A','Pr') O iucn_category IN ('CR','EN','VU','NT')). RPC SECURITY DEFINER compute_user_impact(uuid) con predicado auth.uid()-solo-yo. Framing honesto — cuando una métrica no se puede computar renderiza '—' con no_data_note localizado, nunca inflada",
           "done": true,
           "done_at": "2026-05-09",
-          "status": "shipped — PR #775 (closes #728)",
-          "status_es": "lanzado — PR #775 (cierra #728)"
+          "note": "shipped — PR #775 (closes #728)",
+          "note_es": "lanzado — PR #775 (cierra #728)"
         }
       ]
     },
@@ -1206,7 +1223,9 @@
           "id": "pits-qr",
           "label": "PITs + QR/NFC anchors (Puntos de Información Territorial)",
           "label_es": "PITs + anclas QR/NFC (Puntos de Información Territorial)",
-          "done": false
+          "done": true,
+          "note": "pits table and /explore/pits/ landing page with a printable QR. NFC write-up and visit stats remain.",
+          "note_es": "Tabla pits y página /explorar/pits/ con QR imprimible. Faltan la guía NFC y estadísticas de visitas."
         },
         {
           "id": "spatial-analysis",
@@ -1224,7 +1243,9 @@
           "id": "trail-pdf-export",
           "label": "Trail PDF export (field guide style)",
           "label_es": "Exportación PDF de senderos (estilo guía de campo)",
-          "done": false
+          "done": true,
+          "note": "Printable field guide per trail (/explore/trails/field-guide/, print to PDF). A server-made PDF is on hold.",
+          "note_es": "Guía de campo imprimible por sendero (/explorar/senderos/guia-de-campo/, imprimir a PDF). Un PDF hecho en el servidor está en pausa."
         }
       ]
     },

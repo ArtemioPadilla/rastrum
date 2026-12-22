@@ -235,13 +235,20 @@ describe.skipIf(!hasTools)('deploy base: the last complete deploy that succeeded
         { display_title: 'db-apply (push)', head_sha: s1, created_at: '2026-01-01T00:00:00Z', conclusion: 'success' },
         { display_title: 'db-apply (push)', head_sha: s2, created_at: '2026-01-02T00:00:00Z', conclusion: 'failure' },
       ] }));
-      expect(detect(s3).outputs).toEqual({ schema: 'true', cron: 'false' });
+      expect(detect(s3).outputs).toEqual({ schema: 'true', cron: 'false', seed: 'true' });
       writeFileSync(join(fake, 'runs.json'), JSON.stringify({ workflow_runs: [
         { display_title: 'db-apply (push)', head_sha: s2, created_at: '2026-01-02T00:00:00Z', conclusion: 'success' },
       ] }));
-      expect(detect(s3).outputs).toEqual({ schema: 'false', cron: 'false' });
+      expect(detect(s3).outputs).toEqual({ schema: 'false', cron: 'false', seed: 'false' });
       runs([]);
-      expect(detect(s3).outputs).toEqual({ schema: 'true', cron: 'true' });
+      expect(detect(s3).outputs).toEqual({ schema: 'true', cron: 'true', seed: 'true' });
+    });
+
+    it('a change to the badge seed alone applies the seed only', () => {
+      const s1 = commit({ 'docs/specs/infra/seed-badges.sql': '1' }, 'b1');
+      const s2 = commit({ 'docs/specs/infra/seed-badges.sql': '2' }, 'b2');
+      runs([{ title: 'db-apply (push)', sha: s1, at: '2026-01-01T00:00:00Z', conclusion: 'success' }]);
+      expect(detect(s2).outputs).toEqual({ schema: 'false', cron: 'false', seed: 'true' });
     });
   });
 });
