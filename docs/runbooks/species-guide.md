@@ -48,6 +48,13 @@ page removes the frame), and prints `new photos, look at them:` with the
 species. Do look: a photo can pass every rule and still show a feather, a
 nest, a skull or an empty branch.
 
+The plant photos are also the labelled set of the weekly PlantNet benchmark
+([`plantnet-benchmark.md`](plantnet-benchmark.md)), which fetches them at
+1024 px. A photo that has left the open bucket is left out of its count;
+more than 5 gone in one run fails it, and the fix is the refresh above
+(`--details-only --missing`). Replacing photos changes the benchmark's
+sample, so its drop check starts again from the new photos.
+
 To replace a photo that shows the wrong thing, add its id to `SKIP_PHOTOS` in
 `scripts/lib/species-snapshot.ts` and run `--details-only --missing`, or write
 another one into the snapshot by hand.

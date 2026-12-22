@@ -104,6 +104,24 @@ function environmentPatch(observedAt: Date, weather: DailyWeather | null): Recor
 interface QueueRow { id: string; observed_at: string; location: unknown; attempts: number; needs_weather: boolean }
 type Db = ReturnType<typeof createClient>;
 
+/**
+ * The run's mark for the ops heartbeat (scripts/sql/heartbeat-stale-artefacts.sql):
+ * this job's job_heartbeats row, written by a run that did its work (an
+ * empty queue counts; a failed queue read, an outage or a failed write does
+ * not), so a job that keeps failing goes stale there too. Counts only.
+ */
+export const HEARTBEAT_JOB = 'enrich-environment-nightly';
+
+async function markRun(db: Db, now: Date, counts: Record<string, number>): Promise<boolean> {
+  const { error } = await db.from('job_heartbeats').upsert({
+    job: HEARTBEAT_JOB,
+    last_ok_at: now.toISOString(),
+    detail: counts,
+  }, { onConflict: 'job' });
+  if (error) await recordFunctionError(FN, 'run_mark_failed', { err: error.message });
+  return !error;
+}
+
 async function runBatch(db: Db, now: Date): Promise<Response> {
   const json = (body: unknown, status = 200) => corsResponse(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const { data, error } = await db.rpc('environment_backfill_queue', { p_limit: BATCH_LIMIT });
@@ -192,7 +210,9 @@ async function runBatch(db: Db, now: Date): Promise<Response> {
   if (c.location_unreadable > 0) await recordFunctionError(FN, 'location_unreadable', { severity: 'warn', context: { rows: c.location_unreadable } });
 
   // Not 2xx when the run could not do its work: the ops heartbeat alerts on it.
-  const failed = outages > 0 || c.update_failed > 0 || c.attempt_write_failed > 0;
+  const workFailed = outages > 0 || c.update_failed > 0 || c.attempt_write_failed > 0;
+  const marked = workFailed ? false : await markRun(db, now, c);
+  const failed = workFailed || !marked;
   return json({ ok: !failed, ...c }, failed ? 502 : 200);
 }
 

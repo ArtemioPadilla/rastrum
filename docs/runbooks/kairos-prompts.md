@@ -263,9 +263,10 @@ DELETE FROM public.push_subscriptions;
   `weather_fetch_failed` row lands in `function_errors`. The response
   counts `rain_cells`, `rain_cached`, `rain_fetched`, `rain_failed`,
   `rain_capped`, `rain_unknown`.
-- **Known gap.** A subscriber who turned the after-rain toggle off still
-  counts toward the cells and the cap: the toggle is read per user, after
-  rain is known.
+- **Toggle first.** A subscriber's after-rain toggle is read before the
+  rain. Someone who turned it off is not asked about and doesn't count
+  toward the cap (`pref_off`); the answer is reused for their push, so
+  the toggle is read once per run.
 - **Attribution.** Weather data by Open-Meteo.com (CC BY 4.0). The push
   text shows no figures.
 

@@ -39,6 +39,15 @@ The handler checks both kinds of caller itself.
   Open-Meteo is down or a write failed. The 6-hourly ops heartbeat alerts on
   that, and a `function_errors` row names the cause.
 
+- **Run mark:** a batch run that did its work upserts its row in
+  `job_heartbeats` (`job = 'enrich-environment-nightly'`, `detail` = the
+  counts). An empty queue counts as done. A failed queue read, an outage
+  or a failed write leaves no mark. The ops heartbeat
+  (`scripts/sql/heartbeat-stale-artefacts.sql`) reports it when the row is
+  more than 26 hours old: the job didn't run, or kept failing. A failed
+  mark write makes the run 502 (`run_mark_failed`). See "Each side watches
+  the other" in `ops-alerts.md`.
+
 To see what is stuck:
 
 ```sql

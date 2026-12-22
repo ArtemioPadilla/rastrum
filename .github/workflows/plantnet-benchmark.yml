@@ -1,0 +1,103 @@
+name: PlantNet benchmark
+
+# Weekly check of how often PlantNet names the plants of
+# src/data/species-mx.json right (labelled, research-grade iNaturalist
+# photos). One fixed chunk of at most 35 photos a run, rotating by ISO week,
+# so each plant is measured every 4 weeks; skipped, and said so, when little
+# daily quota is left. PlantNet only: free, no billed model.
+# Logic: scripts/plantnet-benchmark.ts, scripts/lib/plantnet-benchmark.ts.
+# Runbook: docs/runbooks/plantnet-benchmark.md.
+#
+# Fails (and ops-alert opens an issue) when PlantNet rejects the key, the
+# quota cannot be read, more than 5 photos are gone, lookups fail, or top-1
+# drops beyond noise against earlier runs over the same photos.
+#
+# Not a required check, so it may keep its own schedule. Logs and the job
+# summary hold counts and reason codes only; the key is read from the
+# PLANTNET_API_KEY secret and never printed.
+
+on:
+  schedule:
+    - cron: '41 8 * * 1'  # Monday, before the 10:17 UTC maintainer digest
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: plantnet-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      PGCONNECT_TIMEOUT: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      # Before any PlantNet request: without the history the drop check
+      # cannot run, so a measurement would be spent for nothing.
+      - name: Read earlier runs (counts only, never printed)
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At > "$RUNNER_TEMP/history.json" <<'SQL'
+          SELECT coalesce(json_agg(json_build_object(
+                   'status', status, 'sample_hash', sample_hash, 'n', n, 'top1_species', top1_species)), '[]')
+            FROM public.plantnet_benchmark_runs
+           WHERE status = 'measured';
+          SQL
+          echo "earlier runs read"
+
+      - name: Measure
+        id: run
+        env:
+          PLANTNET_API_KEY: ${{ secrets.PLANTNET_API_KEY }}
+        run: |
+          set +e
+          npx --yes tsx@4.23.16 scripts/plantnet-benchmark.ts \
+            --history "$RUNNER_TEMP/history.json" --out "$RUNNER_TEMP/row.json"
+          echo "code=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Store the run
+        # Every run that got as far as writing its row, failed ones included.
+        if: always()
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ ! -s "$RUNNER_TEMP/row.json" ]; then
+            echo "::error::the benchmark wrote no row; nothing to store"
+            exit 1
+          fi
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -q -v doc="$(cat "$RUNNER_TEMP/row.json")" <<'SQL'
+          INSERT INTO public.plantnet_benchmark_runs (
+            status, reason, chunk, sample_hash, quota_remaining, n, unavailable, errors,
+            top1_species, top1_genus, top5_species, no_answer, median_conf_right, median_conf_wrong,
+            wrong_at_or_above_floor, right_below_floor)
+          SELECT status, reason, chunk, sample_hash, quota_remaining, n, unavailable, errors,
+                 top1_species, top1_genus, top5_species, no_answer, median_conf_right, median_conf_wrong,
+                 wrong_at_or_above_floor, right_below_floor
+            FROM jsonb_populate_record(NULL::public.plantnet_benchmark_runs, :'doc'::jsonb);
+          SQL
+          echo "run stored"
+
+      - name: Result
+        if: always()
+        env:
+          CODE: ${{ steps.run.outputs.code }}
+        run: |
+          if [ "${CODE:-1}" != 0 ]; then
+            echo "::error::PlantNet benchmark did not pass; the job summary has the counts and the reason"
+            exit 1
+          fi

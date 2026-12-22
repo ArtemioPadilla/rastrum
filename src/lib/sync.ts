@@ -24,11 +24,14 @@ import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
 import { oneAtATime } from './one-at-a-time';
 import { errorCode as errorCodeOf } from './load-error';
+import { isOtherAccount, pruneOrphanBlobs } from './unsynced';
 
 export interface SyncResult {
   synced: number;
   failed: number;
   skipped_guest: number;
+  /** Rows saved by another account on this device: skipped, not failed. */
+  other_account?: number;
   /**
    * The most recent failure's error message + the offending stage. Lets
    * the form surface the real reason ("R2 upload 401", "PostgREST 403",
@@ -680,15 +683,23 @@ async function syncOutboxInner(): Promise<SyncResult> {
     return noAuth;
   }
 
+  // Files left by a save that wrote them but not their observation.
+  await pruneOrphanBlobs().catch(() => { /* housekeeping only */ });
+
   // Pending AND error rows both belong in the queue. An 'error' row is one
   // that previously failed (e.g. CORS, network blip); we want manual retry
   // and the auto-retry-on-mount to re-attempt them, not just the never-tried
   // 'pending' rows.
-  const queued = await db.observations
+  const waiting = await db.observations
     .where('sync_status').anyOf('pending', 'error')
     .toArray();
+  // Saved by another account on this device: this session can't write them
+  // (RLS refuses), so they wait here, untouched, for that account instead of
+  // turning into errors.
+  const queued = waiting.filter((rec) => !isOtherAccount(rec, session.user.id));
+  const other_account = waiting.length - queued.length;
   if (!queued.length) {
-    const empty: SyncResult = { synced: 0, failed: 0, skipped_guest: 0, last_error: null };
+    const empty: SyncResult = { synced: 0, failed: 0, skipped_guest: 0, other_account, last_error: null };
     emit<SyncDoneDetail>(SYNC_EVENTS.done, empty);
     await announcePendingCount();
     return empty;
@@ -779,7 +790,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
   // the queue is empty; bounded when it isn't.
   await processIdQueue().catch(err => console.warn('[rastrum] idQueue worker failed', err));
 
-  const result: SyncResult = { synced, failed, skipped_guest, last_error };
+  const result: SyncResult = { synced, failed, skipped_guest, other_account, last_error };
   emit<SyncDoneDetail>(SYNC_EVENTS.done, result);
   await announcePendingCount();
   return result;

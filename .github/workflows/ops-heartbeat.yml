@@ -15,6 +15,9 @@ name: Ops heartbeat
 #      ≥ 5 of one function+code (queries in scripts/sql/heartbeat-fn-errors-*)
 #   4. daily-or-faster cron jobs that have not run in 26 hours (a new job:
 #      26 hours after the commit that added it)
+#   5. scheduled jobs that ran but left no fresh result
+# At the end it writes its own job_heartbeats row, which Supabase's daily
+# github-scheduler-watch checks: each side watches the other.
 # and, in a second job that needs no secret, when rastrum.org has not served
 # a commit of main for more than 8 days (deploys green but shipping nothing),
 # and in a third (also secret-free) when an Edge Function stops answering
@@ -110,6 +113,14 @@ jobs:
           report "function_errors bursts (6h, ≥5 per function/code, other rows)" "$fn_errors"
           report "Daily cron jobs with no run in 26h (schedule, last run)" "$stalled"
           report "Scheduled jobs that ran but left no fresh result (job, artefact, newest)" "$stale"
+
+          # The checks ran to the end, whatever they found: this row says
+          # "GitHub's scheduler ran the heartbeat", not "all is well".
+          # Supabase's daily github-scheduler-watch reads it and tells the
+          # admins in the app when it goes stale. One idempotent upsert.
+          q "INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+             VALUES ('ops-heartbeat', now(), jsonb_build_object('problems', $status))
+             ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail" > /dev/null
           exit "$status"
 
   deployed-site:

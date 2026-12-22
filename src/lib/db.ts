@@ -39,6 +39,8 @@ export interface MediaBlobRecord {
   upload_rejected?: 'unsupported_type' | 'too_large';
   /** The person has been told this file did not upload. */
   rejection_notified?: boolean;
+  /** When the file was written to this device (not indexed). */
+  created_at?: string;
 }
 
 export interface IDQueueRecord {
