@@ -536,6 +536,14 @@ BEGIN
     format('digest_followee_observations: expected the open followee then the no-name one (username), got %s', who);
   ASSERT names = ARRAY['Digestus testus', 'Digestus testus'], format('unexpected names %s', names);
   ASSERT (SELECT count(*) FROM public.digest_followee_observations(me, 1)) = 1, 'p_limit is honoured';
+  -- A block in either direction hides the followee.
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES ('eeeeeeee-0000-0000-0000-000000000001', me);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.digest_followee_observations(me, 10) WHERE observer_name = 'Open Name'),
+    'a followee who blocked the recipient must not appear';
+  DELETE FROM public.blocks WHERE blocker_id = 'eeeeeeee-0000-0000-0000-000000000001';
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (me, 'eeeeeeee-0000-0000-0000-000000000003');
+  ASSERT NOT EXISTS (SELECT 1 FROM public.digest_followee_observations(me, 10) WHERE observer_name = 'followee_no_name'),
+    'a followee the recipient blocked must not appear';
   ASSERT NOT has_function_privilege('authenticated', 'public.digest_followee_observations(uuid,integer)', 'EXECUTE'),
     'authenticated must not execute digest_followee_observations';
   ASSERT NOT has_function_privilege('anon', 'public.digest_followee_observations(uuid,integer)', 'EXECUTE'),

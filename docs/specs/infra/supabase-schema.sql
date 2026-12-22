@@ -13426,7 +13426,8 @@ GRANT EXECUTE ON FUNCTION public.digest_unsubscribe(uuid) TO service_role;
 -- Recent observations by the people p_uid follows, for p_uid's weekly
 -- digest: only rows obs_public_read shows anyone, only followees whose
 -- privacy settings let p_uid see their observations and activity
--- (observations + activity_feed facets), and their display name only where
+-- (observations + activity_feed facets) and with no block between them, and
+-- their display name only where
 -- their real_name facet allows it (else the username). The Edge Function
 -- runs as service_role, which bypasses RLS, so these checks live here.
 CREATE OR REPLACE FUNCTION public.digest_followee_observations(p_uid uuid, p_limit integer DEFAULT 3)
@@ -13451,6 +13452,12 @@ AS $$
      AND f.status = 'accepted'
      AND public.can_see_facet(f.followee_id, 'observations', p_uid)
      AND public.can_see_facet(f.followee_id, 'activity_feed', p_uid)
+     -- A block either way hides them (blocking keeps the follow row).
+     AND NOT EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = f.followee_id AND b.blocked_id = p_uid)
+           OR (b.blocker_id = p_uid AND b.blocked_id = f.followee_id)
+     )
      AND o.sync_status = 'synced'
      AND o.hidden = false
      AND (o.obscure_level = 'none' OR o.location_obscured IS NOT NULL)
