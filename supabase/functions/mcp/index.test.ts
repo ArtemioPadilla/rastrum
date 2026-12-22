@@ -154,7 +154,10 @@ function tableColumns(name: string): Set<string> {
   return cols;
 }
 
-function fakeSupabase(fail: Record<string, string> = {}) {
+function fakeSupabase(
+  fail: Record<string, string> = {},
+  taxa: { data: { id: string } | null; error: { message: string } | null } = { data: null, error: null },
+) {
   const inserts: Array<{ table: string; row: Record<string, unknown>; error: { message: string } | null }> = [];
   const known: Record<string, Set<string>> = {
     identifications: tableColumns('identifications'),
@@ -162,7 +165,13 @@ function fakeSupabase(fail: Record<string, string> = {}) {
   };
   const client = {
     from(table: string) {
+      const lookup = {
+        eq: () => lookup,
+        limit: () => lookup,
+        maybeSingle: () => Promise.resolve(taxa),
+      };
       return {
+        select: () => lookup,
         insert(row: Record<string, unknown>) {
           const unknown = known[table] ? Object.keys(row).filter((k) => !known[table].has(k)) : [];
           const error = unknown.length
@@ -204,4 +213,28 @@ Deno.test('mcp submit_observation: a failed identification or photo is reported,
   ) as Record<string, unknown>;
   assertEquals(out.id, 'obs-1');
   assertEquals(out.warnings, ['identification not saved: boom', 'photo not attached: nope']);
+});
+
+Deno.test('mcp submit_observation: the taxon goes in with the observation', async () => {
+  const { client, inserts } = fakeSupabase({}, { data: { id: 'taxon-1' }, error: null });
+  await submit.handler(
+    { lat: 19.4, lng: -99.1, scientific_name: 'Panthera onca' },
+    { supabase: client as never, user_id: 'u1' },
+  );
+  assertEquals(inserts.find((i) => i.table === 'observations')!.row.primary_taxon_id, 'taxon-1');
+});
+
+Deno.test('mcp submit_observation: a failed taxon lookup writes nothing', async () => {
+  const { client, inserts } = fakeSupabase({}, { data: null, error: { message: 'timeout' } });
+  let threw = false;
+  try {
+    await submit.handler(
+      { lat: 19.4, lng: -99.1, scientific_name: 'Panthera onca' },
+      { supabase: client as never, user_id: 'u1' },
+    );
+  } catch {
+    threw = true;
+  }
+  assertEquals(threw, true);
+  assertEquals(inserts.length, 0);
 });

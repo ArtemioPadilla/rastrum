@@ -14,19 +14,22 @@ export const observationObscureHandler: ActionHandler<Payload> = {
   async execute(admin, payload, _actor, _reason) {
     const { data: before } = await admin
       .from('observations')
-      .select('id, obscure_level, location_obscured')
+      .select('id, obscure_level, obscure_level_requested, location_obscured')
       .eq('id', payload.observation_id)
       .single();
 
+    // The requested level is what the admin sets; the stored level is the
+    // strictest of it and the taxon's (observation_location_privacy), so a
+    // sensitive taxon's observation cannot be set looser than its taxon.
     const { error } = await admin
       .from('observations')
-      .update({ obscure_level: payload.obscure_level })
+      .update({ obscure_level: payload.obscure_level, obscure_level_requested: payload.obscure_level })
       .eq('id', payload.observation_id);
     if (error) throw new Error(`observation.obscure: ${error.message}`);
 
     const { data: after } = await admin
       .from('observations')
-      .select('id, obscure_level, location_obscured')
+      .select('id, obscure_level, obscure_level_requested, location_obscured')
       .eq('id', payload.observation_id)
       .single();
 

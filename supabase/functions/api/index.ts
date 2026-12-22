@@ -14,6 +14,7 @@ import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.
 import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
+import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
 import { allowedContentType, checkSize } from '../_shared/upload-rules.ts';
 
 const corsHeaders = {
@@ -105,7 +106,15 @@ export async function handler(req: Request): Promise<Response> {
     }
 
     // observations table has no scientific_name — insert bare observation,
-    // then create an identification row if a name was supplied.
+    // then create an identification row if a name was supplied. The
+    // taxon goes in with the row so its location level applies from the
+    // first write; if the lookup fails, nothing is written.
+    let primaryTaxonId: string | null;
+    try {
+      primaryTaxonId = await lookupTaxonId(supabase, body.scientific_name);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 503);
+    }
     const { data: obs, error: obsErr } = await supabase
       .from('observations')
       .insert({
@@ -119,6 +128,7 @@ export async function handler(req: Request): Promise<Response> {
         camera_station_id: resolvedStationId,
         app_version: 'api/v1',
         sync_status: 'synced',
+        ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
       })
       .select('id, observed_at, created_at, camera_station_id')
       .single();
