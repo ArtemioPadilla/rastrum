@@ -25,3 +25,23 @@ export function canShowObserver(observer: ObserverPrivacy | null, viewerAuthed: 
 export function visibleObserverHandle(observer: ObserverPrivacy | null, viewerAuthed: boolean): string {
   return canShowObserver(observer, viewerAuthed) ? observer?.username ?? '' : '';
 }
+
+export interface MapViewer {
+  id: string;
+  username: string | null;
+}
+
+/**
+ * The handle a map point carries for the observer filter. The viewer's own
+ * points, unsynced ones included, carry the viewer's own username whatever
+ * their privacy settings: nothing is hidden from its owner. Everyone else's
+ * follow the rule above.
+ */
+export function pointHandle(
+  observer: ObserverPrivacy | null,
+  observerId: string | null | undefined,
+  viewer: MapViewer | null,
+): string {
+  if (viewer && observerId && observerId === viewer.id && viewer.username) return viewer.username;
+  return visibleObserverHandle(observer, !!viewer);
+}

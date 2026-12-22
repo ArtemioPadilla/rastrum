@@ -1,149 +1,93 @@
 /**
- * tests/unit/trail-field-guide.test.ts — Tests for trail field guide data assembly (issue #195).
- *
- * Tests the data assembly logic for the field guide, NOT the HTML rendering.
- * Covers: data formatting, waypoint serialization, stat calculations, escaping.
+ * The trail field guide export-trail-pdf returns (issue #195), tested through
+ * the function's own builder.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import {
+  buildFieldGuideHtml,
+  escapeHtml,
+  type FieldGuideTrail,
+} from '../../supabase/functions/export-trail-pdf/field-guide-html';
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-interface Waypoint {
-  lat: number;
-  lng: number;
-  name?: string;
-  obs_count?: number;
-}
-
-interface TrailForGuide {
-  id: string;
-  name: string;
-  name_es?: string;
-  total_species: number;
-  total_observations: number;
-  waypoints: Waypoint[];
-  distance_km?: number | null;
-  created_at: string;
-}
-
-// ---------------------------------------------------------------------------
-// Helper functions (mirrors edge function and Astro page logic)
-// ---------------------------------------------------------------------------
-
-function escapeHtml(str: string): string {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function getDisplayName(trail: TrailForGuide, isEs: boolean): string {
-  return isEs && trail.name_es ? trail.name_es : trail.name;
-}
-
-function formatDate(isoDate: string, locale: string): string {
-  return new Date(isoDate).toLocaleDateString(locale, {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  });
-}
-
-function assembleFieldGuideStats(trail: TrailForGuide): {
-  species: number;
-  observations: number;
-  waypointCount: number;
-  distanceKm: number | null;
-} {
-  return {
-    species: trail.total_species,
-    observations: trail.total_observations,
-    waypointCount: Array.isArray(trail.waypoints) ? trail.waypoints.length : 0,
-    distanceKm: trail.distance_km ?? null,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Sample data
-// ---------------------------------------------------------------------------
-
-const sampleTrail: TrailForGuide = {
+const trail: FieldGuideTrail = {
   id: 'trail-uuid-fg-test',
   name: 'Sierra Chichinautzin Loop',
   name_es: 'Circuito Sierra Chichinautzin',
   total_species: 42,
   total_observations: 156,
   distance_km: 8.3,
-  waypoints: [
-    { lat: 18.9542, lng: -99.1380, name: 'Entrada principal',  obs_count: 15 },
-    { lat: 18.9501, lng: -99.1420, name: 'Mirador Oriente',    obs_count: 28 },
-    { lat: 18.9467, lng: -99.1455, name: 'Laguna Las Truchas', obs_count: 41 },
-  ],
   created_at: '2026-04-15T08:30:00Z',
 };
+const waypoints = [
+  { lat: 18.9542, lng: -99.138, name: 'Entrada principal', obs_count: 15 },
+  { lat: 18.9501, lng: -99.142, name: 'Mirador Oriente', obs_count: 28 },
+  { lat: 18.946712, lng: -99.1455, obs_count: 41 },
+];
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
+const statValues = (html: string) => [...html.matchAll(/<div class="value">([^<]*)<\/div>/g)].map((m) => m[1]);
+const rows = (html: string) => [...html.matchAll(/<tr>\s*<td>(\d+)<\/td>\s*<td>([^<]*)<\/td>\s*<td class="mono">([^<]*)<\/td>\s*<td class="mono">([^<]*)<\/td>\s*<td>([^<]*)<\/td>/g)].map((m) => m.slice(1));
 
 describe('escapeHtml()', () => {
-  it('escapes ampersands', () => {
-    expect(escapeHtml('A & B')).toBe('A &amp; B');
+  it('escapes & < > " and \'', () => {
+    expect(escapeHtml(`A & <b> "x" 'y'`)).toBe('A &amp; &lt;b&gt; &quot;x&quot; &#39;y&#39;');
   });
 
-  it('escapes angle brackets', () => {
-    expect(escapeHtml('<script>')).toBe('&lt;script&gt;');
-  });
-
-  it('escapes quotes', () => {
-    expect(escapeHtml('"hello"')).toBe('&quot;hello&quot;');
-  });
-
-  it('returns safe string for clean input', () => {
+  it('leaves clean text alone', () => {
     expect(escapeHtml('Normal trail name')).toBe('Normal trail name');
   });
 });
 
-describe('getDisplayName()', () => {
-  it('returns name_es when isEs=true and name_es exists', () => {
-    expect(getDisplayName(sampleTrail, true)).toBe('Circuito Sierra Chichinautzin');
+describe('buildFieldGuideHtml()', () => {
+  it('uses the Spanish name and language on the Spanish guide', () => {
+    const html = buildFieldGuideHtml(trail, waypoints, true);
+    expect(html).toContain('<html lang="es">');
+    expect(html).toContain('<h1>Circuito Sierra Chichinautzin</h1>');
+    expect(html).toContain('Guía de Campo');
   });
 
-  it('returns name when isEs=false', () => {
-    expect(getDisplayName(sampleTrail, false)).toBe('Sierra Chichinautzin Loop');
+  it('uses the English name on the English guide, and falls back to it without a Spanish one', () => {
+    expect(buildFieldGuideHtml(trail, waypoints, false)).toContain('<h1>Sierra Chichinautzin Loop</h1>');
+    expect(buildFieldGuideHtml({ ...trail, name_es: undefined }, waypoints, true)).toContain('<h1>Sierra Chichinautzin Loop</h1>');
   });
 
-  it('falls back to name when name_es is undefined', () => {
-    const t = { ...sampleTrail, name_es: undefined };
-    expect(getDisplayName(t, true)).toBe('Sierra Chichinautzin Loop');
-  });
-});
-
-describe('assembleFieldGuideStats()', () => {
-  it('returns all four stat fields', () => {
-    const stats = assembleFieldGuideStats(sampleTrail);
-    expect(typeof stats.species).toBe('number');
-    expect(typeof stats.observations).toBe('number');
-    expect(typeof stats.waypointCount).toBe('number');
+  it('shows species, observations, waypoint count and distance', () => {
+    expect(statValues(buildFieldGuideHtml(trail, waypoints, false))).toEqual(['42', '156', '3', '8.3']);
   });
 
-  it('species and observations match trail data', () => {
-    const stats = assembleFieldGuideStats(sampleTrail);
-    expect(stats.species).toBe(42);
-    expect(stats.observations).toBe(156);
+  it('leaves the distance out when there is none', () => {
+    const html = buildFieldGuideHtml({ ...trail, distance_km: null }, waypoints, false);
+    expect(statValues(html)).toEqual(['42', '156', '3']);
+    expect(html).not.toContain(' km');
   });
 
-  it('waypointCount matches waypoints array length', () => {
-    const stats = assembleFieldGuideStats(sampleTrail);
-    expect(stats.waypointCount).toBe(3);
+  it('lists each waypoint with five-decimal coordinates and a default name', () => {
+    expect(rows(buildFieldGuideHtml(trail, waypoints, false))).toEqual([
+      ['1', 'Entrada principal', '18.95420', '-99.13800', '15'],
+      ['2', 'Mirador Oriente', '18.95010', '-99.14200', '28'],
+      ['3', 'WP 3', '18.94671', '-99.14550', '41'],
+    ]);
   });
 
-  it('distanceKm is null when not provided', () => {
-    const t = { ...sampleTrail, distance_km: null };
-    const stats = assembleFieldGuideStats(t);
-    expect(stats.distanceKm).toBeNull();
+  it('says so when the trail has no waypoints', () => {
+    const html = buildFieldGuideHtml(trail, [], false);
+    expect(html).toContain('No waypoints recorded.');
+    expect(rows(html)).toEqual([]);
+    expect(buildFieldGuideHtml(trail, [], true)).toContain('No se han registrado waypoints.');
+  });
+
+  it('escapes the trail and waypoint names everywhere they appear', () => {
+    const evil = `<img src=x onerror='alert(1)'>`;
+    const html = buildFieldGuideHtml({ ...trail, name: evil, name_es: undefined }, [{ lat: 0, lng: 0, name: evil }], false);
+    expect(html).not.toContain('<img');
+    expect(html).toContain('<h1>&lt;img src=x onerror=&#39;alert(1)&#39;&gt;</h1>');
+    expect(html).toContain('<title>&lt;img');
+  });
+
+  it('the function returns this builder\'s page', () => {
+    const src = readFileSync('supabase/functions/export-trail-pdf/index.ts', 'utf-8');
+    expect(src).toContain("import { buildFieldGuideHtml } from './field-guide-html.ts';");
+    expect(src).toContain('const html = buildFieldGuideHtml(trail, waypoints, isEs);');
+    expect(src).not.toMatch(/function (escapeHtml|buildFieldGuideHtml)/);
   });
 });

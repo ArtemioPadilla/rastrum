@@ -43,6 +43,8 @@ BEGIN
   -- Test slug-5: the English name is used when the Spanish one is blank.
   INSERT INTO public.species_lists (user_id, name_es, name_en, slug) VALUES (u, ' ', 'Backyard Birds', '') RETURNING slug INTO got;
   IF got <> 'backyard-birds' THEN RAISE EXCEPTION 'FAIL [slug-5]: "Backyard Birds" gave %', got; END IF;
+  INSERT INTO public.species_lists (user_id, name_es, name_en, slug) VALUES (u, 'Aves del jardín', 'Garden Birds', '') RETURNING slug INTO got;
+  IF got <> 'aves-del-jardin' THEN RAISE EXCEPTION 'FAIL [slug-5]: with both names the Spanish one is used, got %', got; END IF;
 
   -- Test slug-6: unique per user; another user may reuse the same slug.
   INSERT INTO public.species_lists (user_id, name_es, slug) VALUES (u, 'Aves Locales', '') RETURNING slug INTO got;
