@@ -29,6 +29,7 @@ interface World {
   prefs?: Record<string, unknown>;
   rpc?: boolean | 'error';
   failUsers?: boolean;
+  failStreaks?: boolean;
 }
 
 async function run(w: World, now = NOW, body = '{}') {
@@ -57,6 +58,7 @@ async function run(w: World, now = NOW, body = '{}') {
       if (w.failUsers) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
       return ok([{ id: 'u1', streak_digest_opt_in: true, notification_prefs: w.prefs ?? {}, timezone: null }]);
     }
+    if (table === 'user_streaks' && w.failStreaks) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
     if (table === 'user_streaks') return ok([{ user_id: 'u1', last_qualifying_day: w.last ?? YESTERDAY_MX, current_days: 4 }]);
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
@@ -95,6 +97,12 @@ Deno.test('streak-push: the users read failing is a 500 and a function_errors ro
   const r = await run({ failUsers: true });
   assertEquals([r.status, r.sent], [500, []]);
   assertEquals(r.errors.map((e) => e.code), ['users_read_failed']);
+});
+
+Deno.test('streak-push: the streaks read failing is a 500 and a function_errors row, not "sent 0"', async () => {
+  const r = await run({ failStreaks: true });
+  assertEquals([r.status, r.sent], [500, []]);
+  assertEquals(r.errors.map((e) => e.code), ['streaks_read_failed']);
 });
 
 const HOURLY = '{"mode":"hourly"}';

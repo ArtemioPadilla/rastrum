@@ -187,10 +187,11 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
       // ── A common species they have not recorded yet ─────────────────────
       let missing_species: DigestData['missing_species'] = [];
       if (topIds.length > 0) {
-        const { data: mine } = await db
+        const { data: mine, error: mineErr } = await db
           .from('observations').select('primary_taxon_id').eq('observer_id', u.id).in('primary_taxon_id', topIds);
         const seen = new Set(((mine ?? []) as Array<{ primary_taxon_id: string }>).map((r) => r.primary_taxon_id));
-        const pick = topIds.find((id) => !seen.has(id) && taxonNames.has(id));
+        // Unknown records would suggest a species they already have: suggest none.
+        const pick = mineErr ? undefined : topIds.find((id) => !seen.has(id) && taxonNames.has(id));
         if (pick) {
           const t = taxonNames.get(pick)!;
           missing_species = [{
@@ -257,8 +258,10 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
         // certainly was not sent. After a network error or a 5xx it may have
         // gone out: keep the claim, a missed digest beats a duplicate.
         if (certainlyNotSent(result)) {
-          await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
+          const { error: releaseErr } = await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
             .eq('id', u.id).eq('last_digest_sent_at', claimAt);
+          // Kept claim: this person misses this week's digest. Counted, not hidden.
+          if (releaseErr) failureCodes.claim_release_failed = (failureCodes.claim_release_failed ?? 0) + 1;
         }
         if (!result.skipped) {
           failed++;
