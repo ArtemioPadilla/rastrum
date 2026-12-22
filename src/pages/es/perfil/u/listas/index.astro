@@ -12,10 +12,8 @@ import { t } from '../../../../../i18n/utils';
 const lang = 'es' as const;
 const tr = t(lang);
 const d = tr.user_list_detail;
-const username = Astro.url.searchParams.get('username') ?? '';
-const slug = Astro.url.searchParams.get('slug') ?? '';
 ---
 
 <BaseLayout title={d.page_title} description={d.meta_description} lang={lang} robots="noindex,nofollow">
-  <UserListDetailView lang={lang} username={username} slug={slug} />
+  <UserListDetailView lang={lang} />
 </BaseLayout>

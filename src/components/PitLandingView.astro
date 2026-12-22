@@ -2,21 +2,23 @@
 /**
  * Shared body for the PIT landing page — /{en,es}/{explore,explorar}/pits/?slug=<slug>
  *
- * Renders one of two modes:
- *  - detail-shell: when `slug` is non-empty. A client `<script>` block fetches
- *    the row from `pits` and paints the QR + CTA card.
- *  - no-slug placeholder: when `slug` is empty (someone landed here directly).
+ * The site is static, so ?slug= is unknown when the page is built: both
+ * states ship hidden behind a loading placeholder and the client script
+ * picks one (src/lib/page-params.ts).
+ *  - detail: a slug in the URL. The script fetches the row from `pits` and
+ *    paints the QR + CTA card.
+ *  - no-slug placeholder: someone landed here directly.
  *
  * Both modes are wrapped by the page-level `BaseLayout`; this component owns
  * only the body markup + client script.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
-  slug: string;
 }
-const { lang, slug } = Astro.props;
+const { lang } = Astro.props;
 
 type PitLandingTree = {
   not_found: string;
@@ -27,12 +29,15 @@ type PitLandingTree = {
 const tr = t(lang) as { pit_landing: PitLandingTree };
 const v = tr.pit_landing;
 ---
-{slug ? (
-  <div
+<div data-param-loading="slug" class="max-w-lg mx-auto space-y-4 py-8 animate-pulse" aria-busy="true">
+  <div class="h-8 bg-zinc-200 dark:bg-zinc-700 rounded w-2/3"></div>
+  <div class="h-4 bg-zinc-200 dark:bg-zinc-700 rounded w-1/2"></div>
+</div>
+<div
     id="pit-landing-root"
     data-lang={lang}
-    data-slug={slug}
-    class="max-w-lg mx-auto space-y-6 py-8"
+    data-param-present="slug"
+    class="hidden max-w-lg mx-auto space-y-6 py-8"
   >
     <!-- Loading -->
     <div id="pit-landing-loading" class="space-y-4 animate-pulse">
@@ -43,6 +48,8 @@ const v = tr.pit_landing;
 
     <!-- Content -->
     <div id="pit-landing-content" class="hidden space-y-6"></div>
+
+    <LoadError id="pit-landing-load-error" lang={lang} />
 
     <!-- Error -->
     <div id="pit-landing-error" class="hidden">
@@ -57,8 +64,7 @@ const v = tr.pit_landing;
       </div>
     </div>
   </div>
-) : (
-  <div class="max-w-lg mx-auto py-12 px-4 text-center space-y-4">
+  <div data-param-absent="slug" id="pit-landing-no-slug" class="hidden max-w-lg mx-auto py-12 px-4 text-center space-y-4">
     <h1 class="text-2xl font-bold text-zinc-900 dark:text-zinc-50">
       {v.no_slug_heading}
     </h1>
@@ -72,14 +78,15 @@ const v = tr.pit_landing;
       ← {v.back_to_explore}
     </a>
   </div>
-)}
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { revealByParam } from '../lib/page-params';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('pit-landing-root');
-  if (root) {
-    const slug = root.dataset.slug ?? '';
+  const slug = revealByParam('slug');
+  if (root && slug) {
     const lang = root.dataset.lang ?? 'en';
     const isEs = lang === 'es';
 
@@ -96,22 +103,24 @@ const v = tr.pit_landing;
     }
 
     async function loadPit(): Promise<void> {
-      if (!slug) { showError(); return; }
-
+      const loadErr = document.getElementById('pit-landing-load-error');
+      hideLoadError(loadErr);
+      loading.classList.remove('hidden');
       try {
         const sb = getSupabase();
         const { data: pit, error } = await sb
           .from('pits')
           .select('id,slug,name,name_es,lat,lng,qr_payload,trail_id,created_at')
           .eq('slug', slug)
-          .single();
-
-        if (error || !pit) { showError(); return; }
-
+          .maybeSingle();
+        // A failed read is not "this PIT does not exist".
+        if (error) throw error;
+        if (!pit) { showError(); return; }
         renderPit(pit);
       } catch (err) {
-        console.error('[PIT landing] error', err);
-        showError();
+        logLoadFailure('pit', err);
+        loading.classList.add('hidden');
+        showLoadError(loadErr, loadPit);
       }
     }
 
@@ -135,7 +144,7 @@ const v = tr.pit_landing;
       const observeBase = isEs ? `/${lang}/observar/` : `/${lang}/observe/`;
       const observeUrl = `${observeBase}?lat=${pit.lat}&lng=${pit.lng}&pit=${encodeURIComponent(pit.slug)}`;
       const trailUrl = pit.trail_id
-        ? (isEs ? `/${lang}/explorar/senderos/${pit.trail_id}` : `/${lang}/explore/trails/${pit.trail_id}`)
+        ? (isEs ? `/${lang}/explorar/senderos/?slug=` : `/${lang}/explore/trails/?slug=`) + encodeURIComponent(pit.trail_id)
         : null;
       const qr = qrUrl(pit.qr_payload || window.location.href, 200);
 
