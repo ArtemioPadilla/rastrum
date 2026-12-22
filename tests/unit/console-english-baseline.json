@@ -1,5 +1,4 @@
 {
   "src/components/console/ExpertApplicationsBrowser.astro": 7,
-  "src/components/ConsoleAuditLogView.astro": 3,
   "src/lib/console-alerts.ts": 6
 }
