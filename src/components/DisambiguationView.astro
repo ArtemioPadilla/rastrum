@@ -118,6 +118,7 @@ const labels = {
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { escapeHtml } from '../lib/escape';
   import { resolveTaxonId } from '../lib/why-this-species';
   import { showToast } from '../lib/toast';
@@ -274,7 +275,7 @@ const labels = {
     if (!taxonId) { if (loading) loading.classList.add('hidden'); return; }
 
     // Up to 3 research-grade reference photos for this taxon, newest first.
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('observations')
       .select('id, media_files(url, thumbnail_url, is_primary), identifications!inner(is_research_grade)')
       .eq('primary_taxon_id', taxonId)
@@ -287,6 +288,8 @@ const labels = {
       .not('media_files', 'is', null)
       .order('observed_at', { ascending: false })
       .limit(3);
+    // Reference photos are extras: without them the comparison still reads.
+    if (error) logLoadFailure('reference photos', error);
 
     if (loading) loading.classList.add('hidden');
     if (!data || data.length === 0) {

@@ -428,6 +428,60 @@ read by the owner directly through the existing `users` /
 `user_goals` row policies (`viewer = id`). A view would be a security
 attractive nuisance.
 
+### Names for every reader (`real_name`)
+
+A member's display name follows their `real_name` setting for every reader,
+signed in or not. A column grant cannot do this (it is the same for every
+row), so the setting is applied in one place and pages read names from it.
+
+**The rule** (`member_name(id)`, and `member_names(ids uuid[])` for a list,
+both SECURITY DEFINER): the name is returned when
+
+- the reader is that member, or
+- `can_see_facet(id, 'real_name', auth.uid())` allows it (`public`: anyone;
+  `signed_in`, the default: anyone with an account; `private`: nobody else), or
+- the reader holds the `admin` or `moderator` role (`has_role()`): reports,
+  merges and credentials need to know who someone is. Experts do not. The
+  setting's help text and the privacy page say so.
+
+Otherwise it is absent, and the page shows the username. There is no
+`followers_only` level, so a follower reads what any member reads.
+`member_names()` reads at most 500 ids a call.
+
+**Pages** ask `users` (and `karma_leaderboard_30d`) for usernames only, then
+`memberNames(ids)` / `withMemberNames(rows, …)` from `src/lib/member-name.ts`
+for the names: one request per list, before the list is painted. A visitor's
+page makes no extra request (usernames only). The observation page paints the
+handle first; the name has its own line, reserved for a signed-in reader from
+the first paint, so nothing moves when it arrives. The console searches by
+username or name through `find_members(q, limit)`: staff only (checked in
+the function), at least 3 characters after trimming, at most 25 ids. A
+shorter text does not filter: the console says to type at least 3 letters. The search text is not
+kept in the address bar.
+
+**Views and RPCs** that return another member's name use `member_name(u.id)`:
+`community_observers(_with_centroid)`, `place_top_observers`,
+`pool_beneficiaries`, `moderator_trust_scores`, and the chat cards built on
+`community_observers`. Edge Functions run as the service role, which no
+grant stops, so they check the setting themselves: the sponsorship emails ask
+`can_see_facet(beneficiary, 'real_name', sponsor)`, and
+`digest_followee_observations` does the same in SQL. Notification payloads do
+not carry names (an old payload's `actor_display_name` is not shown: it was
+copied when the row was written).
+
+**Two steps.**
+
+1. Phase A (additive): the functions above, every page reading through them,
+   and `tests/unit/member-name.test.ts`, which fails on any column list that
+   asks for `display_name` other than the reader's own row or
+   `community_observers`. `tests/sql/member-names.sql` checks each kind of
+   reader: visitor, member, follower, the member themself, admin, moderator,
+   a former moderator.
+2. Phase B (later): take `display_name` off `authenticated`'s column grant on
+   `users` and on `karma_leaderboard_30d`, as was done for `anon`. Before it,
+   the reader's own name moves to `get_my_profile()` (the header, the home
+   greeting, the chat self card), so the own row keeps working.
+
 ### RLS on `profile_privacy` itself
 
 Only the owner can update their own privacy matrix:

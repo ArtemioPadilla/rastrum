@@ -77,7 +77,7 @@ test('appeals: a failed read is not "not authorized" or "no appeals"; "Try again
 
 test('observations: a failed owner search is not "no observations", and the error clears on the next load', async ({ adminPage: page }) => {
   let down = true;
-  await mock(page, (path, url) => down && path === 'users' && (url.searchParams.get('or') ?? '').includes('username.ilike'));
+  await mock(page, (path) => down && path === 'rpc/find_members');
   await page.goto('/en/console/observations/?q=someone');
   await expect(page.locator('#obs-error')).toContainText("We couldn't load this");
   await expect(page.locator('#obs-list-empty')).toBeHidden();
@@ -89,12 +89,18 @@ test('observations: a failed owner search is not "no observations", and the erro
 });
 
 test('observations: what is typed in the owner search stays text (no extra filter)', async ({ adminPage: page }) => {
+  // It goes to find_members() as an argument, never into a filter on users.
+  const queries: unknown[] = [];
   const ors: string[] = [];
   await mock(page, (path, url) => { if (path === 'users' && url.searchParams.has('or')) ors.push(url.searchParams.get('or') ?? ''); return false; });
+  await page.route('**/rest/v1/rpc/find_members*', (route) => {
+    queries.push(route.request().postDataJSON()?.p_query);
+    return route.fulfill({ contentType: 'application/json', body: '[]' });
+  });
   await page.goto('/en/console/observations/?q=' + encodeURIComponent('a,id.not.is.null'));
   await expect(page.locator('#obs-list-empty')).toBeVisible();
-  expect(ors.length).toBeGreaterThan(0);
-  for (const f of ors) expect(f).toBe('(username.ilike.%a id.not.is.null%,display_name.ilike.%a id.not.is.null%)');
+  expect(queries).toEqual(['a,id.not.is.null']);
+  expect(ors).toEqual([]);
 });
 
 test('watchlists: a failed user lookup is the load error, not "no rows"', async ({ adminPage: page }) => {
