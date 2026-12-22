@@ -54,6 +54,10 @@
 --                     the weekly-expert-lottery EF draws one active validator
 --                     and sends a thank-you note. Recognition only, no prize.
 --                     Runbook: docs/runbooks/weekly-validator-thanks.md.
+--   v15 (2026-12-22): 'plantnet-quota-daily' runs hourly at :55 (was 23:55
+--                     UTC). PlantNet's day label did not match the UTC date
+--                     at 23:55; the function now stores each count under
+--                     PlantNet's day and alerts once per day.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -85,11 +89,16 @@ BEGIN
     );
   $body$, v_base || '/award-badges'));
 
-  -- 3. plantnet-quota-daily — 23:55 UTC
-  --    Reads PlantNet's /v2/quota/daily (identify) and upserts api_usage. Optional
-  --    Slack/Discord webhook fires inside the function when usage > 80%.
+  -- 3. plantnet-quota-daily — hourly at :55
+  --    Reads PlantNet's /v2/quota/daily (identify) and upserts api_usage under
+  --    the day PlantNet names. Hourly, not once at 23:55 UTC: PlantNet's day
+  --    label did not match the UTC date at 23:55, so no single time of day is
+  --    safe; each run overwrites that day's row and the last one before
+  --    PlantNet's day turns leaves its near-final count. Alerts (warn row,
+  --    optional webhook at >= 80%) fire once per day inside the function. The
+  --    name keeps "daily" (it tracks the daily quota) and keeps its history.
   PERFORM cron.unschedule('plantnet-quota-daily') FROM cron.job WHERE jobname = 'plantnet-quota-daily';
-  PERFORM cron.schedule('plantnet-quota-daily', '55 23 * * *', format($body$
+  PERFORM cron.schedule('plantnet-quota-daily', '55 * * * *', format($body$
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,

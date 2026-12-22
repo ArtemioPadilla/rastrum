@@ -143,7 +143,7 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
          CREATE TABLE cron.job (jobid bigint, jobname text, schedule text, command text, active boolean);
          CREATE TABLE cron.job_run_details (jobid bigint, command text, status text, start_time timestamptz);
          INSERT INTO cron.job VALUES
-           (101, 'plantnet-quota-daily', '55 23 * * *', ${q(newCmd('plantnet-monitor'))}, true),
+           (101, 'plantnet-quota-daily', '55 * * * *', ${q(newCmd('plantnet-monitor'))}, true),
            (102, 'refresh-sql-nightly', '0 3 * * *', ${q('SELECT  public.refresh_x();')}, true),
            (103, 'never-ran-nightly', '0 4 * * *', ${q(newCmd('never-ran'))}, true),
            (104, 'moved-target-nightly', '0 5 * * *', ${q(newCmd('new-function'))}, true),
