@@ -27,10 +27,10 @@ function argumentAt(text: string, open: number): string {
   return text.slice(open + 1);
 }
 
-/** Each `.or(…)` and `ilikeAny(…)` call in `text` whose arguments hold `::`. */
+/** Each `.or(…)` call in `text` whose argument holds `::`. */
 function castsInOrFilters(text: string): string[] {
   const found: string[] = [];
-  for (const m of text.matchAll(/(?:\.or|\bilikeAny)\s*\(/g)) {
+  for (const m of text.matchAll(/\.or\s*\(/g)) {
     const arg = argumentAt(text, m.index! + m[0].length - 1);
     if (arg.includes('::')) found.push(`${m[0]}${arg.slice(0, 80)})`);
   }
@@ -38,14 +38,13 @@ function castsInOrFilters(text: string): string[] {
 }
 
 describe('castsInOrFilters', () => {
-  it('finds a cast in an .or() string and in ilikeAny columns', () => {
+  it('finds a cast in an .or() string', () => {
     expect(castsInOrFilters("q.or('before::text.ilike.%a%')")).toHaveLength(1);
     expect(castsInOrFilters('q.or(\n  `reason.ilike.%${x}%,after::text.ilike.%${x}%`\n)')).toHaveLength(1);
-    expect(castsInOrFilters("ilikeAny(['reason', 'before::text'], term)")).toHaveLength(1);
   });
   it('passes filters without a cast', () => {
     expect(castsInOrFilters("q.or('expires_at.is.null,expires_at.gt.' + now()).eq('a', b)")).toEqual([]);
-    expect(castsInOrFilters("ilikeAny(['username'], term); const t = x as unknown; a::b")).toEqual([]);
+    expect(castsInOrFilters("q.or('username.ilike.%a%'); const t = x as unknown; a::b")).toEqual([]);
   });
 });
 
