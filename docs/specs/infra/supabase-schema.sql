@@ -959,6 +959,12 @@ DECLARE
     'sponsor_public', 'created_at', 'updated_at'];
   v_sponsor_pools_update CONSTANT text[] := ARRAY[
     'status'];
+  v_media_select CONSTANT text[] := ARRAY[
+    'id', 'observation_id', 'media_type', 'url', 'thumbnail_url',
+    'original_filename', 'mime_type', 'file_size_bytes', 'duration_s',
+    'sample_rate_hz', 'resolution_px', 'exif_data', 'gps_alt', 'captured_at',
+    'device_make', 'device_model', 'gps_direction_deg', 'metadata_redacted',
+    'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
     'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
@@ -976,6 +982,7 @@ BEGIN
       ('observations',  'SELECT', 'anon, authenticated', v_obs_select),
       ('users',         'UPDATE', 'authenticated',       v_users_update),
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
+      ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
       ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
       ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
     ) AS t(tbl, priv, roles, cols)
@@ -4741,6 +4748,84 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- locked column on comments for mod use (enforcement-on-insert is a v1.1 follow-up).
 ALTER TABLE public.observation_comments ADD COLUMN IF NOT EXISTS locked boolean NOT NULL DEFAULT false;
 
+-- Moderation is the moderator's. A signed-in author may edit their own
+-- observation or comment (obs_owner / comments_self_update), so these
+-- triggers keep the moderation state out of a client's reach: an
+-- observation's hidden / hidden_reason / hidden_at / hidden_by, and a
+-- comment's locked flag and deleted_at once set (comment.hide sets it; the
+-- author may still delete their own comment). A removed or locked comment
+-- cannot be edited either, so it stays what the moderator acted on. The admin actions run as
+-- service_role and are left alone; not SECURITY DEFINER on purpose, since
+-- current_user is what tells the two apart.
+CREATE OR REPLACE FUNCTION public.observations_moderation_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF coalesce(NEW.hidden, false) OR NEW.hidden_reason IS NOT NULL
+       OR NEW.hidden_at IS NOT NULL OR NEW.hidden_by IS NOT NULL THEN
+      RAISE EXCEPTION 'observations: moderation state is set by moderators only'
+        USING ERRCODE = '42501';
+    END IF;
+  ELSIF (NEW.hidden, NEW.hidden_reason, NEW.hidden_at, NEW.hidden_by)
+        IS DISTINCT FROM (OLD.hidden, OLD.hidden_reason, OLD.hidden_at, OLD.hidden_by) THEN
+    RAISE EXCEPTION 'observations: moderation state is set by moderators only'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS observations_moderation_guard ON public.observations;
+CREATE TRIGGER observations_moderation_guard
+  BEFORE INSERT OR UPDATE ON public.observations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observations_moderation_guard();
+
+CREATE OR REPLACE FUNCTION public.observation_comments_moderation_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF coalesce(NEW.locked, false) THEN
+      RAISE EXCEPTION 'observation_comments: a comment is locked by moderators only'
+        USING ERRCODE = '42501';
+    END IF;
+  ELSE
+    -- A removed or locked comment is frozen as the moderator left it.
+    IF (OLD.deleted_at IS NOT NULL OR OLD.locked)
+       AND (NEW.body, NEW.edited_at, NEW.parent_id, NEW.observation_id)
+           IS DISTINCT FROM (OLD.body, OLD.edited_at, OLD.parent_id, OLD.observation_id) THEN
+      RAISE EXCEPTION 'observation_comments: a moderated comment cannot be edited'
+        USING ERRCODE = '42501';
+    END IF;
+    IF NEW.locked IS DISTINCT FROM OLD.locked THEN
+      RAISE EXCEPTION 'observation_comments: a comment is locked by moderators only'
+        USING ERRCODE = '42501';
+    END IF;
+    IF OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
+      RAISE EXCEPTION 'observation_comments: a removed comment stays removed'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS observation_comments_moderation_guard ON public.observation_comments;
+CREATE TRIGGER observation_comments_moderation_guard
+  BEFORE INSERT OR UPDATE ON public.observation_comments
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observation_comments_moderation_guard();
+
 -- Soft-ban table — rows are never deleted on unban; revoked_at marks the lift.
 CREATE TABLE IF NOT EXISTS public.user_bans (
   id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -5141,7 +5226,7 @@ ALTER TABLE public.karma_events DROP CONSTRAINT IF EXISTS karma_events_reason_ch
 ALTER TABLE public.karma_events ADD CONSTRAINT karma_events_reason_check
   CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip'
   ));
@@ -5913,6 +5998,7 @@ VALUES
   ('first_in_rastrum',   10,   'First in Rastrum',      'Primero en Rastrum',        'Awarded for the first observation of a taxon ever recorded on the platform.',     'Otorgado por la primera observación de un taxón registrada en la plataforma.'),
   ('comment_reaction',   0.5,  'Comment reaction',      'Reacción en comentario',    'Awarded when another user reacts positively to a comment.',                       'Otorgado cuando otro usuario reacciona positivamente a un comentario.'),
   ('manual_adjust',      NULL, 'Manual adjustment',     'Ajuste manual',             'Admin-issued karma adjustment. Delta varies per case.',                           'Ajuste de karma emitido por un administrador. El delta varía por caso.'),
+  ('observation_deleted', NULL, 'Observation deleted', 'Observación eliminada',    'Takes back the karma an observation earned its observer when it is deleted.', 'Retira el karma que una observación le dio a su autor cuando se elimina.'),
   ('pool_donation',      20,   'Pool donation',         'Donación a pool',           'Awarded when a sponsor donates calls to a platform pool.',                        'Otorgado cuando un patrocinador dona llamadas a un pool.'),
   ('pool_call_sponsor_drip', 0.5, 'Pool call (sponsor drip)', 'Llamada de pool (goteo patrocinador)', 'Small karma drip to the sponsor each time a beneficiary uses a pool call.', 'Pequeño goteo de karma al patrocinador cada vez que un beneficiario usa una llamada del pool.')
 ON CONFLICT (reason) DO UPDATE
@@ -8835,19 +8921,69 @@ GRANT EXECUTE ON FUNCTION public.pool_daily_usage(uuid) TO authenticated;
 -- Wire dead karma reasons: observation_synced + first_in_rastrum.
 -- ═══════════════════════════════════════════════════════════════════════════
 
+-- The award names its observation, so deleting the observation can take
+-- it back (observations_take_back_karma below).
 CREATE OR REPLACE FUNCTION public.award_observation_synced_karma()
 RETURNS trigger AS $$
 BEGIN
-  PERFORM public.add_karma_simple(NEW.observer_id, 1, 'observation_synced');
+  INSERT INTO public.karma_events (user_id, observation_id, delta, reason)
+  VALUES (NEW.observer_id, NEW.id, 1, 'observation_synced');
+  UPDATE public.users
+     SET karma_total = karma_total + 1, karma_updated_at = now()
+   WHERE id = NEW.observer_id;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
 DROP TRIGGER IF EXISTS award_observation_synced_karma_trigger ON public.observations;
 CREATE TRIGGER award_observation_synced_karma_trigger
   AFTER INSERT ON public.observations
   FOR EACH ROW
   EXECUTE FUNCTION public.award_observation_synced_karma();
+
+-- Deleting an observation takes back the karma it earned its observer:
+-- the observation_synced and first_in_rastrum events that name it. One
+-- observation_deleted event records the reversal. BEFORE DELETE because
+-- karma_events.observation_id is ON DELETE SET NULL. Votes other users cast
+-- on it keep their karma (the observer never votes on their own
+-- observation: prevent_self_validation). Older observation_synced events carry no
+-- observation_id and cannot be matched, so they stay. When the observer's
+-- account itself is being deleted, there is nothing to adjust.
+CREATE OR REPLACE FUNCTION public.observations_take_back_karma()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_earned numeric;
+BEGIN
+  SELECT coalesce(sum(delta), 0) INTO v_earned
+    FROM public.karma_events
+   WHERE observation_id = OLD.id
+     AND user_id = OLD.observer_id
+     AND reason IN ('observation_synced', 'first_in_rastrum');
+  -- A reversed first_in_rastrum no longer holds the taxon: the next
+  -- research-grade observation of it may earn the bonus.
+  UPDATE public.karma_events
+     SET taxon_id = NULL
+   WHERE observation_id = OLD.id
+     AND user_id = OLD.observer_id
+     AND reason = 'first_in_rastrum';
+  IF v_earned <> 0 AND EXISTS (SELECT 1 FROM public.users WHERE id = OLD.observer_id) THEN
+    INSERT INTO public.karma_events (user_id, delta, reason)
+    VALUES (OLD.observer_id, -v_earned, 'observation_deleted');
+    UPDATE public.users
+       SET karma_total = karma_total - v_earned, karma_updated_at = now()
+     WHERE id = OLD.observer_id;
+  END IF;
+  RETURN OLD;
+END $$;
+
+DROP TRIGGER IF EXISTS observations_take_back_karma ON public.observations;
+CREATE TRIGGER observations_take_back_karma
+  BEFORE DELETE ON public.observations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observations_take_back_karma();
 
 CREATE OR REPLACE FUNCTION public.recompute_consensus(p_observation_id uuid)
 RETURNS void AS $$
@@ -13113,7 +13249,7 @@ ALTER TABLE public.karma_events DROP CONSTRAINT IF EXISTS karma_events_reason_ch
 ALTER TABLE public.karma_events ADD CONSTRAINT karma_events_reason_check
   CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip',
     'streak_freeze_consumed'
@@ -13606,7 +13742,7 @@ ALTER TABLE public.karma_events DROP CONSTRAINT IF EXISTS karma_events_reason_ch
 ALTER TABLE public.karma_events ADD CONSTRAINT karma_events_reason_check
   CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip',
     'streak_freeze_consumed'
@@ -14120,7 +14256,7 @@ ALTER TABLE public.karma_events
 ALTER TABLE public.karma_events
   ADD CONSTRAINT karma_events_reason_check CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip',
     'streak_freeze_consumed',
@@ -14909,6 +15045,38 @@ GRANT INSERT (
   sponsor_id, credential_id, total_cap, preferred_model, daily_user_cap, monthly_reset
 ) ON public.sponsor_pools TO authenticated;
 GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
+
+-- media_files: every column but the photo's own GPS position (gps_lat,
+-- gps_lng), which observations already publish coarsened and only to the
+-- right readers. Same column-list pattern as observations below, after the
+-- blanket table grant that re-grants on each apply. Any new media_files
+-- column must be added here too; client code selects explicit columns.
+REVOKE SELECT ON public.media_files FROM anon, authenticated;
+GRANT SELECT (
+  id,
+  observation_id,
+  media_type,
+  url,
+  thumbnail_url,
+  original_filename,
+  mime_type,
+  file_size_bytes,
+  duration_s,
+  sample_rate_hz,
+  resolution_px,
+  exif_data,
+  gps_alt,
+  captured_at,
+  device_make,
+  device_model,
+  gps_direction_deg,
+  metadata_redacted,
+  sort_order,
+  is_primary,
+  source_photo_id,
+  created_at,
+  deleted_at
+) ON public.media_files TO anon, authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)

@@ -188,8 +188,11 @@ DO $$
 DECLARE
   n bigint;
 BEGIN
+  -- The observation's own +1 for being created names it too; only what
+  -- recompute_consensus pays counts here.
   SELECT count(*) INTO n FROM public.karma_events
-   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a5';
+   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a5'
+     AND reason <> 'observation_synced';
   IF n <> 0 THEN
     RAISE EXCEPTION 'FAIL [consensus winner_not_primary]: % karma_events paid without a promotion', n;
   END IF;
