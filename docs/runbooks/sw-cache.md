@@ -182,7 +182,7 @@ default flow.
 |---|---|---|
 | Blank page after a deploy on one user only | They have a stale SW serving an HTML that references a JS bundle that no longer exists on R2/CDN | Hard-refresh; if persistent, bump VERSION on the next deploy |
 | Spanish strings updated in the repo but user still sees old text | The HTML is cached locally; the page might also have stale JS that hasn't fetched the new i18n bundle | Hard-refresh or wait for the next navigation |
-| `media.rastrum.org/...` 404s | SW is **not** at fault — those URLs are passed through. Check the R2 hostname migration + bucket contents | See AGENTS.md "Known pitfalls" row about `media.rastrum.app → media.rastrum.org` |
+| `media.rastrum.org/...` 404s | SW is **not** at fault — those URLs are passed through. Check the R2 bucket contents (the old `media.rastrum.app` host was retired on 2026-04-26) | — |
 | `_astro/index.<hash>.js` 404 | Hashed asset that was deployed and then a re-deploy purged it. Cache-first served the new HTML, but the corresponding JS no longer exists | Bump VERSION; root-cause the deploy that purged the old file |
 | Cache-first asset stuck stale | Should not happen because hashed URLs change with content. If it does, you have a non-hashed asset matching the `isImmutableAsset()` regex by accident | Audit `isImmutableAsset()` in sw.js |
 

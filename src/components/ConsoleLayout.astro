@@ -98,6 +98,22 @@ function entriesForRole(role: UserRole): SidebarEntry[] {
   });
 }
 
+// Tabs off the sidebar (a hidden reason or a hidden feature): listed under
+// "More pages" in the ? overlay, for the same role. Their pages keep their
+// own role checks.
+function moreForRole(role: UserRole): { href: string; label: string }[] {
+  return CONSOLE_TABS.filter(t => t.role === role && !isListed(t)).map(tab => ({
+    href: getLocalizedPath(lang, routes[tab.routeKey][lang] + '/'),
+    label: trAt(tab.i18nKey),
+  }));
+}
+const moreByRole: Record<UserRole, { href: string; label: string }[]> = {
+  admin:      moreForRole('admin'),
+  moderator:  moreForRole('moderator'),
+  expert:     moreForRole('expert'),
+  researcher: [],
+};
+
 const tabsByRole: Record<UserRole, SidebarEntry[]> = {
   admin:      entriesForRole('admin'),
   moderator:  entriesForRole('moderator'),
@@ -197,6 +213,15 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
         <!-- Desktop sidebar — md:block. Tab markup below is mirrored in
              the mobile <aside data-console-mobile-sidebar> further down.
              Edit BOTH copies when adding/removing tabs (see comment there). -->
+        <!-- Tabs off the sidebar, per role, for the ? overlay's "More pages";
+             inside the shell so the role toggle keeps them on the active role. -->
+        <div hidden data-console-more>
+          {ALL_ROLES_ORDERED.map(role => (
+            <ul data-role={role} class={serverInitialRole === role ? '' : 'hidden'}>
+              {moreByRole[role].map(e => <li><a href={e.href}>{e.label}</a></li>)}
+            </ul>
+          ))}
+        </div>
         <aside
           class="hidden md:block w-56 shrink-0 border-r border-zinc-200 dark:border-zinc-800 bg-zinc-50/40 dark:bg-zinc-950 p-3 overflow-y-auto"
           data-console-sidebar
@@ -228,6 +253,9 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
               </ul>
             );
           })}
+          <button type="button" data-console-more-open class="mt-4 w-full rounded px-2.5 py-1.5 text-left text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900">
+            {tr.console.more_pages} <span class="font-mono text-xs text-zinc-600 dark:text-zinc-300">?</span>
+          </button>
         </aside>
         <main class="flex-1 overflow-y-auto p-4 md:p-6">
           <slot />
@@ -308,6 +336,9 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
               </ul>
             );
           })}
+          <button type="button" data-console-more-open class="mt-4 w-full rounded px-2.5 py-1.5 text-left text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900">
+            {tr.console.more_pages} <span class="font-mono text-xs text-zinc-600 dark:text-zinc-300">?</span>
+          </button>
         </nav>
       </aside>
     </div>
@@ -329,13 +360,14 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
       data-kb-nav-health={tr.console.kb_nav_health}
       data-kb-nav-errors={tr.console.kb_nav_errors}
       data-kb-help-navigation={tr.console.kb_help_navigation}
+      data-kb-help-more={tr.console.kb_help_more}
       data-kb-help-actions={tr.console.kb_help_actions}
       data-kb-escape-close={tr.console.kb_escape_close}
       data-kb-question-help={tr.console.kb_question_help}
     ></div>
 
     <script>
-      import { installConsoleKeybindings } from '../lib/console-keybindings';
+      import { CONSOLE_ROLES_READY, installConsoleKeybindings, openConsoleHelp } from '../lib/console-keybindings';
       import { getCachedUser, getSupabase } from '../lib/supabase';
       import { getUserRoles } from '../lib/user-roles';
       import { rolePillsFor } from '../lib/console-tabs';
@@ -358,11 +390,15 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
           kb_nav_health:       labelsEl.dataset.kbNavHealth ?? '',
           kb_nav_errors:       labelsEl.dataset.kbNavErrors ?? '',
           kb_help_navigation:  labelsEl.dataset.kbHelpNavigation ?? '',
+          kb_help_more:        labelsEl.dataset.kbHelpMore ?? '',
           kb_help_actions:     labelsEl.dataset.kbHelpActions ?? '',
           kb_escape_close:     labelsEl.dataset.kbEscapeClose ?? '',
           kb_question_help:    labelsEl.dataset.kbQuestionHelp ?? '',
         };
         installConsoleKeybindings(labels);
+        document.querySelectorAll('[data-console-more-open]').forEach((btn) => {
+          btn.addEventListener('click', () => openConsoleHelp(labels));
+        });
       }
 
       // Hydrate role pills + sidebar once we know the user's roles.
@@ -414,12 +450,13 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
 
         // Reveal the active-role tab list, hide the others. Applied to both
         // the desktop aside and the mobile drawer's role-scoped uls.
-        const sidebarSelector = '[data-console-sidebar] ul[data-role], [data-console-mobile-sidebar] ul[data-role]';
+        const sidebarSelector = '[data-console-sidebar] ul[data-role], [data-console-mobile-sidebar] ul[data-role], [data-console-more] ul[data-role]';
         shell.querySelectorAll<HTMLUListElement>(sidebarSelector).forEach(ul => {
           const role = ul.dataset.role as UserRole;
           if (role === activeRole) ul.classList.remove('hidden');
           else                     ul.classList.add('hidden');
         });
+        document.dispatchEvent(new Event(CONSOLE_ROLES_READY));
       }
 
       hydrateConsoleChrome().catch(() => { /* swallow — gate UI shows error */ });

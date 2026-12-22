@@ -43,8 +43,8 @@ const CASES: Record<string, Case> = {
   'observation.hide': idOnly('observation_id'),
   'observation.unhide': idOnly('observation_id'),
   'observation.obscure': {
-    ok: ['none', '0.1deg', '0.2deg', '5km', 'full'].map((obscure_level) => ({ observation_id: ID, obscure_level })),
-    bad: [{ observation_id: ID, obscure_level: '1km' }, { observation_id: ID }],
+    ok: ['none', '1km', '0.1deg', '0.2deg', '5km', 'full'].map((obscure_level) => ({ observation_id: ID, obscure_level })),
+    bad: [{ observation_id: ID, obscure_level: '2km' }, { observation_id: ID }],
   },
   'observation.license_override': {
     ok: ['CC BY 4.0', 'CC BY-NC 4.0', 'CC0'].map((license) => ({ observation_id: ID, license })),

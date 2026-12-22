@@ -7,7 +7,7 @@ Four roles live in `public.user_role`:
 | `admin` | Console: all admin tabs; user role grants; license overrides; feature flags | bootstrap or another admin | another admin |
 | `moderator` | Console: flag queue, comment hide/lock, soft-ban, license disputes | admin | admin |
 | `expert` | Consensus 3× weighting; validation queue scoped to `expert_taxa` | admin (via Experts tab) | admin |
-| `researcher` | RLS gate to read precise GPS coords on obscured observations | admin (via Credentials tab — PR2) | admin |
+| `researcher` | Reads every synced observation row (`obs_credentialed_read`); never the precise point, which only its observer reads | admin (via Credentials tab — PR2) | admin |
 
 ## Multi-role
 

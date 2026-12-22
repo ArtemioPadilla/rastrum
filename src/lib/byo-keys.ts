@@ -39,11 +39,21 @@ function readMap(): KeyMap {
     }
     localStorage.removeItem(LEGACY_ANTHROPIC_KEY);
   }
+  let m: KeyMap;
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as KeyMap;
+    m = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as KeyMap;
   } catch {
     return {};
   }
+  if (!m || typeof m !== 'object') return {};
+  // A Claude subscription token is not an API key (identify ignores one):
+  // a stored one is dropped so no caller takes it for a working key.
+  const tokens = Object.keys(m).filter((k) => k.endsWith('.anthropic') && typeof m[k] === 'string' && m[k].trim().startsWith('sk-ant-oat'));
+  if (tokens.length) {
+    for (const k of tokens) delete m[k];
+    writeMap(m);
+  }
+  return m;
 }
 
 function writeMap(m: KeyMap): void {
