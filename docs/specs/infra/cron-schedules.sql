@@ -438,10 +438,6 @@ SELECT cron.unschedule('ai_notifications_monthly_reset')
 SELECT cron.schedule('ai_notifications_monthly_reset', '5 0 1 * *',
   $$DELETE FROM public.notifications_sent WHERE year_month < date_trunc('month', now())::date$$);
 
-SELECT cron.unschedule('ai_errors_log_cleanup')
-  WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'ai_errors_log_cleanup');
-SELECT cron.schedule('ai_errors_log_cleanup', '23 3 * * *',
-  $$DELETE FROM public.ai_errors_log WHERE occurred_at < now() - interval '30 days'$$);
 
 -- ─────────────────────────────────────────────────────────────────
 -- M32 — sponsor_pools.monthly_reset (#153)
@@ -469,38 +465,6 @@ SELECT cron.unschedule('pool_consumption_vacuum')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'pool_consumption_vacuum');
 SELECT cron.schedule('pool_consumption_vacuum', '30 3 * * *',
   $$DELETE FROM public.pool_consumption WHERE day < current_date - 90$$);
-
--- ─────────────────────────────────────────────────────────────────
--- M32 — Vertex AI access-token expiry monitor (#159)
--- Every 10 min: notify the sponsor if any vertex_ai credential's
--- stored access token expires within the next 5 minutes. A no-op if
--- the credential is already covered by the auto-rotation work
--- (#155); operator should disable this cron once #155 lands.
--- ─────────────────────────────────────────────────────────────────
-SELECT cron.unschedule('vertex_token_expiry_monitor')
-  WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'vertex_token_expiry_monitor');
-SELECT cron.schedule('vertex_token_expiry_monitor', '*/10 * * * *',
-  $$INSERT INTO public.notifications (user_id, kind, payload)
-    SELECT c.user_id, 'vertex_token_expiring',
-           jsonb_build_object(
-             'credential_id', c.id,
-             'label', c.label,
-             'expires_at', c.token_expires_at,
-             'minutes_left', EXTRACT(EPOCH FROM (c.token_expires_at - now())) / 60
-           )
-      FROM public.sponsor_credentials c
-     WHERE c.kind = 'vertex_ai'
-       AND c.revoked_at IS NULL
-       AND c.token_expires_at IS NOT NULL
-       AND c.token_expires_at < now() + interval '5 minutes'
-       AND c.token_expires_at > now()
-       AND NOT EXISTS (
-         SELECT 1 FROM public.notifications n
-          WHERE n.user_id = c.user_id
-            AND n.kind = 'vertex_token_expiring'
-            AND n.payload->>'credential_id' = c.id::text
-            AND n.created_at > now() - interval '15 minutes'
-       )$$);
 
 -- ─────────────────────────────────────────────────────────────────
 -- v9 (2026-04-30): added 'gc-orphan-media' (Sundays 04:30 UTC)
@@ -590,9 +554,16 @@ BEGIN
   );
 END $$;
 
--- Recompute taxa rarity tiers (runs after recompute_user_stats)
-SELECT cron.schedule(
-  'recompute-taxa-rarity',
-  '45 3 * * *',  -- 3:45 AM UTC daily, after recompute_user_stats (3:30 AM)
-  $$SELECT public.recompute_taxa_rarity()$$
-);
+-- ─────────────────────────────────────────────────────────────────
+-- Retired jobs: unscheduled by name on every apply, functions and tables
+-- left in place. tests/unit/cron-retired-jobs.test.ts keeps them out.
+--   vertex_token_expiry_monitor  read sponsor_credentials.token_expires_at,
+--                                which nothing writes since Vertex tokens
+--                                are minted per call (#155).
+--   ai_errors_log_cleanup        deleted from ai_errors_log, which nothing
+--                                writes.
+--   recompute-taxa-rarity        recompute_user_stats() already calls
+--                                recompute_taxa_rarity() every night.
+-- ─────────────────────────────────────────────────────────────────
+SELECT cron.unschedule(jobname) FROM cron.job
+ WHERE jobname IN ('vertex_token_expiry_monitor', 'ai_errors_log_cleanup', 'recompute-taxa-rarity');
