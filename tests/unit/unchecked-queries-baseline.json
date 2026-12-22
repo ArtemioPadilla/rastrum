@@ -71,7 +71,5 @@
   "src/lib/push.ts": 1,
   "src/lib/social.ts": 1,
   "src/lib/surprise-trigger.ts": 3,
-  "src/lib/sync.ts": 1,
-  "src/pages/en/explore/places/compare/index.astro": 5,
-  "src/pages/es/explorar/lugares/comparar/index.astro": 4
+  "src/lib/sync.ts": 1
 }

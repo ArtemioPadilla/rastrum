@@ -103,6 +103,7 @@ const GOLDEN = new Date(SUNSET.getTime() - 20 * 60_000);
 async function runKairos(w: KWorld, now = GOLDEN) {
   const keys = await vapidKeys();
   const sent: string[] = [];
+  const payloads: { url?: string }[] = [];
   /** record:<uid> / send:<endpoint>, in order */
   const log: string[] = [];
   w.day3Records ??= [];
@@ -170,12 +171,15 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
   try {
-    const send = (endpoint: string) => { sent.push(endpoint); log.push(`send:${endpoint}`); return Promise.resolve({ ok: true, status: 201 }); };
+    const send = (endpoint: string, ...rest: unknown[]) => {
+      sent.push(endpoint); log.push(`send:${endpoint}`); payloads.push(rest[5] as { url?: string });
+      return Promise.resolve({ ok: true, status: 201 });
+    };
     const res = await handler(
       new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }),
       { send: send as never, now: () => now },
     );
-    return { status: res.status, body: await res.json(), sent, rpcCalls, errors, log };
+    return { status: res.status, body: await res.json(), sent, payloads, rpcCalls, errors, log };
   } finally {
     globalThis.fetch = original;
     setErrorSinkClientForTests(undefined);
@@ -215,6 +219,8 @@ Deno.test('kairos-fire: the day-3 nudge goes through the same check', async () =
   const sent = await runKairos({ day3: ['d1'], rpc: true });
   assertEquals(sent.sent, ['https://push.test/d1']);
   assertEquals(sent.rpcCalls, [{ p_uid: 'd1', p_channel: 'push', p_trigger: 'day3_nudge' }]);
+  // A tap opens the observe page, whatever the hour (sw.js falls back by hour without a url).
+  assertEquals(sent.payloads.map((p) => p.url), ['/es/observar/']);
   const off = await runKairos({ day3: ['d1'], rpc: false });
   assertEquals(off.sent, []);
 });
