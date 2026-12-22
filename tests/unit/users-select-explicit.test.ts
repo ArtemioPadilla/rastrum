@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS } from '../../src/lib/my-profile';
+import { observationSelect } from '../../src/lib/share-obs/query';
 
 const ROOT = join(__dirname, '../..');
 const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8');
@@ -26,9 +27,10 @@ function files(dir: string): string[] {
 }
 
 /** Columns selected from users in a source file: direct reads and embeds. */
-function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
-  // `${nameCol}` is ', display_name' or nothing (src/lib/member-name.ts).
-  src = src.replaceAll('${nameCol}', ', display_name');
+function usersReads(src: string, viewer: 'member' | 'visitor' = 'member'): Array<{ cols: string[]; raw: string }> {
+  // `${nameCol}` is ', display_name', or nothing for a signed-out visitor
+  // (src/lib/member-name.ts).
+  src = src.replaceAll('${nameCol}', viewer === 'member' ? ', display_name' : '');
   const out: Array<{ cols: string[]; raw: string }> = [];
   for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)([\s\S]{0,200}?)\.(select|update|insert|upsert|delete)\(\s*(?:(['"`])([^'"`]*)\3|([A-Z_]+)\b)?/g)) {
     if (m[2] !== 'select') continue;
@@ -80,15 +82,17 @@ const PUBLIC_SURFACES = [
   'cloudflare-workers/og-card/src/observation.ts',
 ];
 
-/** Reads in a PUBLIC_SURFACES file that only run for the signed-in owner of
- *  the row (they use the session's user id), with where they are. */
-const OWN_ROW_ONLY: Record<string, string> = {
+/** Reads in a PUBLIC_SURFACES file that only run with a session, with where
+ *  they are. */
+const SIGNED_IN_ONLY: Record<string, string> = {
   'src/lib/home-loaders.ts: timezone': 'loadHeroInputs(c, userId): the signed-in hero card',
+  'src/lib/share-obs/query.ts: display_name': 'observationSelect(true); the visitor form is checked below',
 };
 
-/** Never readable by anon (owner decision). */
+/** Never readable by anon (owner decision). display_name: real names are for
+ *  signed-in members; member_name() gives a visitor the ones made public. */
 const PRIVATE = [
-  'birthday', 'centroid_geog', 'timezone', 'notification_prefs', 'last_observation_defaults',
+  'display_name', 'birthday', 'centroid_geog', 'timezone', 'notification_prefs', 'last_observation_defaults',
   'email_notifications_enabled', 'grace_until', 'credentialed_by', 'last_digest_sent_at',
   'last_active_at', 'dismissed_privacy_intro_at', 'onboarding_completed_at',
   'streak_digest_opt_in', 'surprises_opt_in',
@@ -114,11 +118,18 @@ describe('public.users reads', () => {
     const granted = new Set(anonGrant());
     const bad: string[] = [];
     for (const f of PUBLIC_SURFACES) {
-      for (const r of usersReads(readFileSync(join(ROOT, f), 'utf8'))) {
-        for (const c of r.cols) if (!granted.has(c) && !(`${f}: ${c}` in OWN_ROW_ONLY)) bad.push(`${f}: ${c}`);
+      for (const r of usersReads(readFileSync(join(ROOT, f), 'utf8'), 'visitor')) {
+        for (const c of r.cols) if (!granted.has(c) && !(`${f}: ${c}` in SIGNED_IN_ONLY)) bad.push(`${f}: ${c}`);
       }
     }
     expect(bad, 'grant it in the anon users block (if it is public) or stop reading it').toEqual([]);
+  });
+
+  it('the observation page asks for no more than that when signed out', () => {
+    const granted = new Set(anonGrant());
+    const embeds = [...observationSelect(false).matchAll(/(?:users:observer_id|validator:validated_by)\(([^)]*)\)/g)];
+    expect(embeds).toHaveLength(2);
+    expect(embeds.flatMap((m) => m[1].split(',')).filter((c) => !granted.has(c))).toEqual([]);
   });
 
   it('the anon grant never includes a private column', () => {
@@ -147,7 +158,7 @@ describe('public.users reads', () => {
     const m = block.match(/GRANT SELECT \(([^)]*)\) ON public\.users TO authenticated;/);
     expect(m, 'end-of-file grant to authenticated').toBeTruthy();
     expect(m![1].split(',').map((c) => c.trim()).filter(Boolean)).toEqual([...pub, 'centroid_geog', 'observer_license']);
-    expect(anonGrant()).toEqual(pub);
+    expect(anonGrant()).toEqual(pub.filter((c) => c !== 'display_name'));
   });
 
   it('the early narrowing block grants the same lists and runs right after the blanket grants', () => {
@@ -161,7 +172,8 @@ describe('public.users reads', () => {
     const arrs = (name: string) =>
       [...block.matchAll(new RegExp(`${name} CONSTANT text\\[\\] := ARRAY\\[([^\\]]*)\\]`, 'g'))]
         .map((m) => [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]));
-    expect(arrs('v_public')).toEqual([pub, pub]); // the anon block and the guarded one
+    // The anon block (no real names) and the guarded one.
+    expect(arrs('v_public')).toEqual([pub.filter((c) => c !== 'display_name'), pub]);
     expect(arrs('v_auth_extra')).toEqual([['centroid_geog', 'observer_license']]);
     // anon is narrowed first, outside the guarded block, so a guard failure
     // cannot leave anon with the blanket full read.
@@ -175,13 +187,13 @@ describe('public.users reads', () => {
     expect(block.indexOf('get_my_profile() returned')).toBeLessThan(authRevoke);
   });
 
-  it('getMyProfile() covers every users column: public from the table (= the anon grant), private from get_my_profile()', () => {
+  it('getMyProfile() covers every users column: public from the table (= the anon grant and display_name), private from get_my_profile()', () => {
     const cols = usersColumns();
     expect(cols.size).toBeGreaterThan(40);
     const pub = MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim());
     const priv = MY_PRIVATE_COLUMNS.split(',').map((c) => c.trim());
     expect([...pub, ...priv].sort()).toEqual([...cols].sort());
-    expect([...pub].sort()).toEqual([...anonGrant()].sort());
+    expect([...pub].sort()).toEqual([...anonGrant(), 'display_name'].sort());
     const fn = schema.match(/CREATE OR REPLACE FUNCTION public\.get_my_profile\(\)\s*RETURNS TABLE \(([\s\S]*?)\n\)/);
     const outs = [...(fn?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)].map((m) => m[1]).filter((c) => c !== 'id');
     expect(outs.sort()).toEqual([...priv].sort());
