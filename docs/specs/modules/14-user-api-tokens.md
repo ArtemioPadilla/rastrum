@@ -165,7 +165,9 @@ Submit a new observation.
 ```
 
 ### POST /functions/v1/api/identify
-Identify a species from photo URL.
+Identify a species from photo URL. `image_url` must be a photo uploaded to
+Rastrum (the `public_url` that `/api/upload-url` returns, on
+media.rastrum.org); other hosts are refused with 422 `image_unreadable`.
 
 ```json
 {
