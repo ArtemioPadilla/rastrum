@@ -36,7 +36,8 @@ export function judge(entry, measured) {
     if (measured > entry.value + (entry.margin ?? 0)) return 'better';
     return 'ok';
   }
-  if (measured > entry.value) return 'worse';
+  // `noise`: bytes that move with chunk hashes, not with code (.size-limit.cjs).
+  if (measured > entry.value + (entry.noise ?? 0) + 1e-9) return 'worse';
   const floor = entry.value * (1 - (entry.margin_pct ?? 0) / 100);
   if (measured < floor) return 'better';
   return 'ok';
