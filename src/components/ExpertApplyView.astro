@@ -240,15 +240,17 @@ const roadmapPath = getLocalizedPath(lang, '/docs/roadmap/');
 
     // Check for an existing pending application — show "already submitted"
     // state instead of a fresh form so users can't double-submit.
+    // limit(1), not maybeSingle(): two pending rows (a double submit) are
+    // still "already submitted", not an error.
     const { data: existing, error: existingError } = await supabase
       .from('expert_applications')
       .select('id, status')
       .eq('user_id', user.id)
       .eq('status', 'pending')
-      .maybeSingle();
+      .limit(1);
     // Without this answer the form could be sent twice.
     if (existingError) throw existingError;
-    if (existing) {
+    if (existing && existing.length > 0) {
       show('expert-pending');
       return;
     }

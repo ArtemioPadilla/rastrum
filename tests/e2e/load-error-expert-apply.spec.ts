@@ -45,3 +45,14 @@ test('karma numbers that failed to load are not "you need 0"', async ({ authedPa
   await expect(page.locator('#expert-load-error')).toBeVisible();
   await expect(page.locator('#expert-karma')).toBeHidden();
 });
+
+test('two pending applications are "already submitted", not an error', async ({ authedPage: page }) => {
+  await mock(page, { current: new Set() });
+  await page.route('**/rest/v1/expert_applications*', (route) => route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify([{ id: 'a1', status: 'pending' }, { id: 'a2', status: 'pending' }].slice(0, Number(new URL(route.request().url()).searchParams.get('limit') ?? 2))),
+  }));
+  await page.goto('/en/profile/expert-apply/');
+  await expect(page.locator('#expert-pending')).toBeVisible();
+  await expect(page.locator('#expert-load-error')).toBeHidden();
+});
