@@ -97,6 +97,8 @@ describe('pages show no raw error text', () => {
     'src/components/Comments.astro', 'src/components/SuggestIdModal.astro', 'src/components/MyObservationsView.astro',
     'src/components/ReactionStrip.astro', 'src/lib/manage-panel.ts', 'src/lib/share-obs/page.ts',
     'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
+    'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
+    'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
@@ -123,6 +125,8 @@ describe('<LoadError> is used where loads can fail', () => {
     'src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro',
     'src/components/Comments.astro', 'src/components/MyObservationsView.astro',
     'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
+    'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
+    'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);
