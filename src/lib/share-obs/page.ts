@@ -143,8 +143,10 @@ async function paintMedia(row: ObservationRow): Promise<void> {
   const blur = shouldBlur(row, await getSensitiveViewer());
   const reason = row.content_sensitive ? 'graphic' : 'dead';
   const alt = names(row, pageLang())?.title ?? '';
+  const early = earlyRead();
   const list = photos(row).map((m) => ({
     id: m.id, url: m.url, thumbnail_url: m.thumbnail_url, caption: alt || null,
+    ...(early?.heroSrc && early.hero?.id === m.id ? { hero_url: early.heroSrc } : {}),
     ...(blur ? { sensitive: reason } : {}),
   }));
   window.dispatchEvent(new CustomEvent('rastrum:photos-ready', { detail: { photos: list, galleryId: 'obs-detail' } }));
@@ -400,7 +402,7 @@ function wireAskAi(row: ObservationRow): void {
     btn.textContent = text.ask_ai_running;
     show('ci-ai-result', false);
     try {
-      const blob = await (await fetch(hero.src)).blob();
+      const blob = await (await fetch(hero.dataset.fullSrc || hero.src)).blob();
       const [{ bootstrapIdentifiers, runCascade }, { listConfiguredPluginIds, getAllKeysForPlugin }, { buildCascadeOptions }] = await Promise.all([
         import('../identifiers'), import('../byo-keys'), import('../identify-options'),
       ]);

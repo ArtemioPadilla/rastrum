@@ -32,6 +32,14 @@
   `reactions` table does not exist).
 - Measured on a simulated slow phone (4× CPU, 1.6 Mbps, 150 ms): the name
   shows at 1.2 s and the main photo at 2.6–2.9 s; before, 3.5 s and 5.4–5.8 s.
+
+  Phones (≤ 640 px wide) download the 640 px copy that Cloudflare makes for the
+  explore grid (`PHONE_VARIANT` in `src/lib/image-variants.ts`), about a third
+  of the original; the lightbox and "ask the AI" use the original. Same options
+  as the grid on purpose: a photo seen in both counts once against the monthly
+  transformation quota. If the copy fails, the page loads the original.
+  On 1.6 Mbps, 150 ms and a 4× slower CPU, the main photo went from 3.7–4.0 s
+  to 1.4–1.6 s (2026-12-22).
 - `src/lib/observation-enums.ts` (PR2 #98) — single source of truth for
   `HABITATS` / `WEATHERS` / `ESTABLISHMENT_MEANS` consumed by `ObservationForm`
   (create) and `ObsManagePanel.Details` (PR4). `labelFor()` accessor pulls

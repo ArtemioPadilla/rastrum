@@ -84,6 +84,8 @@ jobs:
 
           # Matching rules and why: scripts/sql/heartbeat-stalled-jobs.sql
           stalled=$(qf scripts/sql/heartbeat-stalled-jobs.sql)
+          # Jobs that ran but left no result (scripts/sql/heartbeat-stale-artefacts.sql).
+          stale=$(qf scripts/sql/heartbeat-stale-artefacts.sql)
 
           status=0
           report() {
@@ -102,6 +104,7 @@ jobs:
           report "function_errors that alert on one row (24h: severity error or a monitored code, unacknowledged)" "$fn_single"
           report "function_errors bursts (6h, ≥5 per function/code, other rows)" "$fn_errors"
           report "Daily cron jobs with no run in 26h (schedule, last run)" "$stalled"
+          report "Scheduled jobs that ran but left no fresh result (job, artefact, newest)" "$stale"
           exit "$status"
 
   deployed-site:

@@ -3,6 +3,8 @@
  * PlaceDetailView — client-hydrated place detail page.
  * Reads slug from the last path segment.
  */
+import LoadError from './LoadError.astro';
+
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 ---
@@ -28,6 +30,8 @@ const { lang } = Astro.props;
     <p class="text-zinc-600 dark:text-zinc-300 text-lg" id="place-error-text">Place not found.</p>
     <a href="javascript:history.back()" class="mt-4 inline-block text-sm text-emerald-700 dark:text-emerald-400 hover:underline">← Go back</a>
   </div>
+
+  <LoadError id="place-load-error" lang={lang} class="max-w-4xl mx-auto my-16" />
 
   <!-- Content (hidden until loaded) -->
   <div id="place-content" class="hidden max-w-4xl mx-auto px-4 py-6 space-y-6">
@@ -67,22 +71,26 @@ const { lang } = Astro.props;
       <div id="tab-recent" class="place-tab-panel">
         <div id="recent-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-3"></div>
         <p id="recent-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-400 py-4"></p>
+        <LoadError id="place-recent-load-error" lang={lang} />
       </div>
 
       <!-- Top species -->
       <div id="tab-species" class="place-tab-panel hidden">
         <ol id="species-list" class="space-y-2"></ol>
         <p id="species-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-400 py-4"></p>
+        <LoadError id="place-species-load-error" lang={lang} />
       </div>
 
       <!-- Top observers -->
       <div id="tab-observers" class="place-tab-panel hidden">
         <ol id="observers-list" class="space-y-2"></ol>
+        <LoadError id="place-observers-load-error" lang={lang} />
       </div>
 
       <!-- Nearby places -->
       <div id="tab-nearby" class="place-tab-panel hidden">
         <div id="nearby-list" class="space-y-2"></div>
+        <LoadError id="place-nearby-load-error" lang={lang} />
       </div>
     </div>
 
@@ -91,6 +99,7 @@ const { lang } = Astro.props;
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { escapeHtml } from '../lib/escape';
   import { parseLocationToGeoJSON } from '../lib/geo';
@@ -139,7 +148,19 @@ const { lang } = Astro.props;
     const { data: place, error } = await supabase
       .rpc('place_geojson_by_slug', { p_slug: slug });
 
-    if (error || !place) {
+    const loadErrEl = document.getElementById('place-load-error');
+    if (error) {
+      // Not "place not found": the place could not be read.
+      logLoadFailure('place', error);
+      document.getElementById('place-loading')!.classList.add('hidden');
+      showLoadError(loadErrEl, () => {
+        document.getElementById('place-loading')!.classList.remove('hidden');
+        return load();
+      });
+      return;
+    }
+    hideLoadError(loadErrEl);
+    if (!place) {
       document.getElementById('place-loading')!.classList.add('hidden');
       document.getElementById('place-error')!.classList.remove('hidden');
       document.getElementById('place-error-text')!.textContent = tr.not_found;
@@ -248,9 +269,18 @@ const { lang } = Astro.props;
     });
   }
 
+  /** A tab whose read failed says so (not "no observations"), and "Try again" re-reads it. */
+  function sectionFailed(tab: string, err: unknown, retry: () => Promise<void>): boolean {
+    const el = document.getElementById(`place-${tab}-load-error`);
+    if (!err) { hideLoadError(el); return false; }
+    logLoadFailure(`place ${tab}`, err);
+    showLoadError(el, retry);
+    return true;
+  }
+
   async function loadRecentObs(placeId: string) {
     const supabase = getSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('observations')
       .select('id, observed_at, primary_taxon_id, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(scientific_name, common_name_es), media_files(url, is_primary, thumbnail_url)')
       .eq('place_id', placeId)
@@ -260,6 +290,7 @@ const { lang } = Astro.props;
 
     const grid = document.getElementById('recent-grid')!;
     const empty = document.getElementById('recent-empty')!;
+    if (sectionFailed('recent', error, () => loadRecentObs(placeId))) return;
 
     if (!data || data.length === 0) {
       empty.textContent = tr.no_obs;
@@ -284,9 +315,10 @@ const { lang } = Astro.props;
 
   async function loadSpecies(placeId: string) {
     const supabase = getSupabase();
-    const { data } = await supabase.rpc('place_top_species', { p_place_id: placeId, p_limit: 20 });
+    const { data, error } = await supabase.rpc('place_top_species', { p_place_id: placeId, p_limit: 20 });
     const list = document.getElementById('species-list')!;
     const empty = document.getElementById('species-empty')!;
+    if (sectionFailed('species', error, () => loadSpecies(placeId))) return;
     if (!data || data.length === 0) { empty.textContent = tr.no_species; empty.classList.remove('hidden'); return; }
     const speciesBase = lang === 'es' ? '/es/explorar/especies/?slug=' : '/en/explore/species/?slug=';
     list.innerHTML = data.map((s: { slug: string; scientific_name: string; common_name_es: string; obs_count: number }, i: number) =>
@@ -302,8 +334,9 @@ const { lang } = Astro.props;
 
   async function loadObservers(placeId: string) {
     const supabase = getSupabase();
-    const { data } = await supabase.rpc('place_top_observers', { p_place_id: placeId, p_limit: 10 });
+    const { data, error } = await supabase.rpc('place_top_observers', { p_place_id: placeId, p_limit: 10 });
     const list = document.getElementById('observers-list')!;
+    if (sectionFailed('observers', error, () => loadObservers(placeId))) return;
     if (!data || data.length === 0) return;
     list.innerHTML = data.map((u: { avatar_url: string; display_name: string; obs_count: number }, i: number) =>
       `<li class="flex items-center gap-3 py-1.5 border-b border-zinc-100 dark:border-zinc-800 last:border-0">
@@ -318,7 +351,7 @@ const { lang } = Astro.props;
   async function loadNearby(placeId: string) {
     const supabase = getSupabase();
     // Get current place centroid first
-    const { data: places } = await supabase
+    const { data: places, error } = await supabase
       .from('places')
       .select('id, slug, name, place_type, obs_count')
       .neq('id', placeId)
@@ -327,6 +360,7 @@ const { lang } = Astro.props;
       .limit(5);
 
     const list = document.getElementById('nearby-list')!;
+    if (sectionFailed('nearby', error, () => loadNearby(placeId))) return;
     if (!places || places.length === 0) return;
     const base = lang === 'es' ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     list.innerHTML = places.map((p: { slug: string; name: string; obs_count: number }) =>
