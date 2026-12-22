@@ -42,6 +42,10 @@ async function mockBackend(page: Page, opts: { rpcLive: boolean }) {
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ id: USER_ID, aud: 'authenticated', role: 'authenticated', email: 'e2e@rastrum.test' }),
   }));
+  // The name comes from member_name() (the table read leaves it out).
+  await page.route('**/rest/v1/rpc/member_name*', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(PUBLIC_ROW.display_name),
+  }));
   await page.route('**/rest/v1/rpc/get_my_profile*', (route) => {
     rpcCalls++;
     if (!opts.rpcLive) {
