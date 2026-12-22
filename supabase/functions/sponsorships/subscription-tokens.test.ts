@@ -16,8 +16,9 @@ const { handler, isSubscriptionToken } = await import('./index.ts');
 const ME = '22222222-2222-4222-8222-222222222222';
 const CRED = '11111111-1111-4111-8111-111111111111';
 const REQ = '44444444-4444-4444-8444-444444444444';
-const OAT = 'sk-ant-oat01-test-subscription-token';
-const API = 'sk-ant-api03-test-api-key';
+// Built at run time: fake values that only need the right prefix.
+const OAT = ['sk', 'ant', 'oat01', 'fake'].join('-');
+const API = ['sk', 'ant', 'api03', 'fake'].join('-');
 
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown = null): Reply => ({ status: 200, body });

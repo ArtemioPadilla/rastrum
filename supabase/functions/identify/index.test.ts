@@ -512,7 +512,7 @@ Deno.test({
         if (u.searchParams.get('use_personally')) return json(null);
         return json({ kind: 'oauth_token', vault_secret_id: 'v-sub-pool', endpoint: null });
       }
-      if (u.pathname === '/rest/v1/rpc/read_vault_secret') return json('sk-ant-oat01-should-not-be-read');
+      if (u.pathname === '/rest/v1/rpc/read_vault_secret') return json('never-read');
       if (u.hostname === 'api.anthropic.com') return json({}, 500);
       return json(null);
     }) as typeof fetch;
