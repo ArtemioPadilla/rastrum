@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { CONANP_PAGE, findShapefile, shapefileMember } from '../../scripts/lib/conanp';
+import { gunzipSync } from 'node:zlib';
+import { AREAS_FILE, CONANP_PAGE, editionProblem, findShapefile, readEdition, roundCoordinates, shapefileMember } from '../../scripts/lib/conanp';
 import { geometryBounds } from '../../src/lib/geo';
 
 // The page's cards as served on 2026-12-22.
@@ -36,6 +37,36 @@ describe('shapefileMember', () => {
     expect(shapefileMember(['a.dbf', 'a.shp', 'a.shp.xml'])).toBe('a.shp');
     expect(() => shapefileMember(['a.dbf'])).toThrow(/found 0/);
     expect(() => shapefileMember(['a.shp', 'b.shp'])).toThrow(/found 2/);
+  });
+});
+
+describe('the stored edition', () => {
+  const edition = readEdition();
+  const lines = gunzipSync(readFileSync(AREAS_FILE)).toString('utf8').trimEnd().split('\n');
+
+  it('holds as many areas as it says, with outlines in Mexico', () => {
+    expect(lines[0]).toBe('WKT,ID_ANP,NOMBRE,CAT_MANEJO,ESTADOS');
+    expect(lines.length - 1).toBe(edition.areas);
+    expect(edition.areas).toBeGreaterThanOrEqual(232);
+    for (const line of lines.slice(1)) expect(line).toMatch(/^"(MULTI)?POLYGON \(+-\d{2,3}\.?\d* \d{2}\.?\d*/);
+  });
+
+  it('comes from CONANP and says when it was brought', () => {
+    expect(new URL(edition.url).host).toBe('sig.conanp.gob.mx');
+    expect(edition.fetched).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('asks for a new one only after more than a year', () => {
+    const e = { ...edition, fetched: '2026-01-01' };
+    expect(editionProblem(e, new Date('2027-02-05T00:00:00Z'))).toBeNull();
+    expect(editionProblem(e, new Date('2027-02-06T00:00:00Z'))).toMatch(/fetch-conanp/);
+  });
+});
+
+describe('roundCoordinates', () => {
+  it('rounds the outline and nothing else', () => {
+    expect(roundCoordinates('WKT,ID\n"POLYGON ((-87.12345678 20.5,-87.1000000 20.00000049))","A 1.23456789"'))
+      .toBe('WKT,ID\n"POLYGON ((-87.123457 20.5,-87.1 20))","A 1.23456789"');
   });
 });
 
