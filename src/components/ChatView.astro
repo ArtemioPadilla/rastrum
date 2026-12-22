@@ -115,6 +115,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     type CascadeCandidate,
     type ChatSuggestion,
   } from '../lib/chat-attachment-helpers';
+  import { withoutLocation } from '../lib/media-location';
   import {
     appendTurn,
     clearChatHistory,
@@ -987,12 +988,13 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   }
 
   /** Convert a Blob to a data URL — needed for Phi-3.5-vision and Claude vision payloads. */
-  function blobToDataUrl(blob: Blob): Promise<string> {
+  async function blobToDataUrl(blob: Blob): Promise<string> {
+    const file = await withoutLocation(blob);
     return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result as string);
       r.onerror = () => reject(r.error);
-      r.readAsDataURL(blob);
+      r.readAsDataURL(file);
     });
   }
 

@@ -8,6 +8,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { walkMedia, classifyExt, type MediaEntry } from './walker.js';
 import { readExif } from './exif.js';
+import { clearPhotoLocation } from './media-location.js';
 import { ApiClient, putBytes, type ApiClientOpts } from './api-client.js';
 import { isAlreadyUploaded, loadLog, recordEntry, saveLog, summary, type ImportLog } from './log.js';
 
@@ -98,8 +99,10 @@ async function processOne(
 
   // 2. PUT bytes.
   try {
-    const bytes = await readFile(entry.path);
-    await putBytes(presigned.upload_url, new Uint8Array(bytes), contentType);
+    // The published file must not say more than the observation's own point.
+    const bytes = new Uint8Array(await readFile(entry.path));
+    clearPhotoLocation(bytes);
+    await putBytes(presigned.upload_url, bytes, contentType);
   } catch (err) {
     recordEntry(log, entry.path, { status: 'failed', error: `put: ${(err as Error).message}` });
     logLine(`FAIL   ${entry.path}  (put: ${(err as Error).message})`);
