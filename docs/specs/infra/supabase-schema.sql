@@ -14298,32 +14298,6 @@ COMMENT ON MATERIALIZED VIEW public.mv_recent_species IS
   '#713 Perf: refreshed by recompute-user-stats EF. Drives trending species on explore page.';
 
 
--- ============================================================
--- #748: featured_observers — Observer of the month spotlight
--- ============================================================
--- One row per month. The UI reads the row for the current month
--- (month_date = first day of the current month, e.g. '2026-05-01').
--- Populated manually by operators (or via the admin console).
-
-CREATE TABLE IF NOT EXISTS public.featured_observers (
-  month_date    date        NOT NULL,                          -- first day of the spotlighted month
-  user_id       uuid        NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
-  headline_es   text        CHECK (char_length(headline_es) <= 280),
-  headline_en   text        CHECK (char_length(headline_en) <= 280),
-  created_at    timestamptz NOT NULL DEFAULT now(),
-  updated_at    timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (month_date)
-);
-
--- RLS: anyone can read; only service_role may write.
-ALTER TABLE public.featured_observers ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "featured_observers_public_read" ON public.featured_observers;
-CREATE POLICY "featured_observers_public_read" ON public.featured_observers
-  FOR SELECT USING (true);
-
-GRANT SELECT ON public.featured_observers TO anon, authenticated;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.featured_observers TO service_role;
-
 COMMENT ON TABLE public.featured_observers IS
   '#748 Observer of the month spotlight. One row per month (month_date = first day). '
   'Read by HomeObservadorDelMes.astro component.';
