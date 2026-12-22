@@ -1549,11 +1549,15 @@ postForm?.addEventListener('submit', async (e) => {
     const toastEl = document.createElement('div');
     toastEl.setAttribute('role', 'status');
     toastEl.setAttribute('aria-live', 'polite');
-    toastEl.className = 'fixed toast-offset left-1/2 -translate-x-1/2 z-50 rounded-xl bg-emerald-700 text-white px-5 py-3 text-sm shadow-lg sm:max-w-[340px] text-center pointer-events-none transition-opacity duration-300';
+    // In the global toast container, so it stacks with a karma toast fired by the same save.
+    const toastHost = document.getElementById('rastrum-toast-container');
+    toastEl.className = toastHost
+      ? 'rounded-xl bg-emerald-700 text-white px-5 py-3 text-sm shadow-lg max-w-[340px] text-center pointer-events-none transition-opacity duration-300'
+      : 'fixed toast-offset left-1/2 -translate-x-1/2 z-50 rounded-xl bg-emerald-700 text-white px-5 py-3 text-sm shadow-lg text-center pointer-events-none transition-opacity duration-300';
     toastEl.textContent = savedAsDraft
       ? tr.observe.draft_saved_offline
       : (isEs ? '¡Observación guardada!' : 'Observation saved!');
-    document.body.appendChild(toastEl);
+    (toastHost ?? document.body).appendChild(toastEl);
     setTimeout(() => { toastEl.style.opacity = '0'; setTimeout(() => toastEl.remove(), 300); }, 3000);
   } catch (err) {
     if (errorEl) {

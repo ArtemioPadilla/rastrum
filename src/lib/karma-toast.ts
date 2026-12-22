@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { KARMA_REASONS } from './karma-config';
+import { TOAST_CONTAINER_ID } from './toast';
 
 export interface KarmaToast {
   delta: number;
@@ -51,17 +52,25 @@ function detectLang(): 'en' | 'es' {
   return document.documentElement.lang === 'es' ? 'es' : 'en';
 }
 
-// Centred above the camera button on a phone, in the right corner from sm up.
-const KARMA_CONTAINER_CLASS =
-  'fixed toast-offset left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 z-50 flex flex-col items-center sm:items-stretch gap-2 pointer-events-none';
+/**
+ * Karma toasts stack with the other toasts: their list lives in the global
+ * toast container (Toast.astro) when the page has one, else in a fixed
+ * container of its own at the same place.
+ */
+function karmaContainer(): HTMLElement {
+  if (toastContainer) return toastContainer;
+  const shared = document.getElementById(TOAST_CONTAINER_ID);
+  toastContainer = document.createElement('div');
+  toastContainer.id = 'karma-toast-container';
+  toastContainer.className = shared
+    ? 'flex flex-col items-center gap-2'
+    : 'fixed toast-offset left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none';
+  (shared ?? document.body).appendChild(toastContainer);
+  return toastContainer;
+}
 
 export function showKarmaToast(toast: KarmaToast): void {
-  if (!toastContainer) {
-    toastContainer = document.createElement('div');
-    toastContainer.id = 'karma-toast-container';
-    toastContainer.className = KARMA_CONTAINER_CLASS;
-    document.body.appendChild(toastContainer);
-  }
+  const container = karmaContainer();
 
   const el = document.createElement('div');
   const sign = toast.delta > 0 ? '+' : '';
@@ -73,7 +82,7 @@ export function showKarmaToast(toast: KarmaToast): void {
   el.textContent = `${sign}${Math.round(toast.delta)} karma — ${toast.label}`;
   el.style.opacity = '0';
   el.style.transform = 'translateY(10px)';
-  toastContainer.appendChild(el);
+  container.appendChild(el);
 
   requestAnimationFrame(() => {
     el.style.opacity = '1';
@@ -92,12 +101,7 @@ export function showKarmaToast(toast: KarmaToast): void {
  * larger size to differentiate from the regular delta toast.
  */
 export function showMilestoneToast(toast: MilestoneToast): void {
-  if (!toastContainer) {
-    toastContainer = document.createElement('div');
-    toastContainer.id = 'karma-toast-container';
-    toastContainer.className = KARMA_CONTAINER_CLASS;
-    document.body.appendChild(toastContainer);
-  }
+  const container = karmaContainer();
 
   const el = document.createElement('div');
   el.dataset.milestone = String(toast.threshold);
@@ -107,7 +111,7 @@ export function showMilestoneToast(toast: MilestoneToast): void {
   el.textContent = `${toast.icon} ${toast.label}`;
   el.style.opacity = '0';
   el.style.transform = 'translateY(10px) scale(0.97)';
-  toastContainer.appendChild(el);
+  container.appendChild(el);
 
   requestAnimationFrame(() => {
     el.style.opacity = '1';
