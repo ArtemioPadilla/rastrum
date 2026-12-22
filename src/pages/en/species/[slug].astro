@@ -20,6 +20,7 @@ const vars = {
   family: species.family ?? species.order ?? species.kingdom ?? '—',
   count: formatCount(lang, species.occurrences),
   country: countryName(lang),
+  photo: species.photo ? sp.detail_meta_photo : '',
 };
 const title = common ? `${common.name} (${species.scientificName}) — Rastrum` : `${species.scientificName} — Rastrum`;
 const description = fill(common ? sp.detail_meta_description : sp.detail_meta_description_no_name, vars);
