@@ -14649,6 +14649,38 @@ ALTER TABLE public.ai_accuracy_weekly ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ai_accuracy_weekly FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_accuracy_weekly TO service_role;
 
+-- Weekly PlantNet benchmark over the labelled plant photos of
+-- src/data/species-mx.json (.github/workflows/plantnet-benchmark.yml,
+-- docs/runbooks/plantnet-benchmark.md). One row per run, counts only.
+-- sample_hash names the exact photos, so a drop is only judged against
+-- earlier runs over the same ones. Server-only: RLS on, no policy.
+CREATE TABLE IF NOT EXISTS public.plantnet_benchmark_runs (
+  id                       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_at                   timestamptz NOT NULL DEFAULT now(),
+  status                   text NOT NULL CHECK (status IN ('measured', 'skipped', 'failed')),
+  reason                   text CHECK (reason ~ '^[a-z0-9_]{1,40}$'),
+  chunk                    smallint NOT NULL CHECK (chunk BETWEEN 0 AND 15),
+  sample_hash              text NOT NULL CHECK (sample_hash ~ '^[0-9a-f]{16}$'),
+  quota_remaining          integer CHECK (quota_remaining >= 0),
+  n                        integer CHECK (n >= 0),
+  unavailable              integer CHECK (unavailable >= 0),
+  errors                   integer CHECK (errors >= 0),
+  top1_species             integer CHECK (top1_species >= 0 AND top1_species <= n),
+  top1_genus               integer CHECK (top1_genus >= 0 AND top1_genus <= n),
+  top5_species             integer CHECK (top5_species >= top1_species AND top5_species <= n),
+  no_answer                integer CHECK (no_answer >= 0 AND no_answer <= n),
+  median_conf_right        numeric(4,3) CHECK (median_conf_right BETWEEN 0 AND 1),
+  median_conf_wrong        numeric(4,3) CHECK (median_conf_wrong BETWEEN 0 AND 1),
+  wrong_at_or_above_floor  integer CHECK (wrong_at_or_above_floor >= 0),
+  right_below_floor        integer CHECK (right_below_floor >= 0),
+  CHECK (status <> 'measured' OR (n IS NOT NULL AND top1_species IS NOT NULL AND top1_genus IS NOT NULL
+                                  AND top5_species IS NOT NULL AND no_answer IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS plantnet_benchmark_runs_run_at ON public.plantnet_benchmark_runs (run_at DESC);
+ALTER TABLE public.plantnet_benchmark_runs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.plantnet_benchmark_runs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.plantnet_benchmark_runs TO service_role;
+
 -- Public per-source totals for /metrics/ (autonomy plan 2.8). Only sources
 -- with n >= 50 (MIN_N_THRESHOLD in src/lib/peer-norms.ts) are ever written,
 -- so small samples stay in the service_role-only table above. Aggregates

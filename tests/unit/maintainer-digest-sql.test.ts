@@ -11,11 +11,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chownSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseDbSection, parseGcSection, renderDigest, findPii } from '../../scripts/lib/maintainer-digest';
+import { parseDbSection, parseGcSection, parsePlantnetSection, plantnetLine, renderDigest, findPii } from '../../scripts/lib/maintainer-digest';
 
 const ROOT = join(__dirname, '../..');
 const MAIN = join(ROOT, 'scripts/sql/maintainer-digest.sql');
 const GC = join(ROOT, 'scripts/sql/maintainer-digest-gc.sql');
+const PLANTNET = join(ROOT, 'scripts/sql/maintainer-digest-plantnet.sql');
 
 function pgBin(): string | null {
   const base = '/usr/lib/postgresql';
@@ -152,6 +153,13 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
         ('2026-12-13T03:00Z','all',9,0,'{"mode":"delete","trash":{"purged":1}}'),
         ('2026-12-20T03:00Z','all',4,1,'{"mode":"delete","trash":{"purged":2},"orphans":{"observations/":{"deleted":4}}}'),
         ('2026-12-21T03:00Z','observations/',99,0,'not json');
+      CREATE TABLE public.plantnet_benchmark_runs (run_at timestamptz NOT NULL, status text NOT NULL, reason text,
+        n int, unavailable int, top1_species int, top1_genus int, top5_species int, no_answer int,
+        median_conf_right numeric(4,3), median_conf_wrong numeric(4,3));
+      INSERT INTO public.plantnet_benchmark_runs VALUES
+        (now() - interval '10 days', 'measured', NULL, 30, 0, 20, 25, 27, 1, 0.81, 0.33),
+        (now() - interval '3 days 1 hour', 'measured', NULL, 34, 1, 24, 28, 30, 2, 0.8, 0.31),
+        (now() - interval '1 day', 'skipped', 'quota_low', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     `]));
   }, STARTUP_TIMEOUT_MS);
 
@@ -217,12 +225,19 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     expect(parseGcSection(gc)).toEqual({ run_date: '2026-12-20', mode: 'delete', moved: 4, purged: 2, errors: 1 });
   });
 
+  it('reads the latest measured PlantNet benchmark with its age, and a newer skip', () => {
+    const b = parsePlantnetSection(JSON.parse(psql(['-f', PLANTNET])));
+    expect(b?.measured).toMatchObject({ age_days: 3, n: 34, unavailable: 1, top1_species: 24, top1_genus: 28, top5_species: 30, no_answer: 2, median_conf_right: 0.8 });
+    expect(b?.latest).toMatchObject({ status: 'skipped', reason: 'quota_low' });
+    expect(plantnetLine(b)).toMatch(/^- PlantNet benchmark \(labelled plant photos, \d{4}-\d{2}-\d{2}, 3 d ago\): top-1 species 24\/34, genus 28\/34, top-5 30\/34, no answer 2; median confidence right 0\.80 \/ wrong 0\.31; 1 photos unavailable; latest run \d{4}-\d{2}-\d{2}: skipped \(quota_low\)$/);
+  });
+
   it('feeds a clean digest end to end', () => {
     const db = parseDbSection(run());
     expect(db.weeks).not.toBeNull();
     const { body } = renderDigest({
       week_start: '2026-12-14', ...db, ops_alerts: null, failed_runs: null, heartbeat: null, schema_drift: null, backup: null,
-      gc: null, pages_deploys: null, owner_prs: null, claude_prs: null, stale_dependabot: null,
+      gc: null, plantnet: null, pages_deploys: null, owner_prs: null, claude_prs: null, stale_dependabot: null,
     });
     expect(body).toContain('| New observations | 3 | 0 | +3 | 0.5 |');
     expect(body).toContain('| Created an account | 6 | 2 |');

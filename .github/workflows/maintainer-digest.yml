@@ -54,6 +54,7 @@ jobs:
           set -euo pipefail
           : > "$RUNNER_TEMP/mdigest-db.json"
           : > "$RUNNER_TEMP/mdigest-gc.json"
+          : > "$RUNNER_TEMP/mdigest-plantnet.json"
           if [ -z "${SUPABASE_DB_URL:-}" ]; then
             echo "::error::SUPABASE_DB_URL secret is not set; database sections will show no data."
             exit 1
@@ -67,6 +68,9 @@ jobs:
           psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At \
             -f scripts/sql/maintainer-digest-gc.sql > "$RUNNER_TEMP/mdigest-gc.json" \
             || { echo "::warning::gc-orphan-media report could not be read"; : > "$RUNNER_TEMP/mdigest-gc.json"; }
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At \
+            -f scripts/sql/maintainer-digest-plantnet.sql > "$RUNNER_TEMP/mdigest-plantnet.json" \
+            || { echo "::warning::PlantNet benchmark could not be read"; : > "$RUNNER_TEMP/mdigest-plantnet.json"; }
           echo "database sections read"
 
       - name: Open or update the digest issue
@@ -75,4 +79,5 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           npx --yes tsx@4.23.16 scripts/maintainer-digest.ts \
-            --db "$RUNNER_TEMP/mdigest-db.json" --gc "$RUNNER_TEMP/mdigest-gc.json"
+            --db "$RUNNER_TEMP/mdigest-db.json" --gc "$RUNNER_TEMP/mdigest-gc.json" \
+            --plantnet "$RUNNER_TEMP/mdigest-plantnet.json"
