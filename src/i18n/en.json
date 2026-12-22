@@ -4047,7 +4047,7 @@
     "sign_in_hint": "Sign in to get a personalized feed."
   },
   "consent": {
-    "banner_text": "We use analytics to improve Rastrum. No personal data is sold.",
+    "banner_text": "Optional, anonymous usage analytics help us improve Rastrum. No session recording, nothing linked to your account, no personal data sold.",
     "accept": "Accept",
     "decline": "Decline",
     "settings_label": "Analytics",
@@ -4056,7 +4056,10 @@
     "settings_disable": "Disable analytics",
     "opted_in_toast": "Analytics enabled",
     "opted_out_toast": "Analytics disabled",
-    "toast_label": "Privacy"
+    "toast_label": "Privacy",
+    "settings_status_on": "Analytics are on.",
+    "settings_status_off": "Analytics are off.",
+    "settings_dnt": "Your browser asks sites not to track you (Do Not Track), so analytics stay off."
   },
   "trail_detail": {
     "not_found": "Trail not found.",

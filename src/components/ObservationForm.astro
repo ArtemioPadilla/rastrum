@@ -2909,7 +2909,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
     if (!obsDraft) return;
     const savedObs = await saveObservationToOutbox(obsDraft);
     lastSavedObservationId = savedObs.id;
-    window.posthog?.capture('observation_saved', { observation_id: savedObs.id });
+    window.posthog?.capture('observation_saved');
     form.dispatchEvent(new CustomEvent('rastrum:form-saved'));
 
     // Attempt immediate sync if online; otherwise it'll flush on next online event.

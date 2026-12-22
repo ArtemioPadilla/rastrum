@@ -4047,7 +4047,7 @@
     "sign_in_hint": "Inicia sesión para obtener un feed personalizado."
   },
   "consent": {
-    "banner_text": "Usamos analíticas para mejorar Rastrum. No vendemos datos personales.",
+    "banner_text": "Analíticas de uso opcionales y anónimas nos ayudan a mejorar Rastrum. Sin grabación de sesiones, nada vinculado a tu cuenta, no vendemos datos personales.",
     "accept": "Aceptar",
     "decline": "Rechazar",
     "settings_label": "Analíticas",
@@ -4056,7 +4056,10 @@
     "settings_disable": "Desactivar analíticas",
     "opted_in_toast": "Analíticas activadas",
     "opted_out_toast": "Analíticas desactivadas",
-    "toast_label": "Privacidad"
+    "toast_label": "Privacidad",
+    "settings_status_on": "Las analíticas están activadas.",
+    "settings_status_off": "Las analíticas están desactivadas.",
+    "settings_dnt": "Tu navegador pide a los sitios no rastrearte (Do Not Track), así que las analíticas quedan desactivadas."
   },
   "trail_detail": {
     "not_found": "Sendero no encontrado.",

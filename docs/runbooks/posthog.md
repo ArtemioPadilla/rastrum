@@ -19,10 +19,35 @@ posthog.init(apiKey, {
   api_host: 'https://usage.rastrum.org',  // managed reverse proxy
   ui_host: 'https://us.posthog.com',      // so deep-links resolve to PostHog cloud
   defaults: '2026-01-30',
-  person_profiles: 'identified_only',     // no anonymous-user profiles by default
+  persistence: 'localStorage',            // no cookies (privacy page)
+  person_profiles: 'never',               // anonymous events only
   capture_exceptions: true,               // hooks window.onerror + unhandledrejection
+  disable_session_recording: true,        // no session replay, whatever the project says
+  session_recording: { maskAllInputs: true, maskTextSelector: '*' }, // second layer
+  disable_surveys: true,
 });
 ```
+
+**Privacy contract.** The privacy page promises opt-in, anonymous analytics
+with no session replay and no cookies, and a way to withdraw. So:
+
+- No `identify()`, `alias()`, `$set` or person properties, and no ids of
+  people or of their content (user, observation, target, project slug,
+  institution) in event properties. Events carry what happened, not who.
+- Session recording is off in the client even if the PostHog project turns
+  it on; inputs and text are masked as a second layer.
+- Consent is `localStorage.rastrum_analytics_consent`, set by
+  `ConsentBanner.astro` or `AnalyticsConsentSettings.astro` (privacy page and
+  Settings → Privacy). Withdrawal dispatches `rastrum:consent-updated` with
+  `accepted: false`; `posthog.astro` then calls `reset()` and
+  `opt_out_capturing()` (in that order: `reset()` would clear an earlier
+  opt-out). Giving consent again starts PostHog without a reload.
+- Edge Functions send nothing to PostHog.
+
+Pinned by `tests/unit/analytics-privacy-contract.test.ts` and, in a browser,
+`tests/e2e/analytics-no-replay.spec.ts`. That spec runs the real SDK against
+a mocked project whose remote config turns recording on; the e2e build uses
+a dummy token and the unroutable host `https://posthog.e2e.invalid`.
 
 The snippet has a runtime `if (apiKey && apiHost)` guard, so missing env vars
 silently disable PostHog rather than 404 a static script. Capture call-sites
@@ -40,19 +65,19 @@ PostHog → Errors automatically. For caught errors that you want logged anyway
 | Event | Where it fires | Payload |
 |---|---|---|
 | `sign_in_initiated` | `SignInForm.astro` — Google, GitHub, passkey, email OTP request | `{ method }` |
-| `sign_in_completed` | `SignInForm.astro` — `posthog.identify(userId)` also called | `{ method }` |
+| `sign_in_completed` | `SignInForm.astro` | `{ method }` |
 | `sign_in_failed` | `SignInForm.astro` — OTP verify, passkey, OAuth error | `{ method, error }` |
-| `observation_saved` | `ObservationForm.astro` — successful save | `{ observation_id }` |
-| `identification_suggested` | `SuggestIdModal.astro` — submit | `{ obs_id, scientific_name, confidence, promoted }` |
-| `identification_promoted_to_research_grade` | `SuggestIdModal.astro` — when an ID tips the obs | `{ obs_id, scientific_name }` |
-| `observation_reaction_toggled` | `ReactionStrip.astro` | `{ target, target_id, kind, action }` |
-| `user_followed` / `user_unfollowed` | `FollowButton.astro` | `{ target_user_id, status? }` |
-| `comment_posted` | `Comments.astro` | `{ observation_id }` |
+| `observation_saved` | `ObservationForm.astro` — successful save | — |
+| `identification_suggested` | `SuggestIdModal.astro` — submit | `{ scientific_name, confidence, promoted_to_research_grade }` |
+| `identification_promoted_to_research_grade` | `SuggestIdModal.astro` — when an ID tips the obs | `{ scientific_name }` |
+| `observation_reaction_toggled` | `ReactionStrip.astro` | `{ target, kind, action }` |
+| `user_followed` / `user_unfollowed` | `FollowButton.astro` | `{ status? }` |
+| `comment_posted` | `Comments.astro` | — |
 | `observations_exported` | `ExportView.astro` — CSV + DwC-A | `{ format, row_count?, type, quality?, license? }` |
 | `onboarding_completed` / `onboarding_dismissed` | `OnboardingTour.astro` | `{ steps_total, step_reached? }` |
 | `profile_updated` | `ProfileEditForm.astro` | — |
 | `pwa_install_prompted` / `pwa_installed` | `InstallPwaButton.astro` | `{ outcome }` |
-| `project_created` | `ProjectNewView.astro` | `{ slug, visibility }` |
+| `project_created` | `ProjectNewView.astro` | `{ visibility }` |
 | `sponsorship_credential_added` | `SponsoringView.astro` | `{ kind }` |
 | `content_reported` | `ReportDialog.astro` | `{ target, reason }` |
 
@@ -110,5 +135,8 @@ and the snippet was upgraded to the reverse-proxy-ready format with
 
 ## Future scope
 
-- **Server-side ingest from Edge Functions** — see [#780](https://github.com/ArtemioPadilla/rastrum/issues/780).
-- **DNT-respect + consent banner (LFPDPPP / LGPD)** — see [#781](https://github.com/ArtemioPadilla/rastrum/issues/781).
+- **Server-side ingest from Edge Functions** was removed: it sent events
+  under the user's id without checking consent. Re-adding it would need a
+  consent signal the server can see and no user id. Refs #780.
+- **DNT-respect + consent banner (LFPDPPP / LGPD)** — shipped, plus the
+  withdrawal control above. Refs #781.
