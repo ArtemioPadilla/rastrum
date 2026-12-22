@@ -48,8 +48,8 @@ const MAPLIBRE_CSS_CONSUMERS = [
   'src/components/ExploreSpeciesView.astro',
   'src/components/PublicProfileViewV2.astro',
   'src/components/CommunityMapView.astro',
-  'src/pages/en/explore/places/compare/index.astro',
-  'src/pages/es/explorar/lugares/comparar/index.astro',
+  'src/components/PlaceDetailView.astro',
+  'src/components/PlaceCompareView.astro',
 ];
 
 describe('PBI 5.4 — render-blocking resources budget', () => {
