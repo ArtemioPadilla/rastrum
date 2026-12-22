@@ -1,9 +1,11 @@
 ---
+import { nom059ListInForce } from '../lib/nom059-list';
 import AnalyticsConsentSettings from './AnalyticsConsentSettings.astro';
-import { getLocalizedPath, routes } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const isEs = lang === 'es';
+const nom059 = (t(lang).nom059_lists as Record<string, { long: string }>)[nom059ListInForce().id];
 const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
 ---
 
@@ -215,8 +217,8 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
   <h2>{isEs ? 'Especies sensibles y oscurecimiento de coordenadas' : 'Sensitive species and coordinate obscuration'}</h2>
   <p>
     {isEs
-      ? 'Rastrum aproxima automáticamente la ubicación pública de las especies en riesgo. El nivel se fija por especie a partir de la lista oficial de especies en riesgo de México (Anexo Normativo III de la NOM-059-SEMARNAT-2010, modificado en el DOF el 14 de noviembre de 2019), el Apéndice I de CITES y las categorías CR, EN y VU de la Lista Roja de la UICN (tal como las publica GBIF). Todos los cactus y orquídeas se aproximan, estén listados o no. Si varias reglas aplican, se usa la más estricta:'
-      : 'Rastrum coarsens the public location of species at risk automatically. The level is set per species from Mexico\'s official list of species at risk (Annex III of NOM-059-SEMARNAT-2010, as modified in the DOF on 14 November 2019), CITES Appendix I and the IUCN Red List categories CR, EN and VU (as published by GBIF). Every cactus and orchid is coarsened, listed or not. When several rules apply, the strictest one is used:'}
+      ? `Rastrum aproxima automáticamente la ubicación pública de las especies en riesgo. El nivel se fija por especie a partir de la lista oficial de especies en riesgo de México (${nom059.long}), el Apéndice I de CITES y las categorías CR, EN y VU de la Lista Roja de la UICN (tal como las publica GBIF). Todos los cactus y orquídeas se aproximan, estén listados o no. Si varias reglas aplican, se usa la más estricta:`
+      : `Rastrum coarsens the public location of species at risk automatically. The level is set per species from Mexico's official list of species at risk (${nom059.long}), CITES Appendix I and the IUCN Red List categories CR, EN and VU (as published by GBIF). Every cactus and orchid is coarsened, listed or not. When several rules apply, the strictest one is used:`}
   </p>
   <ul>
     <li>{isEs ? 'Probablemente extinta en el medio silvestre (NOM-059 E): la observación no se muestra públicamente.' : 'Probably extinct in the wild (NOM-059 E): the observation is not shown publicly at all.'}</li>

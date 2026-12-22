@@ -4254,7 +4254,7 @@
     "nom059_P": "In danger of extinction",
     "nom059_A": "Threatened",
     "nom059_Pr": "Subject to special protection",
-    "nom059_source": "From the 2019 list of Mexico's NOM-059-SEMARNAT-2010. Rastrum shows its records in an approximate area.",
+    "nom059_source": "From {{list}}. Rastrum shows its records in an approximate area.",
     "no_common_name_heading": "Without a common name in English yet",
     "detail_meta_description": "{name} ({sci}) in {country}: {what}. {count} records on GBIF.",
     "detail_meta_description_no_name": "{sci} in {country}: {what}. {count} records on GBIF.",
@@ -4368,5 +4368,17 @@
     "description": "The link may be mistyped, or the page may have moved.",
     "home": "Go to the home page",
     "explore": "See observations"
+  },
+  "nom059_lists": {
+    "2019": {
+      "short": "NOM-059-SEMARNAT-2010 (2019 list)",
+      "long": "Annex III of NOM-059-SEMARNAT-2010, as modified in the DOF on 14 November 2019",
+      "source": "the 2019 list of Mexico's NOM-059-SEMARNAT-2010"
+    },
+    "2026": {
+      "short": "NOM-059-SEMARNAT-2026",
+      "long": "the List of Species at Risk of NOM-059-SEMARNAT-2026 (DOF, 21 December 2026)",
+      "source": "Mexico's NOM-059-SEMARNAT-2026 list"
+    }
   }
 }
