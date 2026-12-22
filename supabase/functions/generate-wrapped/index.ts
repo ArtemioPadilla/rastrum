@@ -12,7 +12,9 @@
 import { serve } from '@std/http/server';
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
-import { aggregateWrapped, isWrappedCacheFresh, WRAPPED_PAYLOAD_VERSION, type WrappedObservation } from './stats.ts';
+import {
+  aggregateWrapped, isWrappedCacheFresh, WRAPPED_PAYLOAD_VERSION, wrappedTimeZone, wrappedYearBounds, type WrappedObservation,
+} from './stats.ts';
 
 interface WrappedPayload {
   version: number;
@@ -78,8 +80,15 @@ export async function handler(req: Request): Promise<Response> {
   // -------------------------------------------------------------------------
   // Generate fresh stats
   // -------------------------------------------------------------------------
-  const yearStart = `${year}-01-01T00:00:00Z`;
-  const yearEnd   = `${year}-12-31T23:59:59Z`;
+  // The person's year and hours are in their own timezone.
+  const { data: profile, error: profileError } = await db
+    .from('users')
+    .select('timezone')
+    .eq('id', userId)
+    .maybeSingle<{ timezone: string | null }>();
+  if (profileError) return failed();
+  const tz = wrappedTimeZone(profile?.timezone);
+  const { start: yearStart, end: yearEnd } = wrappedYearBounds(year, tz);
 
   // Total observations
   const { count: totalObs, error: countError } = await db
@@ -88,7 +97,7 @@ export async function handler(req: Request): Promise<Response> {
     .eq('observer_id', userId)
     .eq('sync_status', 'synced')
     .gte('observed_at', yearStart)
-    .lte('observed_at', yearEnd);
+    .lt('observed_at', yearEnd);
 
   // Observations with identifications for species/habitat/photo data
   const { data: obsData, error: obsError } = await db
@@ -105,11 +114,11 @@ export async function handler(req: Request): Promise<Response> {
     .eq('observer_id', userId)
     .eq('sync_status', 'synced')
     .gte('observed_at', yearStart)
-    .lte('observed_at', yearEnd)
+    .lt('observed_at', yearEnd)
     .order('observed_at', { ascending: true })
     .limit(5000);  // Cap for performance
 
-  const stats = aggregateWrapped((obsData ?? []) as unknown as WrappedObservation[]);
+  const stats = aggregateWrapped((obsData ?? []) as unknown as WrappedObservation[], tz);
 
   // Streak (from user_streaks)
   const { data: streakData, error: streakError } = await db
@@ -125,7 +134,7 @@ export async function handler(req: Request): Promise<Response> {
     .select('id', { count: 'exact', head: true })
     .eq('user_id', userId)
     .gte('exported_at', yearStart)
-    .lte('exported_at', yearEnd);
+    .lt('exported_at', yearEnd);
 
   // A failed read must not become an empty Wrapped, cached for a day.
   if (countError || obsError || streakError || dwcError) return failed();

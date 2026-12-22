@@ -636,6 +636,10 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/member-names.sql
 
+      - name: Run audit-search suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/audit-search.sql
+
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert
         # weight on an ancestor, research-grade floor). Rolled back.

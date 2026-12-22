@@ -4,8 +4,13 @@
  */
 
 export const WRAPPED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-/** Bump when the payload's meaning changes: older cached payloads are rebuilt. */
-export const WRAPPED_PAYLOAD_VERSION = 2;
+/**
+ * Bump when the payload's meaning changes: older cached payloads are rebuilt.
+ * 3: the year and the peak hour are in the person's timezone (2 used UTC).
+ */
+export const WRAPPED_PAYLOAD_VERSION = 3;
+/** Used when the person has set no timezone, or one this runtime does not know. */
+export const DEFAULT_WRAPPED_TZ = 'America/Mexico_City';
 
 export interface WrappedTaxon {
   common_name_es: string | null;
@@ -42,6 +47,45 @@ export interface WrappedStats {
   peak_hour: number | null;
 }
 
+export function wrappedTimeZone(tz: string | null | undefined): string {
+  if (!tz) return DEFAULT_WRAPPED_TZ;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return DEFAULT_WRAPPED_TZ;
+  }
+}
+
+function localParts(tz: string, at: Date): { y: number; mo: number; d: number; h: number; mi: number; s: number } {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric',
+  }).formatToParts(at).map((p) => [p.type, Number(p.value)]));
+  return { y: parts.year, mo: parts.month, d: parts.day, h: parts.hour, mi: parts.minute, s: parts.second };
+}
+
+/** The hour of the day (0-23) at `iso` in `tz`. */
+export function localHour(tz: string, iso: string): number {
+  return localParts(tz, new Date(iso)).h;
+}
+
+function offsetMs(tz: string, at: Date): number {
+  const p = localParts(tz, at);
+  return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi, p.s) - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** The UTC instant of local midnight on 1 January of `year` in `tz`. */
+function newYearUtc(year: number, tz: string): Date {
+  const utcMidnight = Date.UTC(year, 0, 1);
+  return new Date(utcMidnight - offsetMs(tz, new Date(utcMidnight)));
+}
+
+/** The person's year: from local midnight on 1 January to the next one (end exclusive). */
+export function wrappedYearBounds(year: number, tz: string): { start: string; end: string } {
+  return { start: newYearUtc(year, tz).toISOString(), end: newYearUtc(year + 1, tz).toISOString() };
+}
+
 /** A cached payload is served only while fresh and of the current version. */
 export function isWrappedCacheFresh(
   cached: { generated_at: string; payload: { version?: unknown } | null },
@@ -57,8 +101,11 @@ function livePhotos(obs: WrappedObservation): WrappedMedia[] {
   return [...photos.filter((m) => m.is_primary), ...photos.filter((m) => !m.is_primary)];
 }
 
-/** `observations` must be ordered by observed_at ascending, as the handler reads them. */
-export function aggregateWrapped(observations: readonly WrappedObservation[]): WrappedStats {
+/**
+ * `observations` must be ordered by observed_at ascending, as the handler
+ * reads them. The peak hour is the hour of the day in `tz`.
+ */
+export function aggregateWrapped(observations: readonly WrappedObservation[], tz: string): WrappedStats {
   const species = new Map<string, { common_name_es: string | null; common_name_en: string | null; thumbnail_url: string | null; count: number }>();
   const threatened = new Set<string>();
   const habitatCounts = new Map<string, number>();
@@ -68,7 +115,7 @@ export function aggregateWrapped(observations: readonly WrappedObservation[]): W
   let topReactionCount = 0;
 
   for (const obs of observations) {
-    hourBuckets[new Date(obs.observed_at).getUTCHours()]++;
+    hourBuckets[localHour(tz, obs.observed_at)]++;
     if (obs.habitat) habitatCounts.set(obs.habitat, (habitatCounts.get(obs.habitat) ?? 0) + 1);
 
     const idents = obs.identifications ?? [];

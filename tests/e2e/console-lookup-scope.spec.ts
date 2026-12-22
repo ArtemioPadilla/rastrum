@@ -2,7 +2,7 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from './fixtures/auth';
 
 // A name typed that matches nobody narrows a console tool to nothing, never
-// to everything; and what is typed into a search stays text.
+// to everything.
 
 async function mock(page: Page, rows: Record<string, unknown[]> = {}, seen?: (path: string, url: URL) => void) {
   await page.route('**/auth/v1/user*', (route) => route.fulfill({
@@ -53,14 +53,4 @@ test('errors: bulk acknowledge with an unknown username is not opened', async ({
   await bulk.click();
   await expect(page.locator('#errors-error')).toContainText("There's no user with that username");
   expect(await page.evaluate(() => (window as unknown as { __opened: number }).__opened)).toBe(0);
-});
-
-test('audit log: what is typed in the search stays text', async ({ adminPage: page }) => {
-  const ors: string[] = [];
-  await mock(page, {}, (path, url) => { if (path === 'admin_audit' && url.searchParams.has('or')) ors.push(url.searchParams.get('or') ?? ''); });
-  await page.goto('/en/console/audit/?search=' + encodeURIComponent('x,actor_id.not.is.null'));
-  await expect.poll(() => ors.length).toBeGreaterThan(0);
-  for (const f of ors) {
-    expect(f).toBe('(reason.ilike.%x actor_id.not.is.null%,before::text.ilike.%x actor_id.not.is.null%,after::text.ilike.%x actor_id.not.is.null%)');
-  }
 });

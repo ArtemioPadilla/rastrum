@@ -9,6 +9,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { RETIRED_SCOPES, TOKEN_SCOPES } from '../_shared/token-scopes.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -78,8 +79,8 @@ export async function handler(req: Request): Promise<Response> {
     if (!Array.isArray(scopes) || !scopes.every((s): s is string => typeof s === 'string')) {
       return json({ error: 'scopes must be an array of strings' }, 400);
     }
-    const ALLOWED_SCOPES = ['observe', 'identify', 'export', 'read_all', 'status', 'admin'];
-    const invalidScopes = scopes.filter((s: string) => !ALLOWED_SCOPES.includes(s));
+    const allowed: readonly string[] = [...TOKEN_SCOPES, ...RETIRED_SCOPES];
+    const invalidScopes = scopes.filter((s: string) => !allowed.includes(s));
     if (invalidScopes.length > 0) {
       return json({ error: `Invalid scopes: ${invalidScopes.join(', ')}` }, 400);
     }

@@ -74,12 +74,13 @@ interface ObsContext {
 async function fetchObsContext(observationId: string): Promise<ObsContext | null> {
   const supabase = getSupabase();
   try {
-    const { data: obs } = await supabase
+    // Any read that fails means no surprise: never one built on missing data.
+    const { data: obs, error: obsError } = await supabase
       .from('observations')
       .select('id, primary_taxon_id')
       .eq('id', observationId)
       .maybeSingle();
-    if (!obs) return null;
+    if (obsError || !obs) return null;
     const obsRow = obs as { id: string; primary_taxon_id: string | null };
 
     let scientificName: string | null = null;
@@ -88,22 +89,25 @@ async function fetchObsContext(observationId: string): Promise<ObsContext | null
     let rarityBucket: 'common' | 'uncommon' | 'rare' | null = null;
 
     if (obsRow.primary_taxon_id) {
-      const { data: taxa } = await supabase
+      const { data: taxa, error: taxaError } = await supabase
         .from('taxa')
         .select('scientific_name, common_name_es, common_name_en')
         .eq('id', obsRow.primary_taxon_id)
         .maybeSingle();
+      if (taxaError) return null;
       if (taxa) {
         const taxaRow = taxa as Record<string, unknown>;
         scientificName = typeof taxaRow.scientific_name === 'string' ? taxaRow.scientific_name : null;
         commonNameEs   = typeof taxaRow.common_name_es   === 'string' ? taxaRow.common_name_es   : null;
         commonNameEn   = typeof taxaRow.common_name_en   === 'string' ? taxaRow.common_name_en   : null;
       }
-      const { data: rarity } = await supabase
+      const { data: rarity, error: rarityError } = await supabase
         .from('taxon_rarity')
         .select('bucket')
         .eq('taxon_id', obsRow.primary_taxon_id)
         .maybeSingle();
+      // A rarity that didn't load would pick a surprise about the wrong thing.
+      if (rarityError) return null;
       if (rarity) {
         const rarityRow = rarity as Record<string, unknown>;
         const b = rarityRow.bucket;
