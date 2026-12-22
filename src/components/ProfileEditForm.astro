@@ -280,7 +280,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       <summary class="cursor-pointer text-sm font-semibold text-zinc-700 dark:text-zinc-300 select-none">{isEs ? 'Identificación · Avanzado' : 'Identification · Advanced'}</summary>
       <div class="mt-3">
     <div class="mb-6">
-      <ul id="identifier-list" class="space-y-2">
+      <ul id="identifier-list" class="space-y-2" data-subscription-refused={tr.sponsoring.subscription_token_refused}>
         <li class="text-sm text-zinc-600 dark:text-zinc-300 italic">{lang === 'es' ? 'Cargando…' : 'Loading…'}</li>
       </ul>
     </div>
@@ -1827,6 +1827,15 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
         // Validate Anthropic keys before persisting.
         if (id === 'claude_haiku') {
+          // A Claude subscription token is not an API key; identify skips one too.
+          const { isSubscriptionToken } = await import('../lib/subscription-token');
+          if (isSubscriptionToken(value)) {
+            if (statusEl) {
+              statusEl.textContent = `✗ ${list.dataset.subscriptionRefused ?? ''}`;
+              statusEl.className = 'text-[10px] text-red-600 dark:text-red-400';
+            }
+            return;
+          }
           if (statusEl) {
             statusEl.textContent = 'Validating…';
             statusEl.className = 'text-[10px] text-zinc-600 dark:text-zinc-400';

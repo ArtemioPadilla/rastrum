@@ -5160,6 +5160,8 @@ CREATE OR REPLACE FUNCTION public.resolve_sponsorship(
     JOIN   public.sponsor_credentials c ON c.id = s.credential_id
     WHERE  s.beneficiary_id = p_beneficiary AND s.provider = p_provider
       AND  s.status = 'active' AND c.revoked_at IS NULL
+      -- Claude subscription tokens are no longer used; skip as if absent.
+      AND  c.kind <> 'oauth_token'
     ORDER  BY s.priority ASC, s.created_at ASC
   ),
   with_usage AS (
@@ -9757,6 +9759,23 @@ CREATE TRIGGER sponsor_credentials_endpoint_guard
   BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
   FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
+-- Claude subscription tokens are not accepted (the sponsorships function
+-- refuses them first): no new credential of that kind, and no credential
+-- turned into one. Rows already stored are kept and skipped by the resolvers.
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_refuse_subscription_token()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.kind = 'oauth_token' AND (TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind) THEN
+    RAISE EXCEPTION 'sponsor_credentials: Claude subscription tokens are not accepted; add an API key'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_refuse_subscription_token ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_refuse_subscription_token
+  BEFORE INSERT OR UPDATE OF kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_refuse_subscription_token();
+
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
 -- keyed by (pool_id, day) and has no user_id (privacy-aggregate). Neither
@@ -9817,10 +9836,12 @@ BEGIN
    WHERE sp.status = 'active'
      AND sp.used < sp.total_cap
      AND sp.deleted_at IS NULL
-     -- Never hand out a pool whose credential has been revoked.
+     -- Never hand out a pool whose credential has been revoked, or is a
+     -- Claude subscription token (no longer used).
      AND NOT EXISTS (
        SELECT 1 FROM public.sponsor_credentials c
-        WHERE c.id = sp.credential_id AND c.revoked_at IS NOT NULL
+        WHERE c.id = sp.credential_id
+          AND (c.revoked_at IS NOT NULL OR c.kind = 'oauth_token')
      )
    ORDER BY sp.created_at ASC
    FOR UPDATE SKIP LOCKED
@@ -9942,6 +9963,7 @@ BEGIN
        WHERE s.beneficiary_id = v_uid
          AND s.status = 'active'
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_sponsor,
     EXISTS (
       SELECT 1
@@ -9951,6 +9973,7 @@ BEGIN
          AND sp.used   < sp.total_cap
          AND sp.deleted_at IS NULL
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_pool,
     COALESCE(
       (SELECT count FROM public.pool_consumption

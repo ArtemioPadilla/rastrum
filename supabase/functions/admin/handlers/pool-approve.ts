@@ -16,12 +16,23 @@ export const poolApproveHandler: ActionHandler<Payload> = {
   async execute(admin, payload, _actor, _reason) {
     const { data: before, error: beforeErr } = await admin
       .from('sponsor_pools')
-      .select('id, status, deleted_at')
+      .select('id, status, deleted_at, credential_id')
       .eq('id', payload.pool_id)
       .single();
     if (beforeErr || !before) throw new Error('pool.approve: target not found');
     if ((before as { deleted_at: string | null }).deleted_at) throw new Error('pool.approve: pool is deleted');
     if ((before as { status: string }).status !== 'pending') throw new Error('pool.approve: pool is not pending');
+
+    // A pool on a Claude subscription token would never serve (consume_pool_slot skips it).
+    const { data: cred, error: credErr } = await admin
+      .from('sponsor_credentials')
+      .select('kind')
+      .eq('id', (before as { credential_id: string }).credential_id)
+      .single();
+    if (credErr || !cred) throw new Error('pool.approve: could not read the pool credential');
+    if ((cred as { kind: string }).kind === 'oauth_token') {
+      throw new Error('pool.approve: the credential is a Claude subscription token; an API key is needed');
+    }
 
     const { error } = await admin
       .from('sponsor_pools')
