@@ -12,7 +12,7 @@
  * path.
  */
 import type { UserRole } from '../lib/types';
-import { CONSOLE_TABS } from '../lib/console-tabs';
+import { CONSOLE_TABS, isListed } from '../lib/console-tabs';
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import ConsoleOnboarding from './console/ConsoleOnboarding.astro';
 import ReportIssueButton from './ReportIssueButton.astro';
@@ -86,7 +86,7 @@ interface SidebarEntry {
 }
 
 function entriesForRole(role: UserRole): SidebarEntry[] {
-  return CONSOLE_TABS.filter(t => t.role === role).map(tab => {
+  return CONSOLE_TABS.filter(t => t.role === role && isListed(t)).map(tab => {
     const href = getLocalizedPath(lang, routes[tab.routeKey][lang] + '/');
     const isActive = currentPath === href || currentPath === href.replace(/\/$/, '');
     return {

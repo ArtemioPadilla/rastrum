@@ -4518,5 +4518,15 @@
       "long": "the List of Species at Risk of NOM-059-SEMARNAT-2026 (DOF, 21 December 2026)",
       "source": "Mexico's NOM-059-SEMARNAT-2026 list"
     }
+  },
+  "hidden_features": {
+    "donations_closed": "Rastrum no longer takes new donations of AI identifications from one person to another. Sponsorships that already exist keep working, and the people in them can still view, pause or revoke them here.",
+    "pools_closed": "Rastrum no longer takes new donations to the community pool. Pools that already exist keep working until they are used up, and their donors can still pause them here.",
+    "own_key_only": "You can still use a saved key for your own identifications.",
+    "saved_keys_label": "Keys saved on the server and existing sponsorships:",
+    "saved_keys_link": "Manage",
+    "sponsoring_subtitle": "Your AI keys saved on the server, and the sponsorships and pools you already have.",
+    "pool_cap_no_raise": "The total can be lowered, not raised: Rastrum no longer takes new donations to the pool.",
+    "personal_not_set": "Key saved. To use it for your own identifications, tick “Use for my own identifications” on it."
   }
 }
