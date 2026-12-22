@@ -97,6 +97,7 @@ describe('pages show no raw error text', () => {
     'src/components/Comments.astro', 'src/components/SuggestIdModal.astro', 'src/components/MyObservationsView.astro',
     'src/components/ReactionStrip.astro', 'src/lib/manage-panel.ts', 'src/lib/share-obs/page.ts',
     'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
+    'src/components/PlaceCompareView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
@@ -123,6 +124,7 @@ describe('<LoadError> is used where loads can fail', () => {
     'src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro',
     'src/components/Comments.astro', 'src/components/MyObservationsView.astro',
     'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
+    'src/components/PlaceCompareView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);
@@ -141,5 +143,13 @@ describe('ReactionStrip class lists hold single tokens', () => {
       expect(tokens.length, name).toBeGreaterThan(0);
       expect(tokens.filter((t) => /\s/.test(t)), name).toEqual([]);
     }
+  });
+});
+
+describe('the place comparison is one page in two languages', () => {
+  it.each(['src/pages/en/explore/places/compare/index.astro', 'src/pages/es/explorar/lugares/comparar/index.astro'])('%s', (f) => {
+    const src = readFileSync(f, 'utf8');
+    expect(src).toMatch(/<PlaceCompareView lang="(en|es)" \/>/);
+    expect(src).not.toMatch(/<script/);
   });
 });
