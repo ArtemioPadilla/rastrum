@@ -7,6 +7,7 @@
  * filter by `follower_id = target.id` and join the `followee_id` user.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -52,6 +53,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 
   <p data-fv-loading class="text-sm text-zinc-600 dark:text-zinc-300 text-center py-8">{labelLoading}</p>
   <p data-fv-not-found class="hidden text-sm text-zinc-600 dark:text-zinc-300 text-center py-8 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700">{labelNotFound}</p>
+  <LoadError id="fv-load-error" lang={lang} />
   <p data-fv-empty class="hidden text-sm text-zinc-600 dark:text-zinc-300 text-center py-8 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700">{labelEmpty}</p>
 
   <ul data-fv-list class="hidden divide-y divide-zinc-200 dark:divide-zinc-800"></ul>
@@ -60,6 +62,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 <script>
   import { getSupabase } from '../lib/supabase';
   import { nameColumn } from '../lib/member-name';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type Lang = 'en' | 'es';
 
@@ -116,11 +119,22 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
     }
 
     const nameCol = await nameColumn();
-    const { data: target } = await supabase
+    const loadErrEl = document.getElementById('fv-load-error');
+    // A failed read is not "no such person" or "nobody yet".
+    const failed = (what: string, err: unknown) => {
+      logLoadFailure(what, err);
+      hide(root.querySelector('[data-fv-loading]'));
+      showLoadError(loadErrEl, () => {
+        show(root.querySelector('[data-fv-loading]'));
+        return init();
+      });
+    };
+    const { data: target, error: targetErr } = await supabase
       .from('users')
       .select(`id, username${nameCol}`)
       .eq('username', username)
       .maybeSingle<{ id: string; username: string | null; display_name?: string | null }>();
+    if (targetErr) { failed('profile', targetErr); return; }
 
     if (!target) {
       hide(root.querySelector('[data-fv-loading]'));
@@ -133,13 +147,15 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
       subtitle.textContent = [`@${target.username ?? username}`, target.display_name].filter(Boolean).join(' · ');
     }
 
-    const { data: rows } = await supabase
+    const { data: rows, error: rowsErr } = await supabase
       .from('follows')
       .select(`tier, accepted_at, users:followee_id(id, username${nameCol}, avatar_url)`)
       .eq('follower_id', target.id)
       .eq('status', 'accepted')
       .order('accepted_at', { ascending: false })
       .limit(200);
+    if (rowsErr) { failed('follow list', rowsErr); return; }
+    hideLoadError(loadErrEl);
 
     const list = (rows ?? []) as unknown as FollowRow[];
     hide(root.querySelector('[data-fv-loading]'));
@@ -200,10 +216,12 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
     }
   }
 
-  init().catch(() => {
+  init().catch((err) => {
+    // Something threw: that is not "no such person".
+    logLoadFailure('follow list', err);
     const root = document.querySelector<HTMLElement>('.rastrum-following-view');
     if (!root) return;
     root.querySelector('[data-fv-loading]')?.classList.add('hidden');
-    root.querySelector('[data-fv-not-found]')?.classList.remove('hidden');
+    showLoadError(document.getElementById('fv-load-error'), () => location.reload());
   });
 </script>

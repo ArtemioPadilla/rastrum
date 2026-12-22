@@ -4078,7 +4078,7 @@ CREATE TABLE IF NOT EXISTS public.photo_reactions (
   id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id         uuid        NOT NULL REFERENCES public.users(id)       ON DELETE CASCADE,
   media_file_id   uuid        NOT NULL REFERENCES public.media_files(id) ON DELETE CASCADE,
-  kind            text        NOT NULL CHECK (kind IN ('fave','helpful')),
+  kind            text        NOT NULL CHECK (kind IN ('fave','helpful','best_shot')),
   created_at      timestamptz NOT NULL DEFAULT now(),
   UNIQUE(user_id, media_file_id, kind)
 );
@@ -8118,14 +8118,20 @@ WITH DATA;
 CREATE UNIQUE INDEX IF NOT EXISTS species_taxonomy_counts_taxon_id_idx
   ON public.species_taxonomy_counts (taxon_id);
 
--- Allow best_shot reactions (community hero photo nominations)
+-- Allow best_shot photo reactions (community hero photo nominations).
+-- Databases created before this kind existed get the wider check here.
 DO $$ BEGIN
-  ALTER TABLE public.reactions
-    DROP CONSTRAINT IF EXISTS reactions_reaction_type_check;
-  ALTER TABLE public.reactions
-    ADD CONSTRAINT reactions_reaction_type_check
-    CHECK (reaction_type IN ('thumbs_up','thumbs_down','heart','expert','best_shot'));
-EXCEPTION WHEN others THEN NULL; END $$;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conrelid = 'public.photo_reactions'::regclass
+       AND conname = 'photo_reactions_kind_check'
+       AND pg_get_constraintdef(oid) LIKE '%best_shot%'
+  ) THEN
+    ALTER TABLE public.photo_reactions DROP CONSTRAINT IF EXISTS photo_reactions_kind_check;
+    ALTER TABLE public.photo_reactions ADD CONSTRAINT photo_reactions_kind_check
+      CHECK (kind IN ('fave','helpful','best_shot'));
+  END IF;
+END $$;
 
 -- ── Location update via RPC ──────────────────────────────────────────────────
 -- PostgREST cannot cast jsonb → geography implicitly (requires owning both
@@ -8638,7 +8644,7 @@ BEGIN
   SELECT mf.id, o.id INTO v_media_id, v_obs_id
   FROM media_files mf
   JOIN observations o ON o.id = mf.observation_id
-  LEFT JOIN reactions r ON r.target_id = mf.id AND r.reaction_type = 'best_shot'
+  LEFT JOIN photo_reactions r ON r.media_file_id = mf.id AND r.kind = 'best_shot'
   WHERE o.primary_taxon_id = p_taxon_id
     AND o.sync_status = 'synced'
     AND mf.deleted_at IS NULL
