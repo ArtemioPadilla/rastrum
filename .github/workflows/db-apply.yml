@@ -57,6 +57,7 @@ on:
       - 'docs/specs/infra/supabase-schema.sql'
       - 'docs/specs/infra/cron-schedules.sql'
       - 'docs/specs/infra/seed-badges.sql'
+      - 'docs/specs/infra/taxon-traits-seed.sql'
 
 concurrency:
   group: db-apply-prod
@@ -90,7 +91,7 @@ jobs:
             echo "schema=true"  >> "$GITHUB_OUTPUT"
             echo "cron=true"    >> "$GITHUB_OUTPUT"
             echo "seed=true"    >> "$GITHUB_OUTPUT"
-            echo "::notice::workflow_dispatch — applying schema, cron and badge seed"
+            echo "::notice::workflow_dispatch — applying schema, cron and seeds"
             exit 0
           fi
           # Diff against the last run that succeeded, not the push's `before`:
@@ -105,7 +106,7 @@ jobs:
           fi
           changed=$(git diff --name-only "$base" "$HEAD")
           echo "Changed SQL since the last successful apply (${base:0:7}):"
-          grep -E '^docs/specs/infra/(supabase-schema|cron-schedules|seed-badges)\.sql$' <<<"$changed" || echo "  (none)"
+          grep -E '^docs/specs/infra/(supabase-schema|cron-schedules|seed-badges|taxon-traits-seed)\.sql$' <<<"$changed" || echo "  (none)"
           if grep -qx 'docs/specs/infra/supabase-schema.sql' <<<"$changed"; then
             echo "schema=true" >> "$GITHUB_OUTPUT"
           else
@@ -116,9 +117,10 @@ jobs:
           else
             echo "cron=false" >> "$GITHUB_OUTPUT"
           fi
-          # The seed also runs after every schema apply: it is idempotent and
+          # The seeds (scripts/check-seed.sh --names) also run after every
+          # schema apply: they are idempotent and
           # may use a column the schema change just added.
-          if grep -qxE 'docs/specs/infra/(seed-badges|supabase-schema)\.sql' <<<"$changed"; then
+          if grep -qxE 'docs/specs/infra/(seed-badges|taxon-traits-seed|supabase-schema)\.sql' <<<"$changed"; then
             echo "seed=true" >> "$GITHUB_OUTPUT"
           else
             echo "seed=false" >> "$GITHUB_OUTPUT"
@@ -209,22 +211,29 @@ jobs:
 
       # After the schema, so a column the seed sets already exists, and after
       # cron and the backfills, so a bad seed cannot hold those back.
-      - name: Apply badge seed
+      - name: Apply seeds
         id: seed
         if: steps.changes.outputs.seed == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/seed-badges.sql
+          set -euo pipefail
+          for s in $(bash scripts/check-seed.sh --names); do
+            echo "applying $(bash scripts/check-seed.sh "$s" --file)"
+            psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -f "$(bash scripts/check-seed.sh "$s" --file)" > /dev/null
+          done
 
-      - name: Every seed badge is in the database
-        # Keys are read from seed-badges.sql, not hard-coded. Prints counts
-        # and badge keys only.
+      - name: Every seed row is in the database
+        # Keys are read from each seed file, not hard-coded. Prints counts
+        # and keys only.
         if: steps.changes.outputs.seed == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          bash scripts/check-badge-seed.sh "$SUPABASE_DB_URL"
+          set -euo pipefail
+          for s in $(bash scripts/check-seed.sh --names); do
+            bash scripts/check-seed.sh "$s" "$SUPABASE_DB_URL"
+          done
 
       - name: Refresh taxon_rarity (workflow_dispatch only)
         if: github.event_name == 'workflow_dispatch' && inputs.run_rarity_refresh == true
@@ -250,7 +259,7 @@ jobs:
           if [ -z "$WANT_SCHEMA" ]; then left="change detection failed; the next run applies everything since the last success"; fi
           if [ "$WANT_SCHEMA" = true ] && [ "$SCHEMA" != success ]; then left="$left supabase-schema.sql"; fi
           if [ "$WANT_CRON" = true ] && [ "$CRON" != success ]; then left="$left cron-schedules.sql"; fi
-          if [ "$WANT_SEED" = true ] && [ "$SEED" != success ]; then left="$left seed-badges.sql"; fi
+          if [ "$WANT_SEED" = true ] && [ "$SEED" != success ]; then left="$left seeds ($(bash scripts/check-seed.sh --names | tr '\n' ' '))"; fi
           if [ -n "$left" ]; then
             echo "::error title=Undeployed::$(echo $left)"
           else

@@ -11027,6 +11027,72 @@ CREATE INDEX IF NOT EXISTS idx_taxon_traits_lang
 
 COMMENT ON TABLE public.taxon_traits IS
   'Curated field marks per taxon, surfaced in the "Why this species?" panel under AI cascade results (issue #736). One row per (taxon_id, lang). Read-public, expert-write only.';
+
+-- The curated marks by scientific name, as taxon-traits-seed.sql writes
+-- them. A taxon often has no taxa row yet when the seed runs (the cascade
+-- creates taxa lazily), so the seed fills this table and
+-- link_curated_taxon_traits() copies each entry into taxon_traits once its
+-- taxon exists: right away for existing taxa, and from the trigger below
+-- for taxa created later. Server-only: RLS on, no policy.
+CREATE TABLE IF NOT EXISTS public.taxon_traits_curated (
+  scientific_name text NOT NULL,
+  lang            text NOT NULL CHECK (lang IN ('en', 'es')),
+  trait_marks     text[] NOT NULL,
+  source_url      text,
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (scientific_name, lang)
+);
+ALTER TABLE public.taxon_traits_curated ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.taxon_traits_curated FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.taxon_traits_curated TO service_role;
+
+-- Copies curated marks into taxon_traits for one taxon (or all, when NULL).
+-- A row an expert edited (updated_by set) is left as it is.
+CREATE OR REPLACE FUNCTION public.link_curated_taxon_traits(p_taxon_id uuid DEFAULT NULL)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_rows integer;
+BEGIN
+  INSERT INTO public.taxon_traits (taxon_id, lang, trait_marks, source_url, updated_at)
+  SELECT t.id, c.lang, c.trait_marks, c.source_url, now()
+    FROM public.taxon_traits_curated c
+    JOIN public.taxa t ON t.scientific_name = c.scientific_name
+   WHERE p_taxon_id IS NULL OR t.id = p_taxon_id
+  ON CONFLICT (taxon_id, lang) DO UPDATE
+     SET trait_marks = EXCLUDED.trait_marks,
+         source_url  = EXCLUDED.source_url,
+         updated_at  = now()
+   WHERE public.taxon_traits.updated_by IS NULL
+     AND (public.taxon_traits.trait_marks, public.taxon_traits.source_url)
+         IS DISTINCT FROM (EXCLUDED.trait_marks, EXCLUDED.source_url);
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.link_curated_taxon_traits(uuid) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.link_curated_taxon_traits(uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.taxa_link_curated_traits()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  PERFORM public.link_curated_taxon_traits(NEW.id);
+  RETURN NULL;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.taxa_link_curated_traits() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS taxa_link_curated_traits_trigger ON public.taxa;
+CREATE TRIGGER taxa_link_curated_traits_trigger
+  AFTER INSERT OR UPDATE OF scientific_name ON public.taxa
+  FOR EACH ROW EXECUTE FUNCTION public.taxa_link_curated_traits();
 -- M22-range — taxon range index (issue #742)
 -- =====================================================================
 -- Polite "outlier alert" at submit time: when the user's location is far
