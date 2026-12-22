@@ -586,16 +586,6 @@ CREATE POLICY "obs_owner" ON public.observations FOR ALL
   -- infinite recursion when other permissive policies subquery this table.
   WITH CHECK ((SELECT auth.uid()) = observer_id);
 
-DROP POLICY IF EXISTS "obs_public_read" ON public.observations;
-CREATE POLICY "obs_public_read" ON public.observations FOR SELECT
-  USING (
-    sync_status = 'synced'
-    AND (
-      obscure_level = 'none'
-      OR location_obscured IS NOT NULL   -- sensitive, but coarsened coords available
-    )
-  );
-
 -- Credentialed researchers get precise coords on sensitive observations.
 -- Same dataset shape, just no obscuration. Admin sets credentialed_researcher
 -- after ID verification (no self-serve toggle).
@@ -1468,16 +1458,6 @@ DROP POLICY IF EXISTS user_badges_self_read ON public.user_badges;
 CREATE POLICY user_badges_self_read ON public.user_badges FOR SELECT
   USING ((SELECT auth.uid()) = user_id);
 
-DROP POLICY IF EXISTS user_badges_public_read ON public.user_badges;
-CREATE POLICY user_badges_public_read ON public.user_badges FOR SELECT
-  USING (
-    revoked_at IS NULL
-    AND user_id IN (
-      SELECT id FROM public.users
-      WHERE profile_public = true AND gamification_opt_in = true
-    )
-  );
-
 -- Anti-sybil: a user cannot validate their own observation's identification.
 -- Implemented as a BEFORE INSERT/UPDATE trigger because CHECK constraints
 -- can't reference other tables.
@@ -1626,15 +1606,6 @@ DROP POLICY IF EXISTS streaks_self_read ON public.user_streaks;
 CREATE POLICY streaks_self_read ON public.user_streaks FOR SELECT
   USING ((SELECT auth.uid()) = user_id);
 
-DROP POLICY IF EXISTS streaks_public_read ON public.user_streaks;
-CREATE POLICY streaks_public_read ON public.user_streaks FOR SELECT
-  USING (
-    user_id IN (
-      SELECT id FROM public.users
-      WHERE profile_public = true AND gamification_opt_in = true
-    )
-  );
-
 -- Recompute streak for one user. Called by the nightly Edge Function.
 -- A "qualifying day" = at least one synced observation whose primary
 -- identification has confidence >= 0.4 and is not flagged needs_review.
@@ -1740,13 +1711,6 @@ ALTER TABLE public.follows ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS follows_self_manage ON public.follows;
 CREATE POLICY follows_self_manage ON public.follows FOR ALL
   USING ((SELECT auth.uid()) = follower_id);
-
-DROP POLICY IF EXISTS follows_public_read ON public.follows;
-CREATE POLICY follows_public_read ON public.follows FOR SELECT
-  USING (
-    follower_id IN (SELECT id FROM public.users WHERE profile_public = true)
-    OR followee_id IN (SELECT id FROM public.users WHERE profile_public = true)
-  );
 
 CREATE TABLE IF NOT EXISTS public.observation_comments (
   id              uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -2009,13 +1973,6 @@ DROP POLICY IF EXISTS activity_self_update ON public.activity_events;
 CREATE POLICY activity_self_update ON public.activity_events FOR UPDATE
   USING ((SELECT auth.uid()) = actor_id);
 
-DROP POLICY IF EXISTS activity_public_read ON public.activity_events;
-CREATE POLICY activity_public_read ON public.activity_events FOR SELECT
-  USING (
-    visibility = 'public'
-    AND actor_id IN (SELECT id FROM public.users WHERE profile_public = true)
-  );
-
 -- Auto-fire activity_events from observation insert.
 CREATE OR REPLACE FUNCTION public.fire_observation_created()
 RETURNS trigger AS $$
@@ -2195,10 +2152,6 @@ ALTER TABLE public.expert_applications ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "expert_apps_read_own" ON public.expert_applications;
 CREATE POLICY "expert_apps_read_own" ON public.expert_applications
   FOR SELECT TO authenticated USING (auth.uid() = user_id);
-
-DROP POLICY IF EXISTS "expert_apps_insert_own" ON public.expert_applications;
-CREATE POLICY "expert_apps_insert_own" ON public.expert_applications
-  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
 
 -- Service-role bypasses RLS for admin ops; no UPDATE/DELETE policy for
 -- regular users by design. The admin read policy lives in the admin-console
@@ -2472,28 +2425,6 @@ WHERE o.sync_status = 'synced'
   );
 
 GRANT SELECT ON public.validation_queue TO authenticated, anon;
-
--- Validator INSERT path. Signed-in users can suggest a non-primary
--- identification on observations that
---   (a) they don't own,
---   (b) are publicly readable (synced + not fully redacted) — without
---       this clause, a UUID-guessing attacker could vote on any
---       observation, including drafts, outside the queue.
-DROP POLICY IF EXISTS "id_validator_insert" ON public.identifications;
-CREATE POLICY "id_validator_insert" ON public.identifications
-  FOR INSERT TO authenticated
-  WITH CHECK (
-    (SELECT auth.uid()) = validated_by
-    AND validated_by IS NOT NULL
-    AND is_primary = false
-    AND EXISTS (
-      SELECT 1 FROM public.observations o
-      WHERE o.id = observation_id
-        AND o.observer_id <> validated_by
-        AND o.sync_status = 'synced'
-        AND o.obscure_level IN ('none','0.1deg','0.2deg','5km')
-    )
-  );
 
 -- Validator UPDATE: own-row only.
 DROP POLICY IF EXISTS "id_validator_update" ON public.identifications;
@@ -4455,10 +4386,6 @@ ALTER TABLE public.reports ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS reports_owner_read ON public.reports;
 CREATE POLICY reports_owner_read ON public.reports FOR SELECT
   USING (reporter_id = auth.uid());
-
-DROP POLICY IF EXISTS reports_owner_write ON public.reports;
-CREATE POLICY reports_owner_write ON public.reports FOR INSERT
-  WITH CHECK (reporter_id = auth.uid());
 
 -- Admins and moderators can read all reports (powers the /consola/banderas/ view).
 DROP POLICY IF EXISTS reports_admin_read ON public.reports;
@@ -7805,11 +7732,6 @@ CREATE INDEX IF NOT EXISTS idx_pool_consumption_day ON public.pool_consumption(d
 
 ALTER TABLE public.sponsor_pools     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.pool_consumption  ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS sponsor_pools_owner_read ON public.sponsor_pools;
-CREATE POLICY sponsor_pools_owner_read ON public.sponsor_pools
-  FOR SELECT TO authenticated
-  USING (sponsor_id = auth.uid());
 
 -- Clients only create pools and pause/resume them (src/lib/sponsorships.ts);
 -- edits, soft-deletes and usage go through the sponsorships Edge Function
@@ -14393,7 +14315,12 @@ REVOKE EXECUTE ON FUNCTION public.has_karma_privilege(uuid, text) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.has_karma_privilege(uuid, text) TO authenticated;
 
 -- RLS: gate validation_suggest on identifications INSERT (#558).
--- Replaces id_validator_insert with a karma-aware version.
+-- Validator INSERT path. Signed-in users with the validation_suggest
+-- privilege can suggest a non-primary identification on observations that
+--   (a) they don't own,
+--   (b) are publicly readable (synced + not fully redacted) — without
+--       this clause, a UUID-guessing attacker could vote on any
+--       observation, including drafts, outside the queue.
 DROP POLICY IF EXISTS "id_validator_insert" ON public.identifications;
 CREATE POLICY "id_validator_insert" ON public.identifications
   FOR INSERT TO authenticated
