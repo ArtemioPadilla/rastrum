@@ -246,20 +246,13 @@ jobs:
         with:
           deno-version: v2.9.9
 
-      - name: deno test kairos-fire
-        # Runs the function's own tests against a fake PostgREST (the fake
-        # rejects kinds the schema's CHECK does not allow). --no-check: type
-        # checking is the report-only step below.
+      - name: deno test supabase/functions
+        # Every Edge Function test file. Naming files here left most of them
+        # unrun; tests/unit/deno-tests-in-ci.test.ts keeps this a directory.
+        # --no-check: type checking is the report-only step below.
         env:
           NO_COLOR: '1'
-        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
-
-      - name: deno test enrich-environment
-        # The nightly batch against a fake PostgREST and Open-Meteo: one
-        # request per (cell, date), attempts, 502 on outage.
-        env:
-          NO_COLOR: '1'
-        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/enrich-environment/index.test.ts
+        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/
 
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2

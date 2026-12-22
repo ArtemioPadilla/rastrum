@@ -16,6 +16,11 @@
 import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
+// The parameter checks run after the configuration check, so give the
+// function a configuration. No test here reaches the database.
+Deno.env.set('SUPABASE_URL', 'http://127.0.0.1:9');
+Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role');
+
 Deno.test('generate-wrapped: no Authorization → 401', async () => {
   const res = await handler(new Request('http://localhost/generate-wrapped?year=2024&user_id=abc'));
   assertEquals(res.status, 401);
