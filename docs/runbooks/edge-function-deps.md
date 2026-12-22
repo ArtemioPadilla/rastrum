@@ -42,9 +42,15 @@ sees the package's own types; the deploy bundler does not load types.
 The AWS client and presigner are one file (`aws-s3.js`) so the presigner
 works on the client's own internals. It is the SDK's browser build, so
 requests go through `fetch` (an abort signal works), with one exception
-listed in `BROWSER_OVERRIDES`: the browser XML parser needs `DOMParser`,
+listed in `OVERRIDES`: the browser XML parser needs `DOMParser`,
 which Deno does not have, so the build uses the SDK's plain-JS parser in its
-place, and fails if that swap stops happening.
+place. The build fails if any entry in `OVERRIDES` stops applying.
+
+zod 4 (`zod.js`, used by the admin dispatcher's payload schemas) re-exports
+all 60 message locales through `z.locales`; `OVERRIDES` keeps only English,
+which is the default and the only one used, so `z.locales.xx` is undefined
+for any other language. `admin/payload-schemas.test.ts` pins what every
+admin action accepts and rejects.
 
 Every S3 client comes from `_shared/r2-client.ts` (a unit test keeps it that
 way). Since 3.729 the SDK adds a CRC32 checksum to requests by default,
