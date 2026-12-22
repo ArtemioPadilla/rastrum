@@ -3549,7 +3549,13 @@
         "reasonNoLongerNeeded": "Ya no se necesita",
         "reasonMisconfigured": "Suscripción mal configurada",
         "reasonRetryFailedDelivery": "Reintentar entrega fallida"
-      }
+      },
+      "listHeading": "Webhooks",
+      "enabledOn": "activo",
+      "enabledOff": "inactivo",
+      "deliveriesLoading": "Cargando entregas…",
+      "selectEvent": "Elige al menos un evento.",
+      "inFlight": "Hay otra acción en curso."
     },
     "plantnetQuota": {
       "title": "Cuota PlantNet",
@@ -3644,7 +3650,9 @@
       },
       "bulk": {
         "doneCount": "Reconocidos {count} registros.",
-        "capHit": "Llegaste al límite de 1000. Vuelve a ejecutar para reconocer más."
+        "capHit": "Llegaste al límite de 1000. Vuelve a ejecutar para reconocer más.",
+        "scope": "Filtros: {filters}",
+        "scopeAll": "Sin filtros: se aplicará a TODAS las filas sin reconocer."
       },
       "topCodes": "Códigos más frecuentes",
       "filterByCode": "Filtrar por código"
@@ -3721,7 +3729,9 @@
       "colMime": "MIME",
       "colSize": "Tamaño",
       "colState": "Estado",
-      "drillR2Url": "URL R2"
+      "drillR2Url": "URL R2",
+      "cellDeleted": "borrado",
+      "cellActive": "activo"
     },
     "followsView": {
       "title": "Seguimientos",
@@ -3772,7 +3782,8 @@
       "colArea": "Área (km²)",
       "colObsCount": "Observaciones",
       "drillView": "Abrir proyecto",
-      "drillObs": "Observaciones etiquetadas"
+      "drillObs": "Observaciones etiquetadas",
+      "drillSpecies": "Lista de especies"
     },
     "taxonChangesView": {
       "title": "Cambios de taxón",
@@ -3854,7 +3865,62 @@
     "expert_apps_approve": "Aprobar",
     "expert_apps_reject": "Rechazar",
     "expert_apps_approved_toast": "Solicitud aprobada.",
-    "expert_apps_rejected_toast": "Solicitud rechazada."
+    "expert_apps_rejected_toast": "Solicitud rechazada.",
+    "api_col_date": "Fecha",
+    "api_col_provider": "Proveedor",
+    "api_used_of_quota": "Usado / Cuota",
+    "api_pct_remaining": "{pct}% usado · {remaining} restantes",
+    "api_7d_usage": "Uso en 7 días",
+    "badges_retired": "retirada",
+    "bans_active": "activa",
+    "bans_lifted": "levantada",
+    "placeholder_user_id": "ID de usuario",
+    "comments_hidden": "Oculto",
+    "comments_locked": "Bloqueado",
+    "comments_visible": "Visible",
+    "role_admin": "Administración",
+    "role_moderator": "Moderación",
+    "role_expert": "Experto",
+    "role_researcher": "Investigador",
+    "role_researcher_short": "investigador",
+    "role_revoke": "Revocar",
+    "credentials_heading": "Credencial de investigador",
+    "activity_research_grade": "Grado de investigación",
+    "activity_trust_score": "Puntuación de confianza",
+    "users_email_confirmed": "(confirmado {date})",
+    "users_identity_dates": "añadida {added} · último acceso {last}",
+    "users_identity_unavailable": "Información de identidad no disponible",
+    "cron_empty": "No hay trabajos cron. Comprueba que pg_cron está activado y que los trabajos de rastrum están programados.",
+    "cron_force_run": "Forzar ejecución",
+    "text_session_expired": "La sesión expiró. Vuelve a iniciar sesión.",
+    "text_not_signed_in": "No has iniciado sesión.",
+    "text_user_id_required": "El ID de usuario es obligatorio.",
+    "text_reason_min_chars": "El motivo debe tener al menos 5 caracteres.",
+    "text_action_failed": "La acción falló.",
+    "obs_hidden_chip": "oculta",
+    "obs_hidden_by_admin": "Ocultada por la administración",
+    "obs_visible_public": "Visible al público",
+    "placeholder_user": "ID o @usuario",
+    "ev_open_in_queue": "Abrir en la cola →",
+    "flagq_type_user": "Persona",
+    "flagq_type_observation": "Observación",
+    "flagq_type_photo": "Foto",
+    "flagq_type_identification": "Identificación",
+    "flagq_type_comment": "Comentario",
+    "karma_bucket_n": "Grupo {bucket}",
+    "nav_soon": "pronto",
+    "sync_filter_error_placeholder": "Filtrar por texto del error…",
+    "sync_days_one": "{n} día",
+    "sync_days_other": "{n} días",
+    "badges_award_missing": "Escribe el ID de usuario y un motivo (al menos 5 caracteres).",
+    "taxa_protected": "protegida",
+    "taxa_endemic_mx": "endémica MX",
+    "taxa_cites_appendix": "Apéndice {n}",
+    "taxa_flag_cites": "Apéndice CITES (I/II/III)",
+    "taxa_flag_iucn": "Categoría UICN (EX/EW/CR/EN/VU/NT/LC/DD/NE)",
+    "audit_reason_label": "Motivo:",
+    "audit_before": "Antes",
+    "audit_after": "Después"
   },
   "projects": {
     "title": "Proyectos",

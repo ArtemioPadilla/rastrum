@@ -11,7 +11,7 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-6xl">
+<section class="max-w-6xl" data-label-hidden={tr.console.comments_hidden} data-label-locked={tr.console.comments_locked} data-label-visible={tr.console.comments_visible} data-title-hide={tr.console.modcom_action_hide} data-title-unhide={tr.console.modcom_action_unhide} data-title-lock={tr.console.modcom_action_lock} data-title-unlock={tr.console.modcom_action_unlock}>
   <div id="modcom-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
@@ -112,6 +112,7 @@ const tr = t(lang);
 />
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { memberNames } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
@@ -133,6 +134,8 @@ const tr = t(lang);
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+  const comLabels = document.querySelector<HTMLElement>('section[data-label-hidden]')?.dataset ?? {};
+
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
   }
@@ -209,8 +212,8 @@ const tr = t(lang);
     ul.innerHTML = allComments.map(c => {
       const isSelected = c.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const author = c.users?.username ? `@${c.users.username}` : c.author_id.slice(0, 8);
-      const hiddenChip = c.deleted_at ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">hidden</span>` : '';
-      const lockedChip = c.locked ? `<span class="inline-block text-[9px] rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">locked</span>` : '';
+      const hiddenChip = c.deleted_at ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(comLabels.labelHidden ?? '')}</span>` : '';
+      const lockedChip = c.locked ? `<span class="inline-block text-[9px] rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(comLabels.labelLocked ?? '')}</span>` : '';
       const bodyPreview = c.body.length > 80 ? c.body.slice(0, 80) + '…' : c.body;
       return `<li data-comment-id="${escHtml(c.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="flex items-center gap-1 mb-0.5">${hiddenChip}${lockedChip}<span class="text-[10px] text-zinc-600 dark:text-zinc-300">${escHtml(author)}</span></div>
@@ -245,13 +248,13 @@ const tr = t(lang);
 
     const statusEl = document.getElementById('modcom-detail-status')!;
     if (c.deleted_at) {
-      statusEl.textContent = 'Hidden';
+      statusEl.textContent = comLabels.labelHidden ?? '';
       statusEl.className = 'font-medium text-red-600 dark:text-red-400';
     } else if (c.locked) {
-      statusEl.textContent = 'Locked';
+      statusEl.textContent = comLabels.labelLocked ?? '';
       statusEl.className = 'font-medium text-amber-700 dark:text-amber-400';
     } else {
-      statusEl.textContent = 'Visible';
+      statusEl.textContent = comLabels.labelVisible ?? '';
       statusEl.className = 'font-medium text-emerald-700 dark:text-emerald-400';
     }
 
@@ -300,7 +303,7 @@ const tr = t(lang);
     const hideBtn = (ev.target as HTMLElement).closest<HTMLElement>('#modcom-action-hide');
     if (hideBtn && selectedId) {
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-modcom', title: 'Hide comment', action: 'comment.hide', payload: { comment_id: selectedId } },
+        detail: { id: 'console-slideover-modcom', title: comLabels.titleHide ?? '', action: 'comment.hide', payload: { comment_id: selectedId } },
       }));
       return;
     }
@@ -308,7 +311,7 @@ const tr = t(lang);
     const unhideBtn = (ev.target as HTMLElement).closest<HTMLElement>('#modcom-action-unhide');
     if (unhideBtn && selectedId) {
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-modcom', title: 'Unhide comment', action: 'comment.unhide', payload: { comment_id: selectedId } },
+        detail: { id: 'console-slideover-modcom', title: comLabels.titleUnhide ?? '', action: 'comment.unhide', payload: { comment_id: selectedId } },
       }));
       return;
     }
@@ -316,7 +319,7 @@ const tr = t(lang);
     const lockBtn = (ev.target as HTMLElement).closest<HTMLElement>('#modcom-action-lock');
     if (lockBtn && selectedId) {
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-modcom', title: 'Lock thread', action: 'comment.lock', payload: { comment_id: selectedId } },
+        detail: { id: 'console-slideover-modcom', title: comLabels.titleLock ?? '', action: 'comment.lock', payload: { comment_id: selectedId } },
       }));
       return;
     }
@@ -324,7 +327,7 @@ const tr = t(lang);
     const unlockBtn = (ev.target as HTMLElement).closest<HTMLElement>('#modcom-action-unlock');
     if (unlockBtn && selectedId) {
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-modcom', title: 'Unlock thread', action: 'comment.unlock', payload: { comment_id: selectedId } },
+        detail: { id: 'console-slideover-modcom', title: comLabels.titleUnlock ?? '', action: 'comment.unlock', payload: { comment_id: selectedId } },
       }));
       return;
     }
@@ -336,7 +339,7 @@ const tr = t(lang);
 
     const session = await getCachedSession();
     if (!session?.access_token) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
 
