@@ -1,8 +1,6 @@
 {
   "src/components/AdminExpertsView.astro": 2,
   "src/components/console/ExpertApplicationsBrowser.astro": 1,
-  "src/components/home/HomeObservadorDelMes.astro": 2,
-  "src/components/PITsView.astro": 1,
   "src/components/StreakRemindersSection.astro": 1,
   "src/components/ValidationDashboardView.astro": 3,
   "src/components/ValidationQueueView.astro": 3,
