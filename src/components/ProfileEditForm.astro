@@ -159,6 +159,14 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
           <p class="text-xs text-amber-700 dark:text-amber-400 hidden" data-helper-off>{tr.profile.community_visible_disabled}</p>
         </div>
       </label>
+      <div>
+        <label for="pe-location-precision" class="text-sm font-medium text-zinc-700 dark:text-zinc-300">{tr.profile.location_precision_default}</label>
+        <select id="pe-location-precision" name="location_precision_default" disabled class="mt-1 block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm">
+          <option value="approx">{tr.observe.precision_approx}</option>
+          <option value="exact">{tr.observe.precision_exact}</option>
+        </select>
+        <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{tr.profile.location_precision_default_hint}</p>
+      </div>
     </fieldset>
 
     <!-- #869: Birthday Naturalist badge — optional, private, year is stripped -->
@@ -411,6 +419,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import type { UserProfile } from '../lib/types';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
+  import { asPrecision, readMyLocationDefault, saveMyLocationDefault } from '../lib/location-precision';
 
   const form = document.getElementById('edit-form') as HTMLFormElement | null;
   const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
@@ -506,6 +515,13 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     if (tzSelect) tzSelect.value = profile.timezone ?? '';
     (form.elements.namedItem('gamification_opt_in') as HTMLInputElement).checked = profile.gamification_opt_in;
     (form.elements.namedItem('community_visible') as HTMLInputElement).checked = !profile.hide_from_leaderboards;
+    // Enabled only once read: a save must never replace an unread choice.
+    const precisionSelect = form.elements.namedItem('location_precision_default') as HTMLSelectElement | null;
+    void readMyLocationDefault().then((value) => {
+      if (!precisionSelect || !value) return;
+      precisionSelect.value = value;
+      precisionSelect.disabled = false;
+    });
     // #869: birthday (optional) — show only YYYY-MM-DD from the stored date
     const bdayInput = form.elements.namedItem('birthday') as HTMLInputElement | null;
     if (bdayInput) bdayInput.value = (profile as unknown as Record<string,string>).birthday ?? '';
@@ -572,8 +588,23 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     const user = await getCachedUser();
     if (!user) return;
 
-    const { error } = await supabase.from('users').update(payload).eq('id', user.id);
+    // A disabled select (its value unread) is not in FormData: left as saved.
+    const precision = data.get('location_precision_default');
+    const [{ error }, precisionError] = await Promise.all([
+      supabase.from('users').update(payload).eq('id', user.id),
+      precision ? saveMyLocationDefault(asPrecision(precision)).then(() => null, (e: unknown) => e) : Promise.resolve(null),
+    ]);
     invalidateMyProfile();
+    if (!error && precisionError) {
+      console.warn(`[rastrum] location default not saved (${errorCode(precisionError)})`);
+      saveBtn.disabled = false;
+      btnLabel.textContent = ORIGINAL;
+      if (err) {
+        err.textContent = document.getElementById('profile-edit-root')?.dataset.saveError ?? '';
+        err.classList.remove('hidden');
+      }
+      return;
+    }
 
     saveBtn.disabled = false;
     btnLabel.textContent = ORIGINAL;

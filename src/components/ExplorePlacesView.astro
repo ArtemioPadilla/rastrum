@@ -39,6 +39,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
   data-label-filter-custom={page.filter_custom}
   data-label-filter-community={page.filter_community}
   data-label-empty={page.empty}
+  data-label-empty-zones={page.empty_zones}
   data-label-loading={page.loading}
   data-label-obs-count={page.obs_count}
   data-label-species-count={page.species_count}
@@ -152,6 +153,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     obsCount:        root.dataset.labelObsCount!,
     speciesCount:    root.dataset.labelSpeciesCount!,
     empty:           root.dataset.labelEmpty!,
+    emptyZones:      root.dataset.labelEmptyZones!,
     prev:            root.dataset.labelPrev!,
     next:            root.dataset.labelNext!,
     pageOf:          root.dataset.labelPageOf!,
@@ -292,7 +294,8 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     }
     hideLoadError(loadErrEl);
     if (!data || data.length === 0) {
-      emptyEl.textContent = labels.empty;
+      // Zones come only from observations shared exact: say why there are few.
+      emptyEl.textContent = typeFilter === 'h3_cell' && !searchQuery ? labels.emptyZones : labels.empty;
       emptyEl.classList.remove('hidden');
       return;
     }
