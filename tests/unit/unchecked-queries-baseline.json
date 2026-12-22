@@ -37,7 +37,6 @@
   "src/components/home/HomeObservadorDelMes.astro": 2,
   "src/components/home/HomeRecent.astro": 1,
   "src/components/HomeWidgets.astro": 4,
-  "src/components/InboxView.astro": 5,
   "src/components/KarmaLeaderboardView.astro": 7,
   "src/components/MyObservationsView.astro": 4,
   "src/components/OnboardingTour.astro": 2,
