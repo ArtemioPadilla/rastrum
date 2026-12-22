@@ -1,8 +1,10 @@
 ---
 import AnalyticsConsentSettings from './AnalyticsConsentSettings.astro';
+import { getLocalizedPath, routes } from '../i18n/utils';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const isEs = lang === 'es';
+const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-3xl">
@@ -36,7 +38,7 @@ const isEs = lang === 'es';
     <li><strong>{isEs ? 'Coordenadas GPS' : 'GPS coordinates'}</strong>{isEs ? ' cuando das permiso de ubicación (o las extraemos del EXIF de la foto).' : ' when you grant location access (or extract them from a photo\'s EXIF metadata).'}</li>
     <li><strong>{isEs ? 'Metadatos de observación' : 'Observation metadata'}</strong>{isEs ? ' — la fecha, hábitat, clima, tipo de evidencia, notas de texto libre que escribas.' : ' — the timestamp, habitat, weather, evidence type, any free-text notes you write.'}</li>
     <li><strong>{isEs ? 'Marcas de sincronización' : 'Sync timestamps'}</strong>{isEs ? ' — cuándo se creó cada observación y cuándo se sincronizó por última vez.' : ' — when each observation was created and last synced.'}</li>
-    <li><strong>{isEs ? 'Dirección IP y user agent' : 'IP address and user agent'}</strong>{isEs ? ' — capturados por los logs de auth/access de Supabase y los logs de borde de Cloudflare R2 al servir solicitudes.' : ' — captured by Supabase auth/access logs and Cloudflare\'s R2 edge logs in the normal course of serving requests.'}</li>
+    <li><strong>{isEs ? 'Dirección IP y user agent' : 'IP address and user agent'}</strong>{isEs ? ' — los registran GitHub Pages (que sirve este sitio), Supabase y Cloudflare al responder cada solicitud.' : ' — logged by GitHub Pages (which serves this site), Supabase and Cloudflare when they answer each request.'}</li>
     <li><strong>{isEs ? 'Telemetría del service worker' : 'Service-worker telemetry'}</strong>{isEs ? ' — tu navegador nos dice indirectamente (vía fallos de fetch, cache misses) cuándo corre la ruta offline. No la asociamos a tu cuenta.' : ' — your browser tells us indirectly (via fetch failures, cache misses) when the offline path runs. We do not pair this with your account.'}</li>
   </ul>
   <h3>{isEs ? 'Analíticas de uso (opcionales)' : 'Usage analytics (optional)'}</h3>
@@ -58,6 +60,7 @@ const isEs = lang === 'es';
   </p>
 
   <h2>{isEs ? 'A dónde van' : 'Where it goes'}</h2>
+  <div class="overflow-x-auto" tabindex="0" role="region" aria-label={isEs ? 'Dónde viven tus datos' : 'Where your data lives'}>
   <table>
     <thead>
       <tr>
@@ -99,23 +102,13 @@ const isEs = lang === 'es';
       </tr>
     </tbody>
   </table>
-  <p>{isEs ? 'Cuando pides una identificación de especie:' : 'When you ask for a species identification:'}</p>
+  </div>
+  <h3>{isEs ? 'Cuando pides una identificación' : 'When you ask for an identification'}</h3>
   <ul>
-    <li>{isEs
-      ? 'Una foto puede enviarse a la API de '
-      : 'A photo may be sent to the '}<strong>PlantNet</strong>{isEs
-      ? ' — solo cuando disparas una identificación, solo la imagen, y solo si hay una clave configurada.'
-      : ' API — only when you trigger an ID run, only the image, and only if a key is configured.'}</li>
-    <li>{isEs
-      ? 'Una foto puede enviarse a la API '
-      : 'A photo may be sent to the '}<strong>{isEs ? 'Anthropic Claude' : 'Anthropic Claude API'}</strong>{isEs
-      ? ' — solo cuando trajiste tu propia clave (BYO) en Perfil → Editar. La clave se guarda en localStorage del navegador y se reenvía por llamada. Los servidores de Rastrum nunca la guardan ni la registran.'
-      : ' — only when you have brought your own (BYO) key in Profile → Edit. The key is stored in your browser\'s localStorage and forwarded per call. Rastrum servers never store it or log it.'}</li>
-    <li>{isEs
-      ? 'El audio se procesa siempre '
-      : 'Audio is only ever processed '}<strong>{isEs ? 'en tu dispositivo' : 'on your device'}</strong>{isEs
-      ? ' por BirdNET-Lite (el modelo se descarga una vez al navegador; la inferencia corre localmente).'
-      : ' by BirdNET-Lite (the model is downloaded once to your browser; inference runs locally).'}</li>
+    <li><strong>Pl@ntNet</strong>{isEs ? ' — la foto pasa por el servidor de Rastrum, que la envía a Pl@ntNet. No se envían tu ubicación, tu nombre ni tu cuenta. Funciona también sin iniciar sesión.' : ' — the photo goes through Rastrum\'s server, which sends it to Pl@ntNet. Your location, name and account are not sent. It also works without signing in.'}</li>
+    <li><strong>{isEs ? 'Proveedores de IA' : 'AI providers'}</strong>{isEs ? ' (Anthropic, OpenAI, Google, Microsoft Azure o Amazon Bedrock) — reciben la foto y, a veces, el lugar aproximado (cuadrícula de unos 22 km), solo si usas tu propia clave, si alguien patrocina tus identificaciones o si hay cupo en el fondo comunitario. Qué proveedor es depende de la clave que se use.' : ' (Anthropic, OpenAI, Google, Microsoft Azure or Amazon Bedrock) — they get the photo and sometimes an approximate place (a grid of about 22 km), only if you use your own key, if someone sponsors your identifications, or if the community pool has capacity. Which provider it is depends on the key in use.'}</li>
+    <li><strong>{isEs ? 'Tus propias claves' : 'Your own keys'}</strong>{isEs ? ' — se guardan en tu navegador y se usan en cada llamada. Los servidores de Rastrum no las guardan ni las registran. Si en cambio donas o patrocinas una clave, esa sí se guarda cifrada en Supabase hasta que la retires.' : ' — kept in your browser and used on each call. Rastrum\'s servers do not store or log them. If you donate or sponsor a key instead, that one is stored encrypted in Supabase until you withdraw it.'}</li>
+    <li><strong>{isEs ? 'Audio' : 'Audio'}</strong>{isEs ? ' — se procesa siempre en tu dispositivo con BirdNET-Lite; el modelo se descarga una vez.' : ' — always processed on your device with BirdNET-Lite; the model is downloaded once.'}</li>
   </ul>
   <p>
     {isEs
@@ -128,6 +121,93 @@ const isEs = lang === 'es';
     <li>Phi-3.5-vision ({isEs ? 'foto, fallback de visión LLM' : 'photo, fallback vision LLM'})</li>
     <li>Llama-3.2-1B ({isEs ? 'texto, usado por la página de chat para redactar respuestas' : 'text, used by the chat page to phrase replies'})</li>
   </ul>
+
+  <h3>{isEs ? 'Servicios externos que usa Rastrum' : 'Outside services Rastrum uses'}</h3>
+  <p>{isEs ? 'Algunas partes de Rastrum las sirven otras organizaciones. Cuando tu navegador las contacta, ven tu dirección IP, como cualquier sitio que visitas.' : 'Other organizations serve some parts of Rastrum. When your browser contacts them they see your IP address, like any site you visit.'}</p>
+  <div class="overflow-x-auto" tabindex="0" role="region" aria-label={isEs ? 'Servicios externos' : 'Outside services'}>
+  <table>
+    <thead>
+      <tr>
+        <th>{isEs ? 'Servicio' : 'Service'}</th>
+        <th>{isEs ? 'Cuándo' : 'When'}</th>
+        <th>{isEs ? 'Qué recibe' : 'What it gets'}</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>GitHub Pages</td>
+        <td>{isEs ? 'Al abrir cualquier página' : 'When you open any page'}</td>
+        <td>{isEs ? 'Tu IP y la página' : 'Your IP and the page'}</td>
+      </tr>
+      <tr>
+        <td>Supabase</td>
+        <td>{isEs ? 'Al leer o guardar datos e iniciar sesión' : 'When reading or saving data and signing in'}</td>
+        <td>{isEs ? 'Tu IP y lo que guardas' : 'Your IP and what you save'}</td>
+      </tr>
+      <tr>
+        <td>Cloudflare R2 (media.rastrum.org)</td>
+        <td>{isEs ? 'Al ver o subir fotos y audio, y al bajar modelos y mapas' : 'When viewing or uploading photos and audio, and downloading models and maps'}</td>
+        <td>{isEs ? 'Tu IP y el archivo' : 'Your IP and the file'}</td>
+      </tr>
+      <tr>
+        <td>OpenFreeMap</td>
+        <td>{isEs ? 'Al ver un mapa' : 'When you look at a map'}</td>
+        <td>{isEs ? 'Tu IP y la zona que miras' : 'Your IP and the area you look at'}</td>
+      </tr>
+      <tr>
+        <td>MapLibre (demotiles.maplibre.org)</td>
+        <td>{isEs ? 'Al ver el mapa de observaciones: letras y mapa de la línea de tiempo' : 'When you look at the observations map: fonts and the timeline map'}</td>
+        <td>{isEs ? 'Tu IP' : 'Your IP'}</td>
+      </tr>
+      <tr>
+        <td>Esri World Imagery</td>
+        <td>{isEs ? 'Al elegir la vista de satélite' : 'When you choose the satellite view'}</td>
+        <td>{isEs ? 'Tu IP y la zona que miras' : 'Your IP and the area you look at'}</td>
+      </tr>
+      <tr>
+        <td>Open-Meteo</td>
+        <td>{isEs ? 'Al mostrar el clima en el inicio y al completar el clima de una observación' : 'When showing the weather on the home page and filling in an observation\'s weather'}</td>
+        <td>{isEs ? 'El lugar aproximado (unos 11 km en el inicio, unos 22 km en observaciones) y, para el inicio, tu IP' : 'An approximate place (about 11 km on the home page, about 22 km for observations) and, for the home page, your IP'}</td>
+      </tr>
+      <tr>
+        <td>GBIF</td>
+        <td>{isEs ? 'Al escribir el nombre de una especie' : 'When you type a species name'}</td>
+        <td>{isEs ? 'Tu IP y lo que escribes' : 'Your IP and what you type'}</td>
+      </tr>
+      <tr>
+        <td>Hugging Face</td>
+        <td>{isEs ? 'Al descargar algunos modelos de IA para tu dispositivo' : 'When you download some AI models to your device'}</td>
+        <td>{isEs ? 'Tu IP y el modelo' : 'Your IP and the model'}</td>
+      </tr>
+      <tr>
+        <td>goQR.me (api.qrserver.com)</td>
+        <td>{isEs ? 'Al generar el código QR de un punto de observación (PIT)' : 'When making the QR code of an observation point (PIT)'}</td>
+        <td>{isEs ? 'Tu IP y el enlace del punto' : 'Your IP and the point\'s link'}</td>
+      </tr>
+      <tr>
+        <td>Google, GitHub</td>
+        <td>{isEs ? 'Solo si eliges iniciar sesión con ellos' : 'Only if you choose to sign in with them'}</td>
+        <td>{isEs ? 'Que inicias sesión en Rastrum' : 'That you are signing in to Rastrum'}</td>
+      </tr>
+      <tr>
+        <td>{isEs ? 'Tu navegador (Google, Mozilla, Apple…)' : 'Your browser\'s maker (Google, Mozilla, Apple…)'}</td>
+        <td>{isEs ? 'Solo si activas las notificaciones push' : 'Only if you turn on push notifications'}</td>
+        <td>{isEs ? 'El aviso, cifrado' : 'The notification, encrypted'}</td>
+      </tr>
+      <tr>
+        <td>Resend</td>
+        <td>{isEs ? 'Al enviarte un correo' : 'When we email you'}</td>
+        <td>{isEs ? 'Tu correo y el mensaje' : 'Your email address and the message'}</td>
+      </tr>
+      <tr>
+        <td>PostHog</td>
+        <td>{isEs ? 'Solo si aceptas las analíticas' : 'Only if you accept analytics'}</td>
+        <td>{isEs ? 'Páginas vistas y uso de funciones, sin tu cuenta' : 'Page views and feature use, without your account'}</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p>{isEs ? 'Las fotos y videos que publicas se guardan sin la ubicación que la cámara escribe dentro del archivo.' : 'Photos and videos you publish are stored without the location the camera writes inside the file.'}</p>
 
   <h2>{isEs ? 'Especies sensibles y oscurecimiento de coordenadas' : 'Sensitive species and coordinate obscuration'}</h2>
   <p>
@@ -154,30 +234,15 @@ const isEs = lang === 'es';
   </ul>
   <p>{isEs ? 'Este trabajo está en etapas iniciales. Esperamos que evolucione conforme se forme el consejo asesor CARI y comunidades aliadas definan lo que necesitan.' : 'This work is in early stages. Expect it to evolve as the CARI advisory council forms and partner communities define what they need.'}</p>
 
-  <h2>{isEs ? 'Derecho a eliminar' : 'Right to delete'}</h2>
-  <p>{isEs ? 'Puedes eliminar tu cuenta en cualquier momento:' : 'You can delete your account at any time:'}</p>
+  <h2 id="delete">{isEs ? 'Eliminar tus datos' : 'Deleting your data'}</h2>
+  <p>{isEs ? 'Puedes eliminar tú mismo cualquier observación o foto tuya: abre la observación y ve a "Gestiona tu observación".' : 'You can delete any observation or photo of yours: open the observation and go to "Manage your observation".'}</p>
+  <p>{isEs ? 'Todavía no hay un botón para eliminar la cuenta completa; se hace a mano, a petición tuya:' : 'There is no button to delete a whole account yet; it is done by hand, when you ask:'}</p>
   <ol>
-    <li>{isEs ? 'Inicia sesión.' : 'Sign in.'}</li>
-    <li>{isEs ? 'Ve a ' : 'Go to '}<code>/{lang === 'es' ? 'perfil/editar' : 'profile/edit'}/</code>.</li>
-    <li>{isEs ? 'Haz clic en ' : 'Click '}<strong>{isEs ? 'Eliminar cuenta' : 'Delete account'}</strong>.</li>
+    <li>{isEs ? 'Si quieres conservar tus datos, descárgalos primero en ' : 'If you want to keep your data, download it first at '}<a href={exportHref}>{isEs ? 'Exportar' : 'Export'}</a>{isEs ? ' (Darwin Core, en CSV o ZIP). Las fotos no van incluidas.' : ' (Darwin Core, as CSV or ZIP). Photos are not included.'}</li>
+    <li><a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'Abre un issue en GitHub' : 'Open an issue on GitHub'}</a>{isEs ? ' con tu nombre de usuario de Rastrum y nada más: los issues son públicos, así que no escribas tu correo ni otros datos personales.' : ' with your Rastrum username and nothing else: issues are public, so do not write your email or other personal details.'}</li>
+    <li>{isEs ? 'Di si quieres que tus observaciones se eliminen o que se queden sin tu nombre. Antes de borrar comprobamos que la cuenta es tuya.' : 'Say whether you want your observations deleted or kept without your name. Before deleting we check that the account is yours.'}</li>
   </ol>
-  <p>{isEs ? 'Cuando lo hagas:' : 'When you do:'}</p>
-  <ul>
-    <li>{isEs ? 'Tu fila en ' : 'Your '}<code>auth.users</code>{isEs ? ' se elimina.' : ' row is removed.'}</li>
-    <li>{isEs ? 'Tus observaciones se anonimizan — el vínculo de la fila a tu user id se rompe, pero las observaciones permanecen (porque pueden estar licenciadas a otros bajo CC-BY-4.0 / CC0 / CC-BY-NC y citarlas depende de que sigan existiendo).' : 'Your observations are anonymised — the link from observation rows to your user id is severed, but the observations themselves remain (because they may have been licensed to others under CC-BY-4.0 / CC0 / CC-BY-NC and citing them depends on the data continuing to exist).'}</li>
-    <li>{isEs ? 'Tus fotos en R2 se ponen en cola para eliminarse en 30 días. Los clips de audio se eliminan inmediatamente.' : 'Your photos in R2 are queued for deletion within 30 days. Audio clips are deleted immediately.'}</li>
-    <li>{isEs ? 'Las identificaciones y comentarios que hiciste se conservan pero se anonimizan.' : 'Identifications and comments you made are kept but anonymised.'}</li>
-  </ul>
-  <p>
-    {isEs ? 'Si quieres una ' : 'If you want a '}<strong>{isEs ? 'exportación completa antes de eliminar' : 'full export before deleting'}</strong>{isEs ? ', usa ' : ', use '}<code>/{lang === 'es' ? 'perfil/exportar' : 'profile/export'}/</code>{isEs ? ' primero — eso te da un CSV Darwin Core más un ZIP de tus medios.' : ' first — that hands you a Darwin Core CSV plus a ZIP of your media.'}
-  </p>
-  <p>
-    {isEs
-      ? 'Si necesitas que observaciones que ya publicaste se eliminen completamente (no solo anonimizadas), '
-      : 'If you need observations that you have already published completely removed (not just anonymised), '}
-    <a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'abre un issue' : 'open an issue'}</a>
-    {isEs ? ' y trabajamos contigo el alcance correcto.' : ' and we will work with you on the right scope.'}
-  </p>
+  <p>{isEs ? 'Lo que otras personas ya descargaron bajo la licencia que elegiste no podemos retirarlo.' : 'We cannot take back what other people already downloaded under the licence you chose.'}</p>
 
   <h2>{isEs ? 'Cookies y almacenamiento local' : 'Cookies and local storage'}</h2>
   <p>{isEs ? 'Rastrum usa ' : 'Rastrum uses '}<code>localStorage</code>{isEs ? ' (no cookies) para:' : ' (not cookies) for:'}</p>
@@ -199,7 +264,7 @@ const isEs = lang === 'es';
   <h2>{isEs ? 'Contacto' : 'Contact'}</h2>
   <p>{isEs ? 'Para reportar un problema de privacidad, pedir una exportación, solicitar una eliminación o reportar una sospecha de filtración:' : 'To raise a privacy issue, ask for an export, request a deletion, or report a suspected leak:'}</p>
   <ul>
-    <li>{isEs ? 'Abre un issue en ' : 'Open an issue at '}<a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">github.com/ArtemioPadilla/rastrum/issues</a>{isEs ? ' — issues públicos para preguntas generales, advisories de seguridad para temas sensibles (usa el enlace "Report a vulnerability" en la pestaña Security del repo).' : ' — public issues for general questions, security advisories for sensitive matters (use the "Report a vulnerability" link in that repo\'s Security tab).'}</li>
+    <li>{isEs ? 'Abre un issue en ' : 'Open an issue at '}<a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">github.com/ArtemioPadilla/rastrum/issues</a>{isEs ? '. Los issues son públicos: si el tema es delicado, di solo que necesitas un canal privado, sin detalles ni datos personales.' : '. Issues are public: if the matter is sensitive, just say you need a private channel, without details or personal data.'}</li>
     <li>{isEs ? 'Para preguntas urgentes de privacidad, menciona ' : 'For urgent privacy questions, mention '}<code>@ArtemioPadilla</code>{isEs ? ' directamente en un issue.' : ' directly in an issue.'}</li>
   </ul>
   <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>

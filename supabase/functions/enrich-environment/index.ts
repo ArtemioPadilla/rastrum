@@ -27,6 +27,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { withErrorReporting, recordFunctionError } from '../_shared/error-reporter.ts';
+import { coarsePoint } from '../_shared/coarse-point.ts';
 import { readPoint } from '../_shared/geo.ts';
 import { lunarPhaseAt } from '../_shared/moon.ts';
 
@@ -111,14 +112,9 @@ export async function handler(req: Request): Promise<Response> {
   const observedAt = new Date(obs.observed_at);
   const date = observedAt.toISOString().slice(0, 10);
 
-  // Open-Meteo is a third party: it gets the point on a 0.2 degree grid
-  // (the coarsest privacy grid), never the precise one, whatever this
-  // observation's privacy level is or will become once its ID lands. Daily
+  // Open-Meteo is a third party: it never gets the precise point. Daily
   // weather on a ~10-25 km model grid needs nothing finer.
-  const CELL = 0.2;
-  const round = (v: number) => Math.round(Math.round(v / CELL) * CELL * 100) / 100;
-  const lat = round(point.lat);
-  const lng = round(point.lng);
+  const { lat, lng } = coarsePoint(point);
 
   // The archive lags a few days behind; recent dates come from the forecast
   // API, which serves the recent past. Both are CC BY 4.0. Daily totals in
