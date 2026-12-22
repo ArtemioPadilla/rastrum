@@ -2692,4 +2692,48 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- Test obs-sync: the exact write the client makes when it syncs an
+-- observation (src/lib/observation-write.ts: insert, then update by id on a
+-- replay) works for the signed-in owner, with every column sync.ts sends.
+-- Clients have no SELECT on `location` (#1219), so an upsert is refused:
+-- that is what broke syncing for everyone from #1219 until this test.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a2000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  v_id CONSTANT uuid := 'a2000000-0000-0000-0000-00000000f001';
+  v_uid CONSTANT uuid := 'a2000000-0000-0000-0000-0000000000a1';
+  n int;
+BEGIN
+  INSERT INTO public.observations (
+    id, observer_id, observed_at, location, accuracy_m, altitude_m,
+    location_source, habitat, weather, evidence_type, camera_station_id,
+    license, content_sensitive, notes, is_range_extension, life_stage,
+    vital_status, review_requested, sync_status, app_version, device_os)
+  VALUES (
+    v_id, v_uid, now(), 'SRID=4326;POINT(-99.1 19.4)', 5, NULL,
+    'gps', NULL, NULL, 'direct_sighting', NULL,
+    NULL, false, 'obs-sync', false, NULL,
+    NULL, false, 'synced', 'test', 'test');
+
+  -- Replay after a half-finished sync: same id, new values.
+  UPDATE public.observations
+     SET observer_id = v_uid, location = 'SRID=4326;POINT(-99.2 19.4)', notes = 'obs-sync replay'
+   WHERE id = v_id;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [obs-sync]: owner replay updated % rows, expected 1', n;
+  END IF;
+
+  BEGIN
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+    VALUES (v_id, v_uid, now(), 'SRID=4326;POINT(-99.3 19.4)', 'synced')
+    ON CONFLICT (id) DO UPDATE SET location = EXCLUDED.location;
+    RAISE EXCEPTION 'FAIL [obs-sync]: upsert of location was allowed, so clients can read precise locations again';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
 ROLLBACK;
