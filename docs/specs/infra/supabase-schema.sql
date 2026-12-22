@@ -3694,6 +3694,62 @@ DROP POLICY IF EXISTS follows_owner_delete ON public.follows;
 CREATE POLICY follows_owner_delete ON public.follows FOR DELETE
   USING (follower_id = auth.uid() OR followee_id = auth.uid());
 
+-- Approval is the followee's to give. Every client write runs as the
+-- signed-in user (the follow Edge Function forwards the caller's JWT), and
+-- RLS lets a follower insert or update their own row, so the rules live
+-- here: a follower's edge that needs approval (collaborator tier, or a
+-- private profile) is stored as pending whatever the request says, the
+-- followee may only accept or keep it, and neither side may move an edge to
+-- another pair of users. Writes without a JWT (service_role, cron, admin)
+-- are left alone.
+CREATE OR REPLACE FUNCTION public.follows_approval_guard()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_needs_approval boolean;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND (NEW.follower_id IS DISTINCT FROM OLD.follower_id
+                           OR NEW.followee_id IS DISTINCT FROM OLD.followee_id) THEN
+    RAISE EXCEPTION 'follows: an edge cannot be moved to other users'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND v_uid = OLD.followee_id AND v_uid <> OLD.follower_id THEN
+    IF NEW.tier IS DISTINCT FROM OLD.tier
+       OR NEW.requested_at IS DISTINCT FROM OLD.requested_at THEN
+      RAISE EXCEPTION 'follows: the followee may only accept a request'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  SELECT NEW.tier = 'collaborator'
+         OR coalesce(u.profile_privacy ->> 'profile', 'signed_in') = 'private'
+    INTO v_needs_approval
+    FROM public.users u
+   WHERE u.id = NEW.followee_id;
+
+  IF coalesce(v_needs_approval, NEW.tier = 'collaborator')
+     AND NEW.status = 'accepted'
+     AND NOT (TG_OP = 'UPDATE' AND OLD.status = 'accepted' AND OLD.tier = NEW.tier) THEN
+    NEW.status := 'pending';
+    NEW.accepted_at := NULL;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS follows_approval_guard ON public.follows;
+CREATE TRIGGER follows_approval_guard
+  BEFORE INSERT OR UPDATE ON public.follows
+  FOR EACH ROW EXECUTE FUNCTION public.follows_approval_guard();
+
 -- 2) Counters on users
 ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS follower_count   integer NOT NULL DEFAULT 0,

@@ -2693,3 +2693,154 @@ END $$;
 RESET ROLE;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- follows: approval belongs to the followee. A follower's own write can
+-- auto-accept a plain follow of a public profile, but a collaborator edge or
+-- a follow of a private profile is stored pending whatever the request says;
+-- only the followee accepts it; nobody moves an edge to other users; unfollow
+-- still works. Run as `authenticated` with distinct users.
+-- policy:public.follows.follows_owner_write
+-- policy:public.follows.follows_self_manage
+-- policy:public.follows.follows_followee_update
+-- policy:public.follows.follows_owner_delete
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  fan   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000a1';
+  pub   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000b2';
+  priv  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000c3';
+  pub2  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000d4';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (fan, 'follow-fan@test.rastrum'), (pub, 'follow-pub@test.rastrum'),
+    (priv, 'follow-priv@test.rastrum'), (pub2, 'follow-pub2@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (fan, 'rls_follow_fan', 'Fan'), (pub, 'rls_follow_pub', 'Pub'),
+    (priv, 'rls_follow_priv', 'Priv'), (pub2, 'rls_follow_pub2', 'Pub2')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users
+     SET profile_privacy = jsonb_set(profile_privacy, '{profile}', '"private"')
+   WHERE id = priv;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000a1';
+
+DO $$
+DECLARE
+  fan   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000a1';
+  pub   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000b2';
+  priv  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000c3';
+  pub2  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000d4';
+  st text;
+BEGIN
+  -- Test follows-1: a plain follow of a public profile auto-accepts.
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+    VALUES (fan, pub, 'follower', 'accepted', now());
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = pub;
+  IF st <> 'accepted' THEN
+    RAISE EXCEPTION 'FAIL [follows-1]: public follow stored as %', st;
+  END IF;
+
+  -- Test follows-2: a follow of a private profile is pending, even if the
+  -- request says accepted, and through the Edge Function's upsert too.
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+    VALUES (fan, priv, 'follower', 'accepted', now());
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = priv;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-2]: private follow stored as %', st;
+  END IF;
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, requested_at, accepted_at)
+    VALUES (fan, priv, 'follower', 'accepted', now(), now())
+  ON CONFLICT (follower_id, followee_id) DO UPDATE
+    SET tier = EXCLUDED.tier, status = EXCLUDED.status,
+        requested_at = EXCLUDED.requested_at, accepted_at = EXCLUDED.accepted_at;
+  UPDATE public.follows SET status = 'accepted', accepted_at = now()
+   WHERE follower_id = fan AND followee_id = priv;
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = priv;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-2]: the follower accepted their own request (%)', st;
+  END IF;
+
+  -- Test follows-3: a collaborator edge is pending even on a public profile,
+  -- and an accepted follower edge cannot be upgraded to collaborator.
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+    VALUES (fan, pub2, 'collaborator', 'accepted', now());
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = pub2;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-3]: collaborator edge stored as %', st;
+  END IF;
+  UPDATE public.follows SET tier = 'collaborator' WHERE follower_id = fan AND followee_id = pub;
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = pub;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-3]: follower upgraded to collaborator as %', st;
+  END IF;
+
+  -- Test follows-4: an edge cannot be moved to another followee.
+  BEGIN
+    UPDATE public.follows SET followee_id = pub WHERE follower_id = fan AND followee_id = pub2;
+    RAISE EXCEPTION 'FAIL [follows-4]: follower moved an edge';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test follows-5: the followee accepts; they may not change the tier.
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000c3';
+DO $$
+DECLARE
+  fan  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000a1';
+  priv CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000c3';
+  st text;
+BEGIN
+  UPDATE public.follows SET status = 'accepted', accepted_at = now()
+   WHERE follower_id = fan AND followee_id = priv AND status = 'pending';
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = priv;
+  IF st <> 'accepted' THEN
+    RAISE EXCEPTION 'FAIL [follows-5]: the followee could not accept (%)', st;
+  END IF;
+  BEGIN
+    UPDATE public.follows SET tier = 'collaborator' WHERE follower_id = fan AND followee_id = priv;
+    RAISE EXCEPTION 'FAIL [follows-5]: the followee changed the tier';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test follows-6: unfollow (the follower deletes their edge) still works,
+-- and a third user can neither accept nor delete someone else's edge.
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.follows SET status = 'accepted'
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+  DELETE FROM public.follows
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE n int; st text;
+BEGIN
+  SELECT status INTO st FROM public.follows
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+  IF st IS DISTINCT FROM 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-6]: a third user changed someone else''s edge (%)', coalesce(st, 'deleted');
+  END IF;
+  DELETE FROM public.follows
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [follows-6]: unfollow deleted % rows', n;
+  END IF;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
