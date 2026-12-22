@@ -257,6 +257,20 @@ with a `# justification:` comment — this is the deferral mechanism, not
 a free pass. When *touching* a policy that has an allowlist entry,
 prefer migrating it to a real assertion so the backlog drains over time.
 
+**Contract gates (db-validate `contracts` job).** After the schema is
+applied, `plpgsql_check` checks every plpgsql function body in `public`
+(a body is only parsed at CREATE time, so a wrong table or column fails at
+run time), and `scripts/check-client-schema-contract.mjs` checks every
+supabase-js `.from()` / `.rpc()` call in `src/` and `supabase/functions/`
+against the catalog: tables, columns, embeds, RPC arguments, CHECK/enum
+literals, `onConflict` on a non-partial unique index, and the browser
+role's grants. Known failures are listed in
+`infra/plpgsql-check-allowlist.txt` and
+`infra/client-schema-contract-allowlist.txt`; both lists only shrink (a
+fixed entry left in the list fails the job too). A call the checker cannot
+read statically (dynamic table name, a select list built at run time) is
+counted, not judged.
+
 ### Module spec convention
 - Implementation specs live at `docs/specs/modules/NN-*.md`, numbered
   sequentially. **The module spec wins** when it disagrees with
