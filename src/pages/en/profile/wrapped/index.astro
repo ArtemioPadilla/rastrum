@@ -10,7 +10,7 @@ const lang = 'en';
   description="Review your biodiversity year — species seen, habitats visited, and more."
   lang={lang}
 >
-  <main class="min-h-screen bg-zinc-950 text-white" data-lang={lang} data-title-template="Your {year} in Rastrum · Wrapped" id="wrapped-root">
+  <div class="min-h-screen bg-zinc-950 text-white" data-lang={lang} data-title-template="Your {year} in Rastrum · Wrapped" id="wrapped-root">
     <!-- Loading -->
     <div id="wrapped-loading" class="flex flex-col items-center justify-center min-h-screen gap-4">
       <div class="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
@@ -105,7 +105,7 @@ const lang = 'en';
       <p class="text-zinc-400 text-sm">Make sure you're signed in and have observations for <span data-wrapped-year></span>.</p>
       <a href="/en/profile/" class="text-emerald-400 hover:underline text-sm">← Back to profile</a>
     </div>
-  </main>
+  </div>
 </BaseLayout>
 
 <script>

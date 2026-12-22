@@ -132,6 +132,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { placeSocialLayer } from '../lib/place-card';
   import { escapeHtml } from '../lib/escape';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
@@ -226,17 +227,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     const sppLabel   = formatLabel(labels.speciesCount, { count: (place.species_count ?? 0).toLocaleString() });
     const href       = `${placesBase}?slug=${encodeURIComponent(place.slug)}`;
 
-    // Social layer: observer count + last activity (#711)
-    const obsCountVal = place.observer_count ?? 0;
-    const observersStr = obsCountVal > 0
-      ? `👥 ${obsCountVal.toLocaleString()}`
-      : '';
-    const lastActivityStr = place.last_obs_at
-      ? `🕒 ${new Date(place.last_obs_at).toLocaleDateString(
-          lang === 'es' ? 'es-MX' : 'en-US',
-          { year: 'numeric', month: 'short' }
-        )}`
-      : '';
+    const { observersStr, lastActivityStr } = placeSocialLayer(place, lang);
 
     return `<a
       href="${href}"

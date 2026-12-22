@@ -82,6 +82,7 @@ const v = tr.pit_landing;
 <script>
   import { getSupabase } from '../lib/supabase';
   import { revealByParam } from '../lib/page-params';
+  import { qrImageUrl, trailLink } from '../lib/pits';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('pit-landing-root');
@@ -96,10 +97,6 @@ const v = tr.pit_landing;
 
     function escapeHtml(str: string): string {
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    }
-
-    function qrUrl(data: string, size = 200): string {
-      return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
     }
 
     async function loadPit(): Promise<void> {
@@ -144,9 +141,9 @@ const v = tr.pit_landing;
       const observeBase = isEs ? `/${lang}/observar/` : `/${lang}/observe/`;
       const observeUrl = `${observeBase}?lat=${pit.lat}&lng=${pit.lng}&pit=${encodeURIComponent(pit.slug)}`;
       const trailUrl = pit.trail_id
-        ? (isEs ? `/${lang}/explorar/senderos/?slug=` : `/${lang}/explore/trails/?slug=`) + encodeURIComponent(pit.trail_id)
+        ? trailLink(pit.trail_id, isEs ? 'es' : 'en')
         : null;
-      const qr = qrUrl(pit.qr_payload || window.location.href, 200);
+      const qr = qrImageUrl(pit.qr_payload || window.location.href, 200);
 
       content.innerHTML = `
         <!-- PIT badge -->

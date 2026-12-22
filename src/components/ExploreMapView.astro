@@ -158,12 +158,9 @@ const copy = {
   // ── Filter wiring ────────────────────────────────────────────────────────
   // Reads form values → updates URL params → dispatches event for ExploreMap.
 
-  export interface ExploreFilters {
-    taxon:    string;
-    dateFrom: string;
-    dateTo:   string;
-    observer: string;
-  }
+  import {
+    filtersFromParams, writeFiltersToUrl, countActiveFilters, EMPTY_EXPLORE_FILTERS, type ExploreFilters,
+  } from '../lib/explore-filters';
 
   const form     = document.getElementById('explore-filter-form')    as HTMLFormElement | null;
   const clearBtn = document.getElementById('explore-filter-clear')   as HTMLButtonElement | null;
@@ -177,18 +174,10 @@ const copy = {
   });
 
   function getFiltersFromUrl(): ExploreFilters {
-    const p = new URLSearchParams(window.location.search);
-    return {
-      taxon:    p.get('taxon')    ?? '',
-      dateFrom: p.get('dateFrom') ?? '',
-      dateTo:   p.get('dateTo')   ?? '',
-      observer: p.get('observer') ?? '',
-    };
+    return filtersFromParams(new URLSearchParams(window.location.search));
   }
 
-  function countActive(f: ExploreFilters): number {
-    return [f.taxon, f.dateFrom, f.dateTo, f.observer].filter(Boolean).length;
-  }
+  const countActive = countActiveFilters;
 
   function updateBadge(f: ExploreFilters): void {
     if (!badge) return;
@@ -204,10 +193,7 @@ const copy = {
   function applyFilters(f: ExploreFilters): void {
     // Update URL without full page reload
     const url = new URL(window.location.href);
-    if (f.taxon)    url.searchParams.set('taxon',    f.taxon);    else url.searchParams.delete('taxon');
-    if (f.dateFrom) url.searchParams.set('dateFrom', f.dateFrom); else url.searchParams.delete('dateFrom');
-    if (f.dateTo)   url.searchParams.set('dateTo',   f.dateTo);   else url.searchParams.delete('dateTo');
-    if (f.observer) url.searchParams.set('observer', f.observer); else url.searchParams.delete('observer');
+    writeFiltersToUrl(url, f);
     window.history.replaceState({}, '', url.toString());
 
     updateBadge(f);
@@ -249,7 +235,7 @@ const copy = {
 
   // Clear
   clearBtn?.addEventListener('click', () => {
-    const empty: ExploreFilters = { taxon: '', dateFrom: '', dateTo: '', observer: '' };
+    const empty: ExploreFilters = { ...EMPTY_EXPLORE_FILTERS };
     (form?.reset?.());
     applyFilters(empty);
   });
