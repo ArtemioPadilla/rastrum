@@ -116,3 +116,47 @@ for (const [level, approximate, sensitive] of [['1km', true, false], ['0.2deg', 
     await (sensitive ? expect(page.locator('#sensitive')).not : expect(page.locator('#sensitive'))).toHaveClass(/\bhidden\b/);
   });
 }
+
+// What the form shows is what is saved: drive the observe flow to the outbox.
+async function saveOneObservation(page: Page) {
+  await page.evaluate(() => {
+    const file = new File([new Uint8Array(2048)], 'call.webm', { type: 'audio/webm' });
+    document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [file] } }));
+  });
+  await page.locator('#obs2-audio-skip-continue').click({ timeout: 15_000 });
+  await expect(page.locator('#obs2-post-form')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('rastrum:mappicker-save', {
+    detail: { id: 'obs2-map', coords: { lat: 19.4326, lng: -99.1332 } },
+  })));
+  // Hermetic: nothing leaves the machine after this.
+  await page.context().setOffline(true);
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-success')).toBeVisible();
+  return page.evaluate(() => new Promise<Array<{ data: { locationPrecision?: string } }>>((resolve, reject) => {
+    const req = indexedDB.open('rastrum-v1');
+    req.onsuccess = () => {
+      const all = req.result.transaction('observations', 'readonly').objectStore('observations').getAll();
+      all.onsuccess = () => { resolve(all.result); req.result.close(); };
+      all.onerror = () => reject(all.error);
+    };
+    req.onerror = () => reject(req.error);
+  }));
+}
+
+test('the default could not be read: the form shows Approximate and saves approximate', async ({ page }) => {
+  // The saved default is exact, but its read fails (as offline would).
+  await signedIn(page, { status: 503, body: { message: 'unavailable' } });
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  await expect(checked(page, 'obs2-precision')).toHaveValue('approx');
+  const rows = await saveOneObservation(page);
+  expect(rows).toHaveLength(1);
+  expect(rows[0].data.locationPrecision).toBe('approx');
+});
+
+test('a read exact default is shown and saved as exact', async ({ page }) => {
+  await signedIn(page, { status: 200, body: { location_precision: 'exact' } });
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  await expect(checked(page, 'obs2-precision')).toHaveValue('exact');
+  const rows = await saveOneObservation(page);
+  expect(rows[0].data.locationPrecision).toBe('exact');
+});

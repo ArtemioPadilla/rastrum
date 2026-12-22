@@ -31,8 +31,8 @@ const o = t(lang).observe as unknown as Record<string, string>;
 
   const fields = Array.from(document.querySelectorAll<HTMLFieldSetElement>('fieldset[data-location-precision]'));
   if (fields.length) {
-    // Only a default actually read is marked as one (readPrecision sends it);
-    // otherwise the server applies the profile default.
+    // What the field shows is what is published: the saved default once
+    // read, else Approximate as rendered.
     void readMyLocationDefault().then((value) => {
       if (!value) return;
       for (const f of fields) {

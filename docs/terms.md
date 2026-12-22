@@ -85,7 +85,7 @@ delete it) from `/profile/observations/`.
 
 If your observation matches a species listed in NOM-059-SEMARNAT-2010 or
 CITES appendices, Rastrum will coarsen the public coordinates to
-approximately a 11 or 22 km square, and every other observation to about
+an 11 or 22 km square, and every other observation to about
 1 km unless you choose exact. Precise coordinates remain readable only to
 you (the observer).
 

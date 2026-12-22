@@ -43,19 +43,18 @@ export async function saveMyLocationDefault(value: LocationPrecision): Promise<v
   if (error) throw error;
 }
 
-
 /**
- * The choice in a LocationPrecisionField: what the person picked, or the
- * saved default the field was set to. Undefined when neither happened (not
- * signed in, the default not read yet or unreadable) or the field is not on
- * the page: the server then applies the observer's profile default, rather
- * than the field's placeholder overriding it.
+ * The choice a LocationPrecisionField shows, which is what gets published:
+ * the person's pick, else their saved default, else approximate (when the
+ * default could not be read: offline, an error, signed out), the safe side.
+ * Undefined only when the field is not on the page; the server then applies
+ * the observer's profile default.
  */
 export function readPrecision(fieldId: string): LocationPrecision | undefined {
   const field = document.getElementById(fieldId);
-  if (!field || !(field.dataset.touched || field.dataset.default)) return undefined;
+  if (!field) return undefined;
   const checked = field.querySelector<HTMLInputElement>('input[type="radio"]:checked');
-  return checked ? asPrecision(checked.value) : undefined;
+  return asPrecision(checked?.value);
 }
 
 /** Sets a LocationPrecisionField to a value. */

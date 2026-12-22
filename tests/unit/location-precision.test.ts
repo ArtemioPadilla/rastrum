@@ -15,16 +15,12 @@ describe('location precision', () => {
     for (const v of ['approx', '', null, undefined, 'EXACT', 1]) expect(asPrecision(v)).toBe('approx');
   });
 
-  it('reads the field only once it holds a choice or the saved default', () => {
-    // The placeholder alone is not sent: the server applies the profile default.
-    expect(readPrecision('p')).toBeUndefined();
-    const field = document.getElementById('p')!;
-    field.dataset.default = 'exact';
+  it('reads what the field shows; approximate when nothing else was set', () => {
+    // The default could not be read: the field shows Approximate, and that is sent.
+    expect(readPrecision('p')).toBe('approx');
     setPrecision('p', 'exact');
     expect(readPrecision('p')).toBe('exact');
-    delete field.dataset.default;
-    field.dataset.touched = '1';
-    setPrecision('p', 'approx');
+    for (const input of document.querySelectorAll<HTMLInputElement>('#p input')) input.checked = false;
     expect(readPrecision('p')).toBe('approx');
     expect(readPrecision('missing')).toBeUndefined();
   });

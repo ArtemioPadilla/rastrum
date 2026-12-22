@@ -1589,7 +1589,7 @@ document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   reviewRequested = false;
   const precisionField = document.getElementById('obs2-precision');
   if (precisionField) {
-    // Back to the saved default (or the placeholder, which is not sent).
+    // Back to the saved default, or Approximate if it was never read.
     setPrecision('obs2-precision', asPrecision(precisionField.dataset.default));
     delete precisionField.dataset.touched;
   }
