@@ -158,6 +158,16 @@ failure line names the stop that broke:
 Screenshots are uploaded as `nightly-visitor-results` (7 days); traces are
 off, so no request bodies are kept.
 
+## `npm ci` and the CUDA download
+
+`onnxruntime-node` comes in with `@huggingface/transformers`; the site never
+runs it. Its install script downloads CUDA binaries from NuGet, and when
+NuGet does not answer `npm ci` fails (`AggregateError [ETIMEDOUT]`,
+2026-12-22). Every workflow that installs the site's packages sets
+`ONNXRUNTIME_NODE_INSTALL: skip`, guarded by
+`tests/unit/npm-ci-no-cuda.test.ts`. Set the same variable on your machine
+for a faster install.
+
 ## See also
 
 - `infra/smoke-model-assets.sh` — the script itself

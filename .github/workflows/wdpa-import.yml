@@ -34,6 +34,10 @@ concurrency:
   group: wdpa-import
   cancel-in-progress: false
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   import:
     # GDAL 3.8 from the 24.04 archive is the version the import was tested with.
