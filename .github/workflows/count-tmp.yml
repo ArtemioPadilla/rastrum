@@ -25,7 +25,7 @@ jobs:
           SELECT 'c08', count(*) FROM public.observations WHERE obscure_level::text <> 'none';
           SELECT 'c09', count(*) FROM public.users WHERE NOT profile_public;
           SELECT 'c10', count(*) FROM public.users WHERE profile_privacy::text LIKE '%private%';
-          SELECT 'c11', count(DISTINCT user_id) FROM public.observations WHERE user_id IN (SELECT id FROM public.users WHERE NOT profile_public);
+          SELECT 'c11', count(DISTINCT observer_id) FROM public.observations WHERE observer_id IN (SELECT id FROM public.users WHERE NOT profile_public);
           SELECT 'c12', count(*) FROM public.expert_applications;
           ROLLBACK;
           SQL
