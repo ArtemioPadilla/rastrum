@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { loadRecent } from '../../src/lib/home-loaders';
 
-function chain(result: { data: unknown[]; error: null }) {
+function chain(result: { data: unknown[] | null; error: unknown }) {
   const builder: Record<string, unknown> = {};
   const fn = () => builder;
   builder.eq = fn; builder.order = fn; builder.limit = () => Promise.resolve(result);
@@ -58,5 +58,28 @@ describe('loadRecent fallback', () => {
     const r = await loadRecent(single, 'en', null);
     expect(r.usedLocalScope).toBe(false);
     expect(r.rows.map(x => x.id)).toEqual(['g1']);
+  });
+
+  it('throws when the read fails, so the strip can say so instead of "nothing yet"', async () => {
+    const failing = {
+      from: () => ({ select: () => chain({ data: null, error: { code: 'XX000', message: 'down' } }) }),
+    } as never;
+    await expect(loadRecent(failing, 'en', null)).rejects.toMatchObject({ code: 'XX000' });
+  });
+
+  it('a failed local read still falls back to the global strip', async () => {
+    let call = 0;
+    const c = {
+      from: () => ({
+        select: () => {
+          call += 1;
+          return call === 1
+            ? chain({ data: null, error: { code: 'XX000' } })
+            : chain({ data: [{ id: 'g1', observed_at: 'x', state_province: null, identifications: null, media_files: [] }], error: null });
+        },
+      }),
+    } as never;
+    const r = await loadRecent(c, 'en', 'MX');
+    expect(r.rows.map((x) => x.id)).toEqual(['g1']);
   });
 });
