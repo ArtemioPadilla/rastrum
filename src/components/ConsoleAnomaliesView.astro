@@ -94,6 +94,7 @@ const labelAcknowledged = aActions.acknowledged ?? 'acknowledged';
 </ConsoleSlideOver>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -311,7 +312,7 @@ const labelAcknowledged = aActions.acknowledged ?? 'acknowledged';
         detail: {
           id: detail.id,
           ok: false,
-          error: err instanceof AdminClientError ? err.message : String(err),
+          error: errorMessage(err),
         },
       }));
     }

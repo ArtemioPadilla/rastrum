@@ -241,7 +241,13 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     });
     W.addEventListener('unhandledrejection', function (ev) {
       var r = ev.reason;
-      var msg = r instanceof Error ? (r.message + '\n' + (r.stack || '')) : String(r || 'Unhandled rejection');
+      // Inline script, no imports: read .message from plain error objects too
+      // (PostgREST errors), never "[object Object]".
+      var msg = r instanceof Error
+        ? (r.message + '\n' + (r.stack || ''))
+        : (r && typeof r === 'object' && typeof r.message === 'string' && r.message)
+          ? r.message
+          : (typeof r === 'string' && r) ? r : 'Unhandled rejection';
       diag.errors.push({ ts: new Date().toISOString(), msg: msg.slice(0, 300), src: 'promise' });
       if (diag.errors.length > MAX) diag.errors.shift();
       W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();

@@ -99,6 +99,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   <ChatComposer lang={lang} observePath={observePath} />
 </div>
 <script>
+  import { errorMessage } from '../lib/error-message';
   import {
     detectLocaleFromDoc,
     CHAT_SYSTEM_PROMPT,
@@ -829,7 +830,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = err instanceof Error ? err.message : String(err);
+      if (dlProgress) dlProgress.textContent = errorMessage(err);
     } finally {
       downloadBtn.disabled = false;
       downloadLabel.textContent = DL_DEFAULT;
@@ -855,7 +856,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = err instanceof Error ? err.message : String(err);
+      if (dlProgress) dlProgress.textContent = errorMessage(err);
     } finally {
       gemmaDownloadBtn.disabled = false;
     }
@@ -944,7 +945,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       const av = await p.isAvailable().catch((e: unknown) => ({
         ready: false as const,
         reason: 'error',
-        message: e instanceof Error ? e.message : String(e),
+        message: errorMessage(e),
       }));
       return { plugin: p, av };
     }));
@@ -961,13 +962,13 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         });
         return { id: plugin.id, name: plugin.name, ok: true, result: toCandidate(r) };
       } catch (e) {
-        return { id: plugin.id, name: plugin.name, ok: false, error: e instanceof Error ? e.message : String(e) };
+        return { id: plugin.id, name: plugin.name, ok: false, error: errorMessage(e) };
       }
     }));
 
     return runs.map((r, i) => r.status === 'fulfilled'
       ? r.value
-      : { id: probes[i].plugin.id, name: probes[i].plugin.name, ok: false, error: r.reason instanceof Error ? r.reason.message : String(r.reason) });
+      : { id: probes[i].plugin.id, name: probes[i].plugin.name, ok: false, error: errorMessage(r.reason) });
   }
 
   function toCandidate(r: {
@@ -1138,7 +1139,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         conversation[placeholderIdx].content = '';
         conversation[placeholderIdx].pending = false;
       } catch (err) {
-        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (err instanceof Error ? err.message : String(err));
+        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
       }
       paintConversation();
@@ -1166,7 +1167,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         paintConversation();
         await streamLlamaInterpretation(placeholderIdx, att, text, result, []);
       } catch (err) {
-        conversation[placeholderIdx].content = (isEs ? 'Modelo no disponible: ' : 'Model unavailable: ') + (err instanceof Error ? err.message : String(err));
+        conversation[placeholderIdx].content = (isEs ? 'Modelo no disponible: ' : 'Model unavailable: ') + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
         paintConversation();
         persistAssistantTurn(conversation[placeholderIdx]);
@@ -1248,7 +1249,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           }
         }
       } catch (err) {
-        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (err instanceof Error ? err.message : String(err));
+        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
         paintConversation();
         persistAssistantTurn(conversation[placeholderIdx]);
@@ -1308,7 +1309,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           paintConversation();
           persistAssistantTurn(conversation[assistantIdx]);
         } catch (err) {
-          conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (err instanceof Error ? err.message : String(err));
+          conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
           paintConversation();
           persistAssistantTurn(conversation[assistantIdx]);
         }
@@ -1354,7 +1355,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         paintConversation();
         persistAssistantTurn(conversation[assistantIdx]);
       } catch (err) {
-        conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (err instanceof Error ? err.message : String(err));
+        conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
         paintConversation();
         persistAssistantTurn(conversation[assistantIdx]);
       }

@@ -399,6 +399,7 @@ const langJson = JSON.stringify(lang);
 <script type="application/json" id="sponsoring-lang" set:html={langJson} />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import {
     listCredentials, createCredential, rotateCredential, deleteCredential,
     listSponsorships, createSponsorship, unpauseSponsorship, revokeSponsorship, testCredential,
@@ -1128,7 +1129,7 @@ const langJson = JSON.stringify(lang);
       await refreshCreds();
     } catch (err) {
       checkbox.checked = previous;
-      const detail = err instanceof Error ? err.message : String(err);
+      const detail = errorMessage(err);
       showToast({ message: `${tr.personal_error} (${detail})`, variant: 'error' });
     } finally {
       checkbox.disabled = false;

@@ -119,6 +119,7 @@ const c = tr.console as unknown as Record<string, string>;
 />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { adminClient, AdminClientError } from '../lib/admin-client';
 
@@ -236,7 +237,7 @@ const c = tr.console as unknown as Record<string, string>;
       renderDetail();
     } catch (err) {
       if (errorEl) {
-        errorEl.textContent = err instanceof AdminClientError ? err.message : String(err);
+        errorEl.textContent = errorMessage(err);
         errorEl.classList.remove('hidden');
       }
     }

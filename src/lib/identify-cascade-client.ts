@@ -16,6 +16,7 @@
  * the runner functions you pass in. That keeps the unit tests free of
  * network mocks.
  */
+import { errorMessage } from './error-message';
 
 export interface UnifiedIdResult {
   /** Stable plugin id (`plantnet`, `claude_haiku`, `webllm_phi35_vision`). */
@@ -165,7 +166,7 @@ export async function runParallelIdentify(
         }
       })
       .catch((err: unknown) => {
-        errors[id] = err instanceof Error ? err.message : String(err);
+        errors[id] = errorMessage(err);
       }),
   );
 
