@@ -116,6 +116,7 @@ const stringsJson = JSON.stringify({
 
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
+  import { logLoadFailure } from '../../lib/load-error';
   import { escAttr, formatDelta } from '../../lib/karma';
   import { distanceToNextMilestone } from '../../lib/karma-milestones';
 
@@ -170,12 +171,14 @@ const stringsJson = JSON.stringify({
       if (!user) return;
       userId = user.id;
     }
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('profile_karma')
       .select('karma_total, top_expertise')
       .eq('user_id', userId)
       .maybeSingle<{ karma_total: number | null; top_expertise: Array<{ taxon_id: string; scientific_name: string; score: number }> | null }>();
 
+    // Left unfilled (not 0) when it could not be read.
+    if (error) { logLoadFailure('karma', error); return; }
     if (!data) return;
 
     el.dataset.karmaHydrated = '1';

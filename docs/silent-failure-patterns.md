@@ -45,6 +45,7 @@ re-discovering it the hard way.
 | 30 | `enrich-taxa.yml` is green, so taxa are being enriched | It failed only on a non-200. A batch that attempted 250 taxa and enriched none (GBIF down, the update failing), or a body without counts, went green. It also printed the whole response body to the public log. | 2026-12-22 | `scripts/enrich-taxa-verdict.sh`: a 200 must say `ok` and carry `attempted`/`enriched`, and a batch of 10 or more must have enriched a taxon or heard back from GBIF ("nothing found" is an answer); the log shows counts only. `tests/unit/scheduled-jobs-prove-result.test.ts`. |
 | 31 | Keepalive keeps every scheduled workflow enabled | It called `enable` and never read the states back: an enable that did not take left a workflow disabled with a green keepalive. | 2026-12-22 | After the loop it lists the workflows again and fails, by path, on any still `disabled_inactivity` (except the billed one kept off on purpose). Same test file. |
 | 32 | A cron job that ran without error did its job | pg_cron's `succeeded` and an Edge Function's 2xx only mean nothing threw. Read errors left unchecked, a kill switch, or every write failing still finish green: `sync-gbif-regional-baseline` answers 207 when all 30 requests failed. The heartbeat saw failed runs, missing runs and HTTP errors, not missing results. | 2026-12-22 | `scripts/sql/heartbeat-stale-artefacts.sql` (in `ops-heartbeat.yml`): for nine jobs whose result is written on every run, the newest timestamp must be within one period plus slack, while the job is active. `db-validate`'s contracts job checks the query against a fixture; a unit test keeps every job it names scheduled under that name. |
+| 33 | A badge merged into `seed-badges.sql` is live | Nothing applied the seed: `db-apply.yml` ran only the schema and cron files, and the seed was applied only by `make db-seed-badges`, by hand. Production held 39 badges while the file had 44 (`globetrotter`, `midnight_owl`, `state_explorer_3`, `streak_7`, `streak_30` missing; `night_observer_15` with an old description), so those badges could never be awarded. | 2026-12-22, comparing production with the file | `db-apply.yml` applies the seed after the schema when either file changes and then runs `scripts/check-badge-seed.sh`, which reads the keys from the seed and fails on any missing; `db-validate.yml` applies it twice and checks with `--exact`; `tests/unit/badge-seed-applied.test.ts`. Rule: a SQL file merged under `docs/specs/infra/` needs a workflow that applies it, or a note saying who does. |
 
 ## To check (not yet confirmed)
 
@@ -56,9 +57,9 @@ re-discovering it the hard way.
 Found on 2026-12-22 and not guarded yet. Each finishes green while doing
 less than it should; the fix belongs in the job, not in a monitor:
 
-- `award-badges` handles 9 of the 22 seeded rule types; the other 14 fall
-  into `default: []`, so those badges are never awarded. It also ignores
-  its read and insert errors.
+- `award-badges` handled 9 of the 22 seeded rule types and ignored its read
+  and insert errors. Since #1401 every type has a case and an unknown one
+  fails the run (row 33 covers the seed itself).
 - `kairos-fire`'s after-rain prompt reads `weather_snapshots`, which nothing
   writes.
 - `recompute-streaks` ignores the error of its user read and of each

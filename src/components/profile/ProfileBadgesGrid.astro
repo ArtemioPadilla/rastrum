@@ -1,6 +1,7 @@
 ---
 import type { Locale } from '../../i18n/utils';
 import { t } from '../../i18n/utils';
+import LoadError from '../LoadError.astro';
 
 interface Props {
   lang: Locale;
@@ -32,12 +33,14 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
   <p data-state="empty" class="hidden text-xs text-zinc-600 dark:text-zinc-300 italic py-4">
     {lang === 'es' ? 'Sin insignias aún.' : 'No badges yet.'}
   </p>
+  <LoadError id="profile-badges-load-error" lang={lang} />
 
   <ul data-grid class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2"></ul>
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../../lib/load-error';
   import { escAttr } from '../../lib/karma';
 
   async function hydrate(el: HTMLElement) {
@@ -54,11 +57,19 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
       userId = user.id;
     }
     const isEs = (document.documentElement.lang || 'en') === 'es';
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('profile_badges_visible')
       .select('badge_key, tier, category, name_en, name_es, description_en, description_es, awarded_at')
       .eq('user_id', userId)
       .order('awarded_at', { ascending: false });
+    const loadErrEl = el.querySelector<HTMLElement>('[data-load-error]');
+    if (error) {
+      // Not the empty state: the read failed. "Try again" re-runs this widget.
+      logLoadFailure('badges', error);
+      showLoadError(loadErrEl, () => hydrate(el));
+      return;
+    }
+    hideLoadError(loadErrEl);
     const rows = (data ?? []) as Array<{
       badge_key: string; tier: string; category: string;
       name_en: string; name_es: string;

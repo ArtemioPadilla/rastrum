@@ -100,6 +100,14 @@ describe('pages show no raw error text', () => {
     'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
     'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
     'src/components/PlaceCompareView.astro',
+    'src/components/home/HomeRecent.astro',
+    'src/components/ProfileView.astro',
+    'src/components/profile/ProfileActivityTimeline.astro',
+    'src/components/profile/ProfileBadgesGrid.astro',
+    'src/components/profile/ProfileObservationMap.astro',
+    'src/components/profile/ProfileTaxonomicDonut.astro',
+    'src/components/profile/ProfileTopSpeciesGrid.astro',
+    'src/components/ProfileBasicForm.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
@@ -129,6 +137,13 @@ describe('<LoadError> is used where loads can fail', () => {
     'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
     'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
     'src/components/PlaceCompareView.astro',
+    'src/components/home/HomeRecent.astro',
+    'src/components/ProfileView.astro',
+    'src/components/profile/ProfileActivityTimeline.astro',
+    'src/components/profile/ProfileBadgesGrid.astro',
+    'src/components/profile/ProfileObservationMap.astro',
+    'src/components/profile/ProfileTaxonomicDonut.astro',
+    'src/components/profile/ProfileTopSpeciesGrid.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);

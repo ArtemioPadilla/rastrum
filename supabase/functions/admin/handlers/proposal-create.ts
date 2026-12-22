@@ -6,7 +6,7 @@ const Payload = z.object({
   targetOp:   z.string().min(1),
   targetType: z.string().min(1),
   targetId:   z.string().min(1),
-  payload:    z.record(z.unknown()),
+  payload:    z.record(z.string(), z.unknown()),
   reason:     z.string().min(5),
 });
 type Payload = z.infer<typeof Payload>;
