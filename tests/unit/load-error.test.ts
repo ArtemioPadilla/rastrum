@@ -1,0 +1,98 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure } from '../../src/lib/load-error';
+
+function block(): HTMLElement {
+  document.body.innerHTML = `
+    <div id="le" class="hidden" role="alert" data-load-error>
+      <p>We couldn't load this.</p>
+      <button type="button" data-load-error-retry>Try again</button>
+    </div>`;
+  return document.getElementById('le')!;
+}
+const retryBtn = (el: HTMLElement) => el.querySelector<HTMLButtonElement>('[data-load-error-retry]')!;
+
+describe('showLoadError / hideLoadError', () => {
+  beforeEach(() => { document.body.innerHTML = ''; });
+
+  it('shows the block, and "Try again" hides it and re-runs the load', async () => {
+    const el = block();
+    const retry = vi.fn();
+    showLoadError(el, retry);
+    expect(el.classList.contains('hidden')).toBe(false);
+    retryBtn(el).click();
+    expect(el.classList.contains('hidden')).toBe(true);
+    await Promise.resolve(); await Promise.resolve();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the block again when the retry itself throws', async () => {
+    const el = block();
+    showLoadError(el, () => { throw new Error('still down'); });
+    retryBtn(el).click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(el.classList.contains('hidden')).toBe(false);
+  });
+
+  it('does not stack handlers when shown twice', async () => {
+    const el = block();
+    const a = vi.fn(); const b = vi.fn();
+    showLoadError(el, a);
+    showLoadError(el, b);
+    retryBtn(el).click();
+    await Promise.resolve(); await Promise.resolve();
+    expect(a).not.toHaveBeenCalled();
+    expect(b).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides the button when there is nothing to retry', () => {
+    const el = block();
+    showLoadError(el);
+    expect(retryBtn(el).classList.contains('hidden')).toBe(true);
+    hideLoadError(el);
+    expect(el.classList.contains('hidden')).toBe(true);
+  });
+
+  it('waitForRetry resolves when the person presses "Try again"', async () => {
+    const el = block();
+    let done = false;
+    const p = waitForRetry(el).then(() => { done = true; });
+    expect(el.classList.contains('hidden')).toBe(false);
+    await Promise.resolve();
+    expect(done).toBe(false);
+    retryBtn(el).click();
+    await p;
+    expect(done).toBe(true);
+  });
+});
+
+describe('logging a failure', () => {
+  it('names the code, never the message', () => {
+    expect(errorCode({ code: '42501', message: 'permission denied for table users (ana@example.com)' })).toBe('42501');
+    expect(errorCode({ status: 503 })).toBe('HTTP 503');
+    expect(errorCode(new TypeError('Failed to fetch https://x/?token=abc'))).toBe('TypeError');
+    expect(errorCode({ code: 'not a code with spaces' })).toBe('unknown');
+    expect(errorCode(null)).toBe('unknown');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    logLoadFailure('map observations', { code: 'PGRST301', message: 'JWT for ana@example.com expired' });
+    expect(warn).toHaveBeenCalledWith('[rastrum] map observations failed to load (PGRST301)');
+    warn.mockRestore();
+  });
+});
+
+describe('<LoadError> strings', () => {
+  it.each(['en', 'es'])('%s has the load, retry, save and action strings', (lang) => {
+    const common = JSON.parse(readFileSync(`src/i18n/${lang}.json`, 'utf8')).common;
+    for (const k of ['load_error', 'retry', 'save_error', 'action_error']) expect(typeof common[k]).toBe('string');
+  });
+});
+
+// Visitors never see a database message on the explore pages: the old
+// code put `error.message` into the page.
+describe('explore pages show no raw error text', () => {
+  it.each(['src/components/ExploreMap.astro', 'src/components/ExploreRecentView.astro', 'src/components/ExploreSpeciesView.astro'])('%s', (f) => {
+    const src = readFileSync(f, 'utf8');
+    expect(src).not.toMatch(/textContent\s*=\s*\(?\s*(?:e|err|error)\b[^;\n]*\.message/);
+    expect(src).toMatch(/<LoadError /);
+  });
+});
