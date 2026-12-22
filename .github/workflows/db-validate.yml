@@ -74,6 +74,7 @@ jobs:
         # Locally we stub both so the schema can apply.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-supabase-stub.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-default-privileges.sql
 
       - name: Apply supabase-schema.sql (first pass)
         run: |
@@ -715,6 +716,7 @@ jobs:
       - name: Apply the schema
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-supabase-stub.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-default-privileges.sql > /dev/null
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
             -c 'CREATE SCHEMA IF NOT EXISTS ci_tools' \
