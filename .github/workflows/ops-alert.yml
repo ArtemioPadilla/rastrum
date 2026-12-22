@@ -37,6 +37,7 @@ on:
       - Weekly maintainer digest
       - Schema drift report
       - PlantNet benchmark
+      - Weekly backup
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'

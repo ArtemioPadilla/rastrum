@@ -3,7 +3,7 @@ import BaseLayout from '../../../layouts/BaseLayout.astro';
 import SpeciesPageView from '../../../components/SpeciesPageView.astro';
 import { t } from '../../../i18n/utils';
 import {
-  countryName, fill, formatCount, isIndexable, snapshot, speciesPath, type SpeciesEntry,
+  isIndexable, snapshot, speciesDescription, speciesPath, type SpeciesEntry,
 } from '../../../data/species';
 
 export function getStaticPaths() {
@@ -14,16 +14,8 @@ const lang = 'es';
 const { species } = Astro.props as { species: SpeciesEntry };
 const sp = t(lang).species_page as Record<string, string>;
 const common = species.vernacular[lang];
-const vars = {
-  name: common?.name ?? '',
-  sci: species.scientificName,
-  family: species.family ?? species.order ?? species.kingdom ?? '—',
-  count: formatCount(lang, species.occurrences),
-  country: countryName(lang),
-  photo: species.photo ? sp.detail_meta_photo : '',
-};
 const title = common ? `${common.name} (${species.scientificName}) — Rastrum` : `${species.scientificName} — Rastrum`;
-const description = fill(common ? sp.detail_meta_description : sp.detail_meta_description_no_name, vars);
+const description = speciesDescription(lang, species, sp);
 ---
 
 <BaseLayout
