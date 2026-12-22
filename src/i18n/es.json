@@ -976,6 +976,8 @@
     "share_copied": "Enlace copiado al portapapeles.",
     "share_failed": "No se pudo compartir — copia la URL manualmente.",
     "draft_save_button": "Guardar borrador",
+    "guest_saved_local": "Está guardada solo en este teléfono. Ingresa para publicarla y recibir ayuda de la comunidad.",
+    "guest_saved_cta": "Crear cuenta o ingresar",
     "draft_saved_offline": "Guardada como borrador. Agrega una ubicación luego para sincronizar.",
     "draft_no_media": "Agrega al menos una foto, audio o video antes de guardar un borrador.",
     "photo_dedupe_warn": "Subiste una foto similar el {date}. ¿Continuar o reemplazar?",

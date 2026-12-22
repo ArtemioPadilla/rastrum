@@ -48,7 +48,7 @@ const weathers = WEATHERS;
     <span class="text-sm font-semibold text-emerald-900 dark:text-emerald-100 flex-1">
       {tr.observe.demo.banner_completed}
     </span>
-    <a id="obs2-demo-try-own" href={lang === 'es' ? '/observar/' : '/observe/'}
+    <a id="obs2-demo-try-own" href={`/${lang}${lang === 'es' ? '/observar/' : '/observe/'}`}
        class="min-h-[40px] inline-flex items-center rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white">
       {tr.observe.demo.cta_try_own} →
     </a>
@@ -902,15 +902,13 @@ async function pluginReady(pluginId: string): Promise<boolean> {
 // ── Available runners detection ────────────────────────────────────────────
 async function detectRunners() {
   const { getBirdNETCacheStatus, getBirdNETWeightsBaseUrl } = await import('../lib/identifiers/birdnet-cache');
-  const { resolvePlantNetKey } = await import('../lib/identify-runners');
   const { hasAnthropicKey } = await import('../lib/anthropic-key');
   const { getClaudeEligibility } = await import('../lib/sponsorships');
 
-  const [birdnetStatus, plantnetKey, claudeKey, eligibility] = await Promise.all([
+  const [birdnetStatus, claudeKey, eligibility] = await Promise.all([
     getBirdNETWeightsBaseUrl()
       ? getBirdNETCacheStatus().then(s => s.modelCached && s.labelsCached).catch(() => false)
       : Promise.resolve(false),
-    resolvePlantNetKey().then(k => !!k).catch(() => false),
     hasAnthropicKey().catch(() => false),
     // Server-side: active beneficiary sponsorship OR any active pool with
     // capacity unlocks Claude even without a BYO key. Silently fall back
@@ -938,7 +936,9 @@ async function detectRunners() {
     gemma = await pluginReady('onnx_gemma4_vision');
   } catch { /* unavailable */ }
 
-  return { plantnet: plantnetKey, birdnet: birdnetStatus, claude: claudeAvailable, phi, gemma, efficientNet };
+  // PlantNet runs on the operator's key inside the `identify` Edge Function, so
+  // it needs a connection, never a user key. Guests are rate-limited there.
+  return { plantnet: navigator.onLine, birdnet: birdnetStatus, claude: claudeAvailable, phi, gemma, efficientNet };
 }
 
 // ── Pipeline runner ────────────────────────────────────────────────────────
@@ -1109,6 +1109,8 @@ async function runPipeline(state: PipelineState) {
     }, { once: true });
   } else if (allSkipped) {
     noRunnersEl?.classList.remove('hidden');
+    document.getElementById('obs2-no-runners-offline')?.classList.toggle('hidden', navigator.onLine);
+    document.getElementById('obs2-no-runners-setup')?.classList.toggle('hidden', !navigator.onLine);
     audioWarnEl?.classList.add('hidden');
     document.getElementById('obs2-no-runners-continue')?.addEventListener('click', () => {
       noRunnersEl?.classList.add('hidden');
@@ -1441,7 +1443,22 @@ postForm?.addEventListener('submit', async (e) => {
     postForm?.classList.add('hidden');
     successEl?.classList.remove('hidden');
     const linkEl = document.getElementById('obs2-success-link');
-    if (linkEl && savedAsDraft) {
+    const isGuest = observerRef.kind !== 'user';
+    if (linkEl && isGuest) {
+      // Guest rows never sync: no "Syncing…", which would wait forever.
+      const msg = document.createElement('p');
+      msg.className = 'text-zinc-600 dark:text-zinc-300 text-sm';
+      // Without a location it is also a draft: signing in alone won't publish it.
+      msg.textContent = savedAsDraft
+        ? `${tr.observe.draft_saved_offline} ${tr.observe.guest_saved_local}`
+        : tr.observe.guest_saved_local;
+      const cta = document.createElement('a');
+      const next = isEs ? '/es/perfil/observaciones/' : '/en/profile/observations/';
+      cta.href = `${isEs ? '/es/ingresar/' : '/en/sign-in/'}?next=${encodeURIComponent(next)}`;
+      cta.className = 'mt-3 inline-flex min-h-[44px] items-center rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 text-sm font-semibold text-white';
+      cta.textContent = tr.observe.guest_saved_cta;
+      linkEl.replaceChildren(msg, cta);
+    } else if (linkEl && savedAsDraft) {
       // Drafts never sync, so the "View observation" link (and its
       // "Syncing…" gate) would dead-end. Tell the truth instead.
       const draftMsg = document.createElement('span');

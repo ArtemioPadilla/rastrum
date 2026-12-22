@@ -976,6 +976,8 @@
     "share_copied": "Link copied to clipboard.",
     "share_failed": "Could not share — try copying the URL.",
     "draft_save_button": "Save draft",
+    "guest_saved_local": "It is saved on this phone only. Sign in to publish it and get help from the community.",
+    "guest_saved_cta": "Create account or sign in",
     "draft_saved_offline": "Saved as draft. Add a location later to sync.",
     "draft_no_media": "Add at least one photo, audio, or video before saving a draft.",
     "photo_dedupe_warn": "You uploaded a similar photo on {date}. Continue or replace?",

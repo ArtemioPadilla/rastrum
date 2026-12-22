@@ -6,21 +6,11 @@ import ShareObsView from '../../../components/ShareObsView.astro';
 // from data attributes set by the load() script below. Page is locale-neutral
 // (CLAUDE.md regression note: there is no /en/share/obs/ or /es/share/obs/).
 //
-// OG / social unfurl strategy (#714):
-// Social crawlers (WhatsApp, Twitter, Slack, iMessage) do not execute JS, so
-// they see the generic static og:image/title baked at build time.  The
-// share-card Edge Function at /functions/v1/share-card?obs_id=<uuid> returns
-// a server-rendered HTML page with dynamic OG tags AND an SVG card image — it
-// is the correct URL to share for rich link previews.
-//
-// We solve this client-side:
-//   1. The share button is wired to the share-card URL (not window.location)
-//      so the URL a user copies/pastes IS the share-card URL.
-//   2. An inline <script> in <head> rewrites og:image / og:title / og:url at
-//      runtime so that if the raw /share/obs/?id=… URL IS shared, at least
-//      apps that render JS (Notion, Discord desktop, etc.) get the right meta.
-//      Pure HTTP crawlers (WhatsApp) still see the static fallback — full fix
-//      requires either Cloudflare Worker routing or SSR (tracked in #714).
+// OG / social unfurl (#714): crawlers that don't run JS (WhatsApp, iMessage)
+// see the static card baked at build time. The share-card Edge Function renders
+// a per-observation card, but supabase.co serves its HTML as text/plain, so it
+// cannot be the shared link; that needs the og.rastrum.org Worker. Previewers
+// that do run JS get per-observation tags from the script below.
 const lang: 'en' | 'es' = 'en';
 ---
 
@@ -169,14 +159,12 @@ const lang: 'en' | 'es' = 'en';
         shareBtn.dataset.shareText  = lang === 'es'
           ? `Observación de ${speciesName} en Rastrum`
           : `Observation of ${speciesName} on Rastrum`;
-        // #714: point the share URL at the share-card Edge Function so that
-        // social crawlers receive server-rendered OG meta + SVG card image
-        // instead of the generic static fallback served by GitHub Pages.
+        // Share this page. The share-card function cannot serve HTML from
+        // supabase.co (it comes back as text/plain), so its link showed source
+        // code to whoever opened it. Dynamic cards return with og.rastrum.org.
         const supabaseUrl = getSupabaseUrl();
-        const shareCardUrl = supabaseUrl
-          ? `${supabaseUrl}/functions/v1/share-card?obs_id=${encodeURIComponent(id)}`
-          : window.location.href;
-        shareBtn.dataset.shareUrl = shareCardUrl;
+        const shareUrl = `${window.location.origin}/share/obs/?id=${encodeURIComponent(id)}`;
+        shareBtn.dataset.shareUrl = shareUrl;
 
         // Also rewrite the og: tags in <head> at runtime so JS-capable
         // previewers (Notion, Discord desktop) see the dynamic card.
@@ -188,8 +176,7 @@ const lang: 'en' | 'es' = 'en';
           document.querySelector<HTMLMetaElement>('meta[name="twitter:image"]')?.setAttribute('content', imgUrl);
           document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.setAttribute('content', speciesName + ' — Rastrum');
           document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')?.setAttribute('content', speciesName + ' — Rastrum');
-          // og:url → share-card URL (social previewers use this to unfurl the right page)
-          document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.setAttribute('content', shareCardUrl);
+          document.querySelector<HTMLMetaElement>('meta[property="og:url"]')?.setAttribute('content', shareUrl);
           // canonical stays pointing to rastrum.org — canonical is for Google,
           // not social previewers. Changing it to the edge-function URL would
           // confuse Search crawlers. (Nyx review note on PR #715)
