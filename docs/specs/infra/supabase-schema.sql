@@ -9691,6 +9691,23 @@ CREATE TRIGGER sponsor_credentials_endpoint_guard
   BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
   FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
+-- Claude subscription tokens are not accepted (the sponsorships function
+-- refuses them first): no new credential of that kind, and no credential
+-- turned into one. Rows already stored are kept and skipped by the resolvers.
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_refuse_subscription_token()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.kind = 'oauth_token' AND (TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind) THEN
+    RAISE EXCEPTION 'sponsor_credentials: Claude subscription tokens are not accepted; add an API key'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_refuse_subscription_token ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_refuse_subscription_token
+  BEFORE INSERT OR UPDATE OF kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_refuse_subscription_token();
+
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
 -- keyed by (pool_id, day) and has no user_id (privacy-aggregate). Neither

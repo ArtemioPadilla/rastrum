@@ -2158,9 +2158,28 @@ BEGIN
     (sub_sponsor, 'rls_oat_sub', 'Sub'), (key_sponsor, 'rls_oat_key', 'Key'),
     (member, 'rls_oat_member', 'Member'), (lone, 'rls_oat_lone', 'Lone')
     ON CONFLICT (id) DO NOTHING;
+  -- Test oat-0: no new subscription token, and no credential turned into one.
+  BEGIN
+    INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id)
+      VALUES (sub_sponsor, 'anthropic', 'oauth_token', 'new-subscription', gen_random_uuid());
+    RAISE EXCEPTION 'FAIL [oat-0]: a subscription token was stored';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
   INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
-    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid()),
-    (c_key, key_sponsor, 'anthropic', 'api_key',     'key',          gen_random_uuid());
+    (c_key, key_sponsor, 'anthropic', 'api_key', 'key', gen_random_uuid());
+  BEGIN
+    UPDATE public.sponsor_credentials SET kind = 'oauth_token' WHERE id = c_key;
+    RAISE EXCEPTION 'FAIL [oat-0]: a credential was turned into a subscription token';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- One stored before the change (the guard is lifted only to set it up).
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid());
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  -- A stored one can still be updated (only a change to that kind is refused).
+  UPDATE public.sponsor_credentials SET label = 'subscription' WHERE id = c_sub;
 
   -- Test oat-1: the subscription-token sponsorship ranks first, yet the
   -- API-key one is resolved.
@@ -2224,6 +2243,16 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+
+-- Test oat-7: a stored one can still be revoked by a write that names its
+-- kind unchanged, and rotated to an API key.
+DO $$
+BEGIN
+  UPDATE public.sponsor_credentials SET kind = 'oauth_token', revoked_at = now()
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+  UPDATE public.sponsor_credentials SET kind = 'api_key', revoked_at = NULL
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+END $$;
 
 ROLLBACK;
 
