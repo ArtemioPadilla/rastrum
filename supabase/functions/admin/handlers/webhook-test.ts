@@ -40,13 +40,15 @@ export const webhookTestHandler: ActionHandler<Payload> = {
       errorText = (err as Error).message;
     }
 
-    await admin.from('admin_webhook_deliveries').insert({
+    const { error: logErr } = await admin.from('admin_webhook_deliveries').insert({
       webhook_id: webhook.id,
       event: 'test',
       payload: JSON.parse(body),
       status_code: statusCode,
       error: errorText,
     });
+    // The test result is the answer; a missing delivery row is logged.
+    if (logErr) console.warn(`[webhook.test] delivery insert failed (${logErr.code ?? 'no code'})`);
 
     return {
       before: null,

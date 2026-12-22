@@ -181,17 +181,24 @@ export async function handler(
   let day3Sent = 0;
   let day3Candidates = 0;
   let day3RecordErrors = 0;
+  // Reads that failed (the run did less than it says) and writes of the
+  // per-user cap that failed (the next run could send again): both make the
+  // run answer 500, so the ops heartbeat sees it.
+  let readErrors = 0;
+  let capWriteErrors = 0;
+  let cleanupErrors = 0;
   {
     const since4d = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1_000).toISOString();
     const since3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000).toISOString();
 
-    const { data: day3Users } = await db
+    const { data: day3Users, error: day3UsersErr } = await db
       .from('users')
       .select('id, created_at, observation_count, notification_prefs, timezone')
       .gte('created_at', since4d)
       .lte('created_at', since3d)
       .eq('observation_count', 0)
       .returns<Day3NudgeUser[]>();
+    if (day3UsersErr) readErrors++;
 
     if (day3Users?.length) {
       const day3UserIds = day3Users.map(u => u.id);
@@ -209,11 +216,12 @@ export async function handler(
       const sentBefore = new Set<string>((alreadySent ?? []).map((row) => row.user_id));
       if (alreadySentErr) day3RecordErrors++;
 
-      const { data: day3Pushes } = await db
+      const { data: day3Pushes, error: day3PushesErr } = await db
         .from('push_subscriptions')
         .select('id, user_id, endpoint, p256dh, auth, tz')
         .in('user_id', day3UserIds)
         .returns<PushSub[]>();
+      if (day3PushesErr) readErrors++;
 
       const day3PushesByUser = new Map<string, PushSub[]>();
       for (const p of day3Pushes ?? []) {
@@ -265,7 +273,8 @@ export async function handler(
             );
             if (r.ok) day3Sent++;
             else if (r.status === 404 || r.status === 410) {
-              await db.from('push_subscriptions').delete().eq('id', p.id);
+              const { error: goneErr } = await db.from('push_subscriptions').delete().eq('id', p.id);
+              if (goneErr) cleanupErrors++;
             }
           } catch { /* best effort */ }
         }
@@ -279,6 +288,15 @@ export async function handler(
     }
     if (day3RecordErrors > 0) {
       await recordFunctionError('kairos-fire', 'day3_record_failed', { severity: 'error', context: { count: day3RecordErrors } });
+    }
+    if (readErrors > 0) {
+      await recordFunctionError('kairos-fire', 'read_failed', { severity: 'error', context: { count: readErrors } });
+    }
+    if (capWriteErrors > 0) {
+      await recordFunctionError('kairos-fire', 'last_sent_write_failed', { severity: 'error', context: { count: capWriteErrors } });
+    }
+    if (cleanupErrors > 0) {
+      await recordFunctionError('kairos-fire', 'stale_push_delete_failed', { severity: 'warn', context: { count: cleanupErrors } });
     }
   }
 
@@ -296,7 +314,8 @@ export async function handler(
   }
   if (!subs?.length) {
     await reportUnknown();
-    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
+    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, read_errors: readErrors, ...consent }), {
+      status: readErrors > 0 ? 500 : 200,
       headers: { 'content-type': 'application/json' },
     });
   }
@@ -305,18 +324,20 @@ export async function handler(
 
   // Preferences for the consent check. A failed read leaves rows missing,
   // which pushVerdict treats as unknown: no push.
-  const { data: consentRows } = await db
+  const { data: consentRows, error: consentErr } = await db
     .from('users')
     .select('id, notification_prefs, timezone')
     .in('id', userIds)
     .returns<Array<{ id: string } & ConsentRow>>();
+  if (consentErr) readErrors++;
   const consentByUser = new Map<string, ConsentRow>((consentRows ?? []).map(u => [u.id, u]));
 
-  const { data: pushes } = await db
+  const { data: pushes, error: pushesErr } = await db
     .from('push_subscriptions')
     .select('id, user_id, endpoint, p256dh, auth, tz')
     .in('user_id', userIds)
     .returns<PushSub[]>();
+  if (pushesErr) readErrors++;
   const pushesByUser = new Map<string, PushSub[]>();
   (pushes ?? []).forEach(p => {
     const list = pushesByUser.get(p.user_id) ?? [];
@@ -446,7 +467,8 @@ export async function handler(
         );
         if (r.ok) { sent++; anySuccess = true; }
         else if (r.status === 404 || r.status === 410) {
-          await db.from('push_subscriptions').delete().eq('id', p.id);
+          const { error: goneErr } = await db.from('push_subscriptions').delete().eq('id', p.id);
+          if (goneErr) cleanupErrors++;
         } else { errored++; }
       } catch { errored++; }
     }
@@ -455,10 +477,11 @@ export async function handler(
       const iso = now.toISOString();
       // Update last_sent_at on all opted-in kinds for this user (shared cap).
       for (const s of userSubs) {
-        await db.from('kairos_subscriptions')
+        const { error: capErr } = await db.from('kairos_subscriptions')
           .update({ last_sent_at: iso, updated_at: iso })
           .eq('user_id', userId)
           .eq('kind', s.kind);
+        if (capErr) capWriteErrors++;
       }
     }
   }
@@ -484,8 +507,8 @@ export async function handler(
   };
   // 502 when Open-Meteo failed: the ops heartbeat alerts on non-2xx, and a
   // failed read must not pass for a dry day.
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...weather, ...consent }), {
-    status: rain.failed > 0 ? 502 : 200,
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, read_errors: readErrors, last_sent_write_errors: capWriteErrors, ...weather, ...consent }), {
+    status: rain.failed > 0 ? 502 : readErrors > 0 || capWriteErrors > 0 ? 500 : 200,
     headers: { 'content-type': 'application/json' },
   });
 }

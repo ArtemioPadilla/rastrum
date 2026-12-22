@@ -20,14 +20,17 @@ export const expertAppApproveHandler: ActionHandler<Payload> = {
     // retry is not short-circuited by the idempotent 'approved' return above.
     const { error: userErr } = await admin.from('users').update({ is_expert: true }).eq('id', row.user_id);
     if (userErr) throw new Error(`expert_app.approve user: ${userErr.message}`);
+    // The expertise rows before the application is marked approved, for the
+    // same reason: an approved application is never retried.
+    if (row.taxa.length > 0) {
+      const { error: taxaErr } = await admin.from('user_expertise').upsert(
+        row.taxa.map(t => ({ user_id: row.user_id, taxon: t, taxon_count: 0, approved_at: now })),
+        { onConflict: 'user_id,taxon', ignoreDuplicates: true });
+      if (taxaErr) throw new Error(`expert_app.approve expertise: ${taxaErr.message}`);
+    }
     const { data: after, error: upErr } = await admin.from('expert_applications')
       .update({ status: 'approved', reviewer_id: actor.id, reviewed_at: now }).eq('id', row.id).select('*').single();
     if (upErr) throw new Error(`expert_app.approve update: ${upErr.message}`);
-    if (row.taxa.length > 0) {
-      await admin.from('user_expertise').upsert(
-        row.taxa.map(t => ({ user_id: row.user_id, taxon: t, taxon_count: 0, approved_at: now })),
-        { onConflict: 'user_id,taxon', ignoreDuplicates: true });
-    }
     return { before: app, after, target: { type: 'expert_application', id: row.id }, result: { user_id: row.user_id, taxa: row.taxa } };
   },
 };
