@@ -27,6 +27,7 @@
     "test:audit": "npm run build && npm run test:e2e && npm run test:lhci",
     "typecheck": "tsc --noEmit",
     "check:define-vars": "bash scripts/check-define-vars-imports.sh",
+    "check:static-request-reads": "bash scripts/check-static-request-reads.sh",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:android:init": "tauri android init",

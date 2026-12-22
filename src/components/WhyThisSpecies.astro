@@ -111,12 +111,15 @@ const labels = wts ?? {
         data-wts-marks-list
         class="hidden list-disc list-inside space-y-1 text-sm text-zinc-700 dark:text-zinc-300 marker:text-emerald-700"
       ></ul>
-      <a
-        data-wts-marks-source
-        class="hidden mt-2 inline-block text-xs underline text-emerald-700 dark:text-emerald-400"
-        target="_blank"
-        rel="noopener noreferrer"
-      >{labels.source_link}</a>
+      <!-- Inserted only with a real href: an <a> without one is not a link. -->
+      <template data-wts-marks-source-template>
+        <a
+          data-wts-marks-source
+          class="mt-2 inline-block text-xs underline text-emerald-700 dark:text-emerald-400"
+          target="_blank"
+          rel="noopener noreferrer"
+        >{labels.source_link}</a>
+      </template>
     </div>
 
     <!-- Reference photos -->
@@ -194,7 +197,7 @@ const labels = wts ?? {
     const panel = container.querySelector<HTMLElement>('[data-wts-panel]');
     const marksStatus = container.querySelector<HTMLElement>('[data-wts-marks-status]');
     const marksList = container.querySelector<HTMLUListElement>('[data-wts-marks-list]');
-    const marksSource = container.querySelector<HTMLAnchorElement>('[data-wts-marks-source]');
+    const marksSourceTemplate = container.querySelector<HTMLTemplateElement>('[data-wts-marks-source-template]');
     const photosStatus = container.querySelector<HTMLElement>('[data-wts-photos-status]');
     const photosList = container.querySelector<HTMLUListElement>('[data-wts-photos-list]');
     const providerName = container.querySelector<HTMLElement>('[data-wts-provider-name]');
@@ -224,7 +227,7 @@ const labels = wts ?? {
       }
       marksList?.classList.add('hidden');
       if (marksList) marksList.innerHTML = '';
-      marksSource?.classList.add('hidden');
+      container.querySelector('[data-wts-marks-source]')?.remove();
       photosStatus?.classList.add('hidden');
       photosList?.classList.add('hidden');
       if (photosList) photosList.innerHTML = '';
@@ -263,9 +266,13 @@ const labels = wts ?? {
               .join('');
             marksList.classList.remove('hidden');
           }
-          if (traits.source_url && marksSource) {
-            marksSource.href = traits.source_url;
-            marksSource.classList.remove('hidden');
+          if (traits.source_url && marksSourceTemplate) {
+            const link = marksSourceTemplate.content.firstElementChild?.cloneNode(true);
+            if (link instanceof HTMLAnchorElement) {
+              link.href = traits.source_url;
+              container.querySelector('[data-wts-marks-source]')?.remove();
+              marksSourceTemplate.after(link);
+            }
           }
         }
       }
