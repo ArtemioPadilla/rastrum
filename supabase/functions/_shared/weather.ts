@@ -68,7 +68,13 @@ export function sumWindow(answer: HourlyAnswer, now: Date): number | null {
   return values === 0 ? null : Math.round(total * 100) / 100;
 }
 
-async function fetchChunk(keys: string[], now: Date, fetchImpl: typeof fetch): Promise<Map<string, number> | null> {
+/** Wait before the one retry of a chunk that failed for a passing reason. */
+const RETRY_DELAY_MS = 2_000;
+
+/** null: no usable answer; retry says whether the reason may pass. */
+type ChunkResult = { mm: Map<string, number> } | { mm: null; retry: boolean };
+
+async function fetchChunkOnce(keys: string[], now: Date, fetchImpl: typeof fetch): Promise<ChunkResult> {
   const pts = keys.map(parseKey);
   const params = new URLSearchParams({
     latitude: pts.map((p) => p.lat).join(','),
@@ -81,26 +87,41 @@ async function fetchChunk(keys: string[], now: Date, fetchImpl: typeof fetch): P
   });
   try {
     const r = await fetchImpl(`${FORECAST_URL}?${params}`, { signal: AbortSignal.timeout(10_000) });
-    if (!r.ok) return null;
+    if (!r.ok) {
+      await r.body?.cancel();
+      return { mm: null, retry: r.status === 429 || r.status >= 500 };
+    }
     const body = await r.json() as HourlyAnswer | HourlyAnswer[];
     const answers = Array.isArray(body) ? body : [body];
-    if (answers.length !== keys.length) return null;
+    if (answers.length !== keys.length) return { mm: null, retry: false };
     const out = new Map<string, number>();
     keys.forEach((k, i) => {
       const total = sumWindow(answers[i], now);
       if (total !== null) out.set(k, total);
     });
-    return out;
+    return { mm: out };
   } catch {
-    return null;
+    // Timeout or network error.
+    return { mm: null, retry: true };
   }
+}
+
+/**
+ * One retry after RETRY_DELAY_MS for a timeout, network error, 429 or 5xx:
+ * the run is every 15 minutes and one hiccup should not read as a failure.
+ */
+async function fetchChunk(keys: string[], now: Date, fetchImpl: typeof fetch, retryDelayMs: number): Promise<Map<string, number> | null> {
+  const first = await fetchChunkOnce(keys, now, fetchImpl);
+  if (first.mm || !first.retry) return first.mm;
+  await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+  return (await fetchChunkOnce(keys, now, fetchImpl)).mm;
 }
 
 export async function rainfallForCells(
   db: SupabaseClient,
   cells: string[],
   now: Date,
-  opts: { fetchImpl?: typeof fetch; maxCells?: number } = {},
+  opts: { fetchImpl?: typeof fetch; maxCells?: number; retryDelayMs?: number } = {},
 ): Promise<RainLookup> {
   const fetchImpl = opts.fetchImpl ?? fetch;
   const maxCells = opts.maxCells ?? MAX_RAIN_CELLS_PER_RUN;
@@ -140,7 +161,7 @@ export async function rainfallForCells(
   const rows: Array<{ geohash5: string; precipitation_mm: number; recorded_at: string }> = [];
   for (let i = 0; i < toFetch.length; i += CELLS_PER_REQUEST) {
     const chunk = toFetch.slice(i, i + CELLS_PER_REQUEST);
-    const got = await fetchChunk(chunk, now, fetchImpl);
+    const got = await fetchChunk(chunk, now, fetchImpl, opts.retryDelayMs ?? RETRY_DELAY_MS);
     for (const k of chunk) {
       const mm = got?.get(k);
       if (mm === undefined) { out.failed++; continue; }

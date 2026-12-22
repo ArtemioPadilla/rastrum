@@ -86,6 +86,8 @@ interface KWorld {
   /** last-observation point per user ([lng, lat]); default: Mexico City */
   points?: Record<string, [number, number]>;
   maxCells?: number;
+  /** Open-Meteo answers 503 to this many calls, then normally */
+  failFirst?: number;
   rpcByTrigger?: Record<string, boolean>;
   deviceTz?: string;
   profileTz?: string;
@@ -120,6 +122,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     const u = new URL(String(input));
     meteoCalls.push(u.searchParams.get('latitude') ?? '');
     if (w.rain === 'error') return Promise.resolve(new Response('busy', { status: 503 }));
+    if ((w.failFirst ?? 0) >= meteoCalls.length) return Promise.resolve(new Response('busy', { status: 503 }));
     const n = (u.searchParams.get('latitude') ?? '').split(',').length;
     const t = Math.floor(now.getTime() / 1000 / 3600) * 3600;
     const one = { hourly: { time: [t - 7200, t - 3600, t], precipitation: [0, w.rain ?? 0, 0] } };
@@ -202,7 +205,7 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     };
     const res = await handler(
       new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }),
-      { send: send as never, now: () => now, weatherFetch: weatherFetch as typeof fetch, maxCells: w.maxCells },
+      { send: send as never, now: () => now, weatherFetch: weatherFetch as typeof fetch, maxCells: w.maxCells, retryDelayMs: 1 },
     );
     return { status: res.status, body: await res.json(), sent, payloads, rpcCalls, errors, log, snapshots, meteoCalls };
   } finally {
@@ -371,6 +374,7 @@ Deno.test('kairos-fire: an Open-Meteo failure is a 502 and no rain prompt, not a
   ];
   const r = await runKairos({ subs, rain: 'error', rpc: true });
   assertEquals(r.status, 502);
+  assertEquals(r.meteoCalls.length, 2);
   // Golden hour, due in this run only, still goes out.
   assertEquals(r.rpcCalls.map((c) => c.p_trigger), ['kairos_golden_hour']);
   assertEquals([r.body.rain_failed, r.body.rain_unknown], [1, 1]);
@@ -415,4 +419,12 @@ Deno.test('weather: the 12 hourly values are summed; all missing is unknown, not
   assertEquals(sumWindow({ hourly: { time, precipitation: time.map(() => null) } }, now), null);
   assertEquals(sumWindow({ hourly: { time: [t + 3600], precipitation: [9] } }, now), null);
   assertEquals(sumWindow({}, now), null);
+});
+
+Deno.test('kairos-fire: one failed Open-Meteo call is retried; a good retry is a normal run', async () => {
+  const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 8, failFirst: 1, rpc: true }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals(r.status, 200);
+  assertEquals(r.meteoCalls.length, 2);
+  assertEquals(r.sent, [`https://push.test/${UID}`]);
+  assertEquals([r.body.rain_failed, r.errors.length], [0, 0]);
 });

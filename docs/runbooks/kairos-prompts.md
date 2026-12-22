@@ -252,12 +252,17 @@ DELETE FROM public.push_subscriptions;
 - **Cap.** At most `MAX_RAIN_CELLS_PER_RUN` (40) cells are fetched per
   run, 20 coordinates per request; the rest wait, each run starting at a
   different place in the list, and the run logs `rain_cells_capped`.
-- **Failure.** A cell Open-Meteo does not answer is unknown, not dry:
+- **Failure.** A request that times out, fails on the network or gets a
+  429 or 5xx is retried once after 2 s. A cell still without an answer is
+  unknown, not dry:
   nothing is cached, its users get no rain prompt that run (golden hour and
   lunar prompts still go out), the run answers **502**, and a
   `weather_fetch_failed` row lands in `function_errors`. The response
   counts `rain_cells`, `rain_cached`, `rain_fetched`, `rain_failed`,
   `rain_capped`, `rain_unknown`.
+- **Known gap.** A subscriber who turned the after-rain toggle off still
+  counts toward the cells and the cap: the toggle is read per user, after
+  rain is known.
 - **Attribution.** Weather data by Open-Meteo.com (CC BY 4.0). The push
   text shows no figures.
 

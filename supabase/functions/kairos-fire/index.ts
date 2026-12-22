@@ -12,8 +12,9 @@
  *                  1 h; _shared/weather.ts). Only cells of after_rain
  *                  subscribers who can still be prompted today are asked,
  *                  at most MAX_RAIN_CELLS_PER_RUN per run. A cell Open-Meteo
- *                  does not answer is unknown, not dry: nothing is cached,
- *                  no rain prompt goes out, and the run answers 502.
+ *                  does not answer, after one retry, is unknown, not dry:
+ *                  nothing is cached, no rain prompt goes out, and the run
+ *                  answers 502.
  *   golden_hour  — now() ∈ [sunset - 30 min, sunset - 15 min]
  *   lunar_event  — full moon / new moon / eclipse today in user's timezone
  *
@@ -150,7 +151,7 @@ function pickLunarEvent(params: {
 
 export async function handler(
   req: Request,
-  deps: { send?: PayloadSender; now?: () => Date; weatherFetch?: typeof fetch; maxCells?: number } = {},
+  deps: { send?: PayloadSender; now?: () => Date; weatherFetch?: typeof fetch; maxCells?: number; retryDelayMs?: number } = {},
 ): Promise<Response> {
   const sendWithPayload = deps.send ?? sendPushWithPayload;
   const denied = requireCronSecret(req);
@@ -357,7 +358,7 @@ export async function handler(
     if (sentToday(userPushes[0].tz || FALLBACK_TZ, lastSentByUser.get(sub.user_id) ?? null, now)) continue;
     rainCells.add(cell);
   }
-  const rain = await rainfallForCells(db, [...rainCells], now, { fetchImpl: deps.weatherFetch, maxCells: deps.maxCells });
+  const rain = await rainfallForCells(db, [...rainCells], now, { fetchImpl: deps.weatherFetch, maxCells: deps.maxCells, retryDelayMs: deps.retryDelayMs });
 
   // Group by user_id: after_rain has priority over golden_hour in 1/day cap.
   const subsByUser = new Map<string, KairosRow[]>();
