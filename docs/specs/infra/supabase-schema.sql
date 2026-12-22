@@ -3112,9 +3112,11 @@ GRANT EXECUTE ON FUNCTION public.can_see_facets(uuid, text[], uuid)
   TO anon, authenticated;
 
 -- A member's display name, as far as the caller may see it: NULL unless the
--- member's own `real_name` setting allows it (signed-in people by default).
--- Use this, not users.display_name, wherever a view or RPC that signed-out
--- visitors can read returns a name.
+-- member's own `real_name` setting allows it (signed-in people by default),
+-- the caller is that member, or the caller is console staff (admin or
+-- moderator: reports, merges and credentials need to know who). A follower
+-- is any signed-in reader. Use this or member_names(), not
+-- users.display_name, wherever a page, view or RPC names another member.
 CREATE OR REPLACE FUNCTION public.member_name(p_user_id uuid)
 RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -3123,10 +3125,54 @@ AS $$
   SELECT u.display_name
     FROM public.users u
    WHERE u.id = p_user_id
-     AND public.can_see_facet(u.id, 'real_name', auth.uid());
+     AND (public.can_see_facet(u.id, 'real_name', auth.uid())
+          OR (auth.uid() IS NOT NULL
+              AND (public.has_role(auth.uid(), 'admin') OR public.has_role(auth.uid(), 'moderator'))));
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_name(uuid) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_name(uuid) TO anon, authenticated, service_role;
+
+-- member_name() for a list: one row per member whose name the caller may see
+-- (the same rule), none for the others. At most 500 ids are read.
+CREATE OR REPLACE FUNCTION public.member_names(p_ids uuid[])
+RETURNS TABLE (id uuid, display_name text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH me AS (
+    SELECT auth.uid() AS uid,
+           auth.uid() IS NOT NULL
+             AND (public.has_role(auth.uid(), 'admin') OR public.has_role(auth.uid(), 'moderator')) AS staff
+  )
+  SELECT u.id, u.display_name
+    FROM public.users u, me
+   WHERE u.id = ANY (p_ids[1:500])
+     AND u.display_name IS NOT NULL
+     AND (me.staff OR public.can_see_facet(u.id, 'real_name', me.uid));
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_names(uuid[]) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, service_role;
+
+-- Console search by username or name, for staff only (an empty result for
+-- anyone else): the ids, which the console then reads as usual.
+CREATE OR REPLACE FUNCTION public.find_members(p_query text, p_limit int DEFAULT 50)
+RETURNS TABLE (id uuid)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH q AS (
+    SELECT '%' || replace(replace(replace(coalesce(p_query, ''), '\', '\\'), '%', '\%'), '_', '\_') || '%' AS pat
+  )
+  SELECT u.id
+    FROM public.users u, q
+   WHERE auth.uid() IS NOT NULL
+     AND (public.has_role(auth.uid(), 'admin') OR public.has_role(auth.uid(), 'moderator'))
+     AND (u.username ILIKE q.pat OR u.display_name ILIKE q.pat)
+   ORDER BY u.username
+   LIMIT greatest(1, least(coalesce(p_limit, 50), 200));
+$$;
+REVOKE EXECUTE ON FUNCTION public.find_members(text, int) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.find_members(text, int) TO authenticated, service_role;
 
 -- Owner-only updates of the matrix.
 DROP POLICY IF EXISTS "users_update_self_privacy" ON public.users;
@@ -7270,7 +7316,7 @@ GRANT EXECUTE ON FUNCTION public.compute_moderator_trust_score(uuid) TO authenti
 CREATE OR REPLACE VIEW public.moderator_trust_scores AS
 SELECT u.id AS user_id,
        u.username,
-       u.display_name,
+       public.member_name(u.id) AS display_name,
        public.compute_moderator_trust_score(u.id) AS trust_score
   FROM public.users u
  WHERE EXISTS (
@@ -9736,7 +9782,7 @@ SET search_path = public AS $$
   SELECT
     puu.user_id,
     u.username,
-    u.display_name,
+    public.member_name(u.id) AS display_name,
     SUM(puu.count)::bigint AS total_calls,
     MAX(puu.day)           AS last_seen
   FROM public.pool_user_usage puu
@@ -9744,7 +9790,7 @@ SET search_path = public AS $$
   WHERE EXISTS (SELECT 1 FROM owner_check)
     AND puu.pool_id = p_pool_id
     AND puu.day >= p_since
-  GROUP BY puu.user_id, u.username, u.display_name
+  GROUP BY puu.user_id, u.username, u.id
   ORDER BY total_calls DESC, last_seen DESC;
 $$;
 
