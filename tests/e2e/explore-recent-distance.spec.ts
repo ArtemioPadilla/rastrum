@@ -78,3 +78,51 @@ test('a radius with nothing in it says so instead of showing a blank list', asyn
   await page.locator('.er-dist-btn[data-km=""]').click();
   await expect(page.locator('.er-empty')).toBeHidden();
 });
+
+// Page size of the feed (ExploreRecentView PAGE_SIZE): a full page means more may follow.
+const farPage = (from: number) => Array.from({ length: 20 }, (_, i) => row(`far-${from + i}`, north(40)));
+
+async function pagedBackend(page: Page, pages: Array<unknown[] | 'fail'>, delayFirstMs = 0) {
+  const observationReads: string[] = [];
+  await page.route(
+    (url) => !['localhost', '127.0.0.1'].includes(url.hostname),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (!url.hostname.endsWith('.supabase.co')) return route.abort();
+      if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ status: 401, body: '{}' });
+      if (url.pathname === '/rest/v1/observations') {
+        const n = observationReads.length;
+        observationReads.push(url.href);
+        if (n === 0 && delayFirstMs) await new Promise((r) => setTimeout(r, delayFirstMs));
+        const p = pages[Math.min(n, pages.length - 1)];
+        return p === 'fail'
+          ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":"XX000","message":"boom"}' })
+          : route.fulfill({ contentType: 'application/json', body: JSON.stringify(p) });
+      }
+      return route.fulfill({ contentType: 'application/json', body: '[]' });
+    },
+  );
+  await page.addInitScript((loc) => {
+    sessionStorage.setItem('rastrum.user_location', JSON.stringify({ ...loc, ts: Date.now() }));
+  }, CDMX);
+  await dismissConsent(page);
+  return observationReads;
+}
+
+test('with a radius, a failed next page stops the reading instead of retrying in a loop', async ({ page }) => {
+  const reads = await pagedBackend(page, [farPage(0), 'fail']);
+  await page.goto('/en/explore/recent/');
+  await expect(card(page, 'far-0')).toHaveCount(1);
+  await page.locator('.er-dist-btn[data-km="5"]').click();
+  await expect(page.locator('#er-load-error')).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(reads).toHaveLength(2);
+});
+
+test('a radius picked while the first page loads still reads on to find something near', async ({ page }) => {
+  const reads = await pagedBackend(page, [farPage(0), [row('near-later', north(2))]], 800);
+  await page.goto('/en/explore/recent/');
+  await page.locator('.er-dist-btn[data-km="5"]').click();
+  await expect(card(page, 'near-later')).toHaveCount(1);
+  expect(reads).toHaveLength(2);
+});

@@ -795,7 +795,8 @@ const distancePage = page as unknown as Record<string, string>;
 
     let offset = 0;
     let exhausted = false;
-    let busy = false;
+    // The page load in flight, shared by everyone who asks for one meanwhile.
+    let inflight: Promise<number> | null = null;
 
     const hideSkeleton = () => skeletonEl?.classList.add('hidden');
 
@@ -999,10 +1000,18 @@ const distancePage = page as unknown as Record<string, string>;
       });
     }
 
-    /** Loads one page; returns how many of its rows the current filter shows. */
-    async function loadMore(): Promise<number> {
-      if (busy || exhausted) return 0;
-      busy = true;
+    /**
+     * Loads the next page; returns how many of its rows the current filter
+     * shows, or -1 when the read failed. A call while a page is loading
+     * waits for that one.
+     */
+    function loadMore(): Promise<number> {
+      if (exhausted) return Promise.resolve(0);
+      inflight ??= loadPage().finally(() => { inflight = null; });
+      return inflight;
+    }
+
+    async function loadPage(): Promise<number> {
       loadMoreBtn?.setAttribute('disabled', '1');
       try {
         const page = await fetchPage();
@@ -1053,10 +1062,9 @@ const distancePage = page as unknown as Record<string, string>;
         hideSkeleton();
         logLoadFailure('recent observations', e);
         showLoadError(loadErrEl, loadMore);
-        return 0;
+        return -1;
       } finally {
         loadMoreBtn?.removeAttribute('disabled');
-        busy = false;
       }
     }
 
@@ -1065,11 +1073,12 @@ const distancePage = page as unknown as Record<string, string>;
     }
 
     // With a radius set, a page can hold nothing near the reader: keep
-    // reading (a few pages) until something shows or the feed ends.
+    // reading (a few pages) until something shows, the feed ends or a read
+    // fails (the error panel then offers Try again).
     async function loadMoreVisible(): Promise<void> {
       for (let i = 0; i < 5; i++) {
         const shown = await loadMore();
-        if (shown > 0 || exhausted || distanceFilterKm === null) return;
+        if (shown !== 0 || exhausted || distanceFilterKm === null) return;
       }
     }
 
