@@ -92,6 +92,15 @@ describe('early narrowing lists equal the late grants', () => {
     expect(early).not.toMatch(/\bRAISE\b|\bNOTICE\b|\bSELECT\b[^;]*\bFROM\s+public\.(?!pg_)/i);
   });
 
+  it('media_files SELECT: every column but the photo GPS position', () => {
+    for (const role of ['anon', 'authenticated']) {
+      expect(sorted(earlyArray('v_media_select')))
+        .toEqual(sorted(union(lateColumnGrants('SELECT', 'media_files', role))));
+    }
+    expect(earlyArray('v_media_select')).not.toContain('gps_lat');
+    expect(earlyArray('v_media_select')).not.toContain('gps_lng');
+  });
+
   it('sponsorships SELECT and sponsor_pools UPDATE', () => {
     for (const role of ['anon', 'authenticated']) {
       expect(sorted(earlyArray('v_sponsorships_select')))
@@ -135,7 +144,7 @@ const RLS_GATED: Record<string, string> = {
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
   const earlyObjects = new Set([
-    'observations', 'users', 'sponsorships', 'sponsor_pools',
+    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files',
     ...earlyArray('v_no_client_select'), ...earlyArray('v_no_client_all'),
   ]);
 
@@ -160,6 +169,7 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
       ['users', ['UPDATE'], ['authenticated']],
       ['sponsorships', ['SELECT'], ['anon', 'authenticated']],
       ['sponsor_pools', ['UPDATE', 'INSERT'], ['authenticated']],
+      ['media_files', ['SELECT'], ['anon', 'authenticated']],
       ...earlyArray('v_no_client_select').map((o): [string, string[], string[]] =>
         [o, ['SELECT'], ['anon', 'authenticated']]),
       ...earlyArray('v_no_client_all').map((o): [string, string[], string[]] =>

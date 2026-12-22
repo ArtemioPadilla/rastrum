@@ -959,6 +959,12 @@ DECLARE
     'sponsor_public', 'created_at', 'updated_at'];
   v_sponsor_pools_update CONSTANT text[] := ARRAY[
     'status'];
+  v_media_select CONSTANT text[] := ARRAY[
+    'id', 'observation_id', 'media_type', 'url', 'thumbnail_url',
+    'original_filename', 'mime_type', 'file_size_bytes', 'duration_s',
+    'sample_rate_hz', 'resolution_px', 'exif_data', 'gps_alt', 'captured_at',
+    'device_make', 'device_model', 'gps_direction_deg', 'metadata_redacted',
+    'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
     'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
@@ -976,6 +982,7 @@ BEGIN
       ('observations',  'SELECT', 'anon, authenticated', v_obs_select),
       ('users',         'UPDATE', 'authenticated',       v_users_update),
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
+      ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
       ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
       ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
     ) AS t(tbl, priv, roles, cols)
@@ -14907,6 +14914,38 @@ GRANT INSERT (
   sponsor_id, credential_id, total_cap, preferred_model, daily_user_cap, monthly_reset
 ) ON public.sponsor_pools TO authenticated;
 GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
+
+-- media_files: every column but the photo's own GPS position (gps_lat,
+-- gps_lng), which observations already publish coarsened and only to the
+-- right readers. Same column-list pattern as observations below, after the
+-- blanket table grant that re-grants on each apply. Any new media_files
+-- column must be added here too; client code selects explicit columns.
+REVOKE SELECT ON public.media_files FROM anon, authenticated;
+GRANT SELECT (
+  id,
+  observation_id,
+  media_type,
+  url,
+  thumbnail_url,
+  original_filename,
+  mime_type,
+  file_size_bytes,
+  duration_s,
+  sample_rate_hz,
+  resolution_px,
+  exif_data,
+  gps_alt,
+  captured_at,
+  device_make,
+  device_model,
+  gps_direction_deg,
+  metadata_redacted,
+  sort_order,
+  is_primary,
+  source_photo_id,
+  created_at,
+  deleted_at
+) ON public.media_files TO anon, authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)

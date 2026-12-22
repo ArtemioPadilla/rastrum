@@ -26,6 +26,7 @@ const SINGLETON_HEADERS = [
 const SINGLETON_STATEMENTS = [
   'REVOKE SELECT ON public.sponsorships FROM anon, authenticated;',
   'REVOKE SELECT ON public.observations FROM anon, authenticated;',
+  'REVOKE SELECT ON public.media_files FROM anon, authenticated;',
   'REVOKE INSERT, UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;',
   'REVOKE SELECT ON public.users FROM anon;',
   'REVOKE SELECT ON public.users FROM authenticated;',
