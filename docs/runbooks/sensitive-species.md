@@ -68,9 +68,9 @@ then carries down to its observations. There is no console action for it.
 - **In force until:** NOM-059-SEMARNAT-2026 (DOF 21/12/2026, codigo 5808289)
   takes effect 180 days after publication, on 2027-06-19, and replaces the
   2010 norm and its 2019 list. Its own list applies from that date until
-  SEMARNAT publishes one by agreement. Add it as a second `source` before
-  then (see *Updating* below).
-- **The 2026 list (not yet used by the app):**
+  SEMARNAT publishes one by agreement. Both lists are loaded; see *Two
+  lists by date* below.
+- **The 2026 list:**
   `docs/specs/infra/reference/nom059-2026.csv`, generated from the DOF page
   by `scripts/nom059-from-dof.py` (`python3 -I`, standard library; GBIF
   answers cached in a JSON file so a second run is offline). 2,759 listings
@@ -120,6 +120,56 @@ keep the rank: a subspecies listing (`canis lupus baileyi`) does not match
 the species (`canis lupus`), because many common species have one listed
 subspecies.
 
+### Two lists by date
+
+`public.nom059_sources` holds one row per list with the days it is in
+force (Mexico City dates): `dof-2019-11-14` until 2027-06-18,
+`dof-2026-12-21` from 2027-06-19. The start date follows Transitorio
+PRIMERO (180 calendar days after 2026-12-21); counting the day of
+publication it could be 2027-06-20, and the CSV header says so.
+`src/lib/nom059-list.ts` holds the same dates for the static pages, and
+`tests/unit/nom059-by-date.test.ts` fails when the two disagree.
+
+- **The category shown** (`taxa.nom059_status`, species pages, FAQ and
+  privacy texts) is the one of the list in force that day
+  (`nom059_category_for`).
+- **The hidden level** is the stricter of the list in force and the
+  upcoming list (`nom059_category_upcoming`), so a species the 2026 list
+  adds or moves up is hidden from now, not from the date.
+- **A person's choice is kept:** an observation's level is the strictest
+  of what its observer asked for and its taxon's level.
+- **Nothing is un-hidden.** Levels only go up. When a list ends,
+  `nom059_apply_lists()` lowers only the status that came from it (a
+  status equal to the ended list's category and stricter than the new
+  list) and leaves the level alone. A status set by hand to the same
+  value as the old category is lowered too; set it again after the date
+  if it must stay.
+- **Daily job:** pg_cron `nom059-lists-daily` (06:13 UTC, 00:13 in Mexico
+  City) runs `nom059_apply_lists()`, which raises taxa the lists now
+  cover, carries levels to their observations (public ones included),
+  writes the heartbeat `nom059-lists-daily` and returns
+  `{raised, lowered, today}`. The same function runs at every schema
+  apply. The heartbeat is flagged when older than 26 hours.
+- **What could be un-hidden:** `public.nom059_unhide_candidates`
+  (service_role only) lists taxa whose level is stricter than the rules
+  give now. Nobody acts on it automatically; un-hiding is an owner
+  decision, taken after 2027-06-19.
+- **Static pages** take their text and category from the list in force
+  at build time, so they switch at the first build on or after
+  2027-06-19 (the weekly rebuild, or a manual deploy). The database
+  switches the same night.
+
+**Counting the effect before a change** (counts only, read only; run from
+the repository root, it reads the 2026 CSV):
+
+```bash
+psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f scripts/sql/nom059-2026-impact.sql
+```
+
+It prints how many taxa change level now, how many observations (all,
+public, shown at their exact point) that hides, and what changes on the
+date: taxa raised, lowered, cleared, and the un-hide candidates.
+
 ### Updating
 
 1. Download the new list from the DOF and parse it as untrusted data
@@ -127,14 +177,15 @@ subspecies.
 2. Write it as a new CSV under `docs/specs/infra/reference/` with the same
    columns and a provenance header (source, DOF codigo, date, hash of the
    page, GBIF read date).
-3. For a second source, extend `scripts/lib/nom059-sql.ts` to render one
-   block per source; for a replacement of the 2019 list, point the
-   generator at the new file. Then run
+3. Add the list to `NOM059_LISTS` in `scripts/lib/nom059-sql.ts` and in
+   `src/lib/nom059-list.ts`, add its row (with dates) to the
+   `nom059_sources` seed in the schema, and its names to
+   `nom059_lists.*` in both i18n files. Then run
    `npx --yes tsx scripts/generate-nom059-sql.ts`.
 4. `tests/unit/nom059-sql.test.ts` fails until the schema block matches
    the CSV. Apply the schema (`make db-apply` locally, `db-apply.yml` on
-   merge): the backfill at the end of the section raises the taxa the new
-   list covers and carries the levels to their observations.
+   merge): `nom059_apply_lists()` at the end of the section raises the
+   taxa the new list covers and carries the levels to their observations.
 
 Listings that leave the list do not lower any level (see above).
 
