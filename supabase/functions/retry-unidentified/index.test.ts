@@ -170,7 +170,10 @@ for (const [label, identify, status, field] of [
   ['identify saved it', { status: 200, body: { persisted: true } }, 200, 'identified'],
   ['identify answered without saving it', { status: 200, body: { persisted: false, persist_skipped_reason: 'write_failed' } }, 500, 'not_saved'],
   ['identify failed', { status: 502, body: { error: 'upstream' } }, 500, 'identify_failed'],
-  ['identify recognised nothing', { status: 200, body: { error: 'no_result' } }, 200, null],
+  ['identify recognised nothing', { status: 200, body: { error: 'identification_failed' } }, 200, null],
+  ['no engine could be used', { status: 200, body: { error: 'no_id_engine_available' } }, 500, 'identify_failed'],
+  ['the photo cannot be read', { status: 422, body: { error: 'image_unreadable' } }, 200, null],
+  ['the observation was deleted meanwhile', { status: 200, body: { persisted: false, persist_skipped_reason: 'observation_not_found' } }, 200, null],
 ] as const) {
   Deno.test(`retry-unidentified: when ${label}, the run says so (${status})`, async () => {
     const r = await runRetry({ obs: [{ id: 'o1', observer_id: 'dormant', observed_at: recent() }], identify });
@@ -179,3 +182,16 @@ for (const [label, identify, status, field] of [
     for (const f of ['identified', 'not_saved', 'identify_failed']) assertEquals(r.body[f], f === field ? 1 : 0, f);
   });
 }
+
+Deno.test('retry-unidentified: classifyIdentifyAnswer', async () => {
+  const { classifyIdentifyAnswer } = await import('./index.ts');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: true }), 'identified');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: false, persist_skipped_reason: 'write_failed' }), 'not_saved');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: false, persist_skipped_reason: 'owner_lookup_failed' }), 'not_saved');
+  assertEquals(classifyIdentifyAnswer(200, { persisted: false, persist_skipped_reason: 'observation_not_found' }), 'gone');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'plantnet_no_result' }), 'no_result');
+  assertEquals(classifyIdentifyAnswer(200, { error: 'no_id_engine_available' }), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(200, null), 'identify_failed');
+  assertEquals(classifyIdentifyAnswer(422, { error: 'image_unreadable' }), 'unusable');
+  assertEquals(classifyIdentifyAnswer(503, {}), 'identify_failed');
+});

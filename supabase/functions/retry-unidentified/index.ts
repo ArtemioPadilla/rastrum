@@ -14,11 +14,13 @@
  *     'abandoned' (one UPDATE per run, independent of the batch) so
  *     /console/identifications/ can flag them for human ID.
  *   - Pass user_hint derived from evidence_type to bias PlantNet vs Claude.
- *   - Sends the batch to the identify EF concurrently and waits for the
- *     answers: a row counts as identified only when identify says it was
- *     saved (persisted: true). A non-2xx answer or persisted: false is
- *     counted, recorded and makes the run answer 500; an answer with no
- *     result (nothing recognised) is neither.
+ *   - Sends the batch to the identify EF concurrently (each call capped at
+ *     IDENTIFY_TIMEOUT_MS, below pg_net's 120 s) and waits for the answers;
+ *     classifyIdentifyAnswer says what each one means. A row counts as
+ *     identified only when identify says it was saved. A failed write, no
+ *     engine configured, a 5xx, a timeout or no answer is recorded and
+ *     makes the run answer 500; nothing recognised, an unusable photo (4xx)
+ *     or a row deleted meanwhile is not a failure of the run.
  *   - Every row picked is marked identify_retried_at before anything is
  *     sent; picks go never-tried / longest-ago first and skip rows tried in
  *     the last RETRY_AFTER_HOURS, so skipped or failing rows cannot fill
@@ -33,6 +35,25 @@ import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 
 const BATCH_SIZE = 20;
+/** Per identify call; the batch runs concurrently, under pg_net's 120 s. */
+const IDENTIFY_TIMEOUT_MS = 90_000;
+
+export type IdentifyOutcome = 'identified' | 'no_result' | 'unusable' | 'gone' | 'not_saved' | 'identify_failed';
+
+/** What one identify answer means for this run (only not_saved and identify_failed fail it). */
+export function classifyIdentifyAnswer(status: number, body: unknown): IdentifyOutcome {
+  if (status >= 500) return 'identify_failed';
+  // 4xx: this row's input (an unreadable or missing photo, a bad request) —
+  // not something the next run would get right.
+  if (status >= 400) return 'unusable';
+  if (!body || typeof body !== 'object') return 'identify_failed';
+  const b = body as { persisted?: boolean; persist_skipped_reason?: string; error?: string };
+  if (b.persisted === true) return 'identified';
+  if (b.persisted === false) return b.persist_skipped_reason === 'observation_not_found' ? 'gone' : 'not_saved';
+  // No result: nothing recognised, unless no engine could be used at all.
+  if (b.error === 'no_id_engine_available') return 'identify_failed';
+  return 'no_result';
+}
 const MIN_AGE_MINUTES = 10;
 const SKIP_ACTIVE_USER_DAYS = 7;
 const MAX_AGE_DAYS = 30;
@@ -116,8 +137,7 @@ export async function handler(req: Request): Promise<Response> {
   let queued = 0;
   let skippedActive = 0;
   let failed = 0;
-  type Outcome = 'identified' | 'no_result' | 'not_saved' | 'identify_failed';
-  const calls: Promise<Outcome>[] = [];
+  const calls: Promise<IdentifyOutcome>[] = [];
 
   for (const o of obs) {
     if (o.observer_id) {
@@ -148,6 +168,7 @@ export async function handler(req: Request): Promise<Response> {
     const hint = deriveHint(o.evidence_type as string | null);
     calls.push(fetch(identifyUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(IDENTIFY_TIMEOUT_MS),
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${serviceRole}`,
@@ -159,22 +180,18 @@ export async function handler(req: Request): Promise<Response> {
         user_hint: hint,
         force_provider: hint === 'plant' ? 'plantnet' : undefined,
       }),
-    }).then(async (res): Promise<Outcome> => {
-      if (!res.ok) { await res.body?.cancel(); return 'identify_failed'; }
-      const body = await res.json().catch(() => null) as { persisted?: boolean } | null;
-      if (body?.persisted === true) return 'identified';
-      if (body?.persisted === false) return 'not_saved';
-      return 'no_result';
-    }).catch((): Outcome => 'identify_failed'));
+    }).then(async (res) => classifyIdentifyAnswer(res.status, await res.json().catch(() => null)))
+      .catch((): IdentifyOutcome => 'identify_failed'));
 
     queued++;
   }
 
   const outcomes = await Promise.all(calls);
-  const count = (o: Outcome) => outcomes.filter((x) => x === o).length;
+  const count = (o: IdentifyOutcome) => outcomes.filter((x) => x === o).length;
   const identified = count('identified');
   const notSaved = count('not_saved');
   const identifyFailed = count('identify_failed');
+  const unusable = count('unusable');
   if (notSaved + identifyFailed > 0) {
     await recordFunctionError('retry-unidentified', 'identify_not_saved', {
       severity: 'error', context: { not_saved: notSaved, identify_failed: identifyFailed },
@@ -183,7 +200,7 @@ export async function handler(req: Request): Promise<Response> {
 
   console.log(`[retry-unidentified] queued=${queued} identified=${identified} not_saved=${notSaved} identify_failed=${identifyFailed} abandoned=${abandoned} skipped_active=${skippedActive} failed=${failed}/${obs.length}`);
   return new Response(JSON.stringify({
-    queued, identified, not_saved: notSaved, identify_failed: identifyFailed,
+    queued, identified, not_saved: notSaved, identify_failed: identifyFailed, unusable,
     abandoned, skipped_active: skippedActive, failed, total_found: obs.length,
   }), {
     status: failed + notSaved + identifyFailed > 0 ? 500 : 200,
