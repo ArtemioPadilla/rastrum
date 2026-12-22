@@ -6,6 +6,7 @@ function mockSupabase(overrides: {
   pool?: { id: string; total_cap: number; used: number } | null;
   taxa?: Array<{ scientific_name: string; call_count: number }> | null;
   daily?: Array<{ usage_date: string; calls: number }> | null;
+  beneficiaries?: Array<{ user_id: string }> | null;
 } = {}): SupabaseClient {
   const pool = 'pool' in overrides ? overrides.pool : { id: 'p1', total_cap: 100, used: 42 };
   return {
@@ -22,6 +23,9 @@ function mockSupabase(overrides: {
       }
       if (fn === 'pool_daily_usage') {
         return Promise.resolve({ data: overrides.daily ?? [] });
+      }
+      if (fn === 'pool_beneficiaries') {
+        return Promise.resolve({ data: overrides.beneficiaries ?? null });
       }
       return Promise.resolve({ data: null });
     }),
@@ -107,5 +111,12 @@ describe('fetchPoolAnalytics', () => {
     await fetchPoolAnalytics(sb, 'test-pool-id');
     expect(sb.rpc).toHaveBeenCalledWith('pool_top_taxa', { p_pool_id: 'test-pool-id' });
     expect(sb.rpc).toHaveBeenCalledWith('pool_daily_usage', { p_pool_id: 'test-pool-id' });
+    expect(sb.rpc).toHaveBeenCalledWith('pool_beneficiaries', { p_pool_id: 'test-pool-id', p_since: '2000-01-01' });
+  });
+
+  it('counts one unique user per beneficiary row', async () => {
+    const sb = mockSupabase({ beneficiaries: [{ user_id: 'a' }, { user_id: 'b' }, { user_id: 'c' }] });
+    expect((await fetchPoolAnalytics(sb, 'p1'))!.uniqueUsers).toBe(3);
+    expect((await fetchPoolAnalytics(mockSupabase(), 'p1'))!.uniqueUsers).toBe(0);
   });
 });
