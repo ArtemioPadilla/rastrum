@@ -1,5 +1,6 @@
 ---
 import { t } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -23,11 +24,15 @@ interface SponsoringStrings {
 }
 const sp = (tr as unknown as { sponsoring: SponsoringStrings }).sponsoring;
 const cancelLabel = lang === 'es' ? 'Cancelar' : 'Cancel';
+// Taken out of the product (src/lib/hidden-features.ts): the page says so and
+// takes no new donation; the script stops before loading anything.
+const closed = isHidden('sponsorPools');
 ---
 
 <section
   class="max-w-4xl mx-auto p-6 space-y-8"
   data-pool-donate
+  data-closed={closed ? '' : undefined}
   data-pool-label={sp.donate_pool_label}
   data-model-label={sp.donate_model}
   data-capacity-label={sp.donate_capacity}
@@ -40,6 +45,10 @@ const cancelLabel = lang === 'es' ? 'Cancelar' : 'Cancel';
     <h1 class="text-2xl md:text-3xl font-bold text-zinc-900 dark:text-zinc-100">{sp.donate_title}</h1>
     <p class="mt-2 text-zinc-600 dark:text-zinc-400">{sp.donate_subtitle}</p>
   </header>
+
+  {closed && (
+    <p id="donate-closed" class="rounded-xl border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 p-5 text-zinc-700 dark:text-zinc-300">{tr.hidden_features.pools_closed}</p>
+  )}
 
   <!-- Sign-in prompt (hidden when authenticated) -->
   <div id="donate-sign-in" class="hidden rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-5 text-center">
@@ -121,7 +130,7 @@ const cancelLabel = lang === 'es' ? 'Cancelar' : 'Cancel';
     const submitBtn   = document.getElementById('donate-submit-btn');
     const cancelBtn   = document.getElementById('donate-cancel-btn');
     const noCredsEl   = document.getElementById('donate-no-creds-hint');
-    if (!root) return;
+    if (!root || root.dataset.closed !== undefined) return;
     const poolLabel    = root.dataset.poolLabel ?? '';
     const modelLabel   = root.dataset.modelLabel ?? '';
     const capacityLabel = root.dataset.capacityLabel ?? '';

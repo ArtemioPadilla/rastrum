@@ -1,5 +1,6 @@
 import type { UserRole } from './types';
 import { routes } from '../i18n/utils';
+import { isHidden, type Feature } from './hidden-features';
 
 // `researcher` is intentionally omitted from CONSOLE_TABS and rolePillsFor.
 // It is a data-access role (RLS gate for precise GPS coords on obscured
@@ -14,6 +15,13 @@ export interface ConsoleTab {
   icon: string;
   phase: 1 | 2 | 3 | 4;
   stub?: boolean;
+  /** A tab that belongs to a feature in src/lib/hidden-features.ts. */
+  feature?: Feature;
+}
+
+/** Shown in the sidebar: not part of a hidden feature. Its page still works by URL. */
+export function isListed(tab: ConsoleTab): boolean {
+  return !tab.feature || !isHidden(tab.feature);
 }
 
 export const CONSOLE_TABS: ConsoleTab[] = [
@@ -39,7 +47,7 @@ export const CONSOLE_TABS: ConsoleTab[] = [
   { id: 'features',       role: 'admin',     routeKey: 'consoleFeatureFlags',     i18nKey: 'console.features',     icon: 'toggle',      phase: 4 },
   { id: 'proposals',      role: 'admin',     routeKey: 'consoleProposals',        i18nKey: 'console.proposals',    icon: 'gavel',       phase: 1 },
   { id: 'webhooks',       role: 'admin',     routeKey: 'consoleWebhooks',         i18nKey: 'console.webhooks',     icon: 'plug',        phase: 1 },
-  { id: 'bioblitz',       role: 'admin',     routeKey: 'consoleBioblitz',         i18nKey: 'console.bioblitz',     icon: 'calendar',    phase: 4 },
+  { id: 'bioblitz',       role: 'admin',     routeKey: 'consoleBioblitz',         i18nKey: 'console.bioblitz',     icon: 'calendar',    phase: 4, feature: 'bioblitz' },
   // Entity browsers (PR16) — admin observability over the 6 entities
   // that previously required an SQL drop to inspect. Read-only; every
   // action button on these tabs deep-links to the existing tab that owns

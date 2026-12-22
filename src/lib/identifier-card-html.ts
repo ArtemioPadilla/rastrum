@@ -19,6 +19,7 @@
 import type { Identifier } from './identifiers/types';
 import type { ModelCacheStatus } from './local-ai';
 import type { CardState } from './identifier-state';
+import { isHidden } from './hidden-features';
 
 /**
  * Registry plugin id → DOM id prefix for its download/delete/status/
@@ -177,7 +178,9 @@ function actionsFor(p: PluginCardProps, t: Strings): string {
       return `${dangerBtn(t.delete, 'id', `${idBase}-delete`)} ${toggleBtn(t.enable)}`;
     }
     case 'no-key': {
-      if (p.plugin.id === 'claude_haiku') {
+      // Asking someone to sponsor you is taken out of the product
+      // (src/lib/hidden-features.ts): only "add key" is offered then.
+      if (p.plugin.id === 'claude_haiku' && !isHidden('thirdPartySponsorship')) {
         const sponsorshipSlug = p.lang === 'es' ? '/perfil/patrocinado-por/' : '/profile/sponsored-by/';
         const sponsorshipHref = `/${p.lang}${sponsorshipSlug}`;
         const sponsorshipLink = `<a href="${escape(sponsorshipHref)}" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-2 py-1 text-[10px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">${t.use_sponsorship}</a>`;

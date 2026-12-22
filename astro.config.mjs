@@ -5,6 +5,7 @@ import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { includeInSitemap } from './scripts/lib/sitemap-filter.mjs';
 import { noindexSpeciesPaths, speciesPairs } from './scripts/lib/species-snapshot.ts';
+import { hiddenPages } from './src/lib/hidden-features.ts';
 
 // lastmod for static pages = date of the commit being built. Static pages
 // only change when a commit lands, so a weekly rebuild without commits keeps
@@ -27,6 +28,8 @@ const SITE_LASTMOD = headCommitDate();
 // explicit hreflang pair (the i18n option only pairs identical paths).
 const SPECIES = JSON.parse(readFileSync(new URL('./src/data/species-mx.json', import.meta.url), 'utf8'));
 const SPECIES_NOINDEX = noindexSpeciesPaths(SPECIES);
+// Pages of features taken out of the product (src/lib/hidden-features.ts) render noindex.
+const SITEMAP_NOINDEX = new Set([...SPECIES_NOINDEX, ...hiddenPages()]);
 const SPECIES_PAIRS = speciesPairs(SPECIES);
 const SITE_ORIGIN = 'https://rastrum.org';
 
@@ -66,7 +69,7 @@ export default defineConfig({
         defaultLocale: 'en',
         locales: { en: 'en-US', es: 'es-MX' },
       },
-      filter: (page) => includeInSitemap(page, SPECIES_NOINDEX),
+      filter: (page) => includeInSitemap(page, SITEMAP_NOINDEX),
       serialize(item) {
         const pair = SPECIES_PAIRS.get(item.url.replace(SITE_ORIGIN, ''));
         if (pair) {

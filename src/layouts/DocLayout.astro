@@ -1,6 +1,7 @@
 ---
 import BaseLayout from './BaseLayout.astro';
 import { t, getDocPath, docPages, docPageMeta, type DocPage } from '../i18n/utils';
+import { isDocListed } from '../lib/hidden-features';
 import DocToc from '../components/DocToc.astro';
 import StructuredData from '../components/StructuredData.astro';
 
@@ -21,7 +22,10 @@ const tr = t(lang);
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const githubBase = 'https://github.com/ArtemioPadilla/rastrum/edit/main/';
 
-const docNav = docPages.map(page => ({
+// A docs page of a hidden feature (src/lib/hidden-features.ts) is off the
+// lists and noindex; it still renders for a link.
+const docRobots = section && !isDocListed(section) ? 'noindex,follow' : undefined;
+const docNav = docPages.filter(isDocListed).map(page => ({
   key: page,
   href: getDocPath(lang, page),
 }));
@@ -34,7 +38,7 @@ const crumbs: { name: string; url?: string }[] = sectionLabel
   ? [{ name: 'Docs', url: docsRootUrl }, { name: sectionLabel }]
   : [{ name: 'Docs' }];
 ---
-<BaseLayout title={`${title} — Rastrum Docs`} lang={lang} description={computedDescription} ogType="article">
+<BaseLayout title={`${title} — Rastrum Docs`} lang={lang} description={computedDescription} ogType="article" robots={docRobots}>
   <StructuredData type="breadcrumb" items={crumbs} />
   <!-- Breadcrumb -->
   <nav class="text-sm text-zinc-600 dark:text-zinc-400 mb-6 flex items-center gap-2 -mt-2">
