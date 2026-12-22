@@ -18,16 +18,27 @@ outlines. An observation inside one is linked to it, at public precision.
 
 ## Import
 
-`.github/workflows/protected-areas-import.yml`, on the 2nd of each month and by
-hand (a manual run is a dry run unless `dry_run` is unticked). It reads the link
-from the page, loads the file in one transaction and prints counts.
+`data/conanp/` holds the current edition: the outlines, kept to 1 m, and where
+and when they were brought from. `.github/workflows/protected-areas-import.yml`
+loads it in one transaction and prints counts: when that data changes on `main`,
+every three months, and by hand (a dry run unless `dry_run` is unticked).
+
+**A new edition.** CONANP's server does not answer GitHub's runners, so it is
+brought from a computer it answers:
+
+```bash
+npx tsx scripts/fetch-conanp.ts   # needs gdal-bin and unzip
+```
+
+Open a pull request with the changed `data/conanp/`; merging it loads it. The
+quarterly run fails, and so opens an issue, when nobody has done this in 400 days.
 
 - An area keeps its row, link (`slug`) and observations across editions. It is
   matched by CONANP's id, else by its full name.
 - An area that is missing from a new edition stays, and the count says so.
 - Nothing is loaded if the file has under 90% of the areas already loaded, an
   unknown category, a repeated id or a shape outside Mexico.
-- A month with no new edition reports every area as unchanged.
+- Loading the same edition again reports every area as unchanged.
 
 Rules: `scripts/sql/import-conanp.sql`. Tests: `tests/sql/conanp-import.sql`
 (in `db-validate`) and `tests/unit/conanp.test.ts`.
@@ -38,8 +49,8 @@ Rules: `scripts/sql/import-conanp.sql`. Tests: `tests/sql/conanp-import.sql`
 
 | Message | What to do |
 |---|---|
-| `No shapefile link under …` | The page changed. Compare it with `tests/fixtures/conanp/` and update `scripts/lib/conanp.ts`. |
-| `HTTP …` / timeout | The site is down. The next month's run tries again; nothing was changed. |
+| `the areas were brought … days ago` | Bring the current edition, as above. If CONANP has no newer one, the new date is enough. |
 | `… not importing`, `known category`, `repeats an area id` | The file changed shape. Read it before relaxing a rule. |
+| `No shapefile link under …` (when bringing it) | The page changed. Compare it with `tests/fixtures/conanp/` and update `scripts/lib/conanp.ts`. |
 
-Locally: `SUPABASE_DB_URL=… npx tsx scripts/import-conanp.ts --dry-run [--archive file.zip]`.
+Locally: `SUPABASE_DB_URL=… npx tsx scripts/import-conanp.ts --dry-run`.

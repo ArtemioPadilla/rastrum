@@ -71,7 +71,7 @@ describe('CHECK constraints accept what the code writes', () => {
     expect(kinds.has('follow')).toBe(true);
     expect(reasons.has('consensus_win')).toBe(true);
     expect(functionWrites('notifications', 'kind').size).toBeGreaterThan(0);
-    expect(sqlNotificationKinds().has('vertex_token_expiring')).toBe(true);
+    expect(sqlNotificationKinds().has('ops_watch_stale')).toBe(true);
     expect(existsSync(join(ROOT, 'supabase/functions/weekly-expert-lottery/index.ts'))).toBe(true);
   });
 

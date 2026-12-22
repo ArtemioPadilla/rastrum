@@ -96,9 +96,10 @@ shape:
 
 **Legacy (operator-mints-offline) path still works:** when the
 secret looks like `ya29.…` instead of JSON, the provider uses it
-as-is. Operators on this path own rotation themselves; the
-`vertex_token_expiry_monitor` cron (PR #207) emails 5 minutes
-before expiry to give them a chance to refresh.
+as-is. Operators on this path own rotation themselves: nothing
+records when such a token expires, so nothing warns before it does
+(the `vertex_token_expiry_monitor` cron from PR #207 read an expiry
+column nothing writes, and is unscheduled).
 
 `preferred_model` is the full model resource path:
 
