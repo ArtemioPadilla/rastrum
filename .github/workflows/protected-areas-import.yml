@@ -38,27 +38,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install GDAL (ogr2ogr)
+      - name: Reach
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gdal-bin unzip
-          ogr2ogr --version
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: npm
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Import
-        env:
-          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          ARGS=()
-          if [ "$DRY_RUN" = "true" ]; then
-            ARGS+=(--dry-run)
-          fi
-          npx --yes tsx@4.23.16 scripts/import-conanp.ts "${ARGS[@]}"
+          curl -s https://api.ipify.org | sed 's/[0-9]*$/x/'; echo
+          getent ahosts sig.conanp.gob.mx | head -4
+          for u in https://sig.conanp.gob.mx/shape http://sig.conanp.gob.mx/ https://www.gob.mx/conanp https://idefor.cnf.gob.mx/ https://www.snieg.mx/ https://geoportal.conabio.gob.mx/; do
+            curl -4 -sS -o /dev/null --connect-timeout 20 --max-time 30 -w "$u %{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n" "$u" 2>&1 | cut -c1-200 &
+          done
+          wait
