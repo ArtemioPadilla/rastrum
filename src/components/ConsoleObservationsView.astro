@@ -119,7 +119,7 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="obs-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <p id="obs-error" data-load-error={tr.common.load_error} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
 </section>
 
 <ConsoleSlideOver
@@ -254,11 +254,19 @@ const tr = t(lang);
     if (hiddenVal === 'false') query = query.eq('hidden', false);
     if (owner) {
       // Filter via users subquery — approximate with a join search
-      const { data: matchedUsers } = await supabase
+      const { data: matchedUsers, error: ownerError } = await supabase
         .from('users')
         .select('id')
         .or(`username.ilike.%${owner}%,display_name.ilike.%${owner}%`)
         .limit(20);
+      // A failed search is not "no observations".
+      if (ownerError) {
+        hide('obs-list-loading');
+        const e = document.getElementById('obs-error')!;
+        e.textContent = e.dataset.loadError ?? '';
+        show('obs-error');
+        return;
+      }
       const ids = (matchedUsers ?? []).map((u: { id: string }) => u.id);
       if (ids.length === 0) {
         hide('obs-list-loading');

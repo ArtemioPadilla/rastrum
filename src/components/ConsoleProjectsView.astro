@@ -69,6 +69,7 @@ const labels = {
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
@@ -110,7 +111,10 @@ const labels = {
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
     const supabase = getSupabase();
-    const { data } = await supabase.from('users').select('id').eq('username', trimmed).maybeSingle();
+    const { data, error } = await supabase.from('users').select('id').eq('username', trimmed).maybeSingle();
+    // A failed lookup is not "no such owner" (an empty list): the browser
+    // shows its load error instead.
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
@@ -223,8 +227,10 @@ const labels = {
           .from('observations')
           .select('id', { count: 'exact', head: true })
           .eq('project_id', id)
-          .then(({ count }) => {
-            const n = typeof count === 'number' ? count : 0;
+          .then(({ count, error }) => {
+            // A count that failed to load is unknown, not 0.
+            if (error) logLoadFailure('project observation count', error);
+            const n = error ? '—' : String(typeof count === 'number' ? count : 0);
             el.textContent = `${labelDrillObs}: ${n}`;
           });
       });
