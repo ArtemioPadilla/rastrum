@@ -24,6 +24,7 @@ import LoadError from './LoadError.astro';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+const noSuchUser = (tr.console as unknown as Record<string, string>).no_such_user;
 
 const c = tr.console as unknown as Record<string, string>;
 const errorsNs = (tr.console as unknown as Record<string, Record<string, unknown>>).errorsView as
@@ -56,6 +57,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
   data-label-bulk-cap-hit={eBulk.capHit ?? 'Hit the 1000-row cap.'}
   data-label-load-error={tr.common.load_error}
   data-label-action-error={tr.common.action_error}
+  data-label-no-such-user={noSuchUser}
   data-label-state-pending="pending"
   data-label-filter-by-code={eFilterByCode}
 >
@@ -222,6 +224,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
   const labelFilterByCode = sectionEl.dataset.labelFilterByCode ?? 'Filter by code';
   const labelLoadError = sectionEl.dataset.labelLoadError ?? '';
   const labelActionError = sectionEl.dataset.labelActionError ?? '';
+  const labelNoSuchUser = sectionEl.dataset.labelNoSuchUser ?? '';
 
   let jwt: string | null = null;
   let allRows: ErrorRow[] = [];
@@ -625,6 +628,11 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
         showToast(labelActionError, false);
         return;
       }
+      // A name typed that matches nobody acknowledges nothing (not every row).
+      if (f.actor && !actorId) {
+        showToast(labelNoSuchUser, false);
+        return;
+      }
       const pieces: string[] = [];
       if (f.fn) pieces.push(`fn=${f.fn}`);
       if (f.code) pieces.push(`code=${f.code}`);
@@ -635,7 +643,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       // here accurately reflects the real bulk scope (#1137). When the
       // free-text input can't be resolved to a uuid the payload carries
       // no actor scope, so we say so rather than misrepresent it.
-      if (f.actor) pieces.push(actorId ? `actor=${actorId}` : `actor=${f.actor} (unresolved — NOT scoped)`);
+      if (actorId) pieces.push(`actor=${actorId}`);
       pieces.push(`state=${stateUnackOnly ? 'unack' : 'all'}`);
       if (summary) summary.textContent = pieces.length ? `Filters: ${pieces.join(' · ')}` : 'No filters set — will scope to ALL unacknowledged rows.';
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
