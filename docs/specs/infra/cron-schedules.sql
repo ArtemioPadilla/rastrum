@@ -369,6 +369,22 @@ BEGIN
     $$ SELECT public.nom059_apply_lists(); $$
   );
 
+  -- 20. account-deletion-drain — hourly at :23
+  --     Removes what deleted accounts left in account_deletion_queue (R2
+  --     objects, auth accounts) when delete-account could not finish it, until
+  --     the queue is empty (docs/runbooks/account-deletion.md). Nothing to do
+  --     is a quick 200.
+  PERFORM cron.unschedule('account-deletion-drain')
+    FROM cron.job WHERE jobname = 'account-deletion-drain';
+  PERFORM cron.schedule('account-deletion-drain', '23 * * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/account-deletion-drain'));
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;

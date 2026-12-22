@@ -63,6 +63,9 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { resolveR2Endpoint } from '../_shared/r2-endpoint.ts';
+
+export { resolveR2Endpoint };
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import {
   fetchAllPages, keysFromUrl, likeContains, OTHER_REFERENCES, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey,
@@ -123,22 +126,6 @@ export interface R2Config {
   bucketName: string;
 }
 
-/** R2_ENDPOINT_URL when set (the value get-upload-url uses), else the
- *  account endpoint from R2_ACCOUNT_ID / CF_ACCOUNT_ID. */
-export function resolveR2Endpoint(env: (k: string) => string | undefined): string | null {
-  const explicit = env('R2_ENDPOINT_URL')?.trim();
-  if (explicit) {
-    try {
-      const u = new URL(explicit);
-      if (u.protocol !== 'https:') return null;
-      return u.origin;
-    } catch {
-      return null;
-    }
-  }
-  const account = env('R2_ACCOUNT_ID') ?? env('CF_ACCOUNT_ID');
-  return account ? `https://${account}.r2.cloudflarestorage.com` : null;
-}
 
 /** Sign one request. `key` is the object key ('' for the bucket itself). */
 export async function signR2(

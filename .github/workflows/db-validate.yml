@@ -656,6 +656,13 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/retention.sql
 
+      - name: Run account-deletion suite
+        # delete_account() in both modes: the person's rows gone or
+        # anonymised, everyone else's as they were, consensus recomputed,
+        # refusals. Rolled back. Never run against a real project.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/account-delete.sql
+
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert
         # weight on an ancestor, research-grade floor). Rolled back.
