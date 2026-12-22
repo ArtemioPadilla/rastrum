@@ -284,11 +284,12 @@ export async function followUser(targetUserId: string, tier: FollowTier = 'follo
       if (!user) return;
       // All follows (including pending) are counted here: the funnel measures
       // engagement (follow was attempted), not whether the connection was accepted.
-      const { count } = await supabase
+      const { count, error: countError } = await supabase
         .from('follows')
         .select('*', { count: 'exact', head: true })
         .eq('follower_id', user.id);
-      if (count === 1) {
+      // Analytics only: an unknown count sends nothing.
+      if (!countError && count === 1) {
         // created_at is not a public users column: read through get_my_profile().
         const { getMyProfile } = await import('./my-profile');
         const userRow = await getMyProfile();

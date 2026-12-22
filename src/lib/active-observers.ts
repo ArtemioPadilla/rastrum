@@ -89,9 +89,10 @@ export function subscribeToActiveObservers(
       async () => {
         // Re-fetch aggregate — never expose row data to client
         try {
-          const { data } = await supabase
+          const { data, error } = await supabase
             .rpc('community_active_observers_today', { p_country: country });
-          if (typeof data === 'number') onCount(data);
+          // On a failed read the banner keeps its last count.
+          if (!error && typeof data === 'number') onCount(data);
         } catch { /* silent — banner keeps last known count */ }
       },
     )

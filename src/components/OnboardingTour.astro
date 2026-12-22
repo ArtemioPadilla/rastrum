@@ -130,6 +130,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   data-step-label={onb.step_label}
   data-dot-aria={onb.step_dot_aria}
   data-label-skip={onb.skip}
+  data-label-action-error={tr.common.action_error}
   data-label-next={onb.next}
   data-label-done={onb.done}
   data-label-back={onb.back}
@@ -319,6 +320,8 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
 <script>
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
+  import { logLoadFailure } from '../lib/load-error';
+  import { showToast } from '../lib/toast';
   import { resolveFirstVisible } from '../lib/onboarding-target';
   import { pickDemoSpecies, formatDemoSpeciesLabel } from '../lib/onboarding-demo-species';
   import { computeTooltipPosition } from '../lib/tour-position';
@@ -468,7 +471,9 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       // its JWT from storage. Same fix shape as #1155 for observation-defaults.
       const session = await getCachedSession();
       if (!session) return;
-      await sb.from('users').update({ onboarding_completed_at: new Date().toISOString() }).eq('id', session.user.id);
+      const { error } = await sb.from('users').update({ onboarding_completed_at: new Date().toISOString() }).eq('id', session.user.id);
+      // Not saved: the tour may show again on another device; nothing else.
+      if (error) { logLoadFailure('onboarding done', error); return; }
       invalidateMyProfile();
     } catch { /* env not configured / column missing — fail closed */ }
   }
@@ -597,7 +602,13 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       // Warm the session before PATCH (#1155 pattern).
       const session = await getCachedSession();
       if (!session) return;
-      await sb.from('users').update({ profile_privacy: PRESET_DEFS[preset] }).eq('id', session.user.id);
+      const { error } = await sb.from('users').update({ profile_privacy: PRESET_DEFS[preset] }).eq('id', session.user.id);
+      // The person chose who sees their profile: if that wasn't saved, say so.
+      if (error) {
+        logLoadFailure('onboarding privacy preset', error);
+        showToast({ message: dialog.dataset.labelActionError ?? '', variant: 'error' });
+        return;
+      }
       invalidateMyProfile();
       persistOnboardingDone().catch(() => { /* env not configured */ });
     } catch { /* env not configured / column missing — fail closed */ }

@@ -90,6 +90,7 @@ const tr = t(lang);
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getMyProfile } from '../lib/my-profile';
   import { toDwCRecord, toCSV, toCsvSnib, toCsvConanp, downloadCSV, type DwCInput } from '../lib/darwin-core';
 
@@ -106,11 +107,17 @@ const tr = t(lang);
     const supabase = getSupabase();
     const user = await getCachedUser();
     if (!user) { if (countEl) countEl.textContent = '0'; btn && (btn.disabled = true); return; }
-    const { count } = await supabase
+    const { count, error } = await supabase
       .from('observations')
       .select('id', { count: 'exact', head: true })
       .eq('observer_id', user.id)
       .eq('sync_status', 'synced');
+    // A count that failed is unknown, not 0: the export itself may still work.
+    if (error) {
+      logLoadFailure('export count', error);
+      if (countEl) countEl.textContent = '—';
+      return;
+    }
     if (countEl) countEl.textContent = String(count ?? 0);
     if ((count ?? 0) === 0) {
       empty?.classList.remove('hidden');
