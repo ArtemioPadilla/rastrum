@@ -14,7 +14,7 @@ src/components/DisambiguationView.astro | unknown-column | observations.quality_
 src/components/PlacesNearby.astro | unknown-rpc | places_near_point   # RPC not in the schema
 src/components/SuggestIdModal.astro | unknown-column | user_streaks.current_streak   # column not in user_streaks
 src/lib/pool-analytics.ts | unknown-rpc | pool_unique_users   # RPC not in the schema
-src/pages/share/obs/index.astro | unknown-relation | reactions   # table is observation_reactions / identification_reactions
+src/lib/share-obs/best-shot.ts | unknown-relation | reactions   # table is observation_reactions / identification_reactions
 supabase/functions/_shared/sponsorship.ts | unknown-column | users.email   # email lives in auth.users, not public.users
 supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license   # column is on users (observer_license), observations has license
 supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license (update)   # column is on users (observer_license), observations has license
