@@ -10,7 +10,7 @@
  */
 import { getDB, type ObservationRecord } from './db';
 import { getSupabase, getCachedSession, getCachedUser } from './supabase';
-import { uploadMedia, resizeImage, r2Enabled } from './upload';
+import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './upload';
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
@@ -56,16 +56,29 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     }
     const ext = mime === 'image/jpeg' ? '.jpg' : '';
     const key = `observations/${record.id}/${b.id}${ext}`;
-    const url = await uploadMedia(payload, key, mime, {
-      onProgress: (loaded, total) => {
-        emit<SyncProgressDetail>(SYNC_EVENTS.progress, {
-          observation_id: record.id,
-          blob_id: b.id,
-          loaded,
-          total,
-        });
-      },
-    });
+    let url: string;
+    try {
+      url = await uploadMedia(payload, key, mime, {
+        onProgress: (loaded, total) => {
+          emit<SyncProgressDetail>(SYNC_EVENTS.progress, {
+            observation_id: record.id,
+            blob_id: b.id,
+            loaded,
+            total,
+          });
+        },
+      });
+    } catch (err) {
+      // A file the server never stores (e.g. SVG) or one over the size cap
+      // would fail on every retry and hold back the whole observation: let
+      // the rest sync without it. No URL, so no media_files row (step 3).
+      if (err instanceof UploadRejectedError) {
+        console.warn(`[rastrum] media file not uploaded (${err.reason}); syncing the observation without it`);
+        await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });
+        continue;
+      }
+      throw err;
+    }
     await db.mediaBlobs.update(b.id, { uploaded: true, upload_url: url });
   }
 

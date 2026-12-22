@@ -125,3 +125,28 @@ describe('wiring', () => {
     expect(read('cli/src/cli.ts')).toContain('client.uploadUrl(ext, contentType, bytes.byteLength)');
   });
 });
+
+describe('PWA: a refused file does not hold back the observation', () => {
+  it('maps the server\'s 413/415 to UploadRejectedError, and nothing else', async () => {
+    const { uploadRejection, UploadRejectedError } = await import('../../src/lib/upload');
+    const err = (status: number) => ({ context: new Response(null, { status }) });
+    expect(uploadRejection(err(415))).toBeInstanceOf(UploadRejectedError);
+    expect(uploadRejection(err(415))?.reason).toBe('unsupported_type');
+    expect(uploadRejection(err(413))?.reason).toBe('too_large');
+    for (const s of [400, 401, 403, 429, 500]) expect(uploadRejection(err(s)), String(s)).toBeNull();
+    expect(uploadRejection(new Error('network'))).toBeNull();
+    expect(uploadRejection(null)).toBeNull();
+  });
+
+  it('sync marks a rejected blob handled (no URL, so no media row) and goes on', () => {
+    const src = readFileSync(join(__dirname, '../../src/lib/sync.ts'), 'utf8');
+    const i = src.indexOf('if (err instanceof UploadRejectedError) {');
+    expect(i).toBeGreaterThan(-1);
+    const block = src.slice(i, src.indexOf('throw err;', i));
+    expect(block).toContain('await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });');
+    expect(block).toContain('continue;');
+    expect(block).not.toContain('upload_url');
+    // Media rows are written only for blobs with a URL.
+    expect(src).toContain('.filter(b => b.upload_url)');
+  });
+});

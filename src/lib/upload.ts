@@ -14,6 +14,23 @@ import {getCachedSession, getSupabase} from './supabase';
 
 const R2_PUBLIC_URL = import.meta.env.PUBLIC_R2_MEDIA_URL;
 
+/** The server refused this file for good (a type it never stores, or too
+ *  large): retrying cannot help. */
+export class UploadRejectedError extends Error {
+  constructor(public readonly reason: 'unsupported_type' | 'too_large') {
+    super(`upload rejected: ${reason}`);
+  }
+}
+
+/** The rejection behind a functions.invoke error, if it is one. */
+export function uploadRejection(err: unknown): UploadRejectedError | null {
+  const ctx = (err as { context?: unknown } | null)?.context;
+  const status = typeof ctx === 'object' && ctx !== null && 'status' in ctx ? (ctx as { status: unknown }).status : null;
+  if (status === 415) return new UploadRejectedError('unsupported_type');
+  if (status === 413) return new UploadRejectedError('too_large');
+  return null;
+}
+
 /** Returns true when the build was made with R2 env vars set. */
 export function r2Enabled(): boolean {
   return !!R2_PUBLIC_URL && R2_PUBLIC_URL.startsWith('http');
@@ -110,7 +127,7 @@ async function uploadToR2(
     body: { key, contentType, size: blob.size },
     headers: { 'x-rastrum-build': buildVersion },
   });
-  if (error || !data) throw error ?? new Error('Failed to get presigned URL');
+  if (error || !data) throw uploadRejection(error) ?? error ?? new Error('Failed to get presigned URL');
 
   // XHR over fetch so we can emit upload progress events. fetch() in browsers
   // gives no insight into PUT-body progress (the streams API workaround is
