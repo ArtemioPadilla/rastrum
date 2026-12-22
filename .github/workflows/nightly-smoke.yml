@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   smoke:
     # Pinned: ubuntu-latest moved to 26.04, which Playwright 1.59 cannot
