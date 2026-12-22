@@ -43,6 +43,16 @@ psql "$base/backup_dst" -q -c "CREATE FUNCTION public.assign_observation_to_proj
 if bash scripts/backup-db.sh verify "$dir/b" "$base/backup_dst" > "$dir/out" 2>&1; then echo "FAIL: a missing object passed"; exit 1; fi
 grep -q 'FUNCTION assign_observation_to_project' "$dir/out" || { cat "$dir/out"; echo "FAIL: refused for another reason"; exit 1; }
 
+# An error in the middle of a COPY quotes the row. The server's log is printed
+# in a public place when the CI job ends, so it must not hold one, nor may the
+# script's own output.
+fresh backup_dst
+psql "$base/backup_dst" -q -c "CREATE SCHEMA auth" -c "CREATE TABLE auth.users (id uuid, email text CHECK (email = 'none'))"
+if bash scripts/backup-db.sh verify "$dir/b" "$base/backup_dst" > "$dir/out" 2>&1; then echo "FAIL: accounts did not restore and it passed"; exit 1; fi
+if grep -q '@' "$dir/out"; then echo "FAIL: the output quotes a row"; exit 1; fi
+[ "$(psql "$base/backup_dst" -At -c 'SHOW log_min_messages' -c 'SHOW log_min_error_statement' | sort -u)" = panic ] \
+  || { echo "FAIL: the server's log would quote rows"; exit 1; }
+
 # Into a new project: Supabase's own objects are there, none of ours.
 fresh backup_dst
 psql "$base/backup_dst" -q -v ON_ERROR_STOP=1 -f scripts/sql/ci-supabase-stub.sql > /dev/null 2>&1

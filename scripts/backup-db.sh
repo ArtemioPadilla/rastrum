@@ -111,6 +111,10 @@ case "$cmd" in
 
   verify)
     dir="${1:?directory}"; url="${2:?empty database url}"
+    # GitHub prints this server's log when the job ends, and an error in the
+    # middle of a COPY quotes the row: keep it out of the log.
+    db=$(sql "$url" -c "SELECT quote_ident(current_database())")
+    sql "$url" -q -c "ALTER DATABASE $db SET log_min_messages = 'panic'" -c "ALTER DATABASE $db SET log_min_error_statement = 'panic'"
     # Policies name roles, so they must exist; without login or rights.
     while IFS= read -r role; do
       sql "$url" -q -v r="$role" <<<"SELECT format('CREATE ROLE %I NOLOGIN', :'r') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'r') \\gexec" > /dev/null
