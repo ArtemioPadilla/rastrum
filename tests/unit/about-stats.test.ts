@@ -2,12 +2,12 @@
  * Tests for fetch-about-stats.ts — specifically the RPC-based species count
  * and fallback behavior.
  *
- * The script only runs main() when executed directly, so importing it here
- * runs nothing.
+ * The helpers live in scripts/lib/about-stats.ts, so importing them runs
+ * nothing.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { distinctSpeciesCount, resolveSpeciesCount } from '../../scripts/fetch-about-stats';
+import { distinctSpeciesCount, resolveSpeciesCount } from '../../scripts/lib/about-stats';
 
 const SUPABASE_URL = 'https://abc.supabase.co';
 const ANON_KEY = 'test-anon-key';

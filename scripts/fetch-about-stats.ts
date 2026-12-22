@@ -21,6 +21,7 @@
 import { writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { distinctSpeciesCount, resolveSpeciesCount } from './lib/about-stats';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -80,42 +81,6 @@ async function exactCount(
   }
 }
 
-export async function distinctSpeciesCount(url: string, key: string): Promise<number | null> {
-  try {
-    // Use the count_distinct_observed_species() RPC for a server-side
-    // DISTINCT count (avoids fetching up to 10 000 rows client-side).
-    const res = await fetch(
-      `${url.replace(/\/$/, '')}/rest/v1/rpc/count_distinct_observed_species`,
-      {
-        method: 'POST',
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-          'Content-Type': 'application/json',
-        },
-        body: '{}',
-      },
-    );
-    if (!res.ok) return null;
-    const value = await res.json() as number | null;
-    if (typeof value === 'number') return value;
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * If the RPC fails, keep the previous JSON value so the About page doesn't
- * show a blank species counter on transient RPC errors.
- */
-export function resolveSpeciesCount(
-  rpcResult: number | null,
-  prev: { total_species?: number | null } | null,
-): number | null {
-  return rpcResult ?? prev?.total_species ?? null;
-}
-
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true });
 
@@ -154,11 +119,9 @@ async function main() {
   );
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main().catch((err) => {
-    console.error('[about-stats] error', err);
-    const fallback = previousOrPlaceholder();
-    mkdirSync(OUT_DIR, { recursive: true });
-    writeFileSync(OUT_FILE, JSON.stringify(fallback, null, 2));
-  });
-}
+main().catch((err) => {
+  console.error('[about-stats] error', err);
+  const fallback = previousOrPlaceholder();
+  mkdirSync(OUT_DIR, { recursive: true });
+  writeFileSync(OUT_FILE, JSON.stringify(fallback, null, 2));
+});
