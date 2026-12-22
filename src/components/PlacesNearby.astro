@@ -73,6 +73,7 @@ const labels = {
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
 
   interface NearbyPlace {
     id: string;
@@ -109,7 +110,7 @@ const labels = {
         <span class="text-sm font-medium text-zinc-800 dark:text-zinc-200
                      group-hover:text-emerald-700 dark:group-hover:text-emerald-400
                      truncate max-w-[70%]">
-          📍 ${place.name}
+          📍 ${escapeHtml(place.name)}
         </span>
         <span class="flex items-center gap-2 text-xs text-zinc-400 dark:text-zinc-300 shrink-0">
           ${lastDate ? `<span>${lastDate}</span>` : ''}

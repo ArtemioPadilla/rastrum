@@ -216,6 +216,14 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: deno test kairos-fire
+        # Runs the function's own tests against a fake PostgREST (the fake
+        # rejects kinds the schema's CHECK does not allow). --no-check: type
+        # checking is the report-only step below.
+        env:
+          NO_COLOR: '1'
+        run: deno test --no-check --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
+
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2
         # owns them; list in PR #1238). Then drop continue-on-error so a new

@@ -100,6 +100,7 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
 </section>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError, type AdminAuditRow, type AuditExportResult } from '../lib/admin-client';
@@ -257,7 +258,7 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
       hide('forensics-loading');
       const errEl = document.getElementById('forensics-error');
       if (errEl) {
-        errEl.textContent = err instanceof AdminClientError ? err.message : String(err);
+        errEl.textContent = errorMessage(err);
         errEl.classList.remove('hidden');
       }
       return null;

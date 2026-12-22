@@ -252,7 +252,7 @@ async function handleFiles(files: File[]) {
           const out = await runParallelIdentify(file.file as File, { runners }, new AbortController().signal);
           if (out.kind === 'winner' || out.kind === 'uncertain') {
             const r = out.result;
-            bestResult = { scientific_name: r.scientific_name, common_name_en: r.common_name_en ?? null, confidence: r.confidence, source: r.source, blobUrl: file.blobUrl, mimeType: file.file.type };
+            bestResult = { scientific_name: r.scientific_name, common_name_en: r.common_name ?? null, confidence: r.confidence, source: r.source, blobUrl: file.blobUrl, mimeType: file.file.type };
           }
         }
       } else if (file.kind === 'audio') {

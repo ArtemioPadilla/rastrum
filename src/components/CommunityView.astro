@@ -219,6 +219,7 @@ const stringsJson = JSON.stringify({
 </section>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { parseFilters, serializeFilters, loadGps, saveGps, clearGps, type CommunityFilters, type CommunityGps } from '../lib/community-url';
   import { loadCommunity, loadCommunityNearbyAt, viewerHasCentroid, loadViewerCommunityMeta, loadIsoCountries, COMMUNITY_PAGE_SIZE, type CommunityObserver } from '../lib/community';
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -538,7 +539,7 @@ const stringsJson = JSON.stringify({
       prev!.disabled = filters.page <= 1;
       next!.disabled = filters.page * COMMUNITY_PAGE_SIZE >= total;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       list!.innerHTML = `<p class="text-sm text-red-600 dark:text-red-400">${escapeHtml(msg)}</p>`;
     }
   }

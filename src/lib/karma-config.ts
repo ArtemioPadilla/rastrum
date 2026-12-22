@@ -70,6 +70,15 @@ export const KARMA_REASONS: KarmaReason[] = [
     description_es: 'Ajuste de karma emitido por un administrador. El delta varía por caso.',
   },
   {
+    id: 'observation_deleted',
+    label_en: 'Observation deleted',
+    label_es: 'Observación eliminada',
+    // The sum of what the deleted observation earned, negated.
+    delta: null,
+    description_en: 'Takes back the karma an observation earned its observer when it is deleted.',
+    description_es: 'Retira el karma que una observación le dio a su autor cuando se elimina.',
+  },
+  {
     id: 'pool_donation',
     label_en: 'Pool donation',
     label_es: 'Donación a pool',

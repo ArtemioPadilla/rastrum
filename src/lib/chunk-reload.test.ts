@@ -54,6 +54,14 @@ describe('recoverFromChunkLoadError', () => {
     expect(storage.getItem('rastrum.chunkReload')).toBeTruthy();
   });
 
+  it('does not reload, nor spend the one-shot guard, while offline', () => {
+    const storage = fakeStorage();
+    const reload = vi.fn();
+    expect(recoverFromChunkLoadError(chunkErr, { storage, reload, online: false })).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+    expect(storage.getItem('rastrum.chunkReload')).toBeNull();
+  });
+
   it('does not reload again if the guard is already set (no reload loop)', () => {
     const storage = fakeStorage({ 'rastrum.chunkReload': '1' });
     const reload = vi.fn();

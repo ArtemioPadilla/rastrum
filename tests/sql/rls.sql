@@ -859,6 +859,15 @@ BEGIN
     'synced'
   )
   ON CONFLICT (id) DO NOTHING;
+
+  -- And one owned by the member, who may be tagged into the private project.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES (
+    '00000000-0000-0000-0000-0000000000b1', uid_member, now(),
+    ST_SetSRID(ST_MakePoint(0.5, 0.5), 4326)::geography,
+    'synced'
+  )
+  ON CONFLICT (id) DO NOTHING;
 END $$;
 
 -- Test 33 of 35: UPDATE observations.location as the writer must NOT throw 42P17.
@@ -882,12 +891,27 @@ BEGIN
     RAISE;
   END;
 
-  -- The trigger should have auto-tagged this observation into the private
-  -- project even though the writer is neither owner nor member — that's the
-  -- (a) clause of the SECURITY DEFINER promise on the trigger function.
+  -- A private project only captures the observations of its owner and
+  -- members (2026-12 location privacy).
   SELECT project_id INTO assigned_project FROM public.observations WHERE id = obs_id;
-  IF assigned_project IS NULL THEN
-    RAISE EXCEPTION 'FAIL [Test 33 of 35] (private-project auto-tag): expected project_id, got NULL — trigger is not running with elevated privilege';
+  IF assigned_project IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [Test 33 of 35] (private-project auto-tag): a non-member''s observation was tagged into a private project';
+  END IF;
+END $$;
+
+-- Test 33b: a member's observation is still tagged into the private project.
+SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000011';
+DO $$
+DECLARE
+  assigned_project uuid;
+BEGIN
+  UPDATE public.observations
+     SET location = ST_SetSRID(ST_MakePoint(0.25, 0.25), 4326)::geography
+   WHERE id = '00000000-0000-0000-0000-0000000000b1';
+  SELECT project_id INTO assigned_project FROM public.observations
+   WHERE id = '00000000-0000-0000-0000-0000000000b1';
+  IF assigned_project IS DISTINCT FROM '00000000-0000-0000-0000-0000000000a0'::uuid THEN
+    RAISE EXCEPTION 'FAIL [Test 33b] (private-project auto-tag): a member''s observation was not tagged into their project, got %', assigned_project;
   END IF;
 END $$;
 
@@ -2067,6 +2091,10 @@ BEGIN
   -- Soft-delete as the Edge Function would, for the next test.
   UPDATE public.sponsor_pools SET deleted_at = now(), status = 'paused'
    WHERE id = 'cd000000-0000-0000-0000-0000000000a1';
+  -- The client-created pool starts pending; approve it as the admin
+  -- pool.approve action (service_role) does, for pools2-5.
+  UPDATE public.sponsor_pools SET status = 'active'
+   WHERE credential_id = 'cd000000-0000-0000-0000-0000000000c2' AND status = 'pending';
 END $$;
 
 -- Test pools2-4: a soft-deleted pool cannot be reactivated by the client.
@@ -2692,4 +2720,1331 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- Test obs-sync: the exact write the client makes when it syncs an
+-- observation (src/lib/observation-write.ts: insert, then update by id on a
+-- replay) works for the signed-in owner, with every column sync.ts sends.
+-- Clients have no SELECT on `location` (#1219), so an upsert is refused:
+-- that is what broke syncing for everyone from #1219 until this test.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a2000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  v_id CONSTANT uuid := 'a2000000-0000-0000-0000-00000000f001';
+  v_uid CONSTANT uuid := 'a2000000-0000-0000-0000-0000000000a1';
+  n int;
+BEGIN
+  INSERT INTO public.observations (
+    id, observer_id, observed_at, location, accuracy_m, altitude_m,
+    location_source, habitat, weather, evidence_type, camera_station_id,
+    license, content_sensitive, notes, is_range_extension, life_stage,
+    vital_status, review_requested, sync_status, app_version, device_os)
+  VALUES (
+    v_id, v_uid, now(), 'SRID=4326;POINT(-99.1 19.4)', 5, NULL,
+    'gps', NULL, NULL, 'direct_sighting', NULL,
+    NULL, false, 'obs-sync', false, NULL,
+    NULL, false, 'synced', 'test', 'test');
+
+  -- Replay after a half-finished sync: same id, new values.
+  UPDATE public.observations
+     SET observer_id = v_uid, location = 'SRID=4326;POINT(-99.2 19.4)', notes = 'obs-sync replay'
+   WHERE id = v_id;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [obs-sync]: owner replay updated % rows, expected 1', n;
+  END IF;
+
+  BEGIN
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+    VALUES (v_id, v_uid, now(), 'SRID=4326;POINT(-99.3 19.4)', 'synced')
+    ON CONFLICT (id) DO UPDATE SET location = EXCLUDED.location;
+    RAISE EXCEPTION 'FAIL [obs-sync]: upsert of location was allowed, so clients can read precise locations again';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Test open-writes: what any signed-in user may do without karma, and what
+-- they may not. uid_a owns the observation, uid_b is an ordinary user with 0
+-- karma.
+-- policy:public.reports.reports_owner_write
+-- policy:public.identifications.id_validator_insert
+-- policy:public.pits.pits_admin_write
+-- policy:storage.objects.media_insert_authenticated
+-- policy:storage.objects.media_update_authenticated
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a3000000-0000-0000-0000-0000000000a1', 'ow-a@example.test'),
+    ('a3000000-0000-0000-0000-0000000000b2', 'ow-b@example.test'),
+    ('a3000000-0000-0000-0000-0000000000c3', 'ow-c@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a3000000-0000-0000-0000-0000000000a1', 'ow_a'),
+    ('a3000000-0000-0000-0000-0000000000b2', 'ow_b'),
+    ('a3000000-0000-0000-0000-0000000000c3', 'ow_c')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET karma_total = 0 WHERE id = 'a3000000-0000-0000-0000-0000000000b2';
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a3000000-0000-0000-0000-00000000c001', 'Testus openwritus', 'species', 'Animalia'),
+    ('a3000000-0000-0000-0000-00000000c002', 'Testus alter', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a3000000-0000-0000-0000-00000000d001', 'a3000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  INSERT INTO public.pits (slug, name, lat, lng, qr_payload) VALUES ('ow-pit', 'OW', 19, -99, 'x');
+  INSERT INTO storage.objects (bucket_id, name, owner_id) VALUES
+    ('media', 'observations/a3000000-0000-0000-0000-00000000d001/a.jpg', 'a3000000-0000-0000-0000-0000000000a1');
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a3000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  v_a CONSTANT uuid := 'a3000000-0000-0000-0000-0000000000a1';
+  v_b CONSTANT uuid := 'a3000000-0000-0000-0000-0000000000b2';
+  v_c CONSTANT uuid := 'a3000000-0000-0000-0000-0000000000c3';
+  v_obs CONSTANT uuid := 'a3000000-0000-0000-0000-00000000d001';
+  n int;
+BEGIN
+  -- Reports: as yourself, with no karma; never as someone else.
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason)
+  VALUES (v_b, 'observation', v_obs, 'spam');
+  BEGIN
+    INSERT INTO public.reports (reporter_id, target_type, target_id, reason)
+    VALUES (v_a, 'observation', v_obs, 'spam');
+    RAISE EXCEPTION 'FAIL [open-writes]: reported as another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- A suggestion, then a changed vote: the exact upsert SuggestIdModal sends.
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, 'a3000000-0000-0000-0000-00000000c001', 'Testus openwritus', 0.7, 'human', false, v_b, now())
+  ON CONFLICT (observation_id, validated_by) DO UPDATE SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name;
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, 'a3000000-0000-0000-0000-00000000c002', 'Testus alter', 0.9, 'human', false, v_b, now())
+  ON CONFLICT (observation_id, validated_by) DO UPDATE SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name;
+  SELECT count(*) INTO n FROM public.identifications
+   WHERE observation_id = v_obs AND validated_by = v_b AND scientific_name = 'Testus alter';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [open-writes]: changed vote left % rows, expected 1', n; END IF;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by)
+    VALUES (v_obs, 'a3000000-0000-0000-0000-00000000c001', 'Testus openwritus', 0.7, 'human', false, v_c);
+    RAISE EXCEPTION 'FAIL [open-writes]: suggested as another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- PITs: read, never write.
+  UPDATE public.pits SET name = 'changed' WHERE slug = 'ow-pit';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [open-writes]: an ordinary user edited a PIT'; END IF;
+  BEGIN
+    INSERT INTO public.pits (slug, name, lat, lng, qr_payload) VALUES ('ow-pit-2', 'OW2', 19, -99, 'x');
+    RAISE EXCEPTION 'FAIL [open-writes]: an ordinary user created a PIT';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Storage: own uploads only, and only at the paths the app uses.
+  INSERT INTO storage.objects (bucket_id, name, owner_id)
+  VALUES ('media', 'observations/a3000000-0000-0000-0000-00000000d009/b.jpg', v_b::text);
+  UPDATE storage.objects SET metadata = '{}' WHERE name = 'observations/a3000000-0000-0000-0000-00000000d009/b.jpg';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [open-writes]: owner replaced % own objects, expected 1', n; END IF;
+  UPDATE storage.objects SET metadata = '{}' WHERE name = 'observations/a3000000-0000-0000-0000-00000000d001/a.jpg';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [open-writes]: replaced another user''s object'; END IF;
+  BEGIN
+    INSERT INTO storage.objects (bucket_id, name, owner_id) VALUES ('media', 'anything/x.html', v_b::text);
+    RAISE EXCEPTION 'FAIL [open-writes]: wrote outside the app''s paths';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- follows: approval belongs to the followee. A follower's own write can
+-- auto-accept a plain follow of a public profile, but a collaborator edge or
+-- a follow of a private profile is stored pending whatever the request says;
+-- only the followee accepts it; nobody moves an edge to other users; unfollow
+-- still works. Run as `authenticated` with distinct users.
+-- policy:public.follows.follows_owner_write
+-- policy:public.follows.follows_self_manage
+-- policy:public.follows.follows_followee_update
+-- policy:public.follows.follows_owner_delete
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  fan   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000a1';
+  pub   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000b2';
+  priv  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000c3';
+  pub2  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000d4';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (fan, 'follow-fan@test.rastrum'), (pub, 'follow-pub@test.rastrum'),
+    (priv, 'follow-priv@test.rastrum'), (pub2, 'follow-pub2@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (fan, 'rls_follow_fan', 'Fan'), (pub, 'rls_follow_pub', 'Pub'),
+    (priv, 'rls_follow_priv', 'Priv'), (pub2, 'rls_follow_pub2', 'Pub2')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users
+     SET profile_privacy = jsonb_set(profile_privacy, '{profile}', '"private"')
+   WHERE id = priv;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000a1';
+
+DO $$
+DECLARE
+  fan   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000a1';
+  pub   CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000b2';
+  priv  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000c3';
+  pub2  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000d4';
+  st text;
+BEGIN
+  -- Test follows-1: a plain follow of a public profile auto-accepts.
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+    VALUES (fan, pub, 'follower', 'accepted', now());
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = pub;
+  IF st <> 'accepted' THEN
+    RAISE EXCEPTION 'FAIL [follows-1]: public follow stored as %', st;
+  END IF;
+
+  -- Test follows-2: a follow of a private profile is pending, even if the
+  -- request says accepted, and through the Edge Function's upsert too.
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+    VALUES (fan, priv, 'follower', 'accepted', now());
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = priv;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-2]: private follow stored as %', st;
+  END IF;
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, requested_at, accepted_at)
+    VALUES (fan, priv, 'follower', 'accepted', now(), now())
+  ON CONFLICT (follower_id, followee_id) DO UPDATE
+    SET tier = EXCLUDED.tier, status = EXCLUDED.status,
+        requested_at = EXCLUDED.requested_at, accepted_at = EXCLUDED.accepted_at;
+  UPDATE public.follows SET status = 'accepted', accepted_at = now()
+   WHERE follower_id = fan AND followee_id = priv;
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = priv;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-2]: the follower accepted their own request (%)', st;
+  END IF;
+
+  -- Test follows-3: a collaborator edge is pending even on a public profile,
+  -- and an accepted follower edge cannot be upgraded to collaborator.
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+    VALUES (fan, pub2, 'collaborator', 'accepted', now());
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = pub2;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-3]: collaborator edge stored as %', st;
+  END IF;
+  UPDATE public.follows SET tier = 'collaborator' WHERE follower_id = fan AND followee_id = pub;
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = pub;
+  IF st <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-3]: follower upgraded to collaborator as %', st;
+  END IF;
+
+  -- Test follows-4: an edge cannot be moved to another followee.
+  BEGIN
+    UPDATE public.follows SET followee_id = pub WHERE follower_id = fan AND followee_id = pub2;
+    RAISE EXCEPTION 'FAIL [follows-4]: follower moved an edge';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test follows-5: the followee accepts; they may not change the tier.
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000c3';
+DO $$
+DECLARE
+  fan  CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000a1';
+  priv CONSTANT uuid := 'f0110000-0000-0000-0000-0000000000c3';
+  st text;
+BEGIN
+  UPDATE public.follows SET status = 'accepted', accepted_at = now()
+   WHERE follower_id = fan AND followee_id = priv AND status = 'pending';
+  SELECT status INTO st FROM public.follows WHERE follower_id = fan AND followee_id = priv;
+  IF st <> 'accepted' THEN
+    RAISE EXCEPTION 'FAIL [follows-5]: the followee could not accept (%)', st;
+  END IF;
+  BEGIN
+    UPDATE public.follows SET tier = 'collaborator' WHERE follower_id = fan AND followee_id = priv;
+    RAISE EXCEPTION 'FAIL [follows-5]: the followee changed the tier';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test follows-6: unfollow (the follower deletes their edge) still works,
+-- and a third user can neither accept nor delete someone else's edge.
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.follows SET status = 'accepted'
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+  DELETE FROM public.follows
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'f0110000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE n int; st text;
+BEGIN
+  SELECT status INTO st FROM public.follows
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+  IF st IS DISTINCT FROM 'pending' THEN
+    RAISE EXCEPTION 'FAIL [follows-6]: a third user changed someone else''s edge (%)', coalesce(st, 'deleted');
+  END IF;
+  DELETE FROM public.follows
+   WHERE follower_id = 'f0110000-0000-0000-0000-0000000000a1'
+     AND followee_id = 'f0110000-0000-0000-0000-0000000000d4';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [follows-6]: unfollow deleted % rows', n;
+  END IF;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- sponsor_pools: a client names only the pool's settings; the pool starts
+-- pending with the server's timestamps and usage, the sponsor cannot approve
+-- it, consume_pool_slot() does not serve it, and only an admin (service_role
+-- here) moves it to active. sponsor_credentials.endpoint must be on the
+-- provider's own hosts.
+-- policy:public.sponsor_pools.sponsor_pools_owner_insert
+-- policy:public.sponsor_pools.sponsor_pools_owner_update
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  other CONSTANT uuid := 'ce000000-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (donor, 'pool3-donor@test.rastrum'), (other, 'pool3-other@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (donor, 'rls_pool3_donor', 'Donor'), (other, 'rls_pool3_other', 'Other')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    ('ce000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'p3', gen_random_uuid());
+  -- No other pool may be served in this transaction.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'ce000000-0000-0000-0000-000000000001';
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  cred  CONSTANT uuid := 'ce000000-0000-0000-0000-0000000000c1';
+BEGIN
+  -- Test pools3-1: status, usage and timestamps are not client columns.
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap, status)
+      VALUES (donor, cred, 100, 'active');
+    RAISE EXCEPTION 'FAIL [pools3-1]: client set status on insert';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap, created_at)
+      VALUES (donor, cred, 100, '2000-01-01');
+    RAISE EXCEPTION 'FAIL [pools3-1]: client set created_at on insert';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap, used)
+      VALUES (donor, cred, 100, 0);
+    RAISE EXCEPTION 'FAIL [pools3-1]: client set used on insert';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools3-2: what SponsoringView sends works, and the pool is pending.
+  INSERT INTO public.sponsor_pools
+    (sponsor_id, credential_id, total_cap, preferred_model, daily_user_cap, monthly_reset)
+    VALUES (donor, cred, 100, 'claude-haiku-4-5', 10, false);
+  IF (SELECT status FROM public.sponsor_pools WHERE sponsor_id = donor) <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [pools3-2]: a new client pool is not pending';
+  END IF;
+
+  -- Test pools3-3: the sponsor cannot approve their own pool.
+  BEGIN
+    UPDATE public.sponsor_pools SET status = 'active' WHERE sponsor_id = donor;
+    RAISE EXCEPTION 'FAIL [pools3-3]: the sponsor activated a pending pool';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test pools3-4: another user cannot touch it either.
+SET LOCAL "request.jwt.claim.sub" = 'ce000000-0000-0000-0000-000000000002';
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.sponsor_pools SET status = 'active'
+   WHERE sponsor_id = 'ce000000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [pools3-4]: another user updated % pools', n;
+  END IF;
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  slot record;
+BEGIN
+  -- Test pools3-5: a pending pool is never served.
+  SELECT * INTO slot FROM public.consume_pool_slot('ce000000-0000-0000-0000-000000000002');
+  IF slot.pool_id IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [pools3-5]: consume_pool_slot served a pending pool';
+  END IF;
+  -- Test pools3-6: once approved (the admin path runs as service_role), it is.
+  UPDATE public.sponsor_pools SET status = 'active' WHERE sponsor_id = donor;
+  SELECT * INTO slot FROM public.consume_pool_slot('ce000000-0000-0000-0000-000000000002');
+  IF slot.pool_id IS NULL THEN
+    RAISE EXCEPTION 'FAIL [pools3-6]: an approved pool was not served';
+  END IF;
+END $$;
+
+-- Test pools3-7: credential endpoints must be on the provider's own hosts
+-- (or a bare region for Bedrock / Vertex). Cases mirror
+-- tests/unit/vision-endpoint-allowlist.test.ts.
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  c record;
+  i int := 0;
+BEGIN
+  FOR c IN SELECT * FROM (VALUES
+    ('azure_openai',   'azure_openai', 'https://res.openai.azure.com/openai/deployments/d/chat/completions?api-version=2024-02-01', true),
+    ('azure_openai',   'azure_openai', 'https://res.cognitiveservices.azure.com/openai/deployments/d/chat/completions', true),
+    ('azure_openai',   'azure_openai', 'https://example.com/openai.azure.com/', false),
+    ('azure_openai',   'azure_openai', 'https://res.openai.azure.com.example.com/', false),
+    ('azure_openai',   'azure_openai', 'http://res.openai.azure.com/', false),
+    ('openai',         'openai_api_key', 'https://api.openai.com/v1/chat/completions', true),
+    ('openai',         'openai_api_key', 'https://api.openai.com.example.com/v1/', false),
+    ('bedrock',        'bedrock', 'us-east-1', true),
+    ('bedrock',        'bedrock', 'us-gov-west-1', true),
+    ('bedrock',        'bedrock', 'example.com/x#', false),
+    ('vertex_ai',      'vertex_ai', 'us-central1', true),
+    ('vertex_ai',      'vertex_ai', 'example.com/x?', false),
+    ('anthropic',      'api_key', 'https://example.com/', false),
+    ('gemini',         'gemini_api_key', 'https://example.com/', false)
+  ) AS t(provider, kind, endpoint, ok)
+  LOOP
+    i := i + 1;
+    BEGIN
+      INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id, endpoint)
+        VALUES (donor, c.provider::public.ai_provider, c.kind::public.ai_credential_kind,
+                'ep-' || i, gen_random_uuid(), c.endpoint);
+      IF NOT c.ok THEN
+        RAISE EXCEPTION 'FAIL [pools3-7]: endpoint accepted for %: %', c.kind, c.endpoint;
+      END IF;
+    EXCEPTION WHEN check_violation THEN
+      IF c.ok THEN
+        RAISE EXCEPTION 'FAIL [pools3-7]: endpoint refused for %: %', c.kind, c.endpoint;
+      END IF;
+    END;
+  END LOOP;
+END $$;
+
+-- Test pools3-8: an older credential whose endpoint no longer passes can
+-- still be revoked and tested, but not repointed elsewhere.
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  cred uuid;
+BEGIN
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_endpoint_guard;
+  INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id, endpoint)
+    VALUES (donor, 'openai', 'openai_api_key', 'legacy', gen_random_uuid(), 'https://legacy.example/v1/')
+  RETURNING id INTO cred;
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_endpoint_guard;
+  UPDATE public.sponsor_credentials SET validated_at = now(), revoked_at = now() WHERE id = cred;
+  BEGIN
+    UPDATE public.sponsor_credentials SET endpoint = 'https://other.example/v1/' WHERE id = cred;
+    RAISE EXCEPTION 'FAIL [pools3-8]: endpoint changed to a host that is not allowed';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+
+ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Location privacy sentinel (2026-12): one public point per observation.
+-- An observation of a 0.2deg taxon (ten of them, so the range index builds)
+-- and one of a full taxon, at points far from any grid vertex. Then every
+-- relation anon or another signed-in user can read, and every RPC that
+-- returns positions, must give nothing within 1 km of either real point.
+-- Context rows at the point (a small named place, public and private
+-- projects, a camera station) may not be linked to the rows.
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+DECLARE
+  v_obs   CONSTANT uuid := 'd1000000-0000-0000-0000-0000000000a1';  -- observer
+  v_other CONSTANT uuid := 'd1000000-0000-0000-0000-0000000000b1';  -- another user
+  t_02    CONSTANT uuid := 'd1000000-0000-0000-0000-0000000000c1';
+  t_full  CONSTANT uuid := 'd1000000-0000-0000-0000-0000000000c2';
+  t_plain CONSTANT uuid := 'd1000000-0000-0000-0000-0000000000c3';
+  p1 geography := ST_SetSRID(ST_MakePoint(-112.937, 27.061), 4326)::geography;
+  p2 geography := ST_SetSRID(ST_MakePoint(-108.123, 25.877), 4326)::geography;
+  i int;
+  v_id uuid;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (v_obs, 'sentinel-obs@test.rastrum'), (v_other, 'sentinel-other@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (v_obs, 'sentinel_obs', 'Sentinel Observer'), (v_other, 'sentinel_other', 'Sentinel Other')
+  ON CONFLICT (id) DO NOTHING;
+
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom, obscure_level) VALUES
+    (t_02,    'Sentinelia mediocris', 'species', 'Animalia', '0.2deg'),
+    (t_full,  'Sentinelia occulta',   'species', 'Animalia', 'full'),
+    (t_plain, 'Sentinelia vulgaris',  'species', 'Animalia', 'none')
+  ON CONFLICT (id) DO UPDATE SET obscure_level = EXCLUDED.obscure_level;
+
+  -- Context: a ~1 km named place, a public and a private project (of the
+  -- other user), and a camera station in the public project, all at p1.
+  INSERT INTO public.places (id, slug, name, place_type, geometry, source)
+  VALUES ('d1000000-0000-0000-0000-0000000000d1', 'sentinel-tiny-reserve', 'Sentinel tiny reserve',
+          'protected_area',
+          ST_MakeEnvelope(-112.942, 27.056, -112.932, 27.066, 4326)::geography, 'wdpa');
+  INSERT INTO public.projects (id, slug, name, owner_user_id, visibility, polygon) VALUES
+    ('d1000000-0000-0000-0000-0000000000e1', 'sentinel-public', 'Sentinel public', v_other, 'public',
+     ST_Multi(ST_MakeEnvelope(-112.947, 27.051, -112.927, 27.071, 4326))::geography),
+    ('d1000000-0000-0000-0000-0000000000e2', 'sentinel-private', 'Sentinel private', v_other, 'private',
+     ST_Multi(ST_MakeEnvelope(-112.947, 27.051, -112.927, 27.071, 4326))::geography);
+  INSERT INTO public.camera_stations (id, project_id, station_key, name, coords)
+  VALUES ('d1000000-0000-0000-0000-0000000000f1', 'd1000000-0000-0000-0000-0000000000e1', 'S-1', 'Sentinel cam', p1);
+
+  -- Ten research-grade observations of the 0.2deg taxon within ~100 m of p1.
+  FOR i IN 1..10 LOOP
+    v_id := ('d1000000-0000-0000-0001-' || lpad(i::text, 12, '0'))::uuid;
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, locality,
+                                     camera_station_id, establishment_means)
+    VALUES (v_id, v_obs, now() - interval '1 day',
+            ST_SetSRID(ST_MakePoint(-112.937 + i * 0.0001, 27.061 - i * 0.0001), 4326)::geography,
+            'synced', 'Sentinel ranch', 'd1000000-0000-0000-0000-0000000000f1', 'wild');
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+    VALUES (v_id, t_02, 'Sentinelia mediocris', 0.95, 'human', true, true);
+  END LOOP;
+
+  -- A second observer with a single sensitive observation: a centroid of
+  -- precise points would be exactly that point.
+  INSERT INTO auth.users (id, email) VALUES ('d1000000-0000-0000-0000-0000000000a2', 'sentinel-solo@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name)
+  VALUES ('d1000000-0000-0000-0000-0000000000a2', 'sentinel_solo', 'Sentinel Solo')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, establishment_means)
+  VALUES ('d1000000-0000-0000-0002-000000000002', 'd1000000-0000-0000-0000-0000000000a2', now() - interval '1 day', p1, 'synced', 'wild');
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary)
+  VALUES ('d1000000-0000-0000-0002-000000000002', t_02, 'Sentinelia mediocris', 0.9, 'human', true);
+
+  -- One observation of the full taxon at p2.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, establishment_means)
+  VALUES ('d1000000-0000-0000-0002-000000000001', v_obs, now() - interval '1 day', p2, 'synced', 'wild');
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+  VALUES ('d1000000-0000-0000-0002-000000000001', t_full, 'Sentinelia occulta', 0.95, 'human', true, true);
+
+  PERFORM public.recompute_user_stats();
+  PERFORM public.recompute_probable_taxa_cache();
+  PERFORM public.refresh_taxon_ranges();
+END $$;
+
+-- The rows themselves, as stored.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT * FROM public.observations
+            WHERE observer_id IN ('d1000000-0000-0000-0000-0000000000a1', 'd1000000-0000-0000-0000-0000000000a2') LOOP
+    IF r.id = 'd1000000-0000-0000-0002-000000000001' THEN
+      IF r.obscure_level <> 'full' OR r.location_obscured IS NOT NULL OR r.location_public IS NOT NULL THEN
+        RAISE EXCEPTION 'FAIL [location-sentinel-1]: the full row has level %, a public or obscured point', r.obscure_level;
+      END IF;
+    ELSIF r.obscure_level <> '0.2deg' OR r.location_obscured IS NULL
+          OR ST_DWithin(r.location_public, ST_SetSRID(ST_MakePoint(-112.937, 27.061), 4326)::geography, 1000) THEN
+      RAISE EXCEPTION 'FAIL [location-sentinel-1]: an obscured row has level % and a public point within 1 km', r.obscure_level;
+    END IF;
+    IF r.place_id IS NOT NULL OR r.project_id IS NOT NULL THEN
+      RAISE EXCEPTION 'FAIL [location-sentinel-2]: an obscured or full row is linked to a place (%) or project (%) smaller than its public cell', r.place_id, r.project_id;
+    END IF;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM public.places WHERE source = 'auto_h3'
+              AND (ST_DWithin(geometry, ST_SetSRID(ST_MakePoint(-112.937, 27.061), 4326)::geography, 1000)
+                OR ST_DWithin(geometry, ST_SetSRID(ST_MakePoint(-108.123, 25.877), 4326)::geography, 1000))) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-2]: an automatic cell was created at an obscured or full point';
+  END IF;
+END $$;
+
+-- Every readable geography column and every location RPC, as anon and as
+-- another signed-in user.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  p1 geography := ST_SetSRID(ST_MakePoint(-112.937, 27.061), 4326)::geography;
+  p2 geography := ST_SetSRID(ST_MakePoint(-108.123, 25.877), 4326)::geography;
+  r record; n int; bad text[] := '{}';
+  v_excl text;
+BEGIN
+  FOR r IN
+    SELECT c.oid::regclass AS rel, c.relname, a.attname
+      FROM pg_class c
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p')
+       AND format_type(a.atttypid, NULL) IN ('geography', 'geometry')
+       AND has_column_privilege(current_user, c.oid, a.attname, 'SELECT')
+  LOOP
+    v_excl := CASE r.relname
+      WHEN 'places'          THEN ' AND t.id <> ''d1000000-0000-0000-0000-0000000000d1'''
+      WHEN 'projects'        THEN ' AND t.id NOT IN (''d1000000-0000-0000-0000-0000000000e1'', ''d1000000-0000-0000-0000-0000000000e2'')'
+      WHEN 'camera_stations' THEN ' AND t.id <> ''d1000000-0000-0000-0000-0000000000f1'''
+      ELSE '' END;
+    -- A value gives a point away when one of its vertices or its centre is
+    -- within 1 km of it (a coarse cell may contain the point; that cell is
+    -- what is public).
+    EXECUTE format('SELECT count(*) FROM %s t WHERE t.%I IS NOT NULL%s AND EXISTS (
+                      SELECT 1 FROM ST_DumpPoints(t.%I::geometry) dp
+                       WHERE ST_DWithin(dp.geom::geography, $1, 1000) OR ST_DWithin(dp.geom::geography, $2, 1000)
+                      UNION ALL
+                      SELECT 1 WHERE ST_DWithin(ST_Centroid(t.%I::geometry)::geography, $1, 1000)
+                                  OR ST_DWithin(ST_Centroid(t.%I::geometry)::geography, $2, 1000))',
+                   r.rel, r.attname, v_excl, r.attname, r.attname, r.attname)
+      INTO n USING p1, p2;
+    IF n > 0 THEN bad := bad || (r.relname || '.' || r.attname); END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-3] (anon): readable within 1 km of a real point: %', bad;
+  END IF;
+
+  SELECT count(*) INTO n FROM public.nearby_observations(27.061, -112.937, 50, 100) x
+   WHERE ST_DWithin(ST_SetSRID(ST_MakePoint(x.lng, x.lat), 4326)::geography, p1, 1000);
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-4] (anon): nearby_observations returned a point within 1 km'; END IF;
+  SELECT count(*) INTO n FROM public.nearby_observations(25.877, -108.123, 50, 100) x
+   WHERE x.id = 'd1000000-0000-0000-0002-000000000001';
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-4] (anon): nearby_observations returned the full row'; END IF;
+
+  SELECT count(*) INTO n FROM public.probable_taxa_at(27.061, -112.937, extract(month FROM now())::int, 50) x
+   WHERE (x.taxon_id = 'd1000000-0000-0000-0000-0000000000c1' AND x.last_seen_distance_km < 1)
+      OR x.taxon_id = 'd1000000-0000-0000-0000-0000000000c2';
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-5] (anon): probable_taxa_at placed a sensitive taxon within 1 km'; END IF;
+  SELECT count(*) INTO n FROM public.probable_taxa_cache
+   WHERE taxon_id = 'd1000000-0000-0000-0000-0000000000c2'
+      OR (taxon_id = 'd1000000-0000-0000-0000-0000000000c1' AND geohash5 = ST_GeoHash(p1::geometry, 5));
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-5] (anon): probable_taxa_cache holds a sensitive taxon in its real cell'; END IF;
+
+  SELECT count(*) INTO n FROM public.place_top_species('d1000000-0000-0000-0000-0000000000d1', 50) x
+   WHERE x.taxon_id IN ('d1000000-0000-0000-0000-0000000000c1', 'd1000000-0000-0000-0000-0000000000c2');
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-6] (anon): place_top_species lists a sensitive taxon in a place smaller than its cell'; END IF;
+
+  IF has_column_privilege('anon', 'public.observations', 'locality', 'SELECT')
+     OR has_column_privilege('anon', 'public.observations', 'camera_station_id', 'SELECT')
+     OR has_column_privilege('anon', 'public.observations', 'location', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-7] (anon): locality, camera_station_id or location is readable';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'd1000000-0000-0000-0000-0000000000b1';
+DO $$
+DECLARE
+  p1 geography := ST_SetSRID(ST_MakePoint(-112.937, 27.061), 4326)::geography;
+  p2 geography := ST_SetSRID(ST_MakePoint(-108.123, 25.877), 4326)::geography;
+  r record; n int; bad text[] := '{}';
+  v_excl text;
+  v_card jsonb;
+BEGIN
+  FOR r IN
+    SELECT c.oid::regclass AS rel, c.relname, a.attname
+      FROM pg_class c
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm', 'p')
+       AND format_type(a.atttypid, NULL) IN ('geography', 'geometry')
+       AND has_column_privilege(current_user, c.oid, a.attname, 'SELECT')
+  LOOP
+    v_excl := CASE r.relname
+      WHEN 'places'          THEN ' AND t.id <> ''d1000000-0000-0000-0000-0000000000d1'''
+      WHEN 'projects'        THEN ' AND t.id NOT IN (''d1000000-0000-0000-0000-0000000000e1'', ''d1000000-0000-0000-0000-0000000000e2'')'
+      WHEN 'camera_stations' THEN ' AND t.id <> ''d1000000-0000-0000-0000-0000000000f1'''
+      ELSE '' END;
+    -- A value gives a point away when one of its vertices or its centre is
+    -- within 1 km of it (a coarse cell may contain the point; that cell is
+    -- what is public).
+    EXECUTE format('SELECT count(*) FROM %s t WHERE t.%I IS NOT NULL%s AND EXISTS (
+                      SELECT 1 FROM ST_DumpPoints(t.%I::geometry) dp
+                       WHERE ST_DWithin(dp.geom::geography, $1, 1000) OR ST_DWithin(dp.geom::geography, $2, 1000)
+                      UNION ALL
+                      SELECT 1 WHERE ST_DWithin(ST_Centroid(t.%I::geometry)::geography, $1, 1000)
+                                  OR ST_DWithin(ST_Centroid(t.%I::geometry)::geography, $2, 1000))',
+                   r.rel, r.attname, v_excl, r.attname, r.attname, r.attname)
+      INTO n USING p1, p2;
+    IF n > 0 THEN bad := bad || (r.relname || '.' || r.attname); END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-3] (authenticated): readable within 1 km of a real point: %', bad;
+  END IF;
+
+  SELECT count(*) INTO n FROM public.nearby_observations(27.061, -112.937, 50, 100) x
+   WHERE ST_DWithin(ST_SetSRID(ST_MakePoint(x.lng, x.lat), 4326)::geography, p1, 1000);
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-4] (authenticated): nearby_observations returned a point within 1 km'; END IF;
+
+  SELECT count(*) INTO n
+    FROM public.suggest_nearby_species('d1000000-0000-0000-0000-0000000000a1', 27.061, -112.937,
+                                       extract(month FROM now())::int, 1, 50) x
+   WHERE x.taxon_id IN ('d1000000-0000-0000-0000-0000000000c1', 'd1000000-0000-0000-0000-0000000000c2');
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-8]: suggest_nearby_species found a sensitive taxon within 1 km'; END IF;
+
+  IF public.is_first_in_sector('d1000000-0000-0000-0001-000000000001') THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-8]: is_first_in_sector answered for another user''s observation';
+  END IF;
+
+  SELECT count(*) INTO n FROM public.users
+   WHERE id IN ('d1000000-0000-0000-0000-0000000000a1', 'd1000000-0000-0000-0000-0000000000a2')
+     AND centroid_geog IS NOT NULL
+     AND (ST_DWithin(centroid_geog, p1, 1000) OR ST_DWithin(centroid_geog, p2, 1000));
+  IF n > 0 THEN RAISE EXCEPTION 'FAIL [location-sentinel-9]: the observer''s centroid sits within 1 km of a real point'; END IF;
+
+  v_card := public.chat_obs_card('d1000000-0000-0000-0001-000000000001');
+  IF v_card IS NOT NULL AND (v_card -> 'fields' ->> 'lat') IS NOT NULL
+     AND ST_DWithin(ST_SetSRID(ST_MakePoint((v_card -> 'fields' ->> 'lng')::float8, (v_card -> 'fields' ->> 'lat')::float8), 4326)::geography, p1, 1000) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-10]: chat_obs_card gave another user a point within 1 km';
+  END IF;
+  IF public.chat_obs_card('d1000000-0000-0000-0002-000000000001') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-10]: chat_obs_card showed the full row to another user';
+  END IF;
+
+  IF has_column_privilege('authenticated', 'public.observations', 'locality', 'SELECT')
+     OR has_column_privilege('authenticated', 'public.observations', 'camera_station_id', 'SELECT')
+     OR has_column_privilege('authenticated', 'public.observations', 'obscure_level_requested', 'SELECT') THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-7] (authenticated): locality, camera_station_id or obscure_level_requested is readable';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- The stricter level always wins; the observer can loosen only what they
+-- set, never below the taxon's level; a written obscured point is ignored.
+DO $$
+DECLARE
+  v_obs   CONSTANT uuid := 'd1000000-0000-0000-0000-0000000000a1';
+  s1      CONSTANT uuid := 'd1000000-0000-0000-0003-000000000001';
+  s2      CONSTANT uuid := 'd1000000-0000-0000-0003-000000000002';
+  r record;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    (s1, v_obs, now(), ST_SetSRID(ST_MakePoint(-111.437, 26.561), 4326)::geography, 'synced'),
+    (s2, v_obs, now(), ST_SetSRID(ST_MakePoint(-111.537, 26.661), 4326)::geography, 'synced');
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary)
+  VALUES (s1, 'd1000000-0000-0000-0000-0000000000c3', 0.9, 'human', true),
+         (s2, 'd1000000-0000-0000-0000-0000000000c1', 0.9, 'human', true);
+
+  -- The observer coarsens a plain taxon; a new primary identification must
+  -- not loosen it (it used to copy the taxon's level over it).
+  UPDATE public.observations SET obscure_level = '0.2deg' WHERE id = s1;
+  SELECT * INTO r FROM public.observations WHERE id = s1;
+  IF r.obscure_level <> '0.2deg' OR r.location_obscured IS NULL THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-11]: the observer''s 0.2deg left level % and obscured point %', r.obscure_level, r.location_obscured;
+  END IF;
+  UPDATE public.identifications SET is_primary = false WHERE observation_id = s1;
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary)
+  VALUES (s1, 'd1000000-0000-0000-0000-0000000000c3', 0.95, 'claude_haiku', true);
+  SELECT * INTO r FROM public.observations WHERE id = s1;
+  IF r.obscure_level <> '0.2deg' THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-11]: a new primary identification loosened the observer''s level to %', r.obscure_level;
+  END IF;
+  UPDATE public.observations SET obscure_level = 'none' WHERE id = s1;
+  SELECT * INTO r FROM public.observations WHERE id = s1;
+  IF r.obscure_level <> 'none' OR r.location_obscured IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-11]: the observer could not loosen their own choice (level %)', r.obscure_level;
+  END IF;
+
+  -- On a 0.2deg taxon the observer cannot go below 0.2deg, but can go to full and back.
+  UPDATE public.observations SET obscure_level = 'none' WHERE id = s2;
+  SELECT * INTO r FROM public.observations WHERE id = s2;
+  IF r.obscure_level <> '0.2deg' THEN RAISE EXCEPTION 'FAIL [location-sentinel-12]: none loosened a 0.2deg taxon to %', r.obscure_level; END IF;
+  UPDATE public.observations SET obscure_level = 'full' WHERE id = s2;
+  SELECT * INTO r FROM public.observations WHERE id = s2;
+  IF r.obscure_level <> 'full' OR r.location_obscured IS NOT NULL THEN RAISE EXCEPTION 'FAIL [location-sentinel-12]: full did not apply'; END IF;
+  UPDATE public.observations SET obscure_level = '0.1deg' WHERE id = s2;
+  SELECT * INTO r FROM public.observations WHERE id = s2;
+  IF r.obscure_level <> '0.2deg' THEN RAISE EXCEPTION 'FAIL [location-sentinel-12]: 0.1deg went below the taxon''s 0.2deg (%)', r.obscure_level; END IF;
+
+  -- A written obscured point is replaced by the derived one.
+  UPDATE public.observations SET location_obscured = location WHERE id = s2;
+  SELECT * INTO r FROM public.observations WHERE id = s2;
+  IF ST_DWithin(r.location_obscured, r.location, 1000) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-13]: a written obscured point was kept';
+  END IF;
+END $$;
+
+-- A sync re-send (upsert) of an obscured row creates no cell at its point;
+-- the owner of a small private project keeps an obscured row linked to it,
+-- but never to the small public one.
+DO $$
+DECLARE
+  v_proj uuid;
+BEGIN
+  -- Outside every named place, so only a fine cell could be made.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES ('d1000000-0000-0000-0003-000000000005', 'd1000000-0000-0000-0000-0000000000a1', now(),
+          ST_SetSRID(ST_MakePoint(-111.737, 26.261), 4326)::geography, 'synced');
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary)
+  VALUES ('d1000000-0000-0000-0003-000000000005', 'd1000000-0000-0000-0000-0000000000c1', 0.9, 'human', true);
+  -- The sync client re-sends the row as an upsert.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES ('d1000000-0000-0000-0003-000000000005', 'd1000000-0000-0000-0000-0000000000a1', now(),
+          ST_SetSRID(ST_MakePoint(-111.7371, 26.2609), 4326)::geography, 'synced')
+  ON CONFLICT (id) DO UPDATE SET location = EXCLUDED.location;
+  IF EXISTS (SELECT 1 FROM public.places WHERE source = 'auto_h3'
+              AND ST_DWithin(geometry, ST_SetSRID(ST_MakePoint(-111.737, 26.261), 4326)::geography, 1000)) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-15]: re-sending an obscured row created a cell at its point';
+  END IF;
+
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES ('d1000000-0000-0000-0003-000000000004', 'd1000000-0000-0000-0000-0000000000b1', now(),
+          ST_SetSRID(ST_MakePoint(-112.937, 27.061), 4326)::geography, 'synced');
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary)
+  VALUES ('d1000000-0000-0000-0003-000000000004', 'd1000000-0000-0000-0000-0000000000c1', 0.9, 'human', true);
+  SELECT project_id INTO v_proj FROM public.observations WHERE id = 'd1000000-0000-0000-0003-000000000004';
+  IF v_proj IS DISTINCT FROM 'd1000000-0000-0000-0000-0000000000e2'::uuid THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-16]: an obscured row of the owner went to project %, not their private one', v_proj;
+  END IF;
+  UPDATE public.observations SET project_id = 'd1000000-0000-0000-0000-0000000000e1'
+   WHERE id = 'd1000000-0000-0000-0003-000000000004';
+  SELECT project_id INTO v_proj FROM public.observations WHERE id = 'd1000000-0000-0000-0003-000000000004';
+  IF v_proj = 'd1000000-0000-0000-0000-0000000000e1' THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-16]: an obscured row was linked to a public project smaller than its cell';
+  END IF;
+END $$;
+
+-- Automatic cells: centred on the grid, never on the point, and gone when
+-- the row that made them stops being exact.
+DO $$
+DECLARE
+  s3 CONSTANT uuid := 'd1000000-0000-0000-0003-000000000003';
+  v_place uuid;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES (s3, 'd1000000-0000-0000-0000-0000000000a1', now(),
+          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced');
+  SELECT place_id INTO v_place FROM public.observations WHERE id = s3;
+  IF v_place IS NULL THEN RAISE EXCEPTION 'FAIL [location-sentinel-14]: an exact row got no cell'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.places WHERE id = v_place AND source = 'auto_h3'
+                    AND ST_DWithin(ST_Centroid(geometry::geometry)::geography,
+                                   ST_SetSRID(ST_MakePoint(-110.46, 24.12), 4326)::geography, 1)) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-14]: the automatic cell is not centred on its grid point';
+  END IF;
+  UPDATE public.observations SET obscure_level = 'full' WHERE id = s3;
+  IF (SELECT place_id FROM public.observations WHERE id = s3) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-14]: a full row kept its place';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.places WHERE id = v_place) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-14]: the automatic cell outlived the obscuring change';
+  END IF;
+  IF NOT ST_DWithin(ST_Centroid(public.auto_place_geom_from_slug('h3_24p12_m110p46')::geometry)::geography,
+                    ST_SetSRID(ST_MakePoint(-110.46, 24.12), 4326)::geography, 1) THEN
+    RAISE EXCEPTION 'FAIL [location-sentinel-14]: an old cell is not regenerated on its grid point';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- identifications: a client records only its own vote. The observer (through
+-- id_owner) cannot name another validator or set research grade; a validator
+-- cannot set research grade on their row; validated_at is the server's
+-- clock. recompute_consensus (SECURITY DEFINER) still promotes, and the
+-- manage-panel and suggestion writes still work. As `authenticated`, with an
+-- owner, two validators and a third user.
+-- policy:public.identifications.id_owner
+-- policy:public.identifications.id_validator_insert
+-- policy:public.identifications.id_validator_update
+-- policy:public.identifications.id_validator_delete
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'idv-owner@example.test'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'idv-v1@example.test'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'idv-v2@example.test'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'idv-other@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'idv_owner'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'idv_v1'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'idv_v2'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'idv_other')
+  ON CONFLICT (id) DO NOTHING;
+  -- Established validators, past the research-grade account-age bar.
+  UPDATE public.users SET created_at = now() - interval '30 days'
+   WHERE id IN ('a4000000-0000-0000-0000-0000000000b2', 'a4000000-0000-0000-0000-0000000000c3');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a4000000-0000-0000-0000-00000000c001', 'Testus validatus', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- The primary, as upsert_primary_identification writes it (not a client).
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001',
+          'Testus validatus', 0.9, 'human', true);
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- The observer.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'a4000000-0000-0000-0000-00000000d001';
+  v_tx  CONSTANT uuid := 'a4000000-0000-0000-0000-00000000c001';
+  at timestamptz;
+BEGIN
+  -- Test idv-1: the observer cannot write a vote as someone else.
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by)
+    VALUES (v_obs, v_tx, 'Testus validatus', 0.9, 'human', false, 'a4000000-0000-0000-0000-0000000000b2');
+    RAISE EXCEPTION 'FAIL [idv-1]: observer inserted a vote as another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test idv-2: nor set research grade, on insert or on the primary.
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+    VALUES (v_obs, v_tx, 'Testus validatus', 0.9, 'human', false, true);
+    RAISE EXCEPTION 'FAIL [idv-2]: observer inserted a research-grade row';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.identifications SET is_research_grade = true
+     WHERE observation_id = v_obs AND is_primary;
+    RAISE EXCEPTION 'FAIL [idv-2]: observer set research grade on the primary';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.identifications SET validated_by = 'a4000000-0000-0000-0000-0000000000b2'
+     WHERE observation_id = v_obs AND is_primary;
+    RAISE EXCEPTION 'FAIL [idv-2]: observer named a validator on the primary';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test idv-3: what the manage panel sends still works, and validated_at
+  -- is the server's clock, not the client's.
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, v_tx, 'Testus validatus', 1.0, 'human', false, NULL, '2000-01-01');
+  SELECT max(validated_at) INTO at FROM public.identifications
+   WHERE observation_id = v_obs AND validated_by IS NULL AND NOT is_primary;
+  IF at < now() - interval '1 minute' THEN
+    RAISE EXCEPTION 'FAIL [idv-3]: client-chosen validated_at kept (%)', at;
+  END IF;
+END $$;
+
+-- Two validators agree, through the exact upsert SuggestIdModal sends.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'a4000000-0000-0000-0000-00000000d001';
+  v_me  CONSTANT uuid := 'a4000000-0000-0000-0000-0000000000b2';
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, 'a4000000-0000-0000-0000-00000000c001', 'Testus validatus', 0.8, 'human', false, v_me, '2000-01-01')
+  ON CONFLICT (observation_id, validated_by) DO UPDATE
+    SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name,
+        validated_at = EXCLUDED.validated_at;
+  IF (SELECT validated_at FROM public.identifications WHERE observation_id = v_obs AND validated_by = v_me)
+     < now() - interval '1 minute' THEN
+    RAISE EXCEPTION 'FAIL [idv-4]: a suggestion kept a client-chosen validated_at';
+  END IF;
+  -- Test idv-4: a validator cannot mark their own row research grade.
+  BEGIN
+    UPDATE public.identifications SET is_research_grade = true
+     WHERE observation_id = v_obs AND validated_by = v_me;
+    RAISE EXCEPTION 'FAIL [idv-4]: validator set research grade on their row';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus validatus',
+          0.8, 'human', false, 'a4000000-0000-0000-0000-0000000000c3', now())
+  ON CONFLICT (observation_id, validated_by) DO UPDATE
+    SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name;
+  -- Test idv-5: the validation path (SECURITY DEFINER) still promotes.
+  PERFORM public.recompute_consensus('a4000000-0000-0000-0000-00000000d001');
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF NOT (SELECT is_research_grade FROM public.identifications
+           WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001' AND is_primary) THEN
+    RAISE EXCEPTION 'FAIL [idv-5]: recompute_consensus no longer promotes two agreeing validators';
+  END IF;
+  -- A second observation by validator v1, for idv-7.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d002', 'a4000000-0000-0000-0000-0000000000b2', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- The observer again: other users' votes and the research-grade taxon are
+-- out of reach.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  v_obs CONSTANT uuid := 'a4000000-0000-0000-0000-00000000d001';
+BEGIN
+  -- Test idv-6: the observer cannot rewrite, nor delete, a validator's vote.
+  BEGIN
+    UPDATE public.identifications SET scientific_name = 'Testus alius'
+     WHERE observation_id = v_obs AND validated_by = 'a4000000-0000-0000-0000-0000000000b2';
+    RAISE EXCEPTION 'FAIL [idv-6]: observer rewrote a validator''s vote';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.identifications
+     WHERE observation_id = v_obs AND validated_by = 'a4000000-0000-0000-0000-0000000000b2';
+    RAISE EXCEPTION 'FAIL [idv-6]: observer deleted a validator''s vote';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Test idv-8: the research-grade primary keeps its taxon; demoting it to
+  -- non-primary (what the manage panel does) still works.
+  BEGIN
+    UPDATE public.identifications SET scientific_name = 'Testus alius', taxon_id = NULL
+     WHERE observation_id = v_obs AND is_primary;
+    RAISE EXCEPTION 'FAIL [idv-8]: observer changed the taxon of a research-grade identification';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.identifications SET is_primary = false WHERE observation_id = v_obs AND is_primary;
+END $$;
+
+-- Test idv-7: a validator's vote stays on its observation and is never
+-- primary; they can still withdraw it.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  v_me CONSTANT uuid := 'a4000000-0000-0000-0000-0000000000b2';
+  n int;
+BEGIN
+  BEGIN
+    UPDATE public.identifications SET observation_id = 'a4000000-0000-0000-0000-00000000d002'
+     WHERE validated_by = v_me;
+    RAISE EXCEPTION 'FAIL [idv-7]: validator moved a vote to another observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.identifications SET is_primary = true WHERE validated_by = v_me;
+    RAISE EXCEPTION 'FAIL [idv-7]: validator made their vote primary';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  DELETE FROM public.identifications
+   WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001' AND validated_by = v_me;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [idv-7]: validator could not withdraw their vote (% rows)', n;
+  END IF;
+END $$;
+
+-- Test idv-9: the observer can still delete their observation; the votes on
+-- it go with it (the FK cascade is not a client write).
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000a1';
+DELETE FROM public.observations WHERE id = 'a4000000-0000-0000-0000-00000000d001';
+RESET ROLE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.identifications
+              WHERE observation_id = 'a4000000-0000-0000-0000-00000000d001') THEN
+    RAISE EXCEPTION 'FAIL [idv-9]: identifications outlived their observation';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Moderation, karma on deletion, photo GPS. As `authenticated` with an
+-- author and a separate moderator (the admin actions run as service_role,
+-- here the superuser), and as `anon`.
+--   * the author cannot undo or set an observation's hidden state, nor
+--     unlock or restore a comment a moderator locked or removed; ordinary
+--     edits and deleting one's own comment still work;
+--   * deleting an observation takes back the karma it earned its observer,
+--     and deleting a whole account still works;
+--   * media_files.gps_lat / gps_lng are not readable by clients.
+-- policy:public.observations.obs_owner
+-- policy:public.observation_comments.comments_self_update
+-- policy:public.media_files.media_public_read
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'mod-author@example.test'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'mod-moderator@example.test'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'mod-leaver@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'mod_author'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'mod_moderator'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'mod_leaver')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced'),
+    ('a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced'),
+    ('a5000000-0000-0000-0000-00000000d003', 'a5000000-0000-0000-0000-0000000000c3', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- The moderator's actions (observation.hide, comment.hide, comment.lock).
+  UPDATE public.observations
+     SET hidden = true, hidden_reason = 'test', hidden_at = now(),
+         hidden_by = 'a5000000-0000-0000-0000-0000000000b2'
+   WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+  INSERT INTO public.observation_comments (id, observation_id, author_id, body, deleted_at, locked) VALUES
+    ('a5000000-0000-0000-0000-00000000e001', 'a5000000-0000-0000-0000-00000000d001',
+     'a5000000-0000-0000-0000-0000000000a1', 'removed by a moderator', now(), false),
+    ('a5000000-0000-0000-0000-00000000e002', 'a5000000-0000-0000-0000-00000000d001',
+     'a5000000-0000-0000-0000-0000000000a1', 'locked by a moderator', NULL, true),
+    ('a5000000-0000-0000-0000-00000000e003', 'a5000000-0000-0000-0000-00000000d001',
+     'a5000000-0000-0000-0000-0000000000a1', 'an ordinary comment', NULL, false);
+  -- A first_in_rastrum award on d002, as recompute_consensus writes it.
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a5000000-0000-0000-0000-00000000c001', 'Testus primus', 'species', 'Animalia');
+  INSERT INTO public.karma_events (user_id, observation_id, taxon_id, delta, reason)
+  VALUES ('a5000000-0000-0000-0000-0000000000a1', 'a5000000-0000-0000-0000-00000000d002',
+          'a5000000-0000-0000-0000-00000000c001', 10, 'first_in_rastrum');
+  UPDATE public.users SET karma_total = karma_total + 10 WHERE id = 'a5000000-0000-0000-0000-0000000000a1';
+  INSERT INTO public.media_files (observation_id, media_type, url, gps_lat, gps_lng) VALUES
+    ('a5000000-0000-0000-0000-00000000d002', 'photo', 'https://media.example/x.jpg', 19.4, -99.1);
+END $$;
+
+-- Test mod-karma-0: each observation's own +1 names it.
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.karma_events
+       WHERE reason = 'observation_synced'
+         AND observation_id IN ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-00000000d002',
+                                'a5000000-0000-0000-0000-00000000d003')) <> 3 THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-0]: observation_synced events do not name their observation';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  n int;
+  k_before numeric;
+  k_after numeric;
+BEGIN
+  -- Test mod-1: the author cannot undo, edit or set moderation state.
+  BEGIN
+    UPDATE public.observations SET hidden = false WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [mod-1]: author unhid a hidden observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observations SET hidden_by = NULL, hidden_at = NULL, hidden_reason = NULL
+     WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [mod-1]: author cleared the moderation record';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status, hidden_by)
+    VALUES ('a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',
+            'a5000000-0000-0000-0000-0000000000b2');
+    RAISE EXCEPTION 'FAIL [mod-1]: author inserted a moderation record';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Ordinary edits still work.
+  UPDATE public.observations SET notes = 'edited' WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [mod-1]: author could not edit their observation'; END IF;
+
+  -- Test mod-2: the author cannot unlock or restore a moderated comment,
+  -- but may edit and delete an ordinary one.
+  BEGIN
+    UPDATE public.observation_comments SET locked = false WHERE id = 'a5000000-0000-0000-0000-00000000e002';
+    RAISE EXCEPTION 'FAIL [mod-2]: author unlocked a locked comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET deleted_at = NULL WHERE id = 'a5000000-0000-0000-0000-00000000e001';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET body = 'rewritten' WHERE id = 'a5000000-0000-0000-0000-00000000e002';
+    RAISE EXCEPTION 'FAIL [mod-2]: author edited a locked comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.observation_comments SET body = 'edited' WHERE id = 'a5000000-0000-0000-0000-00000000e003';
+  UPDATE public.observation_comments SET deleted_at = now() WHERE id = 'a5000000-0000-0000-0000-00000000e003';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [mod-2]: author could not delete their own comment'; END IF;
+
+  -- Test mod-karma-1: deleting d002 takes back its +1 and its +10.
+  SELECT karma_total INTO k_before FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000a1';
+  DELETE FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d002';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [mod-karma-1]: author could not delete their observation'; END IF;
+  SELECT karma_total INTO k_after FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000a1';
+  IF k_before - k_after <> 11 THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-1]: deleting took back % karma, expected 11', k_before - k_after;
+  END IF;
+END $$;
+
+-- Test mod-3: anon (and authenticated) cannot read a photo's GPS position.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM gps_lat FROM public.media_files LIMIT 1;
+    RAISE EXCEPTION 'FAIL [mod-3]: anon read media_files.gps_lat';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM url, thumbnail_url, is_primary, media_type, deleted_at FROM public.media_files LIMIT 1;
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF (SELECT deleted_at FROM public.observation_comments WHERE id = 'a5000000-0000-0000-0000-00000000e001') IS NULL THEN
+    RAISE EXCEPTION 'FAIL [mod-2]: author restored a comment a moderator removed';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.karma_events
+                  WHERE user_id = 'a5000000-0000-0000-0000-0000000000a1'
+                    AND reason = 'observation_deleted' AND delta = -11) THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-1]: no observation_deleted event for the reversal';
+  END IF;
+  -- The taxon is free for the next first_in_rastrum.
+  IF EXISTS (SELECT 1 FROM public.karma_events
+              WHERE reason = 'first_in_rastrum' AND taxon_id = 'a5000000-0000-0000-0000-00000000c001') THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-1]: a reversed first_in_rastrum still holds its taxon';
+  END IF;
+  -- Test mod-karma-2: deleting a whole account, observations included, works.
+  DELETE FROM public.users WHERE id = 'a5000000-0000-0000-0000-0000000000c3';
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d003') THEN
+    RAISE EXCEPTION 'FAIL [mod-karma-2]: the account''s observations outlived it';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ── Member names: member_name() follows each member's real_name setting ──────
+-- community_observers, community_observers_with_centroid and
+-- place_top_observers() read names only through it.
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('a6000000-0000-0000-0000-0000000000a1', 'name-default@example.test'),
+  ('a6000000-0000-0000-0000-0000000000a2', 'name-public@example.test'),
+  ('a6000000-0000-0000-0000-0000000000a3', 'name-private@example.test')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id) VALUES
+  ('a6000000-0000-0000-0000-0000000000a1'), ('a6000000-0000-0000-0000-0000000000a2'),
+  ('a6000000-0000-0000-0000-0000000000a3')
+ON CONFLICT (id) DO NOTHING;
+UPDATE public.users SET username = 'name_default', display_name = 'Default Name', hide_from_leaderboards = false
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a1';
+UPDATE public.users SET username = 'name_public', display_name = 'Public Name', hide_from_leaderboards = false,
+       profile_privacy = profile_privacy || '{"real_name":"public"}'
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a2';
+UPDATE public.users SET username = 'name_private', display_name = 'Private Name', hide_from_leaderboards = false,
+       profile_privacy = profile_privacy || '{"real_name":"private"}'
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a3';
+INSERT INTO public.places (id, slug, name, place_type, source, geometry) VALUES
+  ('a6000000-0000-0000-0000-0000000000f1', 'member-name-test', 'Member name test', 'custom', 'user',
+   'SRID=4326;POLYGON((-99.2 19.3, -99.0 19.3, -99.0 19.5, -99.2 19.5, -99.2 19.3))');
+
+CREATE FUNCTION pg_temp.names_seen() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(coalesce(display_name, '-'), ',' ORDER BY username)
+    FROM public.community_observers WHERE username LIKE 'name\_%';
+$$;
+
+-- Test member-name-1: signed out, only the name its owner made public shows.
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF pg_temp.names_seen() IS DISTINCT FROM '-,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-1]: anon sees % in community_observers', pg_temp.names_seen();
+  END IF;
+  IF public.member_name('a6000000-0000-0000-0000-0000000000a1') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-name-1]: anon got a name through member_name()';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test member-name-2: signed in, default names show and private ones do not;
+-- the owner of a private name sees it.
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF pg_temp.names_seen() IS DISTINCT FROM 'Default Name,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: a signed-in member sees % in community_observers', pg_temp.names_seen();
+  END IF;
+  IF (SELECT string_agg(coalesce(display_name, '-'), ',' ORDER BY username)
+        FROM public.community_observers_with_centroid WHERE username LIKE 'name\_%') IS DISTINCT FROM 'Default Name,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: wrong names in community_observers_with_centroid';
+  END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a3', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF public.member_name('a6000000-0000-0000-0000-0000000000a3') IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: the owner cannot see their own private name';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test member-name-3: place_top_observers() falls back to the username.
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+  ('a6000000-0000-0000-0000-00000000d001', 'a6000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced');
+UPDATE public.observations SET place_id = 'a6000000-0000-0000-0000-0000000000f1', hidden = false, obscure_level = 'none'
+ WHERE id = 'a6000000-0000-0000-0000-00000000d001';
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+DECLARE v text;
+BEGIN
+  SELECT display_name INTO v FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5);
+  IF v IS DISTINCT FROM 'name_default' THEN
+    RAISE EXCEPTION 'FAIL [member-name-3]: anon sees % in place_top_observers', v;
+  END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;

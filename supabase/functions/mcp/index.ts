@@ -155,25 +155,32 @@ export const TOOLS: Tool[] = [
 
       if (error || !obs) throw new Error(error?.message ?? 'insert failed');
 
+      // The observation is committed; a failure to attach the
+      // identification or photo is reported as a warning, as the REST API
+      // does, instead of being dropped.
+      const warnings: string[] = [];
       if (args.scientific_name) {
-        await ctx.supabase.from('identifications').insert({
+        // identifications has no identifier column: the identifier is the
+        // observation's observer (ctx.user_id, set above).
+        const { error: idErr } = await ctx.supabase.from('identifications').insert({
           observation_id:   obs.id,
-          identifier_id:    ctx.user_id,
           scientific_name:  args.scientific_name,
           source:           'human',
           is_primary:       true,
           confidence:       1.0,
         });
+        if (idErr) warnings.push(`identification not saved: ${idErr.message}`);
       }
       if (args.photo_url) {
-        await ctx.supabase.from('media_files').insert({
+        const { error: mediaErr } = await ctx.supabase.from('media_files').insert({
           observation_id: obs.id,
           url:            args.photo_url,
           media_type:     'photo',
           is_primary:     true,
         });
+        if (mediaErr) warnings.push(`photo not attached: ${mediaErr.message}`);
       }
-      return obs;
+      return warnings.length ? { ...obs, warnings } : obs;
     },
   },
 

@@ -15,6 +15,8 @@ import { join } from 'node:path';
 const ROOT = join(__dirname, '../..');
 const schema = readFileSync(join(ROOT, 'docs/specs/infra/supabase-schema.sql'), 'utf8');
 const gc = readFileSync(join(ROOT, 'supabase/functions/gc-orphan-media/index.ts'), 'utf8');
+// OTHER_REFERENCES lives in the shared module (delete-observation uses it too).
+const shared = readFileSync(join(ROOT, 'supabase/functions/_shared/r2-media-keys.ts'), 'utf8');
 
 const REFERENCED = [
   'media_files.url',
@@ -99,7 +101,9 @@ describe('gc-orphan-media reference set covers every media column', () => {
         expect(gc).toContain(".select('url, thumbnail_url')");
         expect(gc).toContain(`countMatches('media_files', '${column}'`);
       } else {
-        expect(gc).toContain(`{ table: '${table}', column: '${column}' }`);
+        expect(shared).toContain(`{ table: '${table}', column: '${column}' }`);
+        expect(gc).toMatch(/import \{[^}]*\bOTHER_REFERENCES\b[^}]*\} from '\.\.\/_shared\/r2-media-keys\.ts'/);
+        expect(gc).toContain('for (const { table, column } of OTHER_REFERENCES)');
       }
     }
   });

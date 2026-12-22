@@ -192,6 +192,7 @@ const copy = {
 </div>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import {getCachedUser, getSupabase} from '../lib/supabase';
 
   const root = document.getElementById('pits-view-root')!;
@@ -249,7 +250,7 @@ const copy = {
         <!-- Info -->
         <div class="flex-1 min-w-0 space-y-1">
           <h3 class="font-semibold text-zinc-900 dark:text-zinc-50 truncate">${escapeHtml(pit.name)}</h3>
-          <p class="text-xs font-mono text-zinc-400">/${pit.slug}</p>
+          <p class="text-xs font-mono text-zinc-400">/${escapeHtml(pit.slug)}</p>
           <p class="text-xs text-zinc-600 dark:text-zinc-300">
             📍 ${Number(pit.lat).toFixed(5)}, ${Number(pit.lng).toFixed(5)}
           </p>
@@ -399,7 +400,7 @@ const copy = {
       closeModal();
       loadPits(); // refresh list
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       errorEl.textContent = msg.includes('duplicate') || msg.includes('unique')
         ? (isEs ? 'Ese slug ya existe.' : 'That slug already exists.')
         : (isEs ? 'Error al guardar el PIT.' : 'Failed to save PIT.');

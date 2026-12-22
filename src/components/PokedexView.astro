@@ -758,11 +758,11 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 
     if (isLeaf || node.rank === 'Species') {
       return `<div class="flex items-center py-1 px-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 text-sm" style="padding-left:${8 + indent}px">
-        ${dot}<span class="${labelColor} truncate">${node.name}</span>${obsLabel}
+        ${dot}<span class="${labelColor} truncate">${escAttr(node.name)}</span>${obsLabel}
       </div>`;
     }
 
-    const id = `pdx-tree-${node.name.replace(/\s/g, '-')}-${depth}`;
+    const id = `pdx-tree-${node.name.replace(/[^\w-]/g, '-')}-${depth}`;
     const childrenHtml = node.children
       .sort((a, b) => b.observed - a.observed)
       .map((c, i) => renderTreeHtml(c, depth + 1, i === node.children.length - 1))
@@ -771,7 +771,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
     return `<details class="group" open=${depth < 1 ? 'true' : 'false'}>
       <summary class="flex items-center py-1.5 px-3 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 list-none text-sm select-none" style="padding-left:${8 + indent}px">
         <span class="mr-1 text-zinc-400 group-open:rotate-90 transition-transform duration-150" aria-hidden="true">▶</span>
-        ${dot}<span class="${labelColor} truncate">${node.name}</span>
+        ${dot}<span class="${labelColor} truncate">${escAttr(node.name)}</span>
         <span class="ml-1.5 text-[11px] rounded-full bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-400 shrink-0">${node.children.length}</span>
         ${obsLabel}
       </summary>

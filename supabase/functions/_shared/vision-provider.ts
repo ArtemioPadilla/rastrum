@@ -263,7 +263,34 @@ export function assertValidModel(kind: CredentialKind, model: string | null | un
  * NOT touch network. Throws on unknown kinds so the cascade fails
  * fast instead of silently dropping a sponsorship credential.
  */
+/**
+ * Where a credential's `endpoint` may send photos, per kind. Bedrock and
+ * Vertex take a region that is spliced into the official hostname, so only
+ * a bare region name is accepted; OpenAI and Azure take a full https URL on
+ * the provider's own domain; the other kinds ignore the field, so it must be
+ * empty. Mirrors public.ai_endpoint_allowed() in supabase-schema.sql: keep
+ * the two in step (tests/unit/vision-endpoint-allowlist.test.ts).
+ */
+export const ENDPOINT_PATTERNS: Record<CredentialKind, RegExp | null> = {
+  api_key:        null,
+  oauth_token:    null,
+  gemini_api_key: null,
+  bedrock:        /^[a-z]{2}(-gov)?-[a-z]+-[0-9]{1,2}$/,
+  vertex_ai:      /^[a-z]+-[a-z]+[0-9]{1,2}$/,
+  openai_api_key: /^https:\/\/api\.openai\.com\/v1\/[A-Za-z0-9\/_.-]*$/,
+  azure_openai:   /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.(openai\.azure\.com|cognitiveservices\.azure\.com)\/[A-Za-z0-9\/_.~%=&?-]*$/,
+};
+
+export function isAllowedEndpoint(kind: CredentialKind, endpoint: string | null | undefined): boolean {
+  if (endpoint == null || endpoint === '') return true;
+  const pattern = ENDPOINT_PATTERNS[kind];
+  return pattern !== null && pattern !== undefined && pattern.test(endpoint);
+}
+
 export function buildProvider(credential: ResolvedCredential): VisionProvider {
+  if (!isAllowedEndpoint(credential.kind, credential.endpoint)) {
+    throw new Error(`endpoint not allowed for credential kind ${credential.kind}`);
+  }
   switch (credential.kind) {
     case 'api_key':
     case 'oauth_token':     return new AnthropicProvider(credential);

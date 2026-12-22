@@ -279,7 +279,9 @@ const labels = {
       statusLine.textContent = isEs
         ? `${STEP_LABELS[runningStep]}…`
         : `${STEP_LABELS[runningStep]}…`;
-    } else if (Object.values(steps).every(s => s.state === 'done')) {
+    } else if (steps.save.state === 'done') {
+      statusLine.textContent = isEs ? 'Guardada' : 'Saved';
+    } else if (steps.photo.state === 'done' && (steps.identify.state === 'done' || steps.identify.state === 'skipped')) {
       statusLine.textContent = isEs ? '¡Listo para guardar!' : 'Ready to save!';
     } else {
       statusLine.textContent = '';

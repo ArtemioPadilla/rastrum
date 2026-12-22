@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
+import { openMissingObservation } from './fixtures/journey-helpers';
 
 // PR3 of the obs detail redesign — viewer-only smoke. Asserts the new
 // PhotoGallery + two-column layout shell renders correctly when the page
-// has photos hydrated via `rastrum:photos-ready`. The page is locale-
-// neutral (per CLAUDE.md regression note: there is no /en/share/obs/).
+// has photos hydrated via `rastrum:photos-ready`. The page as a visitor sees
+// it, with a real answer from the backend, is in observation-page.spec.ts.
 //
 // Strategy: instead of depending on a seeded observation in the preview
 // database (which would require a fresh fixture wired through Supabase),
@@ -23,9 +24,8 @@ const FIXTURE = [
 
 async function hydrateGallery(page: import('@playwright/test').Page) {
   await page.evaluate((photos) => {
-    // The Supabase load() rejects with "Observation not found" on a junk
-    // id, which hides the gallery shell. Force-show the article so the
-    // gallery DOM is present, then hydrate it with the fixture photos.
+    // The page reports a junk id as unavailable and keeps the gallery shell
+    // hidden. Force-show the article, then hydrate it with the fixture photos.
     document.getElementById('loading')?.classList.add('hidden');
     document.getElementById('err')?.classList.add('hidden');
     document.getElementById('obs')?.classList.remove('hidden');
@@ -37,7 +37,7 @@ async function hydrateGallery(page: import('@playwright/test').Page) {
 
 test.describe('obs detail viewer (PR3)', () => {
   test('hero + thumb strip render after photos-ready hydration', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await hydrateGallery(page);
 
     const hero = page.locator('[data-photo-hero]');
@@ -52,7 +52,7 @@ test.describe('obs detail viewer (PR3)', () => {
   });
 
   test('lightbox opens on thumb click and closes on Escape', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await hydrateGallery(page);
 
     const lightbox = page.locator('[data-photo-lightbox]');
@@ -66,7 +66,7 @@ test.describe('obs detail viewer (PR3)', () => {
   });
 
   test('keyboard navigation walks through photos', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await hydrateGallery(page);
 
     await page.locator('[data-photo-hero]').click();
@@ -87,7 +87,7 @@ test.describe('obs detail viewer (PR3)', () => {
   });
 
   test('mini-map mounts (MapPicker view-mode host present)', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await hydrateGallery(page);
     // The view-mode picker host renders even without coords (it shows the
     // "Location not available" fallback). PR5 wires dynamic hydration via
@@ -97,7 +97,7 @@ test.describe('obs detail viewer (PR3)', () => {
 
   test('mobile: layout stacks (single-column when below md breakpoint)', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await hydrateGallery(page);
 
     await expect(page.locator('[data-photo-hero]')).toBeVisible();

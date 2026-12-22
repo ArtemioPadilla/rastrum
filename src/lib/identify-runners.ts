@@ -11,6 +11,7 @@
 import type { IdentifierRunner, UnifiedIdResult } from './identify-cascade-client';
 import { parseVisionJson } from './identify-cascade-client';
 import { resolveAnthropicKey } from './anthropic-key';
+import { errorMessage } from './error-message';
 
 export type Locale = 'en' | 'es';
 
@@ -49,7 +50,8 @@ interface PlantNetMatch {
   species?: PlantNetSpecies;
 }
 
-export function makePlantNetRunner(locale: Locale): IdentifierRunner {
+/** `noMatch`: what to tell the reader when PlantNet has no answer (its own hint is English-only). */
+export function makePlantNetRunner(locale: Locale, messages: { noMatch?: string } = {}): IdentifierRunner {
   return async (file, signal) => {
     // ⚠️  Never call PlantNet directly from the browser — the API key would be
     // visible in the network panel and in the built JS bundle. Route through
@@ -89,16 +91,20 @@ export function makePlantNetRunner(locale: Locale): IdentifierRunner {
       ...(signal ? { signal } : {}),
     });
     if (error) throw error;
-    const r = data as Partial<UnifiedIdResult> & { error?: string; hint?: string; results?: PlantNetMatch[] };
+    const r = data as Partial<UnifiedIdResult> & {
+      error?: string; hint?: string; results?: PlantNetMatch[];
+      common_name_en?: string | null; common_name_es?: string | null;
+    };
     // Surface the human-readable hint, not the machine error code — the
     // cascade flattens this to the message the pipeline shows the user.
+    if (r.error === 'plantnet_no_result' && messages.noMatch) throw new Error(messages.noMatch);
     if (r.error) throw new Error(r.hint ?? r.error);
     // EF may return a normalised IDResult or raw PlantNet results
     if (r.scientific_name) {
       return {
         source: 'plantnet',
         scientific_name: r.scientific_name,
-        common_name: r.common_name ?? null,
+        common_name: r.common_name ?? (locale === 'es' ? r.common_name_es : r.common_name_en) ?? null,
         confidence: r.confidence ?? 0,
         alternates: r.alternates ?? [],
         raw: r.raw,
@@ -316,7 +322,7 @@ export function makePhiRunner(
       // WebGPU / MLC runtime errors brick the GPUDevice for the rest of
       // the session. Mark Phi as broken so subsequent cascade runs skip
       // it instead of repeatedly crashing.
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       if (/WebGPU|GPUValidation|BindGroup|Binding size|CommandBuffer/i.test(msg)) {
         if (typeof window !== 'undefined') {
           (window as { __rastrumPhiBroken?: boolean }).__rastrumPhiBroken = true;
@@ -409,7 +415,7 @@ export function makeGemmaRunner(
       const lastMarker = full.lastIndexOf('model\n');
       raw = (lastMarker >= 0 ? full.slice(lastMarker + 'model\n'.length) : full).trim();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       if (/WebGPU|GPUValidation|BindGroup|Binding size|CommandBuffer|JSEP|ORT/i.test(msg)) {
         if (typeof window !== 'undefined') {
           (window as { __rastrumGemmaBroken?: boolean }).__rastrumGemmaBroken = true;

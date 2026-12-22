@@ -22,7 +22,7 @@ const { lang } = Astro.props;
 const tr = t(lang);
 const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
-// Share route is locale-neutral: src/pages/share/obs/index.astro.
+// Share route is locale-neutral (the page picks the language itself).
 // Earlier this was built as `/${lang}/share/obs/` and 404'd in
 // production — the locale-prefixed share route does not exist.
 const shareObsBase = `/share/obs/`;
@@ -226,6 +226,7 @@ const tabs = [
 <FirstObservationCelebration lang={lang} />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
   import { isSyncFilter, type SyncFilter } from '../lib/social';
@@ -640,7 +641,7 @@ const tabs = [
         showToast(tpl.replace('{error}', res.last_error), 'err');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       const tpl = root.dataset.labelRetryFailed ?? 'Sync failed: {error}';
       showToast(tpl.replace('{error}', msg), 'err');
     } finally {

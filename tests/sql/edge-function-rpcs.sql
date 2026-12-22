@@ -361,6 +361,63 @@ BEGIN
 END $$;
 ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
 
+-- ────────────────────────────────────────────────────────────────────────────
+-- kairos-fire records the one-time day-3 nudge as kind 'day3_nudge' before it
+-- sends it. The kind CHECK once rejected that row (the error was ignored and
+-- the nudge went out again every 15 minutes).
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  uid CONSTANT uuid := 'dddddddd-0000-0000-0000-000000000003';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (uid, 'day3@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES (uid, 'day3_nudge_test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in, last_sent_at)
+  VALUES (uid, 'day3_nudge', false, now())
+  ON CONFLICT (user_id, kind) DO UPDATE SET last_sent_at = EXCLUDED.last_sent_at;
+  ASSERT (SELECT count(*) FROM public.kairos_subscriptions WHERE user_id = uid AND kind = 'day3_nudge') = 1,
+    'day3_nudge row should be accepted by kairos_subscriptions_kind_check';
+  BEGIN
+    INSERT INTO public.kairos_subscriptions (user_id, kind) VALUES (uid, 'not_a_kind');
+    RAISE EXCEPTION 'kairos_subscriptions accepted an unknown kind';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- peer_norm_pct(): its OUT parameter `n` once made every bare `n` in the
+-- function ambiguous (42702), so each call failed and the peer-norm bars
+-- never showed. The client hides a bar when n < 50; the function returns n.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  r record;
+  i int;
+BEGIN
+  -- An empty view still runs the aggregate: this alone raised 42702 before.
+  SELECT * INTO r FROM public.peer_norm_pct('license', 'MX', 'CC-BY-4.0');
+  ASSERT r.n = 0 AND r.total = 0 AND r.pct = 0, 'empty license_norm should give zeros';
+  SELECT * INTO r FROM public.peer_norm_pct('nonsense', NULL, 'x');
+  ASSERT r.n = 0, 'unknown scope should give zeros';
+
+  FOR i IN 1..3 LOOP
+    INSERT INTO auth.users (id, email)
+    VALUES (('ffffffff-0000-0000-0000-00000000000' || i)::uuid, 'peer' || i || '@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username) VALUES (('ffffffff-0000-0000-0000-00000000000' || i)::uuid, 'peer_norm_' || i)
+    ON CONFLICT (id) DO NOTHING;
+    UPDATE public.users
+       SET country_code = 'MX',
+           profile_privacy = jsonb_build_object('profile', CASE WHEN i = 1 THEN 'private' ELSE 'public' END)
+     WHERE id = ('ffffffff-0000-0000-0000-00000000000' || i)::uuid;
+  END LOOP;
+  REFRESH MATERIALIZED VIEW public.privacy_norm;
+
+  SELECT * INTO r FROM public.peer_norm_pct('privacy:profile', 'mx', 'public');
+  ASSERT r.n = 2 AND r.total = 3, format('privacy:profile MX public: expected 2/3, got %s/%s', r.n, r.total);
+  ASSERT r.pct = 66.7, format('expected 66.7%%, got %s', r.pct);
+END $$;
+
 ROLLBACK;
 
 \echo 'edge-function-rpcs.sql: all assertions passed'

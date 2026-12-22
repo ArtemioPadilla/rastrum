@@ -303,7 +303,7 @@ const tr = t(lang);
     verifyBtn.disabled = true;
     verifyLabel.textContent = isEs ? 'Verificando…' : 'Verifying…';
 
-    const { error, data } = await verifyEmailOtp(pendingEmail, code);
+    const { error } = await verifyEmailOtp(pendingEmail, code);
     verifyBtn.disabled = false;
     verifyLabel.textContent = isEs ? 'Verificar' : 'Verify';
     if (error) {
@@ -311,8 +311,7 @@ const tr = t(lang);
       if (codeErr) { codeErr.textContent = error.message; codeErr.classList.remove('hidden'); }
       return;
     }
-    const userId = data?.user?.id;
-    if (userId) window.posthog?.identify(userId);
+    // Analytics stay anonymous (privacy page): no identify().
     window.posthog?.capture('sign_in_completed', { method: 'email_otp' });
     window.location.replace(afterSignIn());
   });

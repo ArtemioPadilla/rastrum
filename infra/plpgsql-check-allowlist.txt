@@ -1,0 +1,19 @@
+# plpgsql_check errors on the day the gate was added
+# (scripts/plpgsql-check.sql + scripts/check-plpgsql.mjs, db-validate 'contracts' job).
+#
+# This list may only shrink. A new error fails the job; so does an entry here
+# that no longer occurs (delete it in the PR that fixes it). Entries marked
+# 'expected' come from Supabase extensions CI does not have (vault, pg_net,
+# h3); the rest are real and should be fixed.
+#
+# Format: <signature> | <sqlstate> | <message>   # reason
+
+create_vault_secret(text,text) | 3F000 | schema "vault" does not exist   # expected: CI has no Supabase Vault (vault schema is a stub)
+delete_vault_secret(uuid) | 42P01 | relation "vault.secrets" does not exist   # expected: CI has no Supabase Vault
+read_vault_secret(uuid) | 42P01 | relation "vault.decrypted_secrets" does not exist   # expected: CI has no Supabase Vault
+upsert_vault_secret_by_name(text,text) | 42P01 | relation "vault.secrets" does not exist   # expected: CI has no Supabase Vault
+reconcile_webhook_deliveries() | 42P01 | relation "net._http_response" does not exist   # expected: CI has no pg_net (net schema)
+merge_user_accounts(uuid,uuid,uuid,text) | 42P01 | relation "public.comments" does not exist   # REAL: public.comments does not exist (observation_comments); schema owner
+auto_place_cell(geography) | 42883 | function h3_lat_lng_to_cell(point, integer) does not exist   # expected: CI has no h3 extension
+auto_place_geom_from_slug(text) | 42704 | type "h3index" does not exist   # expected: CI has no h3 extension
+recompute_species_hero(uuid) | 42P01 | relation "reactions" does not exist   # REAL: reactions does not exist (observation_reactions); schema owner

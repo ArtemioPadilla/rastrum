@@ -57,6 +57,7 @@ describe('manage-panel helpers', () => {
       const p = buildDetailsUpdatePayload(base);
       expect(p.notes).toBe('Sighted near the trail');
       expect(p.obscure_level).toBe('5km');
+      expect(p.obscure_level_requested).toBe('5km');
       expect(p.habitat).toBe('cloud_forest');
       expect(p.weather).toBe('fog');
       expect(p.establishment_means).toBe('wild');
@@ -81,6 +82,7 @@ describe('manage-panel helpers', () => {
     it('defaults obscure_level to none when blank', () => {
       const p = buildDetailsUpdatePayload({ ...base, obscure_level: '' });
       expect(p.obscure_level).toBe('none');
+      expect(p.obscure_level_requested).toBe('none');
     });
 
     it('omits observed_at when input is empty (preserves existing value)', () => {

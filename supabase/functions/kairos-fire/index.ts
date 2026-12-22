@@ -32,7 +32,6 @@ import { computeSunset, inGoldenHourPromptWindow, tzLocalDate } from '../_shared
 import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '../_shared/web-push.ts';
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { getRecentRainfallMm } from '../_shared/weather.ts';
-import { captureServerEvent } from '../_shared/analytics.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
 
@@ -187,7 +186,6 @@ export async function handler(
   const vapidPub = Deno.env.get('VAPID_PUBLIC_KEY');
   const vapidPriv = Deno.env.get('VAPID_PRIVATE_KEY');
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
-  const posthogKey = Deno.env.get('POSTHOG_PROJECT_KEY');
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
   if (!vapidPub || !vapidPriv) {
@@ -203,6 +201,7 @@ export async function handler(
   // ── Day-3 nudge: fire for users who signed up 3 days ago with 0 observations ──
   let day3Sent = 0;
   let day3Candidates = 0;
+  let day3RecordErrors = 0;
   {
     const since4d = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1_000).toISOString();
     const since3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000).toISOString();
@@ -218,21 +217,18 @@ export async function handler(
     if (day3Users?.length) {
       const day3UserIds = day3Users.map(u => u.id);
 
-      // Ensure we haven't already sent a day3_nudge today (dedupe via kairos_subscriptions).
-      const { data: alreadySent } = await db
+      // The nudge is one-time: a day3_nudge row means it was sent (or about
+      // to be). The signup window is 24 h and this runs every 15 min, so an
+      // unreadable or unwritable record must stop the send, never repeat it.
+      const { data: alreadySent, error: alreadySentErr } = await db
         .from('kairos_subscriptions')
         .select('user_id, last_sent_at')
         .eq('kind', 'day3_nudge')
         .in('user_id', day3UserIds)
         .returns<{ user_id: string; last_sent_at: string | null }[]>();
 
-      const sentToday = new Set<string>();
-      const todayDateStr = now.toLocaleDateString('en-CA', { timeZone: 'UTC' });
-      for (const row of alreadySent ?? []) {
-        if (!row.last_sent_at) continue;
-        const sentDate = new Date(row.last_sent_at).toLocaleDateString('en-CA', { timeZone: 'UTC' });
-        if (sentDate === todayDateStr) sentToday.add(row.user_id);
-      }
+      const sentBefore = new Set<string>((alreadySent ?? []).map((row) => row.user_id));
+      if (alreadySentErr) day3RecordErrors++;
 
       const { data: day3Pushes } = await db
         .from('push_subscriptions')
@@ -249,8 +245,8 @@ export async function handler(
 
       const privateKey = await importVapidPrivateKey(vapidPriv, vapidPub);
 
-      for (const user of day3Users) {
-        if (sentToday.has(user.id)) continue;
+      for (const user of alreadySentErr ? [] : day3Users) {
+        if (sentBefore.has(user.id)) continue;
         const pushes = day3PushesByUser.get(user.id);
         if (!pushes?.length) continue;
 
@@ -273,30 +269,26 @@ export async function handler(
         const lang = tz.startsWith('America') ? 'es' : 'en';
         const payload = buildDay3Nudge(lang, weatherContext);
 
-        let anyOk = false;
+        // Record first: if the record can't be written, the next run (15 min
+        // later) would send again, so don't send at all.
+        const iso = now.toISOString();
+        const { error: recordErr } = await db.from('kairos_subscriptions').upsert(
+          { user_id: user.id, kind: 'day3_nudge', opt_in: false, last_sent_at: iso, updated_at: iso },
+          { onConflict: 'user_id,kind' },
+        );
+        if (recordErr) { day3RecordErrors++; continue; }
+
         for (const p of pushes) {
           try {
             const r = await sendWithPayload(
               p.endpoint, privateKey, vapidPub, vapidSubject,
               p.p256dh, p.auth, { title: payload.title, body: payload.body },
             );
-            if (r.ok) { day3Sent++; anyOk = true; }
+            if (r.ok) day3Sent++;
             else if (r.status === 404 || r.status === 410) {
               await db.from('push_subscriptions').delete().eq('id', p.id);
             }
           } catch { /* best effort */ }
-        }
-if (anyOk) {
-          await captureServerEvent(posthogKey, user.id, 'push_sent', {
-            trigger: 'day3_nudge',
-            lang,
-          });
-          const iso = now.toISOString();
-          // Upsert a day3_nudge subscription record so we track last_sent_at.
-          await db.from('kairos_subscriptions').upsert(
-            { user_id: user.id, kind: 'day3_nudge', opt_in: true, last_sent_at: iso, updated_at: iso },
-            { onConflict: 'user_id,kind' },
-          );
         }
       }
     }
@@ -305,6 +297,9 @@ if (anyOk) {
   async function reportUnknown() {
     if (consent.pref_unknown > 0) {
       await recordFunctionError('kairos-fire', 'pref_unknown', { severity: 'warn', context: { count: consent.pref_unknown } });
+    }
+    if (day3RecordErrors > 0) {
+      await recordFunctionError('kairos-fire', 'day3_record_failed', { severity: 'error', context: { count: day3RecordErrors } });
     }
   }
 
@@ -322,7 +317,7 @@ if (anyOk) {
   }
   if (!subs?.length) {
     await reportUnknown();
-    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, ...consent }), {
+    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
       headers: { 'content-type': 'application/json' },
     });
   }
@@ -448,10 +443,6 @@ if (anyOk) {
     }
 
     if (anySuccess) {
-      await captureServerEvent(posthogKey, userId, 'push_sent', {
-        trigger: firedKind,
-        tz,
-      });
       const iso = now.toISOString();
       // Update last_sent_at on all opted-in kinds for this user (shared cap).
       for (const s of userSubs) {
@@ -465,7 +456,7 @@ if (anyOk) {
 
   await reportUnknown();
 
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, ...consent }), {
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
     headers: { 'content-type': 'application/json' },
   });
 }

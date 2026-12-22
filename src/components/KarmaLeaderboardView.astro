@@ -264,8 +264,10 @@ const stringsJson = JSON.stringify({
 </section>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
+  import { nameColumn } from '../lib/member-name';
   import { tierForKarma } from '../lib/karma-frame';
   import {
     viewFromSearch,
@@ -872,9 +874,10 @@ const stringsJson = JSON.stringify({
           species_count: r.species_count,
         }));
       } else if (win === 'month') {
+        const nameCol = await nameColumn();
         let q = supabase
           .from('karma_leaderboard_30d')
-          .select('user_id, username, display_name, avatar_url, country_code, karma_30d, species_count');
+          .select(`user_id, username${nameCol}, avatar_url, country_code, karma_30d, species_count`);
         if (restrictIds) q = q.in('user_id', restrictIds);
         else if (countryFilter) q = q.eq('country_code', countryFilter);
         const { data, error } = await q
@@ -884,14 +887,14 @@ const stringsJson = JSON.stringify({
         rows = (data ?? []).map((r: {
           user_id: string;
           username: string | null;
-          display_name: string | null;
+          display_name?: string | null;
           avatar_url: string | null;
           karma_30d: number | null;
           species_count: number | null;
         }) => ({
           id: r.user_id,
           username: r.username,
-          display_name: r.display_name,
+          display_name: r.display_name ?? null,
           avatar_url: r.avatar_url,
           karma: Number(r.karma_30d ?? 0),
           species_count: r.species_count,
@@ -974,7 +977,7 @@ const stringsJson = JSON.stringify({
       tableWrap!.classList.remove('hidden');
     } catch (err) {
       loadingEl!.classList.remove('hidden');
-      loadingEl!.textContent = err instanceof Error ? err.message : String(err);
+      loadingEl!.textContent = errorMessage(err);
       loadingEl!.classList.add('text-red-600', 'dark:text-red-400');
       loadingEl!.classList.remove('text-zinc-600', 'dark:text-zinc-300');
     }
@@ -1050,7 +1053,7 @@ const stringsJson = JSON.stringify({
       tableWrap!.classList.remove('hidden');
     } catch (err) {
       loadingEl!.classList.remove('hidden');
-      loadingEl!.textContent = err instanceof Error ? err.message : String(err);
+      loadingEl!.textContent = errorMessage(err);
       loadingEl!.classList.add('text-red-600', 'dark:text-red-400');
       loadingEl!.classList.remove('text-zinc-600', 'dark:text-zinc-300');
     }

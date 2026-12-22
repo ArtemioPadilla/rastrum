@@ -68,6 +68,8 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
 </div>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
+  import { escapeHtml } from '../lib/escape';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   const isEsLang = document.documentElement.lang === 'es';
 
@@ -111,7 +113,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
       }
     } catch (err) {
       if (pkMsg) {
-        const m = err instanceof Error ? err.message : String(err);
+        const m = errorMessage(err);
         pkMsg.textContent = (isEsLang ? 'No se pudo registrar la passkey: ' : 'Couldn\'t register passkey: ') + m;
         pkMsg.className = 'text-sm text-red-600 dark:text-red-400';
         pkMsg.classList.remove('hidden');
@@ -176,7 +178,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
         <div class="flex items-start justify-between rounded-lg border border-zinc-200 dark:border-zinc-800 px-3 py-2" data-identity-provider="${id.provider}">
           <div>
             <span class="text-sm font-medium text-zinc-900 dark:text-zinc-100">${PROVIDERS_LABEL[id.provider] ?? id.provider}</span>
-            ${id.email ? `<span class="ml-2 text-xs text-zinc-600 dark:text-zinc-300">${id.email}</span>` : ''}
+            ${id.email ? `<span class="ml-2 text-xs text-zinc-600 dark:text-zinc-300">${escapeHtml(id.email)}</span>` : ''}
             <div class="text-xs text-zinc-400">Added ${fmtDate(id.created_at)} · Last sign-in ${fmtDate(id.last_sign_in_at)}</div>
           </div>
           ${identities.length > 1 ? `<button data-unlink-provider="${id.provider}" class="ml-4 text-xs text-red-500 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 mt-0.5 shrink-0">Remove</button>` : ''}

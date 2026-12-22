@@ -246,8 +246,10 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
 
   document.querySelectorAll('[data-lang-switch]').forEach(el => {
     el.addEventListener('click', () => {
-      const target = (el as HTMLElement).dataset.langSwitch;
+      const link = el as HTMLAnchorElement;
+      const target = link.dataset.langSwitch;
       if (target) localStorage.setItem('rastrum.lang', target);
+      link.href = link.pathname + location.search + location.hash;
     });
   });
 </script>

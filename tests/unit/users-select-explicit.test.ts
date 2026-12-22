@@ -27,6 +27,8 @@ function files(dir: string): string[] {
 
 /** Columns selected from users in a source file: direct reads and embeds. */
 function usersReads(src: string): Array<{ cols: string[]; raw: string }> {
+  // `${nameCol}` is ', display_name' or nothing (src/lib/member-name.ts).
+  src = src.replaceAll('${nameCol}', ', display_name');
   const out: Array<{ cols: string[]; raw: string }> = [];
   for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)([\s\S]{0,200}?)\.(select|update|insert|upsert|delete)\(\s*(?:(['"`])([^'"`]*)\3|([A-Z_]+)\b)?/g)) {
     if (m[2] !== 'select') continue;
@@ -66,7 +68,7 @@ const PUBLIC_SURFACES = [
   'src/components/PublicProfileViewV2.astro',
   'src/components/ExploreRecentView.astro',
   'src/components/DiscoverFeedView.astro',
-  'src/pages/share/obs/index.astro',
+  'src/lib/share-obs/query.ts',
   'src/components/Comments.astro',
   'src/components/FollowersView.astro',
   'src/components/FollowingView.astro',

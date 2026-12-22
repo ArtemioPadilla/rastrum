@@ -437,6 +437,15 @@ $$;
 REVOKE ALL ON FUNCTION public.get_own_observation_locations(uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) TO authenticated, service_role;
 
+-- What the observer (or an admin) asked for, kept apart from the level the
+-- row carries (`obscure_level`), which is the strictest of this and the
+-- taxon's level. Writers keep writing `obscure_level`; the privacy trigger
+-- below records a changed value here, so a later identification can never
+-- loosen the observer's choice, and the observer can only loosen what they
+-- set themselves, never below the taxon's level.
+ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS obscure_level_requested text
+  CHECK (obscure_level_requested IN ('none','0.1deg','0.2deg','5km','full'));
+
 -- ============================================================
 -- IDENTIFICATIONS
 -- ============================================================
@@ -926,7 +935,7 @@ DECLARE
   v_obs_select CONSTANT text[] := ARRAY[
     'id', 'observer_id', 'observed_at', 'location_obscured', 'location_public',
     'accuracy_m', 'altitude_m', 'location_source', 'state_province',
-    'municipality', 'locality', 'primary_taxon_id', 'obscure_level', 'habitat',
+    'municipality', 'primary_taxon_id', 'obscure_level', 'habitat',
     'weather', 'notes', 'individual_count', 'evidence_type', 'content_sensitive',
     'license', 'moon_phase', 'moon_illumination', 'photoperiod_hours',
     'temp_celsius', 'precipitation_24h_mm', 'precipitation_7d_mm',
@@ -935,7 +944,7 @@ DECLARE
     'device_model', 'gps_direction_deg', 'media_quality_score', 'sync_status',
     'app_version', 'device_os', 'created_at', 'updated_at', 'review_requested',
     'establishment_means', 'hidden', 'hidden_reason', 'hidden_at', 'hidden_by',
-    'last_material_edit_at', 'project_id', 'camera_station_id', 'place_id',
+    'last_material_edit_at', 'project_id', 'place_id',
     'identification_status', 'is_range_extension', 'life_stage', 'vital_status'];
   v_users_update CONSTANT text[] := ARRAY[
     'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
@@ -950,6 +959,14 @@ DECLARE
     'sponsor_public', 'created_at', 'updated_at'];
   v_sponsor_pools_update CONSTANT text[] := ARRAY[
     'status'];
+  v_media_select CONSTANT text[] := ARRAY[
+    'id', 'observation_id', 'media_type', 'url', 'thumbnail_url',
+    'original_filename', 'mime_type', 'file_size_bytes', 'duration_s',
+    'sample_rate_hz', 'resolution_px', 'exif_data', 'gps_alt', 'captured_at',
+    'device_make', 'device_model', 'gps_direction_deg', 'metadata_redacted',
+    'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
+  v_sponsor_pools_insert CONSTANT text[] := ARRAY[
+    'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
   -- percentile pair.
   v_no_client_select CONSTANT text[] := ARRAY[
@@ -965,7 +982,9 @@ BEGIN
       ('observations',  'SELECT', 'anon, authenticated', v_obs_select),
       ('users',         'UPDATE', 'authenticated',       v_users_update),
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
-      ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update)
+      ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
+      ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
+      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
     ) AS t(tbl, priv, roles, cols)
   LOOP
     CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
@@ -1011,6 +1030,89 @@ AS $$
     ),
     4326
   );
+$$;
+
+-- ── One public point per observation ─────────────────────────────────────
+-- Every public read of an observation's position goes through one rule:
+--   none   → the point itself (the observer chose to publish it)
+--   5km    → snapped to a 5/111° grid      (~5 km)
+--   0.1deg → snapped to a 0.1° grid        (~11 km)
+--   0.2deg → snapped to a 0.2° grid        (~22 km)
+--   full   → no public point at all
+-- Strictness, most to least: full > 0.2deg > 0.1deg > 5km > none. The
+-- level an observation carries is the strictest of what its observer (or
+-- an admin) asked for and what its taxon requires; see
+-- observation_location_privacy() below.
+
+CREATE OR REPLACE FUNCTION public.obscure_rank(p_level text)
+RETURNS int
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE p_level
+    WHEN 'full'   THEN 4
+    WHEN '0.2deg' THEN 3
+    WHEN '0.1deg' THEN 2
+    WHEN '5km'    THEN 1
+    WHEN 'none'   THEN 0
+    ELSE 0
+  END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.strictest_obscure_level(p_a text, p_b text)
+RETURNS text
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE WHEN public.obscure_rank(coalesce(p_a, 'none')) >= public.obscure_rank(coalesce(p_b, 'none'))
+              THEN coalesce(p_a, 'none') ELSE coalesce(p_b, 'none') END;
+$$;
+
+-- Grid size in degrees of a coarsening level; NULL for none and full.
+CREATE OR REPLACE FUNCTION public.obscure_cell_deg(p_level text)
+RETURNS numeric
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE p_level
+    WHEN '0.2deg' THEN 0.2
+    WHEN '0.1deg' THEN 0.1
+    WHEN '5km'    THEN 5.0 / 111.0
+  END;
+$$;
+
+-- The public point of a position at a level (NULL for full).
+CREATE OR REPLACE FUNCTION public.public_point(p_level text, p_location geography)
+RETURNS geography
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE
+    WHEN p_location IS NULL OR p_level = 'full' THEN NULL
+    WHEN public.obscure_cell_deg(p_level) IS NULL THEN p_location
+    ELSE public.obscure_point(p_location::geometry, public.obscure_cell_deg(p_level))::geography
+  END;
+$$;
+
+-- Everything the public point says about where the observation is: the
+-- point itself for none, the grid cell around the snapped point for a
+-- coarsening level (the true point lies inside it), NULL for full. A
+-- place or project may be linked to an obscured observation only if it
+-- covers this whole cell, so the link reveals nothing finer.
+CREATE OR REPLACE FUNCTION public.public_cell(p_level text, p_location geography)
+RETURNS geography
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE
+    WHEN p_location IS NULL OR p_level = 'full' THEN NULL
+    WHEN public.obscure_cell_deg(p_level) IS NULL THEN p_location
+    ELSE ST_MakeEnvelope(
+           ST_X(pp) - public.obscure_cell_deg(p_level) / 2, ST_Y(pp) - public.obscure_cell_deg(p_level) / 2,
+           ST_X(pp) + public.obscure_cell_deg(p_level) / 2, ST_Y(pp) + public.obscure_cell_deg(p_level) / 2,
+           4326)::geography
+  END
+  FROM (SELECT public.public_point(p_level, p_location)::geometry AS pp) x;
 $$;
 
 -- Update observation count on user
@@ -1073,8 +1175,6 @@ CREATE OR REPLACE FUNCTION public.sync_primary_identification()
 RETURNS trigger AS $$
 DECLARE
   v_taxon_id      uuid;
-  v_obscure_level text;
-  v_raw_loc       geography(Point, 4326);
 BEGIN
   IF NOT NEW.is_primary THEN
     RETURN NEW;
@@ -1093,22 +1193,12 @@ BEGIN
     LIMIT 1;
   END IF;
 
-  SELECT obscure_level INTO v_obscure_level
-  FROM public.taxa WHERE id = v_taxon_id;
-
-  SELECT location INTO v_raw_loc
-  FROM public.observations WHERE id = NEW.observation_id;
-
+  -- Only the taxon moves here. The level and the public point follow from
+  -- it in observation_location_privacy() (BEFORE UPDATE OF
+  -- primary_taxon_id), which keeps the observer's own choice when it is
+  -- stricter than the taxon's.
   UPDATE public.observations
   SET primary_taxon_id = v_taxon_id,
-      obscure_level    = COALESCE(v_obscure_level, 'none'),
-      location_obscured = CASE
-        WHEN v_obscure_level IS NULL OR v_obscure_level = 'none' THEN NULL
-        WHEN v_obscure_level = '0.1deg' THEN public.obscure_point(v_raw_loc::geometry, 0.1)::geography
-        WHEN v_obscure_level = '0.2deg' THEN public.obscure_point(v_raw_loc::geometry, 0.2)::geography
-        WHEN v_obscure_level = '5km'    THEN public.obscure_point(v_raw_loc::geometry, 5.0/111.0)::geography
-        WHEN v_obscure_level = 'full'   THEN NULL  -- withhold entirely from public
-      END,
       updated_at = now()
   WHERE id = NEW.observation_id;
 
@@ -1129,6 +1219,51 @@ CREATE TRIGGER sync_primary_id_trigger
   AFTER INSERT OR UPDATE OF is_primary, taxon_id ON public.identifications
   FOR EACH ROW
   EXECUTE FUNCTION public.sync_primary_identification();
+
+-- ── observation_location_privacy: the level and the public point ────────
+-- The one place an observation's obscure_level and location_obscured are
+-- decided, on every insert and on any change to its position, its taxon or
+-- a requested level:
+--   requested := the value a writer put in obscure_level (or in
+--                obscure_level_requested), kept when nobody changed it
+--   level     := strictest(requested, the taxon's level)
+--   obscured  := public_point(level, location) for a coarsening level,
+--                NULL for none (the point is public) and full (no point)
+-- The trigger's name sorts first on purpose: BEFORE triggers fire in name
+-- order, and the place and project assignment triggers read the level
+-- set here.
+CREATE OR REPLACE FUNCTION public.observation_location_privacy()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_taxon_level text;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.obscure_level_requested := coalesce(NEW.obscure_level_requested, NEW.obscure_level, 'none');
+  ELSIF NEW.obscure_level IS DISTINCT FROM OLD.obscure_level THEN
+    NEW.obscure_level_requested := coalesce(NEW.obscure_level, 'none');
+  ELSE
+    NEW.obscure_level_requested := coalesce(NEW.obscure_level_requested, OLD.obscure_level_requested, OLD.obscure_level, 'none');
+  END IF;
+
+  SELECT t.obscure_level INTO v_taxon_level FROM public.taxa t WHERE t.id = NEW.primary_taxon_id;
+  NEW.obscure_level := public.strictest_obscure_level(NEW.obscure_level_requested, v_taxon_level);
+  NEW.location_obscured := CASE
+    WHEN public.obscure_cell_deg(NEW.obscure_level) IS NULL THEN NULL
+    ELSE public.public_point(NEW.obscure_level, NEW.location)
+  END;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS a_observation_location_privacy_trigger ON public.observations;
+CREATE TRIGGER a_observation_location_privacy_trigger
+  BEFORE INSERT OR UPDATE OF location, obscure_level, obscure_level_requested, primary_taxon_id, location_obscured
+  ON public.observations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observation_location_privacy();
 
 -- Only one primary identification per observation.
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_primary_id_per_obs
@@ -1227,6 +1362,95 @@ CREATE TRIGGER enforce_rg_quality_trigger
   BEFORE INSERT OR UPDATE OF is_research_grade ON public.identifications
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_research_grade_quality();
+
+-- Who decides a vote. A signed-in client (the observer through id_owner, a
+-- validator through id_validator_*) may record only its own vote:
+--   * validated_by is the caller or nothing; validated_at is the server's
+--     clock;
+--   * research grade is never set or cleared by a client, and the taxon of
+--     a research-grade row is not changed under it;
+--   * another user's vote is neither changed nor deleted (id_owner is FOR
+--     ALL over the observer's observation), and a validator's own vote is
+--     not moved to another observation or made primary.
+-- The validation path itself (recompute_consensus, upsert_primary_
+-- identification and delete_photo_atomic are SECURITY DEFINER; the Edge
+-- Functions run as service_role; FK cascades run as the table owner) does
+-- not run as a client role and is left alone, so consensus and the
+-- research-grade floor are unchanged. Not SECURITY DEFINER on purpose:
+-- current_user is what tells the two apart.
+CREATE OR REPLACE FUNCTION public.identifications_validation_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.validated_by IS NOT NULL AND OLD.validated_by IS DISTINCT FROM v_uid THEN
+      RAISE EXCEPTION 'identifications: another user''s vote cannot be removed'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.validated_by IS NOT NULL AND NEW.validated_by IS DISTINCT FROM v_uid THEN
+      RAISE EXCEPTION 'identifications: validated_by must be the caller'
+        USING ERRCODE = '42501';
+    END IF;
+    IF coalesce(NEW.is_research_grade, false) THEN
+      RAISE EXCEPTION 'identifications: research grade is set by consensus only'
+        USING ERRCODE = '42501';
+    END IF;
+    IF NEW.validated_at IS NOT NULL THEN
+      NEW.validated_at := now();
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF OLD.validated_by IS NOT NULL AND OLD.validated_by IS DISTINCT FROM v_uid THEN
+    RAISE EXCEPTION 'identifications: another user''s vote cannot be changed'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.validated_by IS DISTINCT FROM OLD.validated_by
+     AND NOT (NEW.validated_by = v_uid
+              OR (NEW.validated_by IS NULL AND OLD.validated_by = v_uid)) THEN
+    RAISE EXCEPTION 'identifications: validated_by must be the caller'
+      USING ERRCODE = '42501';
+  END IF;
+  IF OLD.validated_by IS NOT NULL
+     AND (NEW.observation_id IS DISTINCT FROM OLD.observation_id
+          OR NEW.is_primary IS DISTINCT FROM OLD.is_primary) THEN
+    RAISE EXCEPTION 'identifications: a vote stays on its observation and is never primary'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.is_research_grade IS DISTINCT FROM OLD.is_research_grade THEN
+    RAISE EXCEPTION 'identifications: research grade is set by consensus only'
+      USING ERRCODE = '42501';
+  END IF;
+  IF coalesce(OLD.is_research_grade, false)
+     AND (NEW.taxon_id IS DISTINCT FROM OLD.taxon_id
+          OR NEW.scientific_name IS DISTINCT FROM OLD.scientific_name
+          OR NEW.observation_id IS DISTINCT FROM OLD.observation_id) THEN
+    RAISE EXCEPTION 'identifications: a research-grade identification keeps its taxon'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.validated_at IS DISTINCT FROM OLD.validated_at THEN
+    NEW.validated_at := CASE WHEN NEW.validated_at IS NULL THEN NULL ELSE now() END;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS identifications_validation_guard ON public.identifications;
+CREATE TRIGGER identifications_validation_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON public.identifications
+  FOR EACH ROW
+  EXECUTE FUNCTION public.identifications_validation_guard();
 
 -- ============================================================
 -- STREAKS (v1.0 — module 08)
@@ -1694,17 +1918,26 @@ VALUES ('media', 'media', true, 20 * 1024 * 1024,
 ON CONFLICT (id) DO NOTHING;
 
 -- Authenticated users can upload to their own folder: observations/<obs-id>/<blob-id>
--- Object `name` starts with 'observations/<uuid>/...' — we let any authenticated
--- user upload and rely on the observations FK + RLS to bound writes.
+-- The blob is uploaded before its observation row exists, so INSERT can only
+-- check the shape of the path; UPDATE (upsert of an existing object) is
+-- limited to whoever uploaded it.
 DROP POLICY IF EXISTS "media_insert_authenticated" ON storage.objects;
 CREATE POLICY "media_insert_authenticated" ON storage.objects
   FOR INSERT TO authenticated
-  WITH CHECK (bucket_id = 'media');
+  WITH CHECK (
+    bucket_id = 'media'
+    AND name ~ '^(observations/[0-9a-fA-F-]{36}/[^/]+|og/[0-9a-fA-F-]{36}\.png|og/u/[^/]+\.png)$'
+  );
 
 DROP POLICY IF EXISTS "media_update_authenticated" ON storage.objects;
 CREATE POLICY "media_update_authenticated" ON storage.objects
   FOR UPDATE TO authenticated
-  USING (bucket_id = 'media');
+  USING (bucket_id = 'media' AND owner_id = (SELECT auth.uid())::text)
+  WITH CHECK (
+    bucket_id = 'media'
+    AND owner_id = (SELECT auth.uid())::text
+    AND name ~ '^(observations/[0-9a-fA-F-]{36}/[^/]+|og/[0-9a-fA-F-]{36}\.png|og/u/[^/]+\.png)$'
+  );
 
 DROP POLICY IF EXISTS "media_public_read" ON storage.objects;
 CREATE POLICY "media_public_read" ON storage.objects
@@ -2129,9 +2362,22 @@ CREATE POLICY "id_validator_delete" ON public.identifications
 
 -- One suggestion per (user, observation). UPDATE the existing row to
 -- change a vote.
+-- Not partial: PostgREST's on_conflict cannot name an index predicate, so a
+-- partial index is never a valid conflict target (42P10) and every suggestion
+-- failed. NULLs are distinct, so rows without a validator stay unconstrained.
+DO $uniq_validator$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_index
+     WHERE indexrelid = to_regclass('public.uniq_id_obs_validator')
+       AND indpred IS NOT NULL
+  ) THEN
+    DROP INDEX public.uniq_id_obs_validator;
+  END IF;
+END
+$uniq_validator$;
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_id_obs_validator
-  ON public.identifications(observation_id, validated_by)
-  WHERE validated_by IS NOT NULL;
+  ON public.identifications(observation_id, validated_by);
 
 -- recompute_consensus() — IN-PLACE CREATE OR REPLACE. Adds a tie-
 -- handling guard: if multiple taxa share the winning weighted score,
@@ -3099,6 +3345,23 @@ $$;
 GRANT EXECUTE ON FUNCTION public.can_see_facets(uuid, text[], uuid)
   TO anon, authenticated;
 
+-- A member's display name, as far as the caller may see it: NULL unless the
+-- member's own `real_name` setting allows it (signed-in people by default).
+-- Use this, not users.display_name, wherever a view or RPC that signed-out
+-- visitors can read returns a name.
+CREATE OR REPLACE FUNCTION public.member_name(p_user_id uuid)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT u.display_name
+    FROM public.users u
+   WHERE u.id = p_user_id
+     AND public.can_see_facet(u.id, 'real_name', auth.uid());
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_name(uuid) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_name(uuid) TO anon, authenticated, service_role;
+
 -- Owner-only updates of the matrix.
 DROP POLICY IF EXISTS "users_update_self_privacy" ON public.users;
 CREATE POLICY "users_update_self_privacy" ON public.users
@@ -3693,6 +3956,62 @@ CREATE POLICY follows_followee_update ON public.follows FOR UPDATE
 DROP POLICY IF EXISTS follows_owner_delete ON public.follows;
 CREATE POLICY follows_owner_delete ON public.follows FOR DELETE
   USING (follower_id = auth.uid() OR followee_id = auth.uid());
+
+-- Approval is the followee's to give. Every client write runs as the
+-- signed-in user (the follow Edge Function forwards the caller's JWT), and
+-- RLS lets a follower insert or update their own row, so the rules live
+-- here: a follower's edge that needs approval (collaborator tier, or a
+-- private profile) is stored as pending whatever the request says, the
+-- followee may only accept or keep it, and neither side may move an edge to
+-- another pair of users. Writes without a JWT (service_role, cron, admin)
+-- are left alone.
+CREATE OR REPLACE FUNCTION public.follows_approval_guard()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_needs_approval boolean;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND (NEW.follower_id IS DISTINCT FROM OLD.follower_id
+                           OR NEW.followee_id IS DISTINCT FROM OLD.followee_id) THEN
+    RAISE EXCEPTION 'follows: an edge cannot be moved to other users'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF TG_OP = 'UPDATE' AND v_uid = OLD.followee_id AND v_uid <> OLD.follower_id THEN
+    IF NEW.tier IS DISTINCT FROM OLD.tier
+       OR NEW.requested_at IS DISTINCT FROM OLD.requested_at THEN
+      RAISE EXCEPTION 'follows: the followee may only accept a request'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  SELECT NEW.tier = 'collaborator'
+         OR coalesce(u.profile_privacy ->> 'profile', 'signed_in') = 'private'
+    INTO v_needs_approval
+    FROM public.users u
+   WHERE u.id = NEW.followee_id;
+
+  IF coalesce(v_needs_approval, NEW.tier = 'collaborator')
+     AND NEW.status = 'accepted'
+     AND NOT (TG_OP = 'UPDATE' AND OLD.status = 'accepted' AND OLD.tier = NEW.tier) THEN
+    NEW.status := 'pending';
+    NEW.accepted_at := NULL;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS follows_approval_guard ON public.follows;
+CREATE TRIGGER follows_approval_guard
+  BEFORE INSERT OR UPDATE ON public.follows
+  FOR EACH ROW EXECUTE FUNCTION public.follows_approval_guard();
 
 -- 2) Counters on users
 ALTER TABLE public.users
@@ -4446,6 +4765,84 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- locked column on comments for mod use (enforcement-on-insert is a v1.1 follow-up).
 ALTER TABLE public.observation_comments ADD COLUMN IF NOT EXISTS locked boolean NOT NULL DEFAULT false;
 
+-- Moderation is the moderator's. A signed-in author may edit their own
+-- observation or comment (obs_owner / comments_self_update), so these
+-- triggers keep the moderation state out of a client's reach: an
+-- observation's hidden / hidden_reason / hidden_at / hidden_by, and a
+-- comment's locked flag and deleted_at once set (comment.hide sets it; the
+-- author may still delete their own comment). A removed or locked comment
+-- cannot be edited either, so it stays what the moderator acted on. The admin actions run as
+-- service_role and are left alone; not SECURITY DEFINER on purpose, since
+-- current_user is what tells the two apart.
+CREATE OR REPLACE FUNCTION public.observations_moderation_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF coalesce(NEW.hidden, false) OR NEW.hidden_reason IS NOT NULL
+       OR NEW.hidden_at IS NOT NULL OR NEW.hidden_by IS NOT NULL THEN
+      RAISE EXCEPTION 'observations: moderation state is set by moderators only'
+        USING ERRCODE = '42501';
+    END IF;
+  ELSIF (NEW.hidden, NEW.hidden_reason, NEW.hidden_at, NEW.hidden_by)
+        IS DISTINCT FROM (OLD.hidden, OLD.hidden_reason, OLD.hidden_at, OLD.hidden_by) THEN
+    RAISE EXCEPTION 'observations: moderation state is set by moderators only'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS observations_moderation_guard ON public.observations;
+CREATE TRIGGER observations_moderation_guard
+  BEFORE INSERT OR UPDATE ON public.observations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observations_moderation_guard();
+
+CREATE OR REPLACE FUNCTION public.observation_comments_moderation_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF coalesce(NEW.locked, false) THEN
+      RAISE EXCEPTION 'observation_comments: a comment is locked by moderators only'
+        USING ERRCODE = '42501';
+    END IF;
+  ELSE
+    -- A removed or locked comment is frozen as the moderator left it.
+    IF (OLD.deleted_at IS NOT NULL OR OLD.locked)
+       AND (NEW.body, NEW.edited_at, NEW.parent_id, NEW.observation_id)
+           IS DISTINCT FROM (OLD.body, OLD.edited_at, OLD.parent_id, OLD.observation_id) THEN
+      RAISE EXCEPTION 'observation_comments: a moderated comment cannot be edited'
+        USING ERRCODE = '42501';
+    END IF;
+    IF NEW.locked IS DISTINCT FROM OLD.locked THEN
+      RAISE EXCEPTION 'observation_comments: a comment is locked by moderators only'
+        USING ERRCODE = '42501';
+    END IF;
+    IF OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
+      RAISE EXCEPTION 'observation_comments: a removed comment stays removed'
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS observation_comments_moderation_guard ON public.observation_comments;
+CREATE TRIGGER observation_comments_moderation_guard
+  BEFORE INSERT OR UPDATE ON public.observation_comments
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observation_comments_moderation_guard();
+
 -- Soft-ban table — rows are never deleted on unban; revoked_at marks the lift.
 CREATE TABLE IF NOT EXISTS public.user_bans (
   id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4846,7 +5243,7 @@ ALTER TABLE public.karma_events DROP CONSTRAINT IF EXISTS karma_events_reason_ch
 ALTER TABLE public.karma_events ADD CONSTRAINT karma_events_reason_check
   CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip'
   ));
@@ -5162,7 +5559,7 @@ GRANT EXECUTE ON FUNCTION public.normalize_country_code(text) TO anon, authentic
 -- breaks db-apply on databases with the previous view definition.
 CREATE OR REPLACE VIEW public.community_observers AS
 SELECT
-  id, username, display_name, avatar_url, country_code,
+  id, username, public.member_name(id) AS display_name, avatar_url, country_code,
   expert_taxa, is_expert,
   observation_count, species_count, obs_count_7d, obs_count_30d,
   last_observation_at, joined_at,
@@ -5191,7 +5588,7 @@ GRANT SELECT ON public.community_observers TO anon, authenticated;
 -- community_observers above.
 CREATE OR REPLACE VIEW public.community_observers_with_centroid AS
 SELECT
-  id, username, display_name, avatar_url, country_code,
+  id, username, public.member_name(id) AS display_name, avatar_url, country_code,
   expert_taxa, is_expert,
   observation_count, species_count, obs_count_7d, obs_count_30d,
   centroid_geog, last_observation_at, joined_at,
@@ -5264,7 +5661,10 @@ BEGIN
       COUNT(DISTINCT i.taxon_id)::int                                          AS species_total,
       COUNT(*) FILTER (WHERE o.observed_at >= now() - interval '7 days')::int  AS obs_7d,
       COUNT(*) FILTER (WHERE o.observed_at >= now() - interval '30 days')::int AS obs_30d,
-      ST_Centroid(ST_Collect(o.location::geometry))::geography                 AS centroid
+      -- Public points of public rows only (users.centroid_geog is readable
+      -- by signed-in users).
+      ST_Centroid(ST_Collect(o.location_public::geometry) FILTER (
+        WHERE NOT o.hidden AND o.location_public IS NOT NULL))::geography      AS centroid
     FROM public.observations o
     LEFT JOIN public.identifications i
       ON i.observation_id = o.id AND i.is_primary = true
@@ -5615,6 +6015,7 @@ VALUES
   ('first_in_rastrum',   10,   'First in Rastrum',      'Primero en Rastrum',        'Awarded for the first observation of a taxon ever recorded on the platform.',     'Otorgado por la primera observación de un taxón registrada en la plataforma.'),
   ('comment_reaction',   0.5,  'Comment reaction',      'Reacción en comentario',    'Awarded when another user reacts positively to a comment.',                       'Otorgado cuando otro usuario reacciona positivamente a un comentario.'),
   ('manual_adjust',      NULL, 'Manual adjustment',     'Ajuste manual',             'Admin-issued karma adjustment. Delta varies per case.',                           'Ajuste de karma emitido por un administrador. El delta varía por caso.'),
+  ('observation_deleted', NULL, 'Observation deleted', 'Observación eliminada',    'Takes back the karma an observation earned its observer when it is deleted.', 'Retira el karma que una observación le dio a su autor cuando se elimina.'),
   ('pool_donation',      20,   'Pool donation',         'Donación a pool',           'Awarded when a sponsor donates calls to a platform pool.',                        'Otorgado cuando un patrocinador dona llamadas a un pool.'),
   ('pool_call_sponsor_drip', 0.5, 'Pool call (sponsor drip)', 'Llamada de pool (goteo patrocinador)', 'Small karma drip to the sponsor each time a beneficiary uses a pool call.', 'Pequeño goteo de karma al patrocinador cada vez que un beneficiario usa una llamada del pool.')
 ON CONFLICT (reason) DO UPDATE
@@ -5859,32 +6260,94 @@ CREATE INDEX IF NOT EXISTS idx_obs_project ON public.observations(project_id)
 --       level (helper functions below), keeping the trigger as DEFINER
 --       belts-and-braces against future cross-table policies on either
 --       side accidentally re-introducing it.
+-- Public precision rules (2026-12): a project link on an observation is a
+-- public column, so it must not say more than the observation's public
+-- point. A link is allowed when
+--   - the project is private and the observer owns or belongs to it: at
+--     any level (its polygon is not public, so the link places nothing for
+--     outsiders); a private project never captures other people's rows;
+--   - the project is public and the level is none (explicit links may sit
+--     outside the polygon, e.g. fuzzy GPS), or a coarsening level whose
+--     whole public cell the polygon covers. Never at full.
+-- Auto-tagging picks the oldest allowed project whose polygon covers the
+-- row's public cell (its point at none). An explicit link that is no
+-- longer allowed (the level got stricter) is cleared and re-tagged.
+CREATE OR REPLACE FUNCTION public.observation_project_allowed(
+  p_project_id uuid, p_observer uuid, p_level text, p_location geography
+)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.projects p
+     WHERE p.id = p_project_id
+       AND CASE
+             WHEN p.visibility <> 'public' THEN
+               p.owner_user_id = p_observer
+               OR EXISTS (SELECT 1 FROM public.project_members pm
+                           WHERE pm.project_id = p.id AND pm.user_id = p_observer)
+             WHEN coalesce(p_level, 'none') = 'none' THEN true
+             WHEN p_level = 'full' THEN false
+             ELSE p_location IS NOT NULL
+                  AND ST_Covers(p.polygon::geometry, public.public_cell(p_level, p_location)::geometry)
+           END
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.observation_project_for(
+  p_observer uuid, p_level text, p_location geography
+)
+RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p.id
+    FROM public.projects p
+   WHERE p_location IS NOT NULL
+     -- Inside the polygon: the point for private projects, the public cell
+     -- (the point at none) for public ones; then the link rules above.
+     AND ST_Covers(p.polygon::geometry,
+                   CASE WHEN p.visibility = 'public'
+                        THEN public.public_cell(coalesce(p_level, 'none'), p_location)
+                        ELSE p_location END::geometry)
+     AND public.observation_project_allowed(p.id, p_observer, p_level, p_location)
+   ORDER BY p.created_at ASC
+   LIMIT 1;
+$$;
+
 CREATE OR REPLACE FUNCTION public.assign_observation_to_project()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
 BEGIN
-  -- Honour explicit assignments (or unassignments) from the client.
+  -- Honour explicit assignments (or unassignments) from the client, while
+  -- they are allowed at the row's level.
   IF NEW.project_id IS NOT NULL THEN
+    IF public.observation_project_allowed(NEW.project_id, NEW.observer_id, NEW.obscure_level, NEW.location) THEN
+      RETURN NEW;
+    END IF;
+    NEW.project_id := NULL;
+  ELSIF TG_OP = 'UPDATE'
+        AND NEW.location IS NOT DISTINCT FROM OLD.location
+        AND NEW.obscure_level IS NOT DISTINCT FROM OLD.obscure_level THEN
+    -- Nothing that decides the link changed: keep an explicit unassignment.
     RETURN NEW;
   END IF;
   IF NEW.location IS NULL THEN
     RETURN NEW;
   END IF;
-  SELECT id INTO NEW.project_id
-    FROM public.projects
-   WHERE ST_Covers(polygon, NEW.location)
-   ORDER BY created_at ASC
-   LIMIT 1;
+  NEW.project_id := public.observation_project_for(NEW.observer_id, NEW.obscure_level, NEW.location);
   RETURN NEW;
 END;
 $$;
 
 DROP TRIGGER IF EXISTS assign_observation_to_project_trigger ON public.observations;
 CREATE TRIGGER assign_observation_to_project_trigger
-  BEFORE INSERT OR UPDATE OF location ON public.observations
+  BEFORE INSERT OR UPDATE OF location, obscure_level, obscure_level_requested, primary_taxon_id, project_id
+  ON public.observations
   FOR EACH ROW
   EXECUTE FUNCTION public.assign_observation_to_project();
 
@@ -7064,6 +7527,9 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'user.merge';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'pool_approve';
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- 2. function_errors — acknowledge audit fields.
 -- The Errors tab (/console/errors/) lets admins triage and acknowledge
@@ -7269,7 +7735,7 @@ CREATE POLICY pool_consumption_self_read ON public.pool_consumption
 -- No table-level UPDATE/DELETE for authenticated: owners may change only
 -- status (column grant further down), and a table-level grant here would
 -- re-open what the early narrowing closed for the rest of the apply.
-GRANT SELECT, INSERT                 ON public.sponsor_pools     TO authenticated;
+GRANT SELECT                         ON public.sponsor_pools     TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sponsor_pools     TO service_role;
 GRANT SELECT                         ON public.pool_consumption  TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pool_consumption  TO service_role;
@@ -8019,132 +8485,220 @@ ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS place_id uuid REFERENCE
 CREATE INDEX IF NOT EXISTS idx_obs_place ON public.observations(place_id) WHERE place_id IS NOT NULL;
 
 -- ── assign_observation_place trigger ─────────────────────────────────────────
--- Fires BEFORE INSERT OR UPDATE OF location so the trigger can rewrite
--- NEW.place_id before the row lands in the table (no extra UPDATE round-trip).
---
--- Logic:
---   1. If location is NULL → leave place_id unchanged, return NEW.
---   2. Look for the smallest named place (place_type ≠ 'h3_cell') that
---      contains the point.  ST_Within on the GIST index is sub-ms at
---      the expected volume (<10 k places for MX).
---   3. If none found → compute a deterministic slug from rounded lat/lng,
---      upsert an auto_h3 place_type='h3_cell' row (ST_Buffer 5 km), and
---      use its id.
---
--- H3 extension: if h3-pg is available the slug uses the real H3 cell ID
--- at resolution 7 instead of the lat/lng rounding approximation.
--- Degrade gracefully when the extension is absent.
---
--- SECURITY DEFINER: needed to INSERT into places (service-role bypass)
--- without exposing a writable service-role key to the trigger body.
--- The WHERE clause on the UPDATE guard still enforces observer ownership.
+-- BEFORE INSERT OR UPDATE of the position or the level, so the trigger can
+-- rewrite NEW.place_id before the row lands (no extra UPDATE round-trip).
+-- SECURITY DEFINER: it may create a row in places, which clients cannot
+-- insert into for place_type h3_cell.
 -- ─────────────────────────────────────────────────────────────────────────────
+-- Public precision rules (2026-12). observations.place_id and the places
+-- catalogue are public, so neither may say more than the public point:
+--   - an exact-public row (level none) gets the smallest named place that
+--     contains its point, else a fine grid cell;
+--   - a coarsened row gets the smallest named place that covers its whole
+--     public cell (public_cell), else no place: never a fine cell;
+--   - a full row gets no place.
+-- Fine cells are grid cells (a real H3 cell when h3-pg is installed, else
+-- a 0.01° square around the rounded coordinates): their geometry never
+-- centres on an observation's point. The place is recomputed whenever the
+-- position or the level changes, and an automatic cell nobody points to
+-- any more is deleted (prune_orphan_auto_places), so a place does not
+-- outlive an obscuring change.
+
+-- The cell (slug + geometry) a point falls in.
+CREATE OR REPLACE FUNCTION public.auto_place_cell(p_location geography, OUT slug text, OUT geom geography)
+LANGUAGE plpgsql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_lat  double precision := ST_Y(p_location::geometry);
+  v_lng  double precision := ST_X(p_location::geometry);
+  v_rlat numeric := round(v_lat::numeric, 2);
+  v_rlng numeric := round(v_lng::numeric, 2);
+  v_cell text;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'h3') THEN
+    BEGIN
+      EXECUTE 'SELECT h3_lat_lng_to_cell(ST_SetSRID(ST_MakePoint($1, $2), 4326)::point, 7)::text' INTO v_cell USING v_lng, v_lat;
+      EXECUTE 'SELECT h3_cell_to_boundary_geography($1::h3index)' INTO geom USING v_cell;
+      slug := 'h3_' || v_cell;
+      RETURN;
+    EXCEPTION WHEN OTHERS THEN
+      v_cell := NULL; geom := NULL;  -- signature differs: use the grid below
+    END;
+  END IF;
+  slug := replace(replace(
+            'h3_' || replace(to_char(v_rlat, 'FM999990.00'), '.', 'p')
+            || '_' || replace(to_char(v_rlng, 'FM999990.00'), '.', 'p'),
+            'h3_-', 'h3_m'), '_-', '_m');
+  geom := ST_MakeEnvelope((v_rlng - 0.005)::float8, (v_rlat - 0.005)::float8,
+                          (v_rlng + 0.005)::float8, (v_rlat + 0.005)::float8, 4326)::geography;
+END;
+$$;
+
+-- The geometry an existing automatic cell should have, from its slug
+-- (NULL when the slug cannot be read). Used to regenerate old cells.
+CREATE OR REPLACE FUNCTION public.auto_place_geom_from_slug(p_slug text)
+RETURNS geography
+LANGUAGE plpgsql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  m text[] := regexp_match(p_slug, '^h3_(m?)([0-9]+)p([0-9]{2})_(m?)([0-9]+)p([0-9]{2})$');
+  v_lat numeric;
+  v_lng numeric;
+  v_geom geography;
+BEGIN
+  IF m IS NOT NULL THEN
+    v_lat := ((m[2] || '.' || m[3])::numeric) * CASE WHEN m[1] = 'm' THEN -1 ELSE 1 END;
+    v_lng := ((m[5] || '.' || m[6])::numeric) * CASE WHEN m[4] = 'm' THEN -1 ELSE 1 END;
+    RETURN ST_MakeEnvelope((v_lng - 0.005)::float8, (v_lat - 0.005)::float8,
+                           (v_lng + 0.005)::float8, (v_lat + 0.005)::float8, 4326)::geography;
+  END IF;
+  IF p_slug ~ '^h3_[0-9a-f]{15}$' AND EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'h3') THEN
+    BEGIN
+      EXECUTE 'SELECT h3_cell_to_boundary_geography($1::h3index)' INTO v_geom USING substr(p_slug, 4);
+      RETURN v_geom;
+    EXCEPTION WHEN OTHERS THEN
+      RETURN NULL;
+    END;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+-- The place an observation at this level belongs to (creating its fine
+-- cell when needed), or NULL.
+CREATE OR REPLACE FUNCTION public.observation_place_for(p_location geography, p_level text)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_cell     geography := public.public_cell(coalesce(p_level, 'none'), p_location);
+  v_place_id uuid;
+  c          record;
+  i          int;
+BEGIN
+  IF v_cell IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT id INTO v_place_id
+    FROM public.places
+   WHERE place_type <> 'h3_cell'
+     AND ST_Covers(geometry::geometry, v_cell::geometry)
+   ORDER BY ST_Area(geometry::geometry) ASC
+   LIMIT 1;
+  IF v_place_id IS NOT NULL OR coalesce(p_level, 'none') <> 'none' THEN
+    RETURN v_place_id;
+  END IF;
+
+  SELECT * INTO c FROM public.auto_place_cell(p_location);
+  -- A reused cell is locked (KEY SHARE) so a concurrent prune cannot delete
+  -- it under this row; if a prune deleted it first, insert it again.
+  FOR i IN 1..3 LOOP
+    INSERT INTO public.places (slug, name, place_type, geometry, source, country_code)
+    VALUES (c.slug, 'Zona H3 ' || c.slug, 'h3_cell', c.geom, 'auto_h3', NULL)
+    ON CONFLICT (slug) DO NOTHING
+    RETURNING id INTO v_place_id;
+    EXIT WHEN v_place_id IS NOT NULL;
+    SELECT id INTO v_place_id FROM public.places WHERE slug = c.slug FOR KEY SHARE;
+    EXIT WHEN v_place_id IS NOT NULL;
+  END LOOP;
+  RETURN v_place_id;
+END;
+$$;
+
+-- Automatic cells that no observation points to any more (or only the
+-- given one did) are deleted.
+CREATE OR REPLACE FUNCTION public.prune_orphan_auto_places(p_place_id uuid DEFAULT NULL)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_n integer := 0;
+  r   record;
+BEGIN
+  FOR r IN SELECT pl.id FROM public.places pl
+            WHERE pl.source = 'auto_h3'
+              AND (p_place_id IS NULL OR pl.id = p_place_id)
+              AND NOT EXISTS (SELECT 1 FROM public.observations o WHERE o.place_id = pl.id) LOOP
+    -- A cell another transaction has just linked (and locked) is in use:
+    -- the foreign key says so, and the cell stays.
+    BEGIN
+      DELETE FROM public.places WHERE id = r.id;
+      v_n := v_n + 1;
+    EXCEPTION WHEN foreign_key_violation THEN
+      NULL;
+    END;
+  END LOOP;
+  RETURN v_n;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.assign_observation_place()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = public, extensions, pg_temp
 AS $$
-DECLARE
-  v_place_id     uuid;
-  v_lat          double precision;
-  v_lng          double precision;
-  v_slug         text;
-  v_h3_available boolean := false;
-  v_cell_id      text;
 BEGIN
-  -- 1. No location → nothing to do
-  IF NEW.location IS NULL THEN
+  IF TG_OP = 'UPDATE'
+     AND NEW.location IS NOT DISTINCT FROM OLD.location
+     AND NEW.obscure_level IS NOT DISTINCT FROM OLD.obscure_level THEN
     RETURN NEW;
   END IF;
-
-  -- 2. Find the most-specific named place (smallest area, not an h3_cell)
-  SELECT id INTO v_place_id
-    FROM public.places
-   WHERE place_type != 'h3_cell'
-     AND ST_Within(NEW.location::geometry, geometry::geometry)
-   ORDER BY ST_Area(geometry::geometry) ASC
-   LIMIT 1;
-
-  IF v_place_id IS NOT NULL THEN
-    NEW.place_id := v_place_id;
+  IF NEW.location IS NULL AND TG_OP = 'INSERT' THEN
     RETURN NEW;
   END IF;
-
-  -- 3. No named place found → upsert an H3 fallback cell
-  v_lat := ST_Y(NEW.location::geometry);
-  v_lng := ST_X(NEW.location::geometry);
-
-  -- Try to use h3-pg for a real cell ID if available
-  BEGIN
-    SELECT EXISTS (
-      SELECT 1 FROM pg_extension WHERE extname = 'h3'
-    ) INTO v_h3_available;
-  EXCEPTION WHEN OTHERS THEN
-    v_h3_available := false;
-  END;
-
-  IF v_h3_available THEN
-    BEGIN
-      -- h3_lat_lng_to_cell returns an h3index (bigint or text depending on version)
-      SELECT h3_lat_lng_to_cell(v_lat, v_lng, 7)::text INTO v_cell_id;
-      v_slug := 'h3_' || v_cell_id;
-    EXCEPTION WHEN OTHERS THEN
-      -- Extension present but function signature differs — fall back gracefully
-      v_h3_available := false;
-    END;
+  -- The INSERT pass of an upsert (sync re-sends every row) runs on the
+  -- proposed row, with the default level and no taxon. When the row
+  -- exists, the conflict turns it into an UPDATE, whose pass places it at
+  -- its real level: create nothing here.
+  IF TG_OP = 'INSERT' AND EXISTS (SELECT 1 FROM public.observations o WHERE o.id = NEW.id) THEN
+    RETURN NEW;
   END IF;
-
-  IF NOT v_h3_available OR v_cell_id IS NULL THEN
-    -- Lat/lng rounding approximation (~5 km grid at equator, resolution 7 equivalent)
-    v_slug := 'h3_' ||
-              replace(to_char(round(v_lat::numeric, 2), 'FM999990.00'), '.', 'p')
-              || '_' ||
-              replace(to_char(round(v_lng::numeric, 2), 'FM999990.00'), '.', 'p');
-    -- Normalize sign: negative becomes 'm' prefix
-    v_slug := replace(v_slug, 'h3_-', 'h3_m');
-    v_slug := replace(v_slug, '__m', '_m');
-  END IF;
-
-  -- Upsert the H3 cell row (idempotent on slug)
-  INSERT INTO public.places (
-    slug,
-    name,
-    place_type,
-    geometry,
-    source,
-    country_code
-  )
-  VALUES (
-    v_slug,
-    'Zona H3 ' || v_slug,
-    'h3_cell',
-    -- ~5 km buffer around the point
-    ST_Buffer(
-      ST_SetSRID(ST_MakePoint(v_lng, v_lat), 4326)::geography,
-      5000
-    ),
-    'auto_h3',
-    NULL  -- country_code backfilled separately if needed
-  )
-  ON CONFLICT (slug) DO NOTHING
-  RETURNING id INTO v_place_id;
-
-  -- If DO NOTHING fired (row already existed) fetch the id
-  IF v_place_id IS NULL THEN
-    SELECT id INTO v_place_id FROM public.places WHERE slug = v_slug;
-  END IF;
-
-  NEW.place_id := v_place_id;
+  NEW.place_id := public.observation_place_for(NEW.location, NEW.obscure_level);
   RETURN NEW;
 END;
 $$;
 
 DROP TRIGGER IF EXISTS assign_observation_place_trigger ON public.observations;
 CREATE TRIGGER assign_observation_place_trigger
-  BEFORE INSERT OR UPDATE OF location ON public.observations
+  BEFORE INSERT OR UPDATE OF location, obscure_level, obscure_level_requested, primary_taxon_id
+  ON public.observations
   FOR EACH ROW
   EXECUTE FUNCTION public.assign_observation_place();
+
+-- After a change of place (or a delete), the cell the row left is deleted
+-- if nothing else points to it.
+CREATE OR REPLACE FUNCTION public.observation_place_left()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.place_id IS NOT NULL THEN
+      PERFORM public.prune_orphan_auto_places(OLD.place_id);
+    END IF;
+  ELSIF OLD.place_id IS NOT NULL AND OLD.place_id IS DISTINCT FROM NEW.place_id THEN
+    PERFORM public.prune_orphan_auto_places(OLD.place_id);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS observation_place_left_trigger ON public.observations;
+CREATE TRIGGER observation_place_left_trigger
+  AFTER UPDATE OF place_id, location, obscure_level, obscure_level_requested, primary_taxon_id OR DELETE
+  ON public.observations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observation_place_left();
 
 -- ── M-Loc-3: Place detail RPCs ────────────────────────────────────────────────
 
@@ -8164,7 +8718,11 @@ AS $$
   SELECT t.id, t.scientific_name, t.common_name_es, t.slug, COUNT(*) AS obs_count
   FROM public.observations o
   JOIN public.taxa t ON t.id = o.primary_taxon_id
+  -- Public rows only. place_id is already assigned at public precision
+  -- (observation_place_for), so every row linked here is public at the
+  -- place's size.
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
+    AND NOT o.hidden AND o.obscure_level <> 'full'
   GROUP BY t.id, t.scientific_name, t.common_name_es, t.slug
   ORDER BY obs_count DESC
   LIMIT p_limit;
@@ -8182,11 +8740,16 @@ RETURNS TABLE (
 )
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
 AS $$
-  SELECT u.id, u.display_name, u.avatar_url, COUNT(*) AS obs_count
+  -- The name only where the caller may see it; the username otherwise.
+  SELECT u.id, COALESCE(public.member_name(u.id), u.username), u.avatar_url, COUNT(*) AS obs_count
   FROM public.observations o
   JOIN public.users u ON u.id = o.observer_id
+  -- Public rows only. place_id is already assigned at public precision
+  -- (observation_place_for), so every row linked here is public at the
+  -- place's size.
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
-  GROUP BY u.id, u.display_name, u.avatar_url
+    AND NOT o.hidden AND o.obscure_level <> 'full'
+  GROUP BY u.id, u.username, u.avatar_url
   ORDER BY obs_count DESC
   LIMIT p_limit;
 $$;
@@ -8376,19 +8939,69 @@ GRANT EXECUTE ON FUNCTION public.pool_daily_usage(uuid) TO authenticated;
 -- Wire dead karma reasons: observation_synced + first_in_rastrum.
 -- ═══════════════════════════════════════════════════════════════════════════
 
+-- The award names its observation, so deleting the observation can take
+-- it back (observations_take_back_karma below).
 CREATE OR REPLACE FUNCTION public.award_observation_synced_karma()
 RETURNS trigger AS $$
 BEGIN
-  PERFORM public.add_karma_simple(NEW.observer_id, 1, 'observation_synced');
+  INSERT INTO public.karma_events (user_id, observation_id, delta, reason)
+  VALUES (NEW.observer_id, NEW.id, 1, 'observation_synced');
+  UPDATE public.users
+     SET karma_total = karma_total + 1, karma_updated_at = now()
+   WHERE id = NEW.observer_id;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
 DROP TRIGGER IF EXISTS award_observation_synced_karma_trigger ON public.observations;
 CREATE TRIGGER award_observation_synced_karma_trigger
   AFTER INSERT ON public.observations
   FOR EACH ROW
   EXECUTE FUNCTION public.award_observation_synced_karma();
+
+-- Deleting an observation takes back the karma it earned its observer:
+-- the observation_synced and first_in_rastrum events that name it. One
+-- observation_deleted event records the reversal. BEFORE DELETE because
+-- karma_events.observation_id is ON DELETE SET NULL. Votes other users cast
+-- on it keep their karma (the observer never votes on their own
+-- observation: prevent_self_validation). Older observation_synced events carry no
+-- observation_id and cannot be matched, so they stay. When the observer's
+-- account itself is being deleted, there is nothing to adjust.
+CREATE OR REPLACE FUNCTION public.observations_take_back_karma()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_earned numeric;
+BEGIN
+  SELECT coalesce(sum(delta), 0) INTO v_earned
+    FROM public.karma_events
+   WHERE observation_id = OLD.id
+     AND user_id = OLD.observer_id
+     AND reason IN ('observation_synced', 'first_in_rastrum');
+  -- A reversed first_in_rastrum no longer holds the taxon: the next
+  -- research-grade observation of it may earn the bonus.
+  UPDATE public.karma_events
+     SET taxon_id = NULL
+   WHERE observation_id = OLD.id
+     AND user_id = OLD.observer_id
+     AND reason = 'first_in_rastrum';
+  IF v_earned <> 0 AND EXISTS (SELECT 1 FROM public.users WHERE id = OLD.observer_id) THEN
+    INSERT INTO public.karma_events (user_id, delta, reason)
+    VALUES (OLD.observer_id, -v_earned, 'observation_deleted');
+    UPDATE public.users
+       SET karma_total = karma_total - v_earned, karma_updated_at = now()
+     WHERE id = OLD.observer_id;
+  END IF;
+  RETURN OLD;
+END $$;
+
+DROP TRIGGER IF EXISTS observations_take_back_karma ON public.observations;
+CREATE TRIGGER observations_take_back_karma
+  BEFORE DELETE ON public.observations
+  FOR EACH ROW
+  EXECUTE FUNCTION public.observations_take_back_karma();
 
 CREATE OR REPLACE FUNCTION public.recompute_consensus(p_observation_id uuid)
 RETURNS void AS $$
@@ -8576,6 +9189,139 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO authenticated;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Research grade needs established validators
+-- ═══════════════════════════════════════════════════════════════════════════
+-- recompute_consensus (unchanged) promotes a primary identification when at
+-- least two validators agree with it. Anyone signed in may suggest an ID, so
+-- two accounts made minutes ago could promote any observation. The bar
+-- below adds a condition at the moment of promotion: at least
+-- min_validators of the agreeing validators must have an account at least
+-- min_account_age old, or hold the expert, moderator or admin role.
+--
+-- When the bar is not met the trigger skips the row (RETURN NULL), so the
+-- UPDATE inside recompute_consensus touches nothing, its row count is 0 and
+-- it neither promotes nor pays karma. The promotion happens later, by the
+-- same recompute_consensus, when either
+--   * another validator agrees: SuggestIdModal calls recompute_consensus
+--     after every suggestion; or
+--   * an agreeing validator's account comes of age: the daily
+--     'research-grade-recheck-daily' job (cron-schedules.sql) runs
+--     recheck_pending_research_grade(), which re-runs recompute_consensus
+--     for every primary that is not research grade and now has enough
+--     agreeing validators past the bar.
+-- Rows already research grade are left alone.
+
+-- The one place to tune the bar.
+CREATE OR REPLACE FUNCTION public.research_grade_validator_bar()
+RETURNS TABLE (min_validators integer, min_account_age interval)
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT 2, interval '7 days';
+$$;
+
+CREATE OR REPLACE FUNCTION public.research_grade_validator_bar_guard()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_min_validators integer;
+  v_min_age        interval;
+  v_qualified      integer;
+BEGIN
+  IF NOT coalesce(NEW.is_research_grade, false)
+     OR coalesce(OLD.is_research_grade, false) THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT b.min_validators, b.min_account_age
+    INTO v_min_validators, v_min_age
+    FROM public.research_grade_validator_bar() b;
+
+  SELECT count(DISTINCT i.validated_by) INTO v_qualified
+    FROM public.identifications i
+    JOIN public.users u ON u.id = i.validated_by
+   WHERE i.observation_id = NEW.observation_id
+     AND i.taxon_id = NEW.taxon_id
+     AND i.validated_by IS NOT NULL
+     AND (u.created_at <= now() - v_min_age
+          OR public.has_role(u.id, 'expert')
+          OR public.has_role(u.id, 'moderator')
+          OR public.has_role(u.id, 'admin'));
+
+  IF v_qualified < v_min_validators THEN
+    -- Keep the flag. If nothing else changes (recompute_consensus sets only
+    -- this column), skip the row so the caller sees no promotion and pays
+    -- nothing; any other change in the same UPDATE still goes through.
+    NEW.is_research_grade := OLD.is_research_grade;
+    IF NEW IS NOT DISTINCT FROM OLD THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+
+-- Named to fire after identifications_validation_guard, so a client that
+-- tries to set research grade is refused rather than silently skipped.
+DROP TRIGGER IF EXISTS identifications_validation_rg_bar ON public.identifications;
+CREATE TRIGGER identifications_validation_rg_bar
+  BEFORE UPDATE OF is_research_grade ON public.identifications
+  FOR EACH ROW
+  EXECUTE FUNCTION public.research_grade_validator_bar_guard();
+
+-- Daily catch-up for promotions the bar held back. Cron-only: EXECUTE is
+-- revoked from clients in the remediation block at the end of the file,
+-- after the blanket grant.
+CREATE OR REPLACE FUNCTION public.recheck_pending_research_grade()
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_min_validators integer;
+  v_min_age        interval;
+  v_obs            uuid;
+  v_n              integer := 0;
+BEGIN
+  SELECT b.min_validators, b.min_account_age
+    INTO v_min_validators, v_min_age
+    FROM public.research_grade_validator_bar() b;
+  -- Exactly the primaries that would pass the bar today: no time window, so
+  -- a missed run only delays a promotion.
+  FOR v_obs IN
+    SELECT p.observation_id
+      FROM public.identifications p
+      JOIN public.identifications v
+        ON v.observation_id = p.observation_id
+       AND v.taxon_id = p.taxon_id
+       AND v.validated_by IS NOT NULL
+      JOIN public.users u ON u.id = v.validated_by
+     WHERE p.is_primary
+       AND NOT coalesce(p.is_research_grade, false)
+       AND coalesce(p.confidence, 0) >= 0.4
+       AND (u.created_at <= now() - v_min_age
+            OR public.has_role(u.id, 'expert')
+            OR public.has_role(u.id, 'moderator')
+            OR public.has_role(u.id, 'admin'))
+     GROUP BY p.observation_id
+    HAVING count(DISTINCT v.validated_by) >= v_min_validators
+  LOOP
+    -- One observation that cannot be promoted (a tie, another winner) must
+    -- not undo the others.
+    BEGIN
+      PERFORM public.recompute_consensus(v_obs);
+      v_n := v_n + 1;
+    EXCEPTION WHEN OTHERS THEN
+      NULL;
+    END;
+  END LOOP;
+  RETURN v_n;
+END $$;
+REVOKE ALL ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_role;
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- karma_leaderboard_30d — 30-day rolling karma leaderboard
@@ -9184,6 +9930,74 @@ CREATE POLICY sponsor_pools_owner_update ON public.sponsor_pools
   FOR UPDATE TO authenticated
   USING (sponsor_id = auth.uid() AND deleted_at IS NULL)
   WITH CHECK (sponsor_id = auth.uid() AND deleted_at IS NULL);
+
+-- New pools wait for an admin. A pool serves other users' photos and
+-- coordinates to its sponsor's credential, and consume_pool_slot() picks
+-- the oldest active pool first, so a client creates a pool as 'pending'
+-- with the server's timestamps and usage; the admin pool.approve action
+-- moves it to 'active'. Clients can name only the columns in the INSERT
+-- column grant (end of file), and this trigger resets the rest for any
+-- caller with a JWT. The status guard above already keeps a client from
+-- moving a pool out of 'pending'.
+ALTER TABLE public.sponsor_pools DROP CONSTRAINT IF EXISTS sponsor_pools_status_check;
+ALTER TABLE public.sponsor_pools ADD CONSTRAINT sponsor_pools_status_check
+  CHECK (status IN ('pending', 'active', 'paused', 'exhausted'));
+
+CREATE OR REPLACE FUNCTION public.sponsor_pools_client_insert_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF auth.uid() IS NOT NULL OR current_user IN ('authenticated', 'anon') THEN
+    NEW.status     := 'pending';
+    NEW.used       := 0;
+    NEW.created_at := now();
+    NEW.updated_at := now();
+    NEW.deleted_at := NULL;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_pools_client_insert_guard ON public.sponsor_pools;
+CREATE TRIGGER sponsor_pools_client_insert_guard
+  BEFORE INSERT ON public.sponsor_pools
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_pools_client_insert_guard();
+
+-- Where a sponsor credential may send photos, per credential kind. Bedrock
+-- and Vertex take a region spliced into the official hostname, so only a
+-- bare region name passes; OpenAI and Azure take a full https URL on the
+-- provider's own domain; the other kinds ignore the field. Mirrors
+-- ENDPOINT_PATTERNS in supabase/functions/_shared/vision-provider.ts
+-- (kept in step by tests/unit/vision-endpoint-allowlist.test.ts). Checked
+-- by a trigger when a credential is created or its endpoint or kind
+-- changes, not as a CHECK: a CHECK would also refuse revoking or testing an
+-- older credential whose endpoint no longer passes. buildProvider() refuses
+-- such a credential at use.
+CREATE OR REPLACE FUNCTION public.ai_endpoint_allowed(p_kind text, p_endpoint text)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p_endpoint IS NULL OR p_endpoint = '' OR coalesce(CASE p_kind
+    WHEN 'bedrock'        THEN p_endpoint ~ '^[a-z]{2}(-gov)?-[a-z]+-[0-9]{1,2}$'
+    WHEN 'vertex_ai'      THEN p_endpoint ~ '^[a-z]+-[a-z]+[0-9]{1,2}$'
+    WHEN 'openai_api_key' THEN p_endpoint ~ '^https://api\.openai\.com/v1/[A-Za-z0-9/_.-]*$'
+    WHEN 'azure_openai'   THEN p_endpoint ~ '^https://[a-z0-9][a-z0-9-]{0,62}\.(openai\.azure\.com|cognitiveservices\.azure\.com)/[A-Za-z0-9/_.~%=&?-]*$'
+    ELSE false
+  END, false);
+$$;
+
+ALTER TABLE public.sponsor_credentials DROP CONSTRAINT IF EXISTS sponsor_credentials_endpoint_allowed;
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_endpoint_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NOT public.ai_endpoint_allowed(NEW.kind::text, NEW.endpoint) THEN
+    RAISE EXCEPTION 'sponsor_credentials: endpoint not allowed for credential kind %', NEW.kind
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_endpoint_guard ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_endpoint_guard
+  BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
@@ -10177,7 +10991,10 @@ BEGIN
       COUNT(DISTINCT i.taxon_id)::int                                          AS species_total,
       COUNT(*) FILTER (WHERE o.observed_at >= now() - interval '7 days')::int  AS obs_7d,
       COUNT(*) FILTER (WHERE o.observed_at >= now() - interval '30 days')::int AS obs_30d,
-      ST_Centroid(ST_Collect(o.location::geometry))::geography                 AS centroid
+      -- Public points of public rows only (users.centroid_geog is readable
+      -- by signed-in users).
+      ST_Centroid(ST_Collect(o.location_public::geometry) FILTER (
+        WHERE NOT o.hidden AND o.location_public IS NOT NULL))::geography      AS centroid
     FROM public.observations o
     LEFT JOIN public.identifications i
       ON i.observation_id = o.id AND i.is_primary = true
@@ -10682,20 +11499,22 @@ DECLARE
   v_n       bigint := 0;
   v_total   bigint := 0;
 BEGIN
+  -- Columns are qualified: the OUT parameter `n` would otherwise make every
+  -- bare `n` ambiguous (42702) and the function fail on each call.
   IF p_scope = 'license' THEN
-    SELECT COALESCE(SUM(n) FILTER (WHERE license = p_key), 0),
-           COALESCE(SUM(n), 0)
+    SELECT COALESCE(SUM(ln.n) FILTER (WHERE ln.license = p_key), 0),
+           COALESCE(SUM(ln.n), 0)
       INTO v_n, v_total
-      FROM public.license_norm
-     WHERE v_country IS NULL OR country_code = v_country;
+      FROM public.license_norm ln
+     WHERE v_country IS NULL OR ln.country_code = v_country;
   ELSIF p_scope LIKE 'privacy:%' THEN
     v_facet := substr(p_scope, 9);
-    SELECT COALESCE(SUM(n) FILTER (WHERE visibility = p_key), 0),
-           COALESCE(SUM(n), 0)
+    SELECT COALESCE(SUM(pn.n) FILTER (WHERE pn.visibility = p_key), 0),
+           COALESCE(SUM(pn.n), 0)
       INTO v_n, v_total
-      FROM public.privacy_norm
-     WHERE facet = v_facet
-       AND (v_country IS NULL OR country_code = v_country);
+      FROM public.privacy_norm pn
+     WHERE pn.facet = v_facet
+       AND (v_country IS NULL OR pn.country_code = v_country);
   ELSE
     RETURN QUERY SELECT 0::numeric, 0::bigint, 0::bigint;
     RETURN;
@@ -10840,11 +11659,15 @@ SET search_path = public
 AS $$
 DECLARE
   v_inserted integer := 0;
+  v_started  timestamptz := now();
 BEGIN
   WITH eligible AS (
     SELECT
       o.primary_taxon_id                                            AS taxon_id,
-      ST_Multi(ST_ConvexHull(ST_Collect(o.location::geometry)))::geography(MultiPolygon, 4326) AS geom,
+      -- Public rows only, each as its public cell (the point for exact
+      -- rows, the grid square for coarsened ones): the index is public, so
+      -- the hull says no more than the public points.
+      ST_ConvexHull(ST_Collect(public.public_cell(o.obscure_level, o.location)::geometry)) AS hull,
       COUNT(*)::int                                                 AS n_records
       FROM public.observations o
       JOIN public.identifications i
@@ -10852,15 +11675,19 @@ BEGIN
        AND i.is_primary
        AND i.is_research_grade
      WHERE o.primary_taxon_id IS NOT NULL
-       AND o.location IS NOT NULL
+       AND o.sync_status = 'synced'
+       AND NOT o.hidden
+       AND o.location_public IS NOT NULL
        AND o.observed_at >= now() - interval '5 years'
      GROUP BY o.primary_taxon_id
     HAVING COUNT(*) >= 10
   )
   INSERT INTO public.taxon_range_index AS tri
     (taxon_id, geom, source, built_at, n_records)
-  SELECT taxon_id, geom, 'rastrum_proxy', now(), n_records
+  SELECT taxon_id, ST_Multi(hull)::geography(MultiPolygon, 4326), 'rastrum_proxy', now(), n_records
     FROM eligible
+   -- A hull of one point or a line (every row at the same spot) is no range.
+   WHERE GeometryType(hull) = 'POLYGON'
        ON CONFLICT (taxon_id) DO UPDATE
       SET geom      = EXCLUDED.geom,
           source    = EXCLUDED.source,
@@ -10868,6 +11695,12 @@ BEGIN
           n_records = EXCLUDED.n_records;
 
   GET DIAGNOSTICS v_inserted = ROW_COUNT;
+
+  -- A full rebuild of this source: a taxon that no longer qualifies (or
+  -- whose rows stopped being public) loses its old hull.
+  DELETE FROM public.taxon_range_index
+   WHERE source = 'rastrum_proxy' AND built_at < v_started;
+
   RETURN v_inserted;
 END;
 $$;
@@ -11701,6 +12534,11 @@ GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
 REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
 
+-- recheck_pending_research_grade() is the daily research-grade catch-up
+-- (cron-only), revoked here for the same reason.
+REVOKE EXECUTE ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_role;
+
 -- ─────────────────────────────────────────────────────────────────────────
 -- 6. PostGIS spatial_ref_sys — enable RLS with a permissive read policy
 -- ─────────────────────────────────────────────────────────────────────────
@@ -11765,9 +12603,13 @@ GRANT EXECUTE ON FUNCTION public.count_distinct_observed_species() TO anon, auth
 -- Extend the kind CHECK constraint (drop + recreate idempotently).
 ALTER TABLE public.kairos_subscriptions
   DROP CONSTRAINT IF EXISTS kairos_subscriptions_kind_check;
+-- 'day3_nudge' is kairos-fire's record of the one-time day-3 nudge (written
+-- with opt_in = false before the push is sent; it is not a subscription).
+-- Kept in this one constraint: a later, wider re-add would fail on a second
+-- apply once day3_nudge rows exist.
 ALTER TABLE public.kairos_subscriptions
   ADD CONSTRAINT kairos_subscriptions_kind_check
-  CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event'));
+  CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event', 'day3_nudge'));
 
 -- weather_snapshots: one row per (geohash5, hour-bucket).
 -- Populated by enrich-environment; consumed by kairos-fire (after_rain).
@@ -11987,11 +12829,13 @@ LANGUAGE sql STABLE
 SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
+  -- p_user_id is kept for the signature; the list is the caller's own,
+  -- never another user's (which would tell what they have observed).
   WITH user_observed AS (
     SELECT DISTINCT i.taxon_id
     FROM public.observations o
     JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
-    WHERE o.observer_id = p_user_id
+    WHERE o.observer_id = (SELECT auth.uid())
       AND i.taxon_id IS NOT NULL
   ),
   nearby AS (
@@ -12000,13 +12844,15 @@ AS $$
       count(*) AS nearby_count
     FROM public.observations o
     JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+    -- Public rows at their public point (location_public) only.
     WHERE o.sync_status = 'synced'
-      AND o.location IS NOT NULL
+      AND NOT o.hidden
+      AND o.location_public IS NOT NULL
       AND o.establishment_means = 'wild'  -- #942: exclude cultivated/captive/domestic species
       -- Valid values (CHECK constraint): 'wild'|'cultivated'|'captive'|'uncertain'
       -- Darwin Core establishmentMeans. All pre-2026 rows backfilled to 'wild' (schema:3078).
       AND ST_DWithin(
-            o.location::geography,
+            o.location_public,
             ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography,
             p_radius_km * 1000
           )
@@ -12254,10 +13100,13 @@ AS $$
   --   (a) the total neighbour count  → n>=50 honest-norms check
   --   (b) whether any neighbour shares the same calendar day
   -- The original implementation ran two separate ST_DWithin scans.
+  -- Only for the caller's own observation (the celebration after saving
+  -- it), counted against other observations' public points.
   WITH this_obs AS (
     SELECT location, observed_at
     FROM public.observations
     WHERE id = p_obs_id
+      AND observer_id = (SELECT auth.uid())
       AND location IS NOT NULL
   ),
   sector_stats AS (
@@ -12268,8 +13117,10 @@ AS $$
             = date_trunc('day', t.observed_at AT TIME ZONE 'UTC')
       )                                                                AS same_day_neighbours
     FROM public.observations o, this_obs t
-    WHERE o.location IS NOT NULL
-      AND ST_DWithin(o.location::geography, t.location::geography, 1000)
+    WHERE o.sync_status = 'synced'
+      AND NOT o.hidden
+      AND o.location_public IS NOT NULL
+      AND ST_DWithin(o.location_public, t.location::geography, 1000)
       AND o.id != p_obs_id
   )
   SELECT
@@ -12558,7 +13409,7 @@ ALTER TABLE public.karma_events DROP CONSTRAINT IF EXISTS karma_events_reason_ch
 ALTER TABLE public.karma_events ADD CONSTRAINT karma_events_reason_check
   CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip',
     'streak_freeze_consumed'
@@ -12758,21 +13609,25 @@ DECLARE
 BEGIN
   -- Delete stale entries older than 48 h so cells with zero recent obs
   -- are pruned over time.
-  DELETE FROM public.probable_taxa_cache
-  WHERE updated_at < now() - interval '48 hours';
+  -- A full rebuild: every row not refreshed below is deleted at the end,
+  -- so a cell that stopped being public does not linger.
 
   -- Recompute: for each (geohash5, month) with qualifying observations,
   -- take the top-50 taxa by count and upsert.
+  -- Public rows at their public point (location_public) only: the cache
+  -- is public, so it holds nothing finer than the rows' public points.
   WITH cells AS (
     SELECT
-      ST_GeoHash(o.location::geometry, 5)            AS geohash5,
+      ST_GeoHash(o.location_public::geometry, 5)     AS geohash5,
       EXTRACT(MONTH FROM o.observed_at AT TIME ZONE 'UTC')::int AS month,
       i.taxon_id,
       COUNT(*)::numeric                              AS score
     FROM public.observations o
     JOIN public.identifications i
       ON i.observation_id = o.id AND i.is_primary = true
-    WHERE o.location   IS NOT NULL
+    WHERE o.sync_status = 'synced'
+      AND NOT o.hidden
+      AND o.location_public IS NOT NULL
       AND i.taxon_id   IS NOT NULL
       AND (i.is_research_grade = true OR o.primary_taxon_id IS NOT NULL)
     GROUP BY 1, 2, 3
@@ -12799,6 +13654,8 @@ BEGIN
         updated_at = EXCLUDED.updated_at;
 
   GET DIAGNOSTICS v_rows = ROW_COUNT;
+
+  DELETE FROM public.probable_taxa_cache WHERE updated_at < now();
   RETURN v_rows;
 END;
 $$;
@@ -13045,7 +13902,7 @@ ALTER TABLE public.karma_events DROP CONSTRAINT IF EXISTS karma_events_reason_ch
 ALTER TABLE public.karma_events ADD CONSTRAINT karma_events_reason_check
   CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip',
     'streak_freeze_consumed'
@@ -13256,13 +14113,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.karma_thresholds TO service_role;
 -- Seed default thresholds (#558 acceptance criteria values).
 INSERT INTO public.karma_thresholds (privilege, min_karma, description_en, description_es)
 VALUES
-  ('validation_suggest', 100,  'Suggest species IDs on others'' observations',
+  ('validation_suggest', 0,    'Suggest species IDs on others'' observations',
                                 'Sugerir identificaciones de especie en observaciones ajenas'),
-  ('observation_flag',   500,  'Flag observations for moderation',
-                                'Reportar observaciones para moderación'),
   ('expert_application', 1000, 'Apply for expert status in a taxon group',
                                 'Solicitar estatus de experto en un grupo taxonómico')
 ON CONFLICT (privilege) DO NOTHING;
+
+-- 100 karma to suggest an ID was more than anyone had, so nobody could.
+-- Only the old seed value moves; any other value an operator sets stays.
+UPDATE public.karma_thresholds SET min_karma = 0
+ WHERE privilege = 'validation_suggest' AND min_karma = 100;
+-- Reporting is a safety feature and is never gated on karma (see
+-- reports_owner_write below), so it has no threshold.
+DELETE FROM public.karma_thresholds WHERE privilege = 'observation_flag';
 
 -- Helper function: check if a user has a privilege by karma.
 CREATE OR REPLACE FUNCTION public.has_karma_privilege(
@@ -13301,13 +14164,11 @@ CREATE POLICY "id_validator_insert" ON public.identifications
     )
   );
 
--- RLS: gate observation_flag on reports INSERT (#558).
+-- Reports: any signed-in user, as themselves. The `report` Edge Function
+-- rate-limits. No karma gate: it once required 500, so nobody could report.
 DROP POLICY IF EXISTS reports_owner_write ON public.reports;
 CREATE POLICY reports_owner_write ON public.reports FOR INSERT
-  WITH CHECK (
-    reporter_id = auth.uid()
-    AND public.has_karma_privilege(auth.uid(), 'observation_flag')
-  );
+  WITH CHECK (reporter_id = auth.uid());
 
 -- RLS: gate expert_application on expert_applications INSERT (#558).
 DROP POLICY IF EXISTS "expert_apps_insert_own" ON public.expert_applications;
@@ -13383,13 +14244,14 @@ CREATE POLICY pits_public_read ON public.pits
   FOR SELECT
   USING (true);
 
--- Only authenticated users can create/manage PITs (future: karma gate)
+-- PITs have no creator column, so only admins manage them.
 DROP POLICY IF EXISTS pits_authenticated_write ON public.pits;
-CREATE POLICY pits_authenticated_write ON public.pits
+DROP POLICY IF EXISTS pits_admin_write ON public.pits;
+CREATE POLICY pits_admin_write ON public.pits
   FOR ALL
   TO authenticated
-  USING (true)
-  WITH CHECK (true);
+  USING (public.has_role((SELECT auth.uid()), 'admin'))
+  WITH CHECK (public.has_role((SELECT auth.uid()), 'admin'));
 -- #869: Birthday Naturalist badge — user-supplied birthday (month+day), private by default.
 ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS birthday date NULL;
@@ -13554,7 +14416,7 @@ ALTER TABLE public.karma_events
 ALTER TABLE public.karma_events
   ADD CONSTRAINT karma_events_reason_check CHECK (reason IN (
     'consensus_win','consensus_loss','first_in_rastrum',
-    'observation_synced','comment_reaction','manual_adjust',
+    'observation_synced','comment_reaction','manual_adjust','observation_deleted',
     'ai_sponsorship_active','ai_sponsorship_revoked','ai_sponsor_call',
     'pool_donation','pool_call_sponsor_drip',
     'streak_freeze_consumed',
@@ -13857,9 +14719,9 @@ COMMENT ON TABLE public.featured_observers IS
 -- ============================================================
 -- #712: nearby_observations() — PostGIS RPC for HomeNearby
 -- ============================================================
--- Returns up to p_limit synced observations within p_radius_km of
--- (p_lat, p_lng). Uses location_obscured when available, falls back
--- to location. Joins identifications (primary) + taxa for names and
+-- Returns up to p_limit public observations within p_radius_km of
+-- (p_lat, p_lng), at their public point (location_public). Joins
+-- identifications (primary) + taxa for names and
 -- media_files for photo_url. distance_m is the PostGIS ST_Distance
 -- result in metres.
 
@@ -13888,21 +14750,20 @@ AS $$
   WITH ref AS (
     SELECT ST_SetSRID(ST_MakePoint(p_lng, p_lat), 4326)::geography AS pt
   ),
+  -- Public rows at their public point (location_public) only.
   nearby AS (
     SELECT
       o.id,
       o.observed_at,
-      COALESCE(o.location_obscured, o.location) AS geom,
-      ST_Distance(
-        COALESCE(o.location_obscured, o.location),
-        ref.pt
-      ) AS dist_m
+      o.location_public AS geom,
+      ST_Distance(o.location_public, ref.pt) AS dist_m
     FROM public.observations o, ref
     WHERE
       o.sync_status = 'synced'
-      AND COALESCE(o.location_obscured, o.location) IS NOT NULL
+      AND NOT o.hidden
+      AND o.location_public IS NOT NULL
       AND ST_DWithin(
-            COALESCE(o.location_obscured, o.location),
+            o.location_public,
             ref.pt,
             p_radius_km * 1000   -- metres
           )
@@ -13945,7 +14806,7 @@ GRANT EXECUTE ON FUNCTION public.nearby_observations(numeric, numeric, numeric, 
 
 COMMENT ON FUNCTION public.nearby_observations IS
   '#712 Returns nearby synced observations within radius. Used by HomeNearby.astro. '
-  'Uses location_obscured when set; falls back to location. Joins taxa + media_files.';
+  'Public rows at their public point (location_public) only. Joins taxa + media_files.';
 
 -- ============================================================
 -- taxa.scientific_name UNIQUE — the identify EF upserts taxa with
@@ -14209,6 +15070,12 @@ DECLARE
   v_fn text;
 BEGIN
   FOREACH v_fn IN ARRAY ARRAY[
+    -- Location privacy (2026-12): place/project assignment helpers, called
+    -- from the observation triggers and the backfill only.
+    'public.observation_place_for(geography,text)',
+    'public.observation_project_for(uuid,text,geography)',
+    'public.observation_project_allowed(uuid,uuid,text,geography)',
+    'public.prune_orphan_auto_places(uuid)',
     'public.add_karma_simple(uuid,numeric,text)',
     'public.award_pool_donation_karma()',
     'public.award_sponsor_karma()',
@@ -14328,11 +15195,48 @@ GRANT SELECT (
   created_at, updated_at
 ) ON public.sponsorships TO anon, authenticated;
 
--- sponsor_pools: clients may only change status (pause/resume); every
--- other write goes through the sponsorships Edge Function as service_role.
--- After the blanket table grant near the top, which re-grants on each apply.
-REVOKE UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;
+-- sponsor_pools: clients may create a pool naming only these columns (status,
+-- usage and timestamps are the server's; see sponsor_pools_client_insert_guard)
+-- and may only change status (pause/resume); every other write goes through
+-- the sponsorships Edge Function as service_role. After the blanket table
+-- grant near the top, which re-grants on each apply.
+REVOKE INSERT, UPDATE, DELETE ON public.sponsor_pools FROM anon, authenticated;
+GRANT INSERT (
+  sponsor_id, credential_id, total_cap, preferred_model, daily_user_cap, monthly_reset
+) ON public.sponsor_pools TO authenticated;
 GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
+
+-- media_files: every column but the photo's own GPS position (gps_lat,
+-- gps_lng), which observations already publish coarsened and only to the
+-- right readers. Same column-list pattern as observations below, after the
+-- blanket table grant that re-grants on each apply. Any new media_files
+-- column must be added here too; client code selects explicit columns.
+REVOKE SELECT ON public.media_files FROM anon, authenticated;
+GRANT SELECT (
+  id,
+  observation_id,
+  media_type,
+  url,
+  thumbnail_url,
+  original_filename,
+  mime_type,
+  file_size_bytes,
+  duration_s,
+  sample_rate_hz,
+  resolution_px,
+  exif_data,
+  gps_alt,
+  captured_at,
+  device_make,
+  device_model,
+  gps_direction_deg,
+  metadata_redacted,
+  sort_order,
+  is_primary,
+  source_photo_id,
+  created_at,
+  deleted_at
+) ON public.media_files TO anon, authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- OBSERVATIONS COLUMN-LEVEL SELECT (2026-06 audit F1)
@@ -14373,7 +15277,6 @@ GRANT SELECT (
   location_source,
   state_province,
   municipality,
-  locality,
   primary_taxon_id,
   obscure_level,
   habitat,
@@ -14413,7 +15316,6 @@ GRANT SELECT (
   hidden_by,
   last_material_edit_at,
   project_id,
-  camera_station_id,
   place_id,
   identification_status,
   is_range_extension,
@@ -14421,6 +15323,11 @@ GRANT SELECT (
   vital_status
   -- country_code is deliberately omitted: it is derived from the precise
   -- location (fill_observation_country_code), which clients may not read.
+  -- locality and camera_station_id are omitted too: column grants cannot
+  -- depend on the row, and on an obscured row both say more than its
+  -- public point. No client reads either; owners write them.
+  -- obscure_level_requested is omitted too: what an observer asked for is
+  -- theirs, and obscure_level already says what applies.
 ) ON public.observations TO anon, authenticated;
 
 -- ════════════════════════════════════════════════════════════════════════
@@ -15230,3 +16137,85 @@ GRANT SELECT (
   centroid_geog,
   observer_license
 ) ON public.users TO authenticated;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- LOCATION PRIVACY BACKFILL (2026-12) — consistent public points
+-- ════════════════════════════════════════════════════════════════════════
+-- Brings existing rows in line with the rules above (public_point,
+-- observation_location_privacy, observation_place_for, the project link
+-- rules) and rebuilds the public aggregates with them. Every step only
+-- touches rows that differ from what the rules give, so a replay is a
+-- no-op apart from the two aggregate rebuilds, which are full rebuilds by
+-- design.
+
+-- 1. The requested level. Until now a new primary identification replaced
+--    obscure_level with the taxon's, and no taxon had a level, so the
+--    current value is what the observer or an admin set.
+UPDATE public.observations
+   SET obscure_level_requested = obscure_level
+ WHERE obscure_level_requested IS NULL;
+
+-- 2. Level and obscured point (the privacy trigger recomputes both; the
+--    no-op SET only fires it). Rows whose level changes also get their
+--    place and project re-evaluated by the triggers that follow it.
+UPDATE public.observations o
+   SET obscure_level_requested = o.obscure_level_requested
+ WHERE o.obscure_level IS DISTINCT FROM public.strictest_obscure_level(
+         o.obscure_level_requested,
+         (SELECT t.obscure_level FROM public.taxa t WHERE t.id = o.primary_taxon_id))
+    OR ST_AsEWKB(o.location_obscured::geometry) IS DISTINCT FROM ST_AsEWKB((CASE
+         WHEN public.obscure_cell_deg(o.obscure_level) IS NULL THEN NULL
+         ELSE public.public_point(o.obscure_level, o.location) END)::geometry);
+
+-- 3. Places at public precision, 4. automatic cells regenerated from their
+--    slug (never centred on an observation's point), 5. cells nobody points
+--    to deleted.
+DO $location_privacy_places$
+DECLARE
+  r       record;
+  v_place uuid;
+BEGIN
+  FOR r IN SELECT id, location, obscure_level, place_id FROM public.observations WHERE location IS NOT NULL LOOP
+    v_place := public.observation_place_for(r.location, r.obscure_level);
+    IF v_place IS DISTINCT FROM r.place_id THEN
+      UPDATE public.observations SET place_id = v_place WHERE id = r.id;
+    END IF;
+  END LOOP;
+
+  UPDATE public.places pl
+     SET geometry = g.geom, updated_at = now()
+    FROM (SELECT id, public.auto_place_geom_from_slug(slug) AS geom
+            FROM public.places WHERE source = 'auto_h3') g
+   WHERE pl.id = g.id
+     AND g.geom IS NOT NULL
+     AND NOT ST_Equals(pl.geometry::geometry, g.geom::geometry);
+
+  PERFORM public.prune_orphan_auto_places();
+END;
+$location_privacy_places$;
+
+-- 6. Project links the rules do not allow are re-tagged.
+UPDATE public.observations o
+   SET project_id = public.observation_project_for(o.observer_id, o.obscure_level, o.location)
+ WHERE o.project_id IS NOT NULL
+   AND NOT public.observation_project_allowed(o.project_id, o.observer_id, o.obscure_level, o.location);
+
+-- 7. Centroids from public points of public rows (as recompute_user_stats
+--    now computes them).
+UPDATE public.users u
+   SET centroid_geog = c.centroid
+  FROM (SELECT u2.id,
+               (SELECT ST_Centroid(ST_Collect(o.location_public::geometry))::geography
+                  FROM public.observations o
+                 WHERE o.observer_id = u2.id
+                   AND o.sync_status = 'synced'
+                   AND NOT o.hidden
+                   AND o.location_public IS NOT NULL) AS centroid
+          FROM public.users u2) c
+ WHERE u.id = c.id
+   AND ST_AsEWKB(u.centroid_geog::geometry) IS DISTINCT FROM ST_AsEWKB(c.centroid::geometry);
+
+-- 8. Aggregates readable by anyone, rebuilt from public points (both are
+--    full rebuilds).
+SELECT public.recompute_probable_taxa_cache();
+SELECT public.refresh_taxon_ranges();
