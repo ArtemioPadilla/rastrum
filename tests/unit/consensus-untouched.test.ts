@@ -5,6 +5,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 
@@ -14,11 +16,37 @@ const schema = readFileSync(
   'utf8',
 );
 
+// The live recompute_consensus is the last definition in the file (what
+// scripts/schema-function-def.sh prints, and what an apply leaves in place).
+// Its exact text is pinned: any change to it, even whitespace, fails here and
+// has to be made on purpose, with this hash, as a consensus change.
+const LIVE_RECOMPUTE_CONSENSUS_SHA256 =
+  '2db192da6dc7e727ead1071b6296df7ded21a51d5cb1944db33e68e969b0b05a';
+
+function liveDefinition(sql: string, name: string): string {
+  const r = spawnSync('bash', [resolve(here, '../../scripts/schema-function-def.sh'), name], {
+    input: sql,
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) throw new Error(r.stderr);
+  return r.stdout;
+}
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+
 describe('#1126 consensus + research-grade floor untouched', () => {
-  it('keeps the consensus expert weighting expression verbatim', () => {
-    expect(schema).toContain(
-      'SUM(CASE WHEN u.is_expert AND t.kingdom = ANY(u.expert_taxa) THEN 3.0 ELSE 1.0 END)',
-    );
+  it('keeps the live recompute_consensus byte for byte', () => {
+    expect(sha256(liveDefinition(schema, 'recompute_consensus'))).toBe(LIVE_RECOMPUTE_CONSENSUS_SHA256);
+  });
+
+  it('the pin follows the live definition, not an earlier one', () => {
+    const live = liveDefinition(schema, 'recompute_consensus');
+    const altered = schema.replace(live.trimEnd(), live.trimEnd().replace('winning_score >= 2.0', 'winning_score >= 1.0'));
+    expect(altered).not.toBe(schema);
+    expect(sha256(liveDefinition(altered, 'recompute_consensus'))).not.toBe(LIVE_RECOMPUTE_CONSENSUS_SHA256);
+    const withEarlier =
+      'CREATE OR REPLACE FUNCTION public.recompute_consensus(p uuid)\nRETURNS void AS $$ BEGIN END; $$ LANGUAGE plpgsql;\n\n' + schema;
+    expect(sha256(liveDefinition(withEarlier, 'recompute_consensus'))).toBe(LIVE_RECOMPUTE_CONSENSUS_SHA256);
   });
 
   it('keeps the research-grade floor guard verbatim', () => {
@@ -77,9 +105,7 @@ describe('#1128 R3 validation_queue surfaces source, consensus untouched', () =>
   });
 
   it('keeps the consensus expert weighting + research-grade floor verbatim', () => {
-    expect(schema).toContain(
-      'SUM(CASE WHEN u.is_expert AND t.kingdom = ANY(u.expert_taxa) THEN 3.0 ELSE 1.0 END)',
-    );
+    expect(sha256(liveDefinition(schema, 'recompute_consensus'))).toBe(LIVE_RECOMPUTE_CONSENSUS_SHA256);
     expect(schema).toContain(
       'IF NEW.is_research_grade = true AND COALESCE(NEW.confidence, 0) < 0.4 THEN',
     );
