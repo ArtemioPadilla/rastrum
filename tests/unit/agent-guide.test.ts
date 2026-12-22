@@ -41,8 +41,9 @@ describe('AGENTS.md is the only agent guide', () => {
   });
 
   it('keeps the sections other documents point to', () => {
+    const headings = guide.split('\n').filter((l) => /^#{2,3} /.test(l));
     for (const h of ['Schema security invariants', 'Known pitfalls', 'EN/ES parity is a hard rule', 'Pre-PR checklist', 'Things you should NOT do without asking']) {
-      expect(guide, h).toMatch(new RegExp(`^#{2,3} .*${h.replace(/[/]/g, '\\/')}`, 'm'));
+      expect(headings.some((l) => l.includes(h)), h).toBe(true);
     }
   });
 
