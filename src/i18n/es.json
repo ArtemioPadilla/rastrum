@@ -1674,7 +1674,17 @@
       "kind_reaction": "{{actor}} reaccionó a tu observación",
       "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
       "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
-      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada."
+      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada.",
+      "requests_title": "Solicitudes para seguirte",
+      "request_follower": "{{actor}} quiere seguirte",
+      "request_collaborator": "{{actor}} quiere seguirte como colaborador, lo que le permitiría ver tus observaciones privadas",
+      "request_accept": "Aceptar",
+      "request_reject": "Rechazar",
+      "request_accept_aria": "Aceptar la solicitud de {{actor}}",
+      "request_reject_aria": "Rechazar la solicitud de {{actor}}",
+      "request_accepted": "Aceptaste la solicitud de {{actor}}",
+      "request_rejected": "Rechazaste la solicitud de {{actor}}",
+      "request_failed": "No se pudo actualizar esta solicitud. Inténtalo de nuevo."
     },
     "report": {
       "button": "Reportar",
