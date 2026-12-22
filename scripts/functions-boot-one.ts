@@ -2,7 +2,7 @@
 // server calls replaced, and exits 0 only if the module loaded and started a
 // server. Run by scripts/functions-deps.sh boot, one process per function.
 //
-// usage: deno run --config supabase/functions/deno.json --frozen --no-check \
+// usage: deno run --config supabase/functions/deno.json --no-check \
 //          --allow-read --allow-env scripts/functions-boot-one.ts <function>
 
 const fn = Deno.args[0];
