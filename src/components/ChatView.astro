@@ -115,7 +115,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     type CascadeCandidate,
     type ChatSuggestion,
   } from '../lib/chat-attachment-helpers';
-  import { LocationNotClearedError, withoutLocation } from '../lib/media-location';
+  import { withoutLocation } from '../lib/media-location';
   import {
     appendTurn,
     clearChatHistory,
@@ -996,7 +996,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     try {
       file = await withoutLocation(blob);
     } catch (err) {
-      if (err instanceof LocationNotClearedError) return null;
+      if ((err as Error)?.name === 'LocationNotClearedError') return null;
       throw err;
     }
     return new Promise((resolve, reject) => {

@@ -108,7 +108,8 @@ function xmpPositionLeft(text: string): boolean {
   const attr = new RegExp(`:${POSITION_KEY}\\s*=\\s*["']([^"']*)["']`, 'gi');
   for (const m of text.matchAll(attr)) if (/[1-9]/.test(m[1])) return true;
   const element = new RegExp(`<([\\w.-]+):(${POSITION_KEY})\\b[^>]*>([\\s\\S]{0,4096}?)</\\1:\\2>`, 'gi');
-  for (const m of text.matchAll(element)) if (/[1-9]/.test(m[3].replace(/<[^>]*>/g, ''))) return true;
+  // A digit in the text between tags (not inside a tag's own markup).
+  for (const m of text.matchAll(element)) if (/(?:^|>)[^<]*[1-9]/.test(m[3])) return true;
   return false;
 }
 
