@@ -1,8 +1,8 @@
 /**
  * Sync engine — flushes the Dexie outbox to Supabase.
  *
- * Order matters: media blobs upload first, observation upsert second. If
- * the upload succeeds but the upsert fails, a replay sees uploaded=true and
+ * Order matters: media blobs upload first, observation write second. If
+ * the upload succeeds but the write fails, a replay sees uploaded=true and
  * skips re-uploading.
  *
  * Storage backend: src/lib/upload.ts auto-selects R2 (when
@@ -18,6 +18,7 @@ import {
 } from './sync-events';
 import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
+import { saveOwnObservation } from './observation-write';
 
 export interface SyncResult {
   synced: number;
@@ -123,13 +124,10 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     app_version:     obs.appVersion,
     device_os:       obs.deviceOs,
   };
-  const { error: upsertErr } = await supabase
-    .from('observations')
-    .upsert(serverRow, { onConflict: 'id' });
-  if (upsertErr) throw upsertErr;
+  await saveOwnObservation(supabase, serverRow);
 
   // Onboarding instrumentation: fire first_observation on the user's very first
-  // successful sync. We check observation count BEFORE this upsert completed —
+  // successful sync. We check observation count BEFORE this write completed —
   // the count query uses a HEAD request so it's cheap.
   void (async () => {
     try {
