@@ -5,17 +5,17 @@
  * Renders the full HTML document (doctype, html, head, body, inline script)
  * for `/{en,es}/{explore,explorar}/{trails,senderos}/{field-guide,guia-de-campo}/?slug=<id>`.
  *
- * Both EN + ES pages are thin wrappers that just render `<TrailFieldGuideView lang slug />`.
+ * Both EN + ES pages are thin wrappers that just render `<TrailFieldGuideView lang />`.
  * All user-visible strings come from `tr.field_guide.*` to enforce EN/ES parity.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
-  slug: string;
 }
 
-const { lang, slug } = Astro.props;
+const { lang } = Astro.props;
 
 type FieldGuideTree = {
   page_title: string;
@@ -44,9 +44,8 @@ type FieldGuideTree = {
 const tr = t(lang) as { field_guide: FieldGuideTree };
 const fg = tr.field_guide;
 
-const trailHref = lang === 'es'
-  ? `/es/explorar/senderos/?slug=${encodeURIComponent(slug)}`
-  : `/en/explore/trails/?slug=${encodeURIComponent(slug)}`;
+// The trail's own address gets its ?slug= in the browser (the page is static).
+const trailBase = lang === 'es' ? '/es/explorar/senderos/' : '/en/explore/trails/';
 
 const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
 ---
@@ -56,6 +55,10 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>{fg.page_title}</title>
+  <style is:global>
+    /* This page has no Tailwind; the load-error block toggles .hidden. */
+    .hidden { display: none; }
+  </style>
   <style>
     /* ── Base ── */
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -143,7 +146,9 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
       🖨️ {fg.print_button}
     </button>
     <a
-      href={trailHref}
+      id="field-guide-back"
+      href={trailBase}
+      data-trail-base={trailBase}
       style="font-size: 9.5pt; color: #1a5c1a; text-decoration: none;"
     >
       ← {fg.back_link}
@@ -153,10 +158,16 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
   <div id="loading">{fg.loading}</div>
   <div id="field-guide-content" style="display:none;"></div>
   <div id="field-guide-error" style="display:none; color: #c00;">{fg.not_found}</div>
+  <LoadError id="field-guide-load-error" lang={lang} />
 
 </body>
 <script>
-  const slug = new URLSearchParams(window.location.search).get('slug') ?? '';
+  import { pageParam } from '../lib/page-params';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+
+  const slug = pageParam('slug');
+  const back = document.getElementById('field-guide-back') as HTMLAnchorElement | null;
+  if (back && slug) back.href = `${back.dataset.trailBase}?slug=${encodeURIComponent(slug)}`;
   const body = document.body;
   const lang = body.dataset.lang ?? 'en';
   const dateLocale = body.dataset.dateLocale ?? 'en-US';
@@ -193,6 +204,8 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
 
   async function loadFieldGuide() {
     if (!slug) { showError(); return; }
+    const loadErr = document.getElementById('field-guide-load-error');
+    hideLoadError(loadErr);
     try {
       const { getSupabase } = await import('../lib/supabase');
       const sb = getSupabase();
@@ -200,12 +213,16 @@ const dateLocale = lang === 'es' ? 'es-MX' : 'en-US';
         .from('trails')
         .select('*')
         .eq('id', slug)
-        .single();
-      if (error || !trail) { showError(); return; }
+        .maybeSingle();
+      // A failed read is not "this trail does not exist".
+      if (error) throw error;
+      if (!trail) { showError(); return; }
       renderFieldGuide(trail as Trail);
     } catch (err) {
-      console.error(err);
-      window.location.href = `/functions/v1/export-trail-pdf?trail_id=${encodeURIComponent(slug)}&lang=${lang}`;
+      logLoadFailure('field guide', err);
+      const loading = document.getElementById('loading');
+      if (loading) loading.style.display = 'none';
+      showLoadError(loadErr, loadFieldGuide);
     }
   }
 
