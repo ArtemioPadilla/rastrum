@@ -147,8 +147,8 @@ export function compare(oldCsv: string, newCsv: string): Comparison {
 
 const byName = (a: Nom059Row, b: Nom059Row) =>
   a.group.localeCompare(b.group) || publishedName(a).localeCompare(publishedName(b));
-const cell = (s: string) => s.replace(/[\\|]/g, (ch) => '\\' + ch);
-const nm = (r: Nom059Row) => `*${cell(publishedName(r))}*`;
+export const mdCell = (s: string) => s.replace(/[\\|]/g, (ch) => '\\' + ch);
+const nm = (r: Nom059Row) => `*${mdCell(publishedName(r))}*`;
 
 export function renderComparison(c: Comparison, oldLabel: string, newLabel: string): string {
   const same = c.unchanged.length + c.movedUp.length + c.movedDown.length;
@@ -196,7 +196,7 @@ export function renderComparison(c: Comparison, oldLabel: string, newLabel: stri
     if (!rows.length) { out.push('None.', ''); return; }
     out.push('| Group | Name | Category | Why |', '|---|---|---|---|');
     for (const { row, why } of [...rows].sort((a, b) => byName(a.row, b.row))) {
-      out.push(`| ${row.group} | ${nm(row)} | ${row.category} | ${cell(why)} |`);
+      out.push(`| ${row.group} | ${nm(row)} | ${row.category} | ${mdCell(why)} |`);
     }
     out.push('');
   };

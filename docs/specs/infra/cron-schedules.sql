@@ -66,6 +66,8 @@
 --   v18 (2026-12-22): added 'github-scheduler-watch-daily' (09:37 UTC), plain
 --                     SQL: tells admins in the app when GitHub's scheduler
 --                     stops running ops-heartbeat.
+--   v19 (2026-12-22): added 'nom059-lists-daily' (06:13 UTC), plain SQL: the
+--                     NOM-059 list in force by date (2027-06-19 switch).
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -354,6 +356,19 @@ BEGIN
     $$ SELECT public.check_github_scheduler_heartbeat(); $$
   );
 
+  -- 19. nom059-lists-daily — 06:13 UTC (00:13 in Mexico City)
+  --     Plain SQL: the category shown follows the NOM-059 list in force
+  --     that day, and a published list hides locations before its date
+  --     (nom059_apply_lists, docs/runbooks/sensitive-species.md). Just
+  --     after midnight in Mexico, so 2027-06-19 switches on the day.
+  PERFORM cron.unschedule('nom059-lists-daily')
+    FROM cron.job WHERE jobname = 'nom059-lists-daily';
+  PERFORM cron.schedule(
+    'nom059-lists-daily',
+    '13 6 * * *',
+    $$ SELECT public.nom059_apply_lists(); $$
+  );
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -372,7 +387,8 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'ai-accuracy-weekly',
                   'sync-gbif-regional-baseline-nightly',
                   'weekly-validator-thanks', 'research-grade-recheck-daily',
-                  'enrich-environment-nightly', 'github-scheduler-watch-daily')
+                  'enrich-environment-nightly', 'github-scheduler-watch-daily',
+                  'nom059-lists-daily')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.

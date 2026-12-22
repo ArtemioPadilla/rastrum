@@ -1,4 +1,5 @@
 ---
+import { nom059ListInForce } from '../lib/nom059-list';
 import StructuredData from './StructuredData.astro';
 import { t } from '../i18n/utils';
 import {
@@ -51,6 +52,8 @@ const peak = records ? peakMonths(records.months) : null;
 const when = peak ? fill(sp.records_peak, { months: listOf(lang, peak.map((m) => monthName(lang, m))) }) : sp.records_spread;
 const states = (records?.states ?? []).map(([name]) => stateName(lang, name));
 const related = relatedSpecies(species, snapshot.species);
+const nom059Names = t(lang).nom059_lists as Record<string, { source: string }>;
+const nom059ListName = nom059Names[nom059ListInForce().id].source;
 ---
 
 <StructuredData
@@ -118,7 +121,7 @@ const related = relatedSpecies(species, snapshot.species);
     <section class="mb-6 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-4" data-nom059={species.nom059}>
       <h2 class="text-lg font-semibold text-amber-900 dark:text-amber-200">{sp.nom059_heading}</h2>
       <p class="mt-1 font-medium text-amber-900 dark:text-amber-200">{sp[`nom059_${species.nom059}`]}</p>
-      <p class="mt-1 text-sm text-amber-900 dark:text-amber-200">{sp.nom059_source}</p>
+      <p class="mt-1 text-sm text-amber-900 dark:text-amber-200">{fill(sp.nom059_source, { list: nom059ListName })}</p>
     </section>
   )}
 

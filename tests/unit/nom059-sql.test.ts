@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  parseCsv, renderNom059Block, extractBlock, matchNames, publishedName,
+  parseCsv, renderNom059Block, extractBlock, matchNames, publishedName, NOM059_LISTS,
 } from '../../scripts/lib/nom059-sql';
 
 const CSV_PATH = 'docs/specs/infra/reference/nom059-anexo-iii-2019.csv';
@@ -12,7 +12,8 @@ const schema = readFileSync('docs/specs/infra/supabase-schema.sql', 'utf8');
 describe('nom059 reference list', () => {
   it('the schema block is exactly what the generator renders from the CSV', () => {
     // Regenerate with: npx --yes tsx scripts/generate-nom059-sql.ts
-    expect(extractBlock(schema)).toBe(renderNom059Block(csv));
+    expect(extractBlock(schema)).toBe(renderNom059Block(
+      NOM059_LISTS.map((l) => ({ source: l.source, csv: readFileSync(l.csv, 'utf8') }))));
   });
 
   it('keeps the provenance header', () => {

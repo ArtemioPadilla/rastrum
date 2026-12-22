@@ -34,6 +34,8 @@ WITH artefacts(jobname, what, last_at, max_age, nonempty_only) AS (
      (SELECT max(built_at) FROM public.taxon_range_index WHERE source = 'rastrum_proxy'), interval '8 days', true),
   ('enrich-environment-nightly', 'job_heartbeats.last_ok_at',
      (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'enrich-environment-nightly'), interval '26 hours', false),
+  ('nom059-lists-daily', 'job_heartbeats.last_ok_at',
+     (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'nom059-lists-daily'), interval '26 hours', false),
   ('github-scheduler-watch-daily', 'job_heartbeats.last_ok_at (github-scheduler-watch)',
      (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'github-scheduler-watch'), interval '26 hours', false),
   ('gc_orphan_media', 'gc_orphan_media_log.run_at',

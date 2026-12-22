@@ -1,9 +1,13 @@
 // Build-time access to the committed GBIF species snapshot. Never fetches:
 // refresh the snapshot with `npm run seed:species` and commit the JSON.
 import raw from './species-mx.json';
+import nom059Csv2019 from '../../docs/specs/infra/reference/nom059-anexo-iii-2019.csv?raw';
+import nom059Csv2026 from '../../docs/specs/infra/reference/nom059-2026.csv?raw';
+import { nom059ListInForce } from '../lib/nom059-list';
 import {
   isIndexable,
   observeSpeciesQuery,
+  parseNom059,
   peakMonths,
   PHOTO_LICENCES,
   photoFile,
@@ -16,7 +20,15 @@ import {
   type SpeciesSnapshot,
 } from '../../scripts/lib/species-snapshot';
 
-export const snapshot = raw as unknown as SpeciesSnapshot;
+// The NOM-059 category of each species follows the list in force on the day
+// the site is built (src/lib/nom059-list.ts), so the pages switch to the
+// 2026 list at the first build from 2027-06-19 without a new snapshot.
+const nom059InForce = parseNom059(nom059ListInForce().id === '2026' ? nom059Csv2026 : nom059Csv2019);
+const snapshotRaw = raw as unknown as SpeciesSnapshot;
+export const snapshot: SpeciesSnapshot = {
+  ...snapshotRaw,
+  species: snapshotRaw.species.map((s) => ({ ...s, nom059: nom059InForce.get(s.key) ?? null })),
+};
 export type { Lang, SpeciesEntry, SpeciesGroup };
 export { isIndexable, observeSpeciesQuery, peakMonths, PHOTO_LICENCES, photoFile, relatedSpecies, speciesGroup, speciesPath };
 
