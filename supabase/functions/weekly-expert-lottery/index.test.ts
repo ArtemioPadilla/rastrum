@@ -1,4 +1,4 @@
-import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assert, assertEquals } from '@std/assert';
 import { chooseWinner, ctaFor, drawPool, eligibleValidators, handler, isoWeek, isoWeekStart, previousIsoWeek, secureRandom, thanksAllowed, thanksCopy } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 

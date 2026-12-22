@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertRejects } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assert, assertEquals, assertRejects } from '@std/assert';
 import {
   eligibleSoftDeleted,
   fetchAllPages,
@@ -345,7 +345,7 @@ Deno.test('handler: no X-Cron-Secret → 403; kill switch → skipped; missing e
 
 // ── Supabase-backed store against a fake PostgREST ──────────────────
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { createClient } from '@supabase/supabase-js';
 import { supabaseStore } from './index.ts';
 
 async function withPostgrest<T>(

@@ -175,6 +175,15 @@ describe.skipIf(!hasTools)('deploy base: the last complete deploy that succeeded
       expect(targets({ HEAD: c4 }).outputs.fns).toBe('a b c');
     });
 
+    it('deploys everything when the shared dependency versions or lock changed', () => {
+      runs([{ title: 'Deploy functions (push)', sha: c3, at: '2026-01-03T00:00:00Z' }]);
+      const c4 = commit({ 'supabase/functions/deno.json': '{}' }, 'c4');
+      expect(targets({ HEAD: c4 }).outputs.fns).toBe('a b c');
+      runs([{ title: 'Deploy functions (push)', sha: c4, at: '2026-01-04T00:00:00Z' }]);
+      const c5 = commit({ 'supabase/functions/deno.lock': '{}' }, 'c5');
+      expect(targets({ HEAD: c5 }).outputs.fns).toBe('a b c');
+    });
+
     it('skips a function that was deleted since the base', () => {
       git('rm', '-q', '-r', 'supabase/functions/c');
       const c4 = commit({ 'supabase/functions/a/index.ts': '4' }, 'c4');

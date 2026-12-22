@@ -8,7 +8,7 @@
  * These tests assert response-shape contracts without touching Supabase
  * or R2. Happy-path (real JWT + obs lookup + R2 delete) is skipped.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 // Stub env vars so the config preflight doesn't short-circuit to 500

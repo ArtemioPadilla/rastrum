@@ -1,4 +1,4 @@
-import { z } from 'https://esm.sh/zod@3.23.8';
+import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
 import { buildAuditCsv, type AuditExportRow } from '../_shared/csv.ts';
 

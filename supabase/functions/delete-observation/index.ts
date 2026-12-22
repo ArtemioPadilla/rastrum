@@ -24,9 +24,9 @@
  *   SUPABASE_SERVICE_ROLE_KEY (bypass RLS for the DELETE — we do
  *                              the ownership check ourselves above)
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
+import { S3Client, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import {
   KeyCheckError, likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,

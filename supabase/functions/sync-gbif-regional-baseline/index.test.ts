@@ -3,7 +3,7 @@
  * the X-Cron-Secret check is the only gate. Without it, anyone could make
  * the function hammer GBIF and rewrite regional_taxa_baseline.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 const URL = 'http://localhost/functions/v1/sync-gbif-regional-baseline';
