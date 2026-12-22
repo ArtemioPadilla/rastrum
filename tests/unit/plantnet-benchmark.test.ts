@@ -113,9 +113,12 @@ describe('plantnet benchmark: one run', () => {
     expect(r.code).toBe(1);
   });
 
-  it('fails without a key', async () => {
-    const r = await runBenchmark({ key: '', plants: plantsFor([1]), history: [], chunk: 0, fetch: fakeNet({}).f });
-    expect(r).toMatchObject({ code: 1, row: { status: 'failed', reason: 'no_key' } });
+  it('skips, and asks nothing of PlantNet, without a key', async () => {
+    const net = fakeNet({});
+    const r = await runBenchmark({ key: '', plants: plantsFor([1]), history: [], chunk: 0, fetch: net.f });
+    expect(r).toMatchObject({ code: 0, row: { status: 'skipped', reason: 'no_key' } });
+    expect(net.calls).toEqual({ identify: 0, quota: 0 });
+    expect(r.text).toContain('skipped (no_key)');
   });
 
   it('fails on a drop against earlier runs of the same photos only', async () => {

@@ -38,7 +38,8 @@ gh run watch
 ```
 
 The weekly PlantNet benchmark (`.github/workflows/plantnet-benchmark.yml`)
-reads the same GitHub secret directly, so step 2 is all it needs. After
+reads the same GitHub secret directly, so step 2 is all it needs: until this
+secret is set in GitHub, the benchmark only skips (reason `no_key`). After
 rotating, start one run (`gh workflow run plantnet-benchmark.yml --ref
 main`): a revoked or wrong key fails it with `plantnet_key_rejected`.
 
