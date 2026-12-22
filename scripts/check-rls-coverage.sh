@@ -122,6 +122,9 @@ tested_count=0
 untested=""
 stale=""
 
+# Look-ups read here-strings, never `printf | grep -q`: under pipefail grep's
+# early exit on a match kills printf with SIGPIPE on a long list, and the
+# pipeline then reports "not found".
 while IFS= read -r policy; do
   [ -z "$policy" ] && continue
   # `policy` is "<schema>.<table>.<name>"; isolate the bare policy name.
@@ -130,13 +133,13 @@ while IFS= read -r policy; do
   is_tested=0
 
   # (a) explicit marker hit?
-  if printf '%s\n' "$explicit_markers" | grep -Fxq "$policy" 2>/dev/null; then
+  if grep -Fxq -- "$policy" <<< "$explicit_markers" 2>/dev/null; then
     is_tested=1
   fi
 
   # (b) policy name appears as a word in the test file?
   if [ "$is_tested" -eq 0 ]; then
-    if printf '%s\n' "$test_words" | grep -Fxq "$policy_name" 2>/dev/null; then
+    if grep -Fxq -- "$policy_name" <<< "$test_words" 2>/dev/null; then
       is_tested=1
     fi
   fi
@@ -147,8 +150,8 @@ while IFS= read -r policy; do
     # counts when no other policy shares the name (storage.objects and
     # public.media_files both have a media_public_read).
     same_name=$(printf '%s\n' "$policies_raw" | awk -F. -v n="$policy_name" '$NF == n' | grep -c . || true)
-    if { printf '%s\n' "$explicit_markers" | grep -Fxq "$policy" 2>/dev/null || [ "$same_name" -eq 1 ]; } \
-       && printf '%s\n' "$allowlist" | grep -Fxq "$policy" 2>/dev/null; then
+    if { grep -Fxq -- "$policy" <<< "$explicit_markers" 2>/dev/null || [ "$same_name" -eq 1 ]; } \
+       && grep -Fxq -- "$policy" <<< "$allowlist" 2>/dev/null; then
       stale="${stale}${policy} (now tested)
 "
     fi
@@ -156,7 +159,7 @@ while IFS= read -r policy; do
   fi
 
   # not tested — allowlisted?
-  if printf '%s\n' "$allowlist" | grep -Fxq "$policy" 2>/dev/null; then
+  if grep -Fxq -- "$policy" <<< "$allowlist" 2>/dev/null; then
     continue
   fi
 
@@ -167,7 +170,7 @@ done <<< "$policies_raw"
 # Allowlisted policies that no longer exist are stale too.
 while IFS= read -r entry; do
   [ -z "$entry" ] && continue
-  if ! printf '%s\n' "$policies_raw" | grep -Fxq "$entry" 2>/dev/null; then
+  if ! grep -Fxq -- "$entry" <<< "$policies_raw" 2>/dev/null; then
     stale="${stale}${entry} (no such policy)
 "
   fi
