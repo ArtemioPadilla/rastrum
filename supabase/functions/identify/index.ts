@@ -206,7 +206,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 // ─────────────── runner: PlantNet ───────────────
 
 async function callPlantNet(
-  imageBytes: Uint8Array,
+  imageBytes: Uint8Array<ArrayBuffer>,
   clientKey?: string,
   signal?: AbortSignal,
 ): Promise<IDResult | null> {
@@ -605,7 +605,7 @@ export async function handler(req: Request): Promise<Response> {
   // image_url. Both paths can throw (malformed base64, non-OK fetch); a
   // bad image is a client/input problem, not a server fault — return a
   // clean 422 JSON instead of an opaque 500 so the caller can show why.
-  let imageBytes: Uint8Array;
+  let imageBytes: Uint8Array<ArrayBuffer>;
   try {
     if (body.image_data) {
       const base64 = body.image_data.replace(/^data:[^;]+;base64,/, '');
