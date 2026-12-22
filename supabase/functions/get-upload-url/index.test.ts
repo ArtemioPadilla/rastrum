@@ -102,7 +102,7 @@ Deno.test({ name: 'get-upload-url: signs content-type, and content-length when a
 });
 
 Deno.test({ name: 'get-upload-url: refuses content types outside the media the app uploads', sanitizeOps: false, sanitizeResources: false }, async () => {
-  for (const contentType of ['text/html', 'image/svg+xml', 'application/octet-stream']) {
+  for (const contentType of ['text/html', 'image/svg+xml', 'application/xhtml+xml']) {
     assertEquals((await sign({ key: `observations/${MY_OBS}/a.jpg`, contentType })).status, 415, contentType);
   }
   assertEquals((await sign({ key: `og/${MY_OBS}.png`, contentType: 'image/jpeg' })).status, 415);

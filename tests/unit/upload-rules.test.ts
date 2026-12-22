@@ -6,7 +6,6 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  ALLOWED_TYPES,
   allowedContentType,
   checkSize,
   classifyKey,
@@ -63,11 +62,18 @@ describe('allowedContentType', () => {
     expect(allowedContentType('avatar', 'image/webp')).toBe('image/webp');
   });
 
+  it('keeps whatever media type the device gave an observation file (the outbox cannot change it)', () => {
+    for (const ct of ['application/octet-stream', 'image/jpg', 'image/tiff', 'audio/mp3', 'audio/vnd.wave', 'video/x-matroska']) {
+      expect(allowedContentType('observation', ct), ct).not.toBeNull();
+    }
+  });
+
   it('refuses anything a browser could run as a page or script, and other parameters', () => {
     for (const ct of [
       'text/html', 'text/html; charset=utf-8', 'image/svg+xml', 'application/xhtml+xml', 'application/xml',
-      'text/xml', 'application/javascript', 'text/javascript', 'application/pdf', 'application/octet-stream',
+      'text/xml', 'application/javascript', 'text/javascript', 'application/pdf',
       'text/plain', '', 'image/jpeg; charset=utf-8', 'image/jpeg;codecs=x;other=1', 'image/jpeg\r\nx: y',
+      'image/svg', 'video/x-svg', 'image/xhtml', 'audio/xml', 'application/json',
     ]) {
       for (const kind of ['observation', 'avatar', 'og_observation', 'og_user'] as const) {
         expect(allowedContentType(kind, ct), `${kind} ${ct}`).toBeNull();
@@ -79,9 +85,8 @@ describe('allowedContentType', () => {
     expect(allowedContentType('og_observation', 'image/jpeg')).toBeNull();
     expect(allowedContentType('og_user', 'image/gif')).toBeNull();
     expect(allowedContentType('avatar', 'video/mp4')).toBeNull();
-    for (const kind of Object.keys(ALLOWED_TYPES) as Array<keyof typeof ALLOWED_TYPES>) {
-      expect(ALLOWED_TYPES[kind].every((t) => /^(image|audio|video)\//.test(t) && !t.includes('svg'))).toBe(true);
-    }
+    expect(allowedContentType('avatar', 'application/octet-stream')).toBeNull();
+    expect(allowedContentType('og_user', 'application/octet-stream')).toBeNull();
   });
 });
 
@@ -89,13 +94,15 @@ describe('checkSize', () => {
   it('signs a declared size up to the cap; none is still served (installed clients)', () => {
     expect(checkSize('observation', 'image/jpeg', 1234)).toEqual({ ok: true, size: 1234 });
     expect(checkSize('observation', 'image/jpeg', undefined)).toEqual({ ok: true, size: null });
-    expect(checkSize('observation', 'image/jpeg', 26 * MB)).toEqual({ ok: false, reason: 'too_large' });
-    expect(checkSize('observation', 'video/mp4', 150 * MB)).toEqual({ ok: true, size: 150 * MB });
-    expect(checkSize('og_observation', 'image/png', 3 * MB)).toEqual({ ok: false, reason: 'too_large' });
-    for (const bad of [0, -1, 1.5, '100', Number.NaN]) {
+    expect(checkSize('observation', 'image/jpeg', 0)).toEqual({ ok: true, size: 0 }); // empty recording
+    expect(checkSize('observation', 'image/jpeg', 101 * MB)).toEqual({ ok: false, reason: 'too_large' });
+    expect(checkSize('observation', 'audio/wav', 300 * MB)).toEqual({ ok: true, size: 300 * MB }); // long field recording
+    expect(checkSize('observation', 'video/mp4', 900 * MB)).toEqual({ ok: true, size: 900 * MB });
+    expect(checkSize('og_observation', 'image/png', 6 * MB)).toEqual({ ok: false, reason: 'too_large' });
+    for (const bad of [-1, 1.5, '100', Number.NaN]) {
       expect(checkSize('observation', 'image/jpeg', bad)).toEqual({ ok: false, reason: 'bad_size' });
     }
-    expect(maxBytesFor('avatar', 'image/png')).toBe(5 * MB);
+    expect(maxBytesFor('avatar', 'image/png')).toBe(10 * MB);
   });
 });
 
