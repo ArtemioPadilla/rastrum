@@ -69,3 +69,60 @@ test('place page: recent observations that could not be read are not "no observa
   await failedThenRetried(page, '#place-recent-load-error', down);
   await expect(page.locator('#recent-empty')).toBeVisible();
 });
+
+test('leaderboard: a failed read is not an empty ranking', async ({ page }) => {
+  const down = { re: /^(community_observers|karma_leaderboard\w*|follows|user_expertise)$/ as RegExp | null };
+  await backend(page, down);
+  await page.goto('/en/community/leaderboard/');
+  await expect(page.locator('#leaderboard-empty')).toBeHidden();
+  await failedThenRetried(page, '#leaderboard-load-error', down);
+  await expect(page.locator('#leaderboard-empty')).toBeVisible();
+});
+
+test('observers: a failed read is not "nobody matches"', async ({ page }) => {
+  const down = { re: /^(community_observers|rpc\/community_observers\w*)$/ as RegExp | null };
+  await backend(page, down);
+  await page.goto('/en/community/observers/');
+  await expect(page.locator('#community-empty')).toBeHidden();
+  await failedThenRetried(page, '#community-load-error', down);
+  await expect(page.locator('#community-empty')).toBeVisible();
+});
+
+test('leaderboard experts: a taxon picker that could not be filled is not "no experts"', async ({ page }) => {
+  const down = { re: /^user_expertise$/ as RegExp | null };
+  await backend(page, down);
+  await page.goto('/en/community/leaderboard/?view=experts');
+  await expect(page.locator('#leaderboard-empty')).toBeHidden();
+  await failedThenRetried(page, '#leaderboard-load-error', down);
+  await expect(page.locator('#leaderboard-empty')).toBeVisible();
+});
+
+async function signedIn(page: Page, usersDown: boolean) {
+  const ME = '22222222-2222-4222-8222-222222222222';
+  await page.addInitScript((id) => localStorage.setItem('rastrum-auth-v1', JSON.stringify({
+    access_token: 'mock-jwt-for-e2e-testing', refresh_token: 'mock-refresh', expires_in: 3600,
+    expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: 'bearer',
+    user: { id, aud: 'authenticated', role: 'authenticated', email: 'someone@e2e.test' },
+  })), ME);
+  await backend(page, { re: usersDown ? /^users$/ : null }, { users: [{ profile_public: true, country_code: null }] });
+  // Registered after the backend's catch-all, so it answers first.
+  await page.route('**/auth/v1/user*', (route) => route.fulfill({
+    contentType: 'application/json', body: JSON.stringify({ id: ME, aud: 'authenticated', role: 'authenticated' }),
+  }));
+}
+
+test('observers: a signed-in person without a country is invited to set one', async ({ page }) => {
+  await signedIn(page, false);
+  await page.goto('/en/community/observers/');
+  await expect(page.locator('#cf-country-cta')).toBeVisible();
+});
+
+test('observers: unknown viewer settings do not ask them to set their country', async ({ page }) => {
+  const usersRead = page.waitForResponse((r) => r.url().includes('/rest/v1/users?') && r.status() === 500);
+  await signedIn(page, true);
+  await page.goto('/en/community/observers/');
+  await usersRead;
+  await expect(page.locator('#community-empty')).toBeVisible();
+  await expect(page.locator('#cf-country-cta')).toBeHidden();
+  await expect(page.locator('#community-privacy-banner')).toBeHidden();
+});
