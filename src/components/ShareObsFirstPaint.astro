@@ -1,0 +1,10 @@
+---
+// Its own component, not a second <script> in ShareObsPage: with one script in
+// a slot and one in the body, Astro swaps the two, and this one has to come
+// first in the document to run before the heavier bundles.
+---
+
+<script>
+  import { paintEarly } from '../lib/share-obs/render';
+  void paintEarly();
+</script>

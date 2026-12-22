@@ -399,10 +399,31 @@ const initialLng  = initialCoords?.lng ?? '';
   // `rastrum:mappicker-set` event can recenter without re-creating the map.
   const viewPickerMaps = new Map<string, { map: MapLibreMap; marker: MapLibreMarker }>();
 
+  /** Resolves when the element is on screen or close to it. */
+  function nearViewport(el: HTMLElement): Promise<void> {
+    if (!('IntersectionObserver' in window)) return Promise.resolve();
+    return new Promise((resolve) => {
+      const io = new IntersectionObserver((entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        resolve();
+      }, { rootMargin: '200px' });
+      io.observe(el);
+    });
+  }
+
   async function initViewPicker(el: HTMLElement) {
+    const hasCoords = () => Number.isFinite(parseFloat(el.dataset.mappickerInitialLat ?? ''))
+      && Number.isFinite(parseFloat(el.dataset.mappickerInitialLng ?? ''));
+    if (!hasCoords() || el.dataset.mappickerPending) return;
+    // MapLibre is the heaviest download on the page: leave it until the
+    // reader gets near the map. Coordinates that change meanwhile are read below.
+    el.dataset.mappickerPending = 'true';
+    await nearViewport(el);
+    delete el.dataset.mappickerPending;
+    if (!hasCoords()) return;
     const lat = parseFloat(el.dataset.mappickerInitialLat ?? '');
     const lng = parseFloat(el.dataset.mappickerInitialLng ?? '');
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     try {
       const maplibre = (await import('../lib/maplibre'));
       const map = new maplibre.Map({

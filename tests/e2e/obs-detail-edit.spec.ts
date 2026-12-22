@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openMissingObservation } from './fixtures/journey-helpers';
 
 // PR4 of the obs detail redesign — owner-edit smoke for the Details tab
 // of ObsManagePanel.astro.
@@ -27,7 +28,7 @@ async function forceShowManagePanel(page: import('@playwright/test').Page) {
 
 test.describe('obs detail owner edit — Details tab', () => {
   test('manage panel renders three tabs with Details active by default', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await expect(page.locator('[data-manage-panel]')).toBeVisible();
@@ -42,7 +43,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('Details tab exposes every required field', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await expect(page.locator('#m-observed-at')).toHaveAttribute('type', 'datetime-local');
@@ -57,7 +58,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('habitat select includes seeded options (cloud_forest etc.)', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     const opts = await page.locator('#m-habitat option').evaluateAll(
@@ -69,7 +70,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('clicking Location tab swaps panels and updates aria-selected', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-location').click();
@@ -80,7 +81,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('Location tab renders view + edit MapPickers with correct pickerIds', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-location').click();
@@ -101,7 +102,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('clicking Edit location opens the edit modal in modal mode', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-location').click();
@@ -115,7 +116,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('Edit modal "Use this location" button is initially disabled', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-location').click();
@@ -126,7 +127,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('left-aside Edit location button switches to the Location tab', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
     await page.evaluate(() => {
       const btn = document.getElementById('obs-edit-location-btn') as HTMLButtonElement | null;
@@ -152,7 +153,7 @@ test.describe('obs detail owner edit — Details tab', () => {
     // location"). The wireManagePanelLocation handler is registered in
     // the page script under `viewerIsObserver`, which doesn't fire on a
     // junk obs id; instead we assert the event contract is sound.
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     const eventReceived = await page.evaluate(() => {
@@ -176,7 +177,7 @@ test.describe('obs detail owner edit — Details tab', () => {
   });
 
   test('keyboard ArrowRight cycles through tabs (WAI-ARIA tabs pattern)', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-details').focus();
@@ -266,7 +267,7 @@ test.describe('obs detail owner edit — Details tab', () => {
 // session; that env var is unset in CI today.
 test.describe('obs detail owner edit — Photos tab', () => {
   test('Photos tab exposes thumbnail grid, add-photo button, and a hidden file input', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-photos').click();
@@ -291,7 +292,7 @@ test.describe('obs detail owner edit — Photos tab', () => {
   // fires under viewerIsObserver. The DOM-contract test path doesn't
   // trigger it, so this assertion is gated on a real owner session.
   (process.env.E2E_OWNER_SESSION ? test : test.skip)('add-photo button click triggers the hidden file input picker', async ({ page }) => {
-    await page.goto(`/share/obs/?id=${SAMPLE_ID}`);
+    await openMissingObservation(page, SAMPLE_ID);
     await forceShowManagePanel(page);
 
     await page.locator('#m-tab-photos').click();

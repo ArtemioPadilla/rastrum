@@ -272,5 +272,6 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
   langTog?.addEventListener('click', () => {
     const target = langTog.dataset.targetLang;
     if (target) localStorage.setItem('rastrum.lang', target);
+    langTog.href = langTog.pathname + location.search + location.hash;
   });
 </script>

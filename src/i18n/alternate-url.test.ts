@@ -41,9 +41,11 @@ describe('getAlternateUrl', () => {
     expect(getAlternateUrl('/auth/callback/', 'en')).toBe('/auth/callback/');
   });
 
-  it('returns locale-less paths unchanged (share obs)', () => {
-    expect(getAlternateUrl('/share/obs/', 'es')).toBe('/share/obs/');
-    expect(getAlternateUrl('/share/obs/', 'en')).toBe('/share/obs/');
+  it('pairs the two observation pages', () => {
+    for (const page of ['/share/obs/', '/share/obs/en/']) {
+      expect(getAlternateUrl(page, 'es')).toBe('/share/obs/');
+      expect(getAlternateUrl(page, 'en')).toBe('/share/obs/en/');
+    }
   });
   it('translates the prefix of dynamic children (species, settings tabs)', () => {
     expect(getAlternateUrl('/en/species/puma-concolor/', 'es')).toBe('/es/especies/puma-concolor/');

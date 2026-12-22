@@ -266,7 +266,9 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           if (!res.ok) {
             // PlantNet 404 = "not a plant" or quota hint — expected, not a real error.
             var isPlantNetExpected = res.status === 404 && urlStr.indexOf('my-api.plantnet.org') !== -1;
-            if (!isPlantNetExpected) {
+            // A HEAD request asks whether something exists; 404 is an answer.
+            var isMissingProbe = res.status === 404 && method.toUpperCase() === 'HEAD';
+            if (!isPlantNetExpected && !isMissingProbe) {
               diag.network.push({
                 ts: new Date().toISOString(),
                 method: method.toUpperCase(),

@@ -30,8 +30,8 @@ const tr = t(lang);
 const page = tr.explore_pages.species;
 const sc = (tr as unknown as { species_card: Record<string, string> }).species_card ?? {};
 const eh = (tr as unknown as { explore_species_hero: Record<string, string> }).explore_species_hero ?? {};
-// Share route is locale-neutral: src/pages/share/obs/index.astro is the
-// only file. Building it as `/${lang}/share/obs/` 404s in production.
+// Observation links are locale-neutral (the page picks the language itself).
+// Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
 const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/`;
 ---
