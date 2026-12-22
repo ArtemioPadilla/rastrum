@@ -63,6 +63,7 @@ describe('static build never reads the Supabase service-role key', () => {
     expect(rel).toEqual(expect.arrayContaining([
       'scripts/sitemap-hreflang.js',
       'scripts/verify-sitemap.mjs',
+      'scripts/verify-internal-links.mjs',
       'scripts/fetch-about-stats.ts',
       'scripts/generate-og.ts',
     ]));

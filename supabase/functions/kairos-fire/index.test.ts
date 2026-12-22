@@ -82,7 +82,18 @@ interface KWorld {
   rpcByTrigger?: Record<string, boolean>;
   deviceTz?: string;
   profileTz?: string;
+  /** day3_nudge rows already in kairos_subscriptions; runs append to it */
+  day3Records?: string[];
+  /** the day3_nudge read / write fails */
+  failDay3Read?: boolean;
+  failDay3Write?: boolean;
 }
+
+// The kinds the database accepts, read from the schema's CHECK so the fake
+// rejects what production rejects (23514).
+const SCHEMA = Deno.readTextFileSync(new URL('../../../docs/specs/infra/supabase-schema.sql', import.meta.url));
+const KIND_CHECK = [...SCHEMA.matchAll(/ADD CONSTRAINT kairos_subscriptions_kind_check\s+CHECK \(kind IN \(([^)]*)\)\)/g)].at(-1)?.[1] ?? '';
+const ALLOWED_KINDS = new Set([...KIND_CHECK.matchAll(/'([a-z_0-9]+)'/g)].map((m) => m[1]));
 
 const UID = 'u1';
 // A moment inside the golden-hour prompt window at the fallback location.
@@ -92,6 +103,9 @@ const GOLDEN = new Date(SUNSET.getTime() - 20 * 60_000);
 async function runKairos(w: KWorld, now = GOLDEN) {
   const keys = await vapidKeys();
   const sent: string[] = [];
+  /** record:<uid> / send:<endpoint>, in order */
+  const log: string[] = [];
+  w.day3Records ??= [];
   const rpcCalls: Array<Record<string, unknown>> = [];
   const errors: Array<Record<string, unknown>> = [];
   const sink: ErrorSinkClient = { from: () => ({ insert: (row) => { errors.push(row); return Promise.resolve({ error: null }); } }) };
@@ -123,7 +137,25 @@ async function runKairos(w: KWorld, now = GOLDEN) {
       return ok(ids.map((id) => ({ id, notification_prefs: w.prefs?.[id] ?? {}, timezone: w.profileTz ?? null })));
     }
     if (table === 'kairos_subscriptions' && req.method === 'GET') {
-      return ok(u.searchParams.get('kind') === 'eq.day3_nudge' ? [] : (w.subs ?? []));
+      if (u.searchParams.get('kind') === 'eq.day3_nudge') {
+        if (w.failDay3Read) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
+        return ok(w.day3Records!.map((user_id) => ({ user_id, last_sent_at: '2026-12-20T00:00:00Z' })));
+      }
+      return ok(w.subs ?? []);
+    }
+    if (table === 'kairos_subscriptions' && req.method === 'POST') {
+      const body = await req.json();
+      const rows = Array.isArray(body) ? body : [body];
+      for (const row of rows) {
+        if (!ALLOWED_KINDS.has(row.kind)) {
+          return new Response(JSON.stringify({ code: '23514', message: 'violates check constraint "kairos_subscriptions_kind_check"' }), { status: 400, headers: { 'content-type': 'application/json' } });
+        }
+      }
+      if (w.failDay3Write && rows.some((r) => r.kind === 'day3_nudge')) {
+        return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      }
+      for (const row of rows) if (row.kind === 'day3_nudge') { w.day3Records!.push(row.user_id); log.push(`record:${row.user_id}`); }
+      return new Response(null, { status: 201 });
     }
     if (table === 'kairos_subscriptions') return new Response(null, { status: 204 });
     if (table === 'push_subscriptions') {
@@ -138,12 +170,12 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
   try {
-    const send = (endpoint: string) => { sent.push(endpoint); return Promise.resolve({ ok: true, status: 201 }); };
+    const send = (endpoint: string) => { sent.push(endpoint); log.push(`send:${endpoint}`); return Promise.resolve({ ok: true, status: 201 }); };
     const res = await handler(
       new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }),
       { send: send as never, now: () => now },
     );
-    return { status: res.status, body: await res.json(), sent, rpcCalls, errors };
+    return { status: res.status, body: await res.json(), sent, rpcCalls, errors, log };
   } finally {
     globalThis.fetch = original;
     setErrorSinkClientForTests(undefined);
@@ -217,4 +249,42 @@ Deno.test('kairos-fire: quiet hours use the profile timezone when the device has
 
 Deno.test('kairos-fire: every kind maps to its Profile → Notifications toggle', () => {
   assertEquals(KAIROS_TRIGGER, { golden_hour: 'kairos_golden_hour', after_rain: 'after_rain', lunar_event: 'lunar_event' });
+});
+
+// ── day-3 nudge: one-time, recorded before it is sent ──
+
+Deno.test('kairos-fire: day3_nudge is an allowed kind in the schema CHECK', () => {
+  assertEquals(ALLOWED_KINDS.has('day3_nudge'), true);
+});
+
+Deno.test('kairos-fire: the day-3 nudge is recorded before it is sent, and sent once', async () => {
+  const w: KWorld = { day3: ['d1'], rpc: true };
+  const first = await runKairos(w);
+  assertEquals(first.log, ['record:d1', 'send:https://push.test/d1']);
+  assertEquals(first.body.day3_sent, 1);
+  // The cron fires again 15 minutes later (and the next day): nothing more.
+  const again = await runKairos(w, new Date(GOLDEN.getTime() + 15 * 60_000));
+  assertEquals(again.sent, []);
+  const nextDay = await runKairos(w, new Date(GOLDEN.getTime() + 24 * 60 * 60_000));
+  assertEquals(nextDay.sent, []);
+});
+
+Deno.test('kairos-fire: if the record cannot be written, nothing is sent and it is reported', async () => {
+  const r = await runKairos({ day3: ['d1'], rpc: true, failDay3Write: true });
+  assertEquals(r.sent, []);
+  assertEquals(r.body.day3_record_errors, 1);
+  assertEquals(r.errors.map((e) => e.code), ['day3_record_failed']);
+  assertEquals(JSON.stringify(r.errors).includes('d1'), false);
+});
+
+Deno.test('kairos-fire: if earlier sends cannot be read, no day-3 nudge goes out', async () => {
+  const r = await runKairos({ day3: ['d1', 'd2'], rpc: true, failDay3Read: true });
+  assertEquals(r.sent, []);
+  assertEquals(r.errors.map((e) => e.code), ['day3_record_failed']);
+});
+
+Deno.test('kairos-fire: a nudge turned off writes no record', async () => {
+  const w: KWorld = { day3: ['d1'], rpc: false };
+  const r = await runKairos(w);
+  assertEquals([r.sent, r.log, w.day3Records], [[], [], []]);
 });

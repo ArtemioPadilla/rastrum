@@ -17,8 +17,10 @@ export function cardActions(state: CardState): CardAction[] {
       return ['adopt', 'dismiss'];
     case 'S3':
       return ['other', 'review'];
-    case 'S0':
+    // A confident result can still be wrong, and nothing is saved yet.
     case 'S1a':
+      return ['other'];
+    case 'S0':
       return [];
   }
 }

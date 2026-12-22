@@ -66,7 +66,7 @@ const PUBLIC_SURFACES = [
   'src/components/PublicProfileViewV2.astro',
   'src/components/ExploreRecentView.astro',
   'src/components/DiscoverFeedView.astro',
-  'src/pages/share/obs/index.astro',
+  'src/lib/share-obs/query.ts',
   'src/components/Comments.astro',
   'src/components/FollowersView.astro',
   'src/components/FollowingView.astro',

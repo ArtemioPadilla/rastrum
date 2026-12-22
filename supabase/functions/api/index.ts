@@ -132,9 +132,10 @@ export async function handler(req: Request): Promise<Response> {
 
     // Attach identification if scientific_name provided
     if (body.scientific_name && obs?.id) {
+      // identifications has no identifier column: the identifier is the
+      // observation's observer (the token's user, set above).
       const { error: idErr } = await supabase.from('identifications').insert({
         observation_id: obs.id,
-        identifier_id: auth.user_id,
         scientific_name: body.scientific_name,
         source: 'human',
         confidence: 1.0,

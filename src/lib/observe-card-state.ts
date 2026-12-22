@@ -11,6 +11,7 @@ const ACCEPT_THRESHOLD = 0.7;
 
 export interface IdResult {
   scientificName: string;
+  commonName?: string | null;
   confidence: number;
   source: string;
   /** The source's confidence ceiling from the identifier registry. */

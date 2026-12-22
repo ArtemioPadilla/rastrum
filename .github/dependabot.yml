@@ -23,6 +23,12 @@ updates:
     commit-message:
       prefix: chore(deps)
     groups:
+      # Pairs that only install together: a major of one alone is an
+      # ERESOLVE, so its PR could never go green.
+      vitest:
+        patterns: [vitest, '@vitest/*']
+      size-limit:
+        patterns: [size-limit, '@size-limit/*']
       npm-minor-patch:
         update-types: [minor, patch]
 

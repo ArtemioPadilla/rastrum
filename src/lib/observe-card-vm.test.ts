@@ -30,7 +30,7 @@ describe('buildCardViewModel', () => {
     expect(vm.state).toBe('S1a');
     expect(vm.sovereignty).toBe('upgrade-primary');
     expect(vm.headline).toBe('Quercus rugosa');
-    expect(vm.sourceLabel).toBe('plantnet · 94%');
+    expect(vm.sourceLabel).toBe('PlantNet · 94%');
   });
 
   it('S1b headline/source come from the provisional when there is no cloud', () => {
@@ -41,7 +41,7 @@ describe('buildCardViewModel', () => {
     expect(vm.state).toBe('S1b');
     expect(vm.sovereignty).toBe('none');
     expect(vm.headline).toBe('Quercus sp.');
-    expect(vm.sourceLabel).toBe('onnx_efficientnet_lite0 · 31%');
+    expect(vm.sourceLabel).toBe('EfficientNet-Lite0 · 31%');
   });
 
   it('S2prime keeps the observer headline; sovereignty is parallel-suggestion', () => {
@@ -75,6 +75,6 @@ describe('buildCardViewModel', () => {
       ...base,
       cloud: { scientificName: 'X', confidence: 0.666, source: 'claude_haiku', confidenceCeiling: 1 },
     });
-    expect(vm.sourceLabel).toBe('claude_haiku · 67%');
+    expect(vm.sourceLabel).toBe('Claude Haiku · 67%');
   });
 });

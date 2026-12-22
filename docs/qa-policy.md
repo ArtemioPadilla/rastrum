@@ -124,6 +124,7 @@ Snapshot as of 2026-05-13 (`main` branch protection):
 | `nightly-smoke`          | Runs against production, not the PR SHA. |
 | `vision-providers-smoke` | Depends on third-party APIs; flake budget is the providers', not ours. |
 | `db-advisor-smoke`       | Supabase advisor output is a moving target; useful signal, wrong shape for a gate. |
+| `contracts` (`db-validate.yml`) | New (2026-12): plpgsql_check + client/schema contract against allowlists that only shrink. Promote to required once it has run clean on 30 PRs. |
 
 ---
 

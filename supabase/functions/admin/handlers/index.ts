@@ -23,6 +23,7 @@ import { badgeRevokeHandler } from './badge-revoke.ts';
 import { taxonRecomputeRarityHandler } from './taxon-recompute-rarity.ts';
 import { taxonToggleConservationHandler } from './taxon-toggle-conservation.ts';
 import { featureFlagToggleHandler } from './feature-flag-toggle.ts';
+import { poolApproveHandler } from './pool-approve.ts';
 import { proposalCreateHandler } from './proposal-create.ts';
 import { proposalApproveHandler } from './proposal-approve.ts';
 import { proposalRejectHandler } from './proposal-reject.ts';
@@ -81,4 +82,5 @@ export const HANDLERS: Record<string, ActionHandler<unknown>> = {
   'user.merge': userMergeHandler as unknown as ActionHandler<unknown>,
   'expert_app.approve': expertAppApproveHandler as unknown as ActionHandler<unknown>,
   'expert_app.reject':  expertAppRejectHandler  as unknown as ActionHandler<unknown>,
+  'pool.approve': poolApproveHandler as unknown as ActionHandler<unknown>,
 };

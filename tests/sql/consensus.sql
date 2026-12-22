@@ -9,7 +9,9 @@
 -- else (including auto-accrued, unverified expertise) 1.0; a unique top score >= 2.0 with >= 2
 -- validators promotes the primary row; the research-grade floor (confidence
 -- >= 0.4, enforce_rg_quality_trigger) still blocks promotion; karma is paid
--- once, on an actual promotion, and never on a repeated call.
+-- once, on an actual promotion, and never on a repeated call. The
+-- validator account-age bar (research_grade_validator_bar) is covered by
+-- cases 8-13; the fixtures of cases 1-7 are established accounts.
 --
 -- Run by db-validate.yml after the schema apply:
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/consensus.sql
@@ -53,6 +55,8 @@ BEGIN
   INSERT INTO public.user_expertise (user_id, taxon_id, verified_at) VALUES (ex, g, now());
   -- Unverified expertise on the same ancestor, as award_karma accrues it.
   INSERT INTO public.user_expertise (user_id, taxon_id) VALUES ('c0c00000-0000-0000-0000-0000000000e2', g);
+  -- Established accounts, past the research-grade account-age bar.
+  UPDATE public.users SET created_at = now() - interval '30 days' WHERE id::text LIKE 'c0c00000-%';
 END $$;
 
 -- Helper fixture per case: observation with a machine primary row.
@@ -188,8 +192,11 @@ DO $$
 DECLARE
   n bigint;
 BEGIN
+  -- The observation's own +1 for being created names it too; only what
+  -- recompute_consensus pays counts here.
   SELECT count(*) INTO n FROM public.karma_events
-   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a5';
+   WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000a5'
+     AND reason <> 'observation_synced';
   IF n <> 0 THEN
     RAISE EXCEPTION 'FAIL [consensus winner_not_primary]: % karma_events paid without a promotion', n;
   END IF;
@@ -226,6 +233,157 @@ BEGIN
   END IF;
 END $$;
 
-DO $$ BEGIN RAISE NOTICE 'consensus suite: 7 of 7 cases passed'; END $$;
+-- Cases 8-13: the validator account-age bar. Accounts: n1, n2 new (today);
+-- o1..o4 established (30 days); xp new but holds the expert role. One
+-- observation per case, primary = s at 0.80, agreeing votes on s.
+DO $$
+DECLARE
+  observer CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000f0';
+  s CONSTANT uuid := 'c0c00000-0000-0000-0000-000000000002';
+  u record;
+  c record;
+BEGIN
+  FOR u IN SELECT * FROM (VALUES
+      ('c0c00000-0000-0000-0000-0000000000b1'::uuid, 'n1', 0),
+      ('c0c00000-0000-0000-0000-0000000000b2'::uuid, 'n2', 0),
+      ('c0c00000-0000-0000-0000-0000000000b3'::uuid, 'o1', 30),
+      ('c0c00000-0000-0000-0000-0000000000b4'::uuid, 'o2', 30),
+      ('c0c00000-0000-0000-0000-0000000000b5'::uuid, 'o3', 30),
+      ('c0c00000-0000-0000-0000-0000000000b6'::uuid, 'o4', 30),
+      ('c0c00000-0000-0000-0000-0000000000b7'::uuid, 'xp', 0)
+    ) AS t(id, name, age_days)
+  LOOP
+    INSERT INTO auth.users (id, email) VALUES (u.id, 'cons-bar-' || u.name || '@test.rastrum') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username, display_name) VALUES (u.id, 'cons_bar_' || u.name, u.name)
+      ON CONFLICT (id) DO NOTHING;
+    UPDATE public.users SET created_at = now() - make_interval(days => u.age_days) WHERE id = u.id;
+  END LOOP;
+  INSERT INTO public.user_roles (user_id, role) VALUES ('c0c00000-0000-0000-0000-0000000000b7', 'expert');
+
+  FOR c IN SELECT * FROM (VALUES
+      ('c0c00000-0000-0000-0000-0000000000c1'::uuid, ARRAY['b1','b2']),  -- two new
+      ('c0c00000-0000-0000-0000-0000000000c2'::uuid, ARRAY['b1','b3']),  -- new + old
+      ('c0c00000-0000-0000-0000-0000000000c3'::uuid, ARRAY['b3','b4']),  -- two old
+      ('c0c00000-0000-0000-0000-0000000000c4'::uuid, ARRAY['b7','b5']),  -- expert (new) + old
+      ('c0c00000-0000-0000-0000-0000000000c5'::uuid, ARRAY['b2','b6'])   -- new + old, then a third
+    ) AS t(id, voters)
+  LOOP
+    INSERT INTO public.observations (id, observer_id, sync_status) VALUES (c.id, observer, 'synced');
+    INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary)
+      VALUES (c.id, s, 0.80, 'claude_haiku', true);
+    INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by)
+      SELECT c.id, s, 0.9, 'human', false, ('c0c00000-0000-0000-0000-0000000000' || v)::uuid
+        FROM unnest(c.voters) v;
+    PERFORM public.recompute_consensus(c.id);
+  END LOOP;
+END $$;
+
+DO $$
+DECLARE
+  rg record;
+BEGIN
+  FOR rg IN
+    SELECT o.id, o.k, o.want,
+           coalesce((SELECT i.is_research_grade FROM public.identifications i
+                      WHERE i.observation_id = o.id AND i.is_primary), false) AS got,
+           (SELECT count(*) FROM public.karma_events k
+             WHERE k.observation_id = o.id AND k.reason <> 'observation_synced') AS paid
+      FROM (VALUES
+        ('c0c00000-0000-0000-0000-0000000000c1'::uuid, 'two new accounts cannot promote',     false),
+        ('c0c00000-0000-0000-0000-0000000000c2'::uuid, 'one new + one old cannot promote',    false),
+        ('c0c00000-0000-0000-0000-0000000000c3'::uuid, 'two old accounts promote',            true),
+        ('c0c00000-0000-0000-0000-0000000000c4'::uuid, 'an expert + one old promote',         true),
+        ('c0c00000-0000-0000-0000-0000000000c5'::uuid, 'one new + one old cannot promote',    false)
+      ) AS o(id, k, want)
+  LOOP
+    IF rg.got IS DISTINCT FROM rg.want THEN
+      RAISE EXCEPTION 'FAIL [consensus rg_bar]: %: research grade is %', rg.k, rg.got;
+    END IF;
+    IF NOT rg.want AND rg.paid > 0 THEN
+      RAISE EXCEPTION 'FAIL [consensus rg_bar]: %: % karma events paid without a promotion', rg.k, rg.paid;
+    END IF;
+  END LOOP;
+END $$;
+
+-- Case 12: a third, established validator agrees; the next
+-- recompute_consensus (SuggestIdModal calls it after each suggestion)
+-- promotes.
+DO $$
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary, validated_by)
+  VALUES ('c0c00000-0000-0000-0000-0000000000c5', 'c0c00000-0000-0000-0000-000000000002', 0.9, 'human', false,
+          'c0c00000-0000-0000-0000-0000000000b5');
+  PERFORM public.recompute_consensus('c0c00000-0000-0000-0000-0000000000c5');
+  IF NOT (SELECT is_research_grade FROM public.identifications
+           WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000c5' AND is_primary) THEN
+    RAISE EXCEPTION 'FAIL [consensus rg_bar third_vote]: a third established validator did not promote';
+  END IF;
+END $$;
+
+-- Case 13: the new account in c2 comes of age; the daily recheck promotes,
+-- and a second run changes nothing.
+DO $$
+DECLARE
+  k_before bigint;
+  k_after  bigint;
+BEGIN
+  UPDATE public.users SET created_at = now() - interval '7 days 1 hour'
+   WHERE id = 'c0c00000-0000-0000-0000-0000000000b1';
+  PERFORM public.recheck_pending_research_grade();
+  IF NOT (SELECT is_research_grade FROM public.identifications
+           WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000c2' AND is_primary) THEN
+    RAISE EXCEPTION 'FAIL [consensus rg_bar recheck]: the account came of age but the recheck did not promote';
+  END IF;
+  SELECT count(*) INTO k_before FROM public.karma_events WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000c2';
+  PERFORM public.recheck_pending_research_grade();
+  SELECT count(*) INTO k_after FROM public.karma_events WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000c2';
+  IF k_after <> k_before THEN
+    RAISE EXCEPTION 'FAIL [consensus rg_bar recheck]: a second recheck paid % more karma events', k_after - k_before;
+  END IF;
+  -- Case 13b: an account that is still new is not picked up (c1: n1 is now
+  -- of age, n2 is not; c1 stays below the bar).
+  IF (SELECT is_research_grade FROM public.identifications
+       WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000c1' AND is_primary) THEN
+    RAISE EXCEPTION 'FAIL [consensus rg_bar recheck]: promoted with one established validator';
+  END IF;
+END $$;
+
+-- Case 14: the recheck is not limited to recent birthdays, so a missed run
+-- only delays a promotion. (The 0.30 floor case is not selected at all.)
+DO $$
+DECLARE
+  k_before bigint;
+BEGIN
+  -- c1: n2 came of age long ago, well past any look-back window.
+  UPDATE public.users SET created_at = now() - interval '60 days'
+   WHERE id = 'c0c00000-0000-0000-0000-0000000000b2';
+  PERFORM public.recheck_pending_research_grade();
+  IF NOT (SELECT is_research_grade FROM public.identifications
+           WHERE observation_id = 'c0c00000-0000-0000-0000-0000000000c1' AND is_primary) THEN
+    RAISE EXCEPTION 'FAIL [consensus rg_bar recheck]: a long-established pair was never rechecked';
+  END IF;
+END $$;
+
+-- Case 15: when the bar holds a flag back, other columns in the same UPDATE
+-- still change.
+DO $$
+DECLARE
+  obs CONSTANT uuid := 'c0c00000-0000-0000-0000-0000000000c6';
+  r record;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, sync_status)
+  VALUES (obs, 'c0c00000-0000-0000-0000-0000000000f0', 'synced');
+  INSERT INTO public.identifications (observation_id, taxon_id, confidence, source, is_primary)
+  VALUES (obs, 'c0c00000-0000-0000-0000-000000000002', 0.80, 'claude_haiku', true);
+  UPDATE public.identifications SET is_research_grade = true, confidence = 0.85
+   WHERE observation_id = obs AND is_primary;
+  SELECT is_research_grade, confidence INTO r FROM public.identifications
+   WHERE observation_id = obs AND is_primary;
+  IF r.is_research_grade OR r.confidence <> 0.85 THEN
+    RAISE EXCEPTION 'FAIL [consensus rg_bar]: held-back flag %, confidence %', r.is_research_grade, r.confidence;
+  END IF;
+END $$;
+
+DO $$ BEGIN RAISE NOTICE 'consensus suite: 15 of 15 cases passed'; END $$;
 
 ROLLBACK;

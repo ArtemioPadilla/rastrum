@@ -64,13 +64,16 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import {
+  fetchAllPages, keysFromUrl, likeContains, OTHER_REFERENCES, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey,
+} from '../_shared/r2-media-keys.ts';
+
+export { fetchAllPages, keysFromUrl, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey };
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 export const SOFT_DELETE_MIN_DAYS = 7;
 export const ORPHAN_MIN_DAYS = 30;
-/** Hosts whose URL paths are keys in our bucket. */
-export const R2_PUBLIC_HOSTS = new Set(['media.rastrum.org']);
 export const MAX_DELETES = 500;
 /** Delete-mode default for the first weeks; GC_MAX_DELETES can change it (≤ 500). */
 export const DELETE_MODE_DEFAULT_MAX = 50;
@@ -86,7 +89,6 @@ export const PENDING_SYNC_MIN_DAYS = 180;
 export const MAX_ORPHAN_CHECKS = 1000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const PREFIXES = ['observations/', 'avatars/'] as const;
-const PAGE = 1000;
 const MAX_RETRIES = 2;
 const RETRY_DELAY_MS = 500;
 
@@ -351,23 +353,6 @@ export async function purgeR2Object(cfg: R2Config, key: string, doFetch: typeof 
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/**
- * Extract the R2 object key from a media_files.url value.
- * URLs look like: https://media.rastrum.org/observations/<obs-id>/<blob-id>.jpg
- * The key is the path after the host: observations/<obs-id>/<blob-id>.jpg
- */
-export function r2KeyFromUrl(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    // Strip leading slash from pathname
-    const key = parsed.pathname.replace(/^\//, '');
-    return key || null;
-  } catch {
-    // Bare key (no protocol) — return as-is if it looks like a path
-    if (url.includes('/') && !url.startsWith('http')) return url;
-    return null;
-  }
-}
 
 // ── Pure planning ─────────────────────────────────────────────────────────────
 
@@ -406,34 +391,6 @@ export function cutoffFor(now: Date, days: number): Date {
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 }
 
-export interface OwnedKey {
-  key: string;
-  /** Which id the folder matched; 'observation' folders need a users check. */
-  via: 'observer' | 'observation';
-  folderId: string;
-}
-
-/** The bucket key this row owns behind `url`, or null when the URL is on
- *  another host or outside the row's own observations/<obs|observer>/ path. */
-export function ownedKey(url: string, row: Pick<SoftDeletedRow, 'observation_id' | 'observer_id'>): OwnedKey | null {
-  let key: string | null;
-  if (/^https?:\/\//i.test(url)) {
-    let host: string;
-    try { host = new URL(url).host.toLowerCase(); } catch { return null; }
-    if (!R2_PUBLIC_HOSTS.has(host)) return null;
-    key = r2KeyFromUrl(url);
-  } else {
-    key = url.replace(/^\/+/, '');
-  }
-  if (!key || key.includes('..')) return null;
-  if (row.observer_id && key.startsWith(`observations/${row.observer_id}/`)) {
-    return { key, via: 'observer', folderId: row.observer_id };
-  }
-  if (row.observation_id && key.startsWith(`observations/${row.observation_id}/`)) {
-    return { key, via: 'observation', folderId: row.observation_id };
-  }
-  return null;
-}
 
 /** Rows soft-deleted at least SOFT_DELETE_MIN_DAYS ago, with the keys they
  *  own (deletable) and how many of their URLs were foreign (never touched). */
@@ -498,19 +455,6 @@ export function expiredTrash(objects: R2Object[], now: Date, days = TRASH_RETENT
 }
 
 /** Read every page; throws on the first error (callers fail closed). */
-export async function fetchAllPages<T>(
-  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-  size = PAGE,
-): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += size) {
-    const { data, error } = await page(from, from + size - 1);
-    if (error) throw new Error('reference read failed');
-    const rows = data ?? [];
-    out.push(...rows);
-    if (rows.length < size) return out;
-  }
-}
 
 // ── Runner (I/O injected) ─────────────────────────────────────────────────────
 
@@ -731,26 +675,8 @@ type Db = any;
 
 /** LIKE pattern matching the key anywhere in the column (query strings,
  *  other hosts): a false match only keeps an object, never deletes one. */
-function likeContains(key: string): string {
-  return '%' + key.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
-}
 
-/** Every R2 key a stored URL may point at: its path, plus any
- *  observations/… or avatars/… segment inside a longer path. */
-export function keysFromUrl(u: string): string[] {
-  const out = new Set<string>();
-  const k = r2KeyFromUrl(u);
-  if (k) out.add(k);
-  for (const m of u.matchAll(/(?:observations|avatars)\/[^?#\s"]+/g)) out.add(m[0]);
-  return [...out];
-}
 
-const OTHER_REFERENCES: Array<{ table: string; column: string }> = [
-  { table: 'users', column: 'avatar_url' },
-  { table: 'featured_observers', column: 'custom_photo_url' },
-  { table: 'institutions', column: 'logo_url' },
-  { table: 'badges', column: 'art_url' },
-];
 
 export function supabaseStore(db: Db): GcStore {
   const countMatches = async (table: string, column: string, key: string, excludeMediaId?: string): Promise<number> => {

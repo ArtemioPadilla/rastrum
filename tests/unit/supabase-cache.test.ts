@@ -48,9 +48,14 @@ describe('getCachedSession', () => {
   });
 
   it('returns same session on second call without calling getSession again', async () => {
-    const session = await getCachedSession() as { access_token: string } | null;
-    expect(session?.access_token).toBe('tok-1');
-    // getSession should have been called exactly once across both calls
+    // Own fresh module: mock call counts don't carry over from another test.
+    vi.resetModules();
+    mockGetSession.mockClear();
+    const { getCachedSession: fresh } = await import('../../src/lib/supabase');
+    const first = await fresh();
+    const second = await fresh();
+    expect((first as { access_token: string }).access_token).toBe('tok-1');
+    expect(second).toBe(first);
     expect(mockGetSession).toHaveBeenCalledTimes(1);
   });
 });
@@ -74,9 +79,14 @@ describe('getCachedUser', () => {
   });
 
   it('returns same user on second call without calling getUser again', async () => {
-    const user = await getCachedUser() as { id: string } | null;
-    expect(user?.id).toBe('u1');
-    // getUser should have been called exactly once across both calls
+    // Own fresh module: mock call counts don't carry over from another test.
+    vi.resetModules();
+    mockGetUser.mockClear();
+    const { getCachedUser: fresh } = await import('../../src/lib/supabase');
+    const first = await fresh();
+    const second = await fresh();
+    expect((first as { id: string }).id).toBe('u1');
+    expect(second).toBe(first);
     expect(mockGetUser).toHaveBeenCalledTimes(1);
   });
 });

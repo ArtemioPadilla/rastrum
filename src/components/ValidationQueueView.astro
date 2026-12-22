@@ -85,6 +85,7 @@ const sharePathBase = '/share/obs/';
 <SuggestIdModal lang={lang} />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { sourceTrustRank } from '../lib/source-trust';
   import type { ValidationQueueRow } from '../lib/types';
@@ -381,7 +382,7 @@ const sharePathBase = '/share/obs/';
         setupFilterBar();
         renderList();
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = errorMessage(err);
         const errEl = document.getElementById('vq-error');
         if (errEl) {
           errEl.textContent = (root.dataset.labelError ?? 'Error') + ' (' + msg + ')';

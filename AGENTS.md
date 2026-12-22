@@ -110,7 +110,7 @@ src/
 ├── pages/{en,es}/          Locale-paired routes. /en/observe ↔ /es/observar;
 │                           explore subroutes: /explore/{recent,watchlist,species}
 ├── pages/auth/callback.astro  Language-neutral OAuth/PKCE landing page
-├── pages/share/obs/        Public OG-card observation viewer
+├── pages/share/obs/        Observation page: index (Spanish + neutral address) and en
 └── env.d.ts                Typed import.meta.env
 
 supabase/

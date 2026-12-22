@@ -518,8 +518,12 @@ export function getAlternateUrl(currentPath: string, targetLang: 'en' | 'es'): s
   const segments = pathWithoutBase.split('/').filter(Boolean);
   const currentLang = segments[0];
 
-  // Locale-less paths (e.g. /auth/callback/, /share/obs/) — these are
-  // language-neutral transit/share routes; alternate is itself.
+  // An observation: /share/obs/ is the neutral address and the Spanish page.
+  if (segments[0] === 'share' && segments[1] === 'obs') {
+    return `${base}/share/obs/${targetLang === 'en' ? 'en/' : ''}`;
+  }
+
+  // Locale-less paths (e.g. /auth/callback/): alternate is itself.
   if (currentLang !== 'en' && currentLang !== 'es') {
     const trailing = pathWithoutBase.endsWith('/') ? '' : '/';
     return `${base}${pathWithoutBase}${trailing}`;

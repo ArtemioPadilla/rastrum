@@ -413,7 +413,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     }
 
     // PostHog
-    try { window.posthog?.capture('discover_feed_viewed', { user_id: user.id }); } catch { /* noop */ }
+    try { window.posthog?.capture('discover_feed_viewed'); } catch { /* noop */ }
   }
 
   if (document.readyState === 'loading') {

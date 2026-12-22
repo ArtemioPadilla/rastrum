@@ -136,6 +136,7 @@ const stringsJson = JSON.stringify({
 <noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { loadIsoCountries } from '../lib/community';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
@@ -479,7 +480,7 @@ const stringsJson = JSON.stringify({
       }
     } catch (err) {
       loadingEl.classList.add('hidden');
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       loadingEl.textContent = msg;
       loadingEl.classList.remove('hidden');
     }
