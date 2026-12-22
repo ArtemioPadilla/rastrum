@@ -12585,9 +12585,13 @@ GRANT EXECUTE ON FUNCTION public.count_distinct_observed_species() TO anon, auth
 -- Extend the kind CHECK constraint (drop + recreate idempotently).
 ALTER TABLE public.kairos_subscriptions
   DROP CONSTRAINT IF EXISTS kairos_subscriptions_kind_check;
+-- 'day3_nudge' is kairos-fire's record of the one-time day-3 nudge (written
+-- with opt_in = false before the push is sent; it is not a subscription).
+-- Kept in this one constraint: a later, wider re-add would fail on a second
+-- apply once day3_nudge rows exist.
 ALTER TABLE public.kairos_subscriptions
   ADD CONSTRAINT kairos_subscriptions_kind_check
-  CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event'));
+  CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event', 'day3_nudge'));
 
 -- weather_snapshots: one row per (geohash5, hour-bucket).
 -- Populated by enrich-environment; consumed by kairos-fire (after_rain).
