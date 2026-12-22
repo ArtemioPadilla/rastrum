@@ -41,3 +41,39 @@ for (const [path, sentence] of [
     await expect(page.locator('#obs2-save-btn')).toBeEnabled();
   });
 }
+
+// An observation kept on this device whose storage can't be read is not
+// "not on this device" (which reads as lost); and a stored sync error is
+// shown as what it means, not as the server's text.
+test('local observation: unreadable device storage is a load error, not "not found"', async ({ page }) => {
+  await page.addInitScript(() => {
+    indexedDB.open = (() => { throw new DOMException('Internal error opening backing store', 'UnknownError'); }) as never;
+  });
+  await page.goto('/en/profile/observations/local/?id=00000000-0000-4000-8000-000000000001');
+  await expect(page.locator('#local-obs-load-error')).toBeVisible();
+  await expect(page.locator('#local-obs-not-found')).toBeHidden();
+  await expect(page.locator('body')).not.toContainText('backing store');
+});
+
+test('local observation: a stored sync error is said plainly', async ({ page }) => {
+  const ID = '00000000-0000-4000-8000-000000000002';
+  await page.goto('/en/profile/observations/local/');
+  await page.evaluate((id) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('rastrum-v1');
+    open.onsuccess = () => {
+      const tx = open.result.transaction('observations', 'readwrite');
+      tx.objectStore('observations').put({
+        id, observer_kind: 'user', sync_status: 'error', sync_attempts: 2,
+        sync_error: 'permission denied for relation secret_table',
+        created_at: '2026-05-01T00:00:00Z', updated_at: '2026-05-01T00:00:00Z',
+        data: { id, createdAt: '2026-05-01T00:00:00Z', identification: { scientificName: '' }, location: { lat: 19, lng: -99 }, notes: null },
+      });
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+    open.onerror = () => reject(open.error);
+  }), ID);
+  await page.goto(`/en/profile/observations/local/?id=${ID}`);
+  await expect(page.locator('#local-obs-error')).toContainText("hasn't uploaded yet");
+  await expect(page.locator('body')).not.toContainText('secret_table');
+});

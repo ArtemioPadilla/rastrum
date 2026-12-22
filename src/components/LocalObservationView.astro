@@ -9,6 +9,7 @@
  * before deciding whether the row is recoverable.
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -28,6 +29,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
   <a href={obsListPath} class="text-sm text-zinc-600 dark:text-zinc-400 hover:underline">← {tr.profile.my_observations_title}</a>
 
   <div id="local-obs-loading" class="mt-6 text-sm text-zinc-600 dark:text-zinc-300">{lang === 'es' ? 'Cargando…' : 'Loading…'}</div>
+  <LoadError id="local-obs-load-error" lang={lang} class="mt-6" />
   <div id="local-obs-not-found" class="hidden mt-6 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-6 text-sm text-zinc-600 dark:text-zinc-300 text-center">
     {lang === 'es' ? 'No encontramos esa observación en este dispositivo.' : "We couldn't find that observation on this device."}
   </div>
@@ -61,7 +63,8 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
 </div>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { logLoadFailure, showLoadError } from '../lib/load-error';
+  import { actionFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   type Lang = 'en' | 'es';
   const root = document.querySelector<HTMLElement>('.rastrum-local-obs');
@@ -154,7 +157,8 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
     const errEl = document.getElementById('local-obs-error');
     const recAny = rec as unknown as { sync_error?: string | null };
     if (errWrap && errEl && recAny.sync_error) {
-      errEl.textContent = recAny.sync_error;
+      // What it means for the observation, not the server's own text.
+      errEl.textContent = savedNotUploadedMessage(recAny.sync_error);
       errWrap.classList.remove('hidden');
     }
 
@@ -172,11 +176,10 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
           showToast(isEs ? '¡Listo! Sincronizada.' : 'Synced.', 'ok');
           setTimeout(() => location.href = root!.dataset.obsList!, 1200);
         } else if (res.last_error) {
-          showToast((isEs ? 'No se pudo: ' : 'Sync failed: ') + res.last_error, 'err');
+          showToast(savedNotUploadedMessage(res.last_error), 'err');
         }
       } catch (err) {
-        const msg = errorMessage(err);
-        showToast((isEs ? 'No se pudo: ' : 'Sync failed: ') + msg, 'err');
+        showToast(savedNotUploadedMessage(err), 'err');
       } finally {
         retryBtn.disabled = false;
         retryBtn.textContent = root!.dataset.retryLabel ?? 'Retry';
@@ -197,18 +200,24 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
       });
       if (!ok) return;
       try {
-        await db.mediaBlobs.where('observation_id').equals(id).delete();
-        await db.observations.delete(id);
+        // One transaction: a failure part-way must not leave the observation
+        // on this device without its photos and recordings.
+        await db.transaction('rw', db.mediaBlobs, db.observations, async () => {
+          await db.mediaBlobs.where('observation_id').equals(id).delete();
+          await db.observations.delete(id);
+        });
         location.href = root!.dataset.obsList!;
       } catch (err) {
-        showToast((isEs ? 'Error al eliminar: ' : 'Delete failed: ') + (errorMessage(err)), 'err');
+        // Nothing was deleted (one transaction); say so plainly.
+        showToast(actionFailedMessage(err), 'err');
       }
     });
   }
 
   load().catch(err => {
-    console.error('[rastrum] local obs load failed', err);
+    // Not "not on this device": the device's storage could not be read.
+    logLoadFailure('local observation', err);
     document.getElementById('local-obs-loading')?.classList.add('hidden');
-    document.getElementById('local-obs-not-found')?.classList.remove('hidden');
+    showLoadError(document.getElementById('local-obs-load-error'), () => location.reload());
   });
 </script>

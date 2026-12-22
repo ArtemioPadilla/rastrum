@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  identifyFailedMessage, mediaRejectedMessage, saveFailedMessage, saveFailureKind, savedNotUploadedMessage,
+  actionFailedMessage, identifyFailedMessage, mediaRejectedMessage, saveFailedMessage, saveFailureKind, savedNotUploadedMessage,
 } from '../../src/lib/sync-notices';
 import en from '../../src/i18n/en.json';
 import es from '../../src/i18n/es.json';
@@ -31,6 +31,11 @@ describe('observe-flow sentences carry no error text', () => {
   it('a refused file says why and that it stayed on the device', () => {
     expect(mediaRejectedMessage('too_large', 'en')).toBe(en.observe.media_rejected_too_large);
     expect(mediaRejectedMessage('unsupported_type', 'es')).toBe(es.observe.media_rejected_unsupported);
+  });
+
+  it('a local action that failed is never read as a cancelled download', () => {
+    const aborted = Object.assign(new Error('Transaction aborted'), { name: 'AbortError' });
+    expect(actionFailedMessage(aborted, 'en')).toBe(en.common.action_error);
   });
 
   it('on-device steps say why when retrying will not help', () => {
@@ -83,5 +88,14 @@ describe('the person\'s identification is retried before the cascade takes over'
     // Its own counter, not sync_attempts (which network failures use up).
     expect(block).toMatch(/const idAttempts = record\.client_id_attempts \?\? 0;/);
     expect(block).toMatch(/afterClientIdFailure\(idAttempts\) === 'retry'\)\s*\{[\s\S]{0,300}?client_id_attempts: idAttempts \+ 1[\s\S]{0,200}?throw /);
+  });
+});
+
+// Discarding a local observation deleted its files and then the row, in two
+// steps: a failure between them left the observation without its photos.
+describe('discarding a local observation is all or nothing', () => {
+  it('deletes the files and the row in one transaction', () => {
+    const src = readFileSync('src/components/LocalObservationView.astro', 'utf8');
+    expect(src).toMatch(/db\.transaction\('rw', db\.mediaBlobs, db\.observations, async \(\) => \{\s*await db\.mediaBlobs\.where\('observation_id'\)\.equals\(id\)\.delete\(\);\s*await db\.observations\.delete\(id\);\s*\}\)/);
   });
 });
