@@ -1,5 +1,8 @@
 {
-  "lock": false,
+  "lock": {
+    "path": "./deno.lock",
+    "frozen": true
+  },
   "imports": {
     "@aws-sdk/client-s3": "./_vendor/aws-client-s3.ts",
     "@aws-sdk/s3-request-presigner": "./_vendor/aws-s3-request-presigner.ts",

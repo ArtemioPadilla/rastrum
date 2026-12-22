@@ -263,10 +263,12 @@ jobs:
         run: |
           set +e
           failed=()
+          # deno.json with the types lock (npm packages deno check reads types from).
+          cfg=$(scripts/functions-deps.sh types-config)
           for f in supabase/functions/*/index.ts; do
             fn=$(basename "$(dirname "$f")")
             case "$fn" in _*) continue ;; esac
-            if deno check --quiet --config supabase/functions/deno.json "$f" > "check-$fn.log" 2>&1; then
+            if deno check --quiet --config "$cfg" "$f" > "check-$fn.log" 2>&1; then
               echo "ok   $fn"
             else
               failed+=("$fn")

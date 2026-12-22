@@ -98,8 +98,13 @@ describe('Edge Function dependencies', () => {
     expect(unlocked).toEqual([]);
   });
 
-  it('keeps the deploy bundler off the lock (it would download every npm package in it)', () => {
-    expect(denoJson.lock).toBe(false);
+  it('makes the deploy bundler check std against a frozen lock that holds nothing else', () => {
+    expect(denoJson.lock).toEqual({ path: './deno.lock', frozen: true });
+    const stdLock = JSON.parse(readFileSync(join(root, 'deno.lock'), 'utf8')) as Record<string, unknown>;
+    // npm entries would make the bundler download every one of them.
+    expect(Object.keys(stdLock).sort()).toEqual(['remote', 'version']);
+    const typesLock = JSON.parse(readFileSync(join(root, 'deno.types.lock'), 'utf8')) as { remote: Record<string, string> };
+    expect(stdLock.remote).toEqual(typesLock.remote);
   });
 
   it('has no package in deno.json that no function imports', () => {

@@ -33,7 +33,7 @@ on any esm.sh target.
 
 `node scripts/build-functions-vendor.mjs` installs `_vendor/package.json`
 from its lock (`npm ci`, in a temporary directory), bundles one ESM file per
-entry with rolldown (already in the repo through Vite: platform `browser`,
+entry with the rolldown pinned there (platform `browser`,
 not minified, licence comments kept, only the names in `ENTRIES`), and
 writes a small `.ts` wrapper per bare name. The wrapper re-exports from the
 built file and carries `// @ts-types="npm:<pkg>@<version>"`, so `deno check`
@@ -46,13 +46,18 @@ fast-xml-parser. PUT presigns and the DeleteObjects request are identical to
 the esm.sh build's for the same inputs and clock, apart from headers that
 name the runtime and a random request id.
 
-## The lock
+## The locks
 
-`deno.lock` holds deno.land std and the npm packages `deno check` reads
-types from (all with integrity hashes that do not change). `deno.json` sets
-`"lock": false`, because the deploy bundler, when it reads a lock with npm
-entries, downloads every one of them. `scripts/functions-deps.sh check` and
-`lock` use a temporary copy of `deno.json` with the lock switched on.
+- `deno.lock` holds deno.land std only. `deno.json` enables it (frozen), so
+  the deploy bundler checks every std module against it and fails the
+  bundle on a mismatch.
+- `deno.types.lock` holds std plus the npm packages `deno check` reads types
+  from (hashes that do not change). The bundler never reads it: given a lock
+  with npm entries, it downloads every one of them.
+
+`scripts/functions-deps.sh lock` rewrites both; `check` verifies the types
+lock frozen and that `deno.lock` is exactly its std part; `types-config`
+writes the temporary config the `deno check` CI step uses.
 
 ## What the deploy does
 
@@ -60,8 +65,9 @@ entries, downloads every one of them. `scripts/functions-deps.sh check` and
 bundles each function in Docker with the edge-runtime image. The bundler
 finds `supabase/functions/deno.json` above the function by itself and
 resolves the names through it. With only deno.land reachable, all 35
-functions bundle. A change under `supabase/functions/_vendor/` or to
-`deno.json`/`deno.lock` redeploys every function. Without Docker the CLI
+functions bundle, and a wrong std hash in `deno.lock` fails the bundle.
+A change under `supabase/functions/_vendor/` or to `deno.json`/`deno.lock`
+redeploys every function. Without Docker the CLI
 would bundle on Supabase's servers instead, so the Deploy step stops.
 
 ## CI
@@ -70,7 +76,7 @@ The `verify` job (required) runs:
 
 - `node scripts/build-functions-vendor.mjs --check`: rebuilds into a
   temporary directory and fails if any committed `_vendor` file differs.
-- `scripts/functions-deps.sh check`: frozen lock check.
+- `scripts/functions-deps.sh check`: both locks current (frozen).
 - `scripts/functions-deps.sh boot`: imports each function's `index.ts` in
   its own process (server calls stubbed, no network permission) and fails
   if one does not load or never starts a server.
@@ -82,11 +88,11 @@ CodeQL skips `supabase/functions/_vendor/` (third-party code).
 1. Edit the version in `supabase/functions/_vendor/package.json`, then
    `npm install --package-lock-only --ignore-scripts` in that directory.
 2. `node scripts/build-functions-vendor.mjs`, then
-   `scripts/functions-deps.sh lock` (Deno 2.9, for the types).
+   `scripts/functions-deps.sh lock` (Deno 2.9, for the types lock).
 3. `scripts/functions-deps.sh check` and `boot`, `npm run test:functions`,
    `npm run test`.
 4. Commit `package.json`, `package-lock.json`, the rebuilt `_vendor` files
-   and `deno.lock` together, one package per commit, with the reason.
+   and both locks together, one package per commit, with the reason.
    Dependabot opens these bumps monthly; its PRs fail `verify` until the
    rebuilt files are committed.
 

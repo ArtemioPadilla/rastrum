@@ -1,31 +1,51 @@
 #!/usr/bin/env bash
-# Edge Function dependencies: versions live in supabase/functions/deno.json.
-# npm packages are built into supabase/functions/_vendor/ (local files, see
-# scripts/build-functions-vendor.mjs); deno.land std stays remote. The hash
-# of every remote module, and of every npm package whose types deno check
-# reads, is in supabase/functions/deno.lock. deno.json sets "lock": false so
-# the deploy bundler does not read it (it would download every npm package
-# in it); these commands use a copy of deno.json with the lock switched on.
+# Edge Function dependencies: names in supabase/functions/deno.json. npm
+# packages are built into supabase/functions/_vendor/ (local files, see
+# scripts/build-functions-vendor.mjs); deno.land std stays remote.
+#
+# Two locks:
+#   deno.lock        std only. deno.json enables it (frozen), so the deploy
+#                    bundler checks std against it and downloads nothing else.
+#   deno.types.lock  std plus the npm packages deno check reads types from.
+#                    Used through a temporary config; the bundler never sees
+#                    it (a lock with npm entries makes it download all of them).
 # Needs Deno 2 and node.
 #
-#   scripts/functions-deps.sh lock    rewrite the lock after changing deno.json
-#   scripts/functions-deps.sh check   fail if the lock is missing or out of date
-#   scripts/functions-deps.sh boot    load every function entry point
+#   scripts/functions-deps.sh lock          rewrite both locks after a change
+#   scripts/functions-deps.sh check         fail if either is out of date
+#   scripts/functions-deps.sh types-config  write the config deno check uses
+#                                           (supabase/functions/.deno.types.json)
+#   scripts/functions-deps.sh boot          load every function entry point
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 CONFIG=supabase/functions/deno.json
-LOCKED_CONFIG=supabase/functions/.deno.locked.json
+TYPES_CONFIG=supabase/functions/.deno.types.json
 
-# deno.json with the lock on, next to it so relative imports resolve alike.
-with_lock() {
+# deno.json with the types lock, next to it so relative imports resolve alike.
+types_config() {
   node -e '
     const fs = require("fs");
     const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    cfg.lock = { path: "./deno.lock", frozen: process.argv[3] === "frozen" };
+    cfg.lock = { path: "./deno.types.lock", frozen: process.argv[3] === "frozen" };
     fs.writeFileSync(process.argv[2], JSON.stringify(cfg, null, 2));
-  ' "$CONFIG" "$LOCKED_CONFIG" "$1"
-  trap 'rm -f "$LOCKED_CONFIG"' EXIT
+  ' "$CONFIG" "$TYPES_CONFIG" "$1"
+}
+
+# deno.lock is the std part of deno.types.lock: write it, or compare.
+std_lock() {
+  node -e '
+    const fs = require("fs");
+    const full = JSON.parse(fs.readFileSync("supabase/functions/deno.types.lock", "utf8"));
+    const std = { version: full.version, remote: full.remote ?? {} };
+    if (full.redirects) std.redirects = full.redirects;
+    const text = JSON.stringify(std, null, 2) + "\n";
+    if (process.argv[1] === "write") { fs.writeFileSync("supabase/functions/deno.lock", text); process.exit(0); }
+    if (fs.readFileSync("supabase/functions/deno.lock", "utf8") !== text) {
+      console.error("supabase/functions/deno.lock is not the std part of deno.types.lock: run scripts/functions-deps.sh lock");
+      process.exit(1);
+    }
+  ' "$1"
 }
 
 entrypoints() {
@@ -42,13 +62,21 @@ graph() {
 
 case "${1:-}" in
   lock)
-    rm -f supabase/functions/deno.lock
-    with_lock write
-    graph | xargs deno cache --config "$LOCKED_CONFIG"
+    rm -f supabase/functions/deno.types.lock
+    types_config write
+    trap 'rm -f "$TYPES_CONFIG"' EXIT
+    graph | xargs deno cache --config "$TYPES_CONFIG"
+    std_lock write
     ;;
   check)
-    with_lock frozen
-    graph | xargs deno cache --config "$LOCKED_CONFIG"
+    types_config frozen
+    trap 'rm -f "$TYPES_CONFIG"' EXIT
+    graph | xargs deno cache --config "$TYPES_CONFIG"
+    std_lock compare
+    ;;
+  types-config)
+    types_config frozen
+    echo "$TYPES_CONFIG"
     ;;
   boot)
     failed=0
@@ -65,7 +93,7 @@ case "${1:-}" in
     [ "$failed" -eq 0 ]
     ;;
   *)
-    echo "usage: $0 lock|check|boot" >&2
+    echo "usage: $0 lock|check|types-config|boot" >&2
     exit 2
     ;;
 esac
