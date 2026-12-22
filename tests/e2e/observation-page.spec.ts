@@ -151,7 +151,7 @@ test.describe('a visitor without an account', () => {
 
     async function photoServer(page: Page, smallStatus = 200) {
       const asked: string[] = [];
-      await page.route(/media\.rastrum\.org/, (r) => {
+      await page.route((url) => url.hostname === 'media.rastrum.org', (r) => {
         const url = r.request().url();
         asked.push(url);
         const status = url.includes('/cdn-cgi/') ? smallStatus : 200;
