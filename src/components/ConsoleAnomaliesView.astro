@@ -94,6 +94,7 @@ const labelAcknowledged = aActions.acknowledged ?? 'acknowledged';
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { memberNames } from '../lib/member-name';
@@ -291,7 +292,7 @@ const labelAcknowledged = aActions.acknowledged ?? 'acknowledged';
     if (detail.id !== 'console-slideover-anomaly-ack') return;
     if (!jwt) {
       document.dispatchEvent(new CustomEvent('console:slideover-done', {
-        detail: { id: detail.id, ok: false, error: 'Not signed in' },
+        detail: { id: detail.id, ok: false, error: consoleText('notSignedIn') },
       }));
       return;
     }

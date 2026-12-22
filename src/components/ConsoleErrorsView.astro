@@ -58,6 +58,8 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
   data-label-load-error={tr.common.load_error}
   data-label-action-error={tr.common.action_error}
   data-label-no-such-user={noSuchUser}
+  data-label-bulk-scope={eBulk.scope}
+  data-label-bulk-scope-all={eBulk.scopeAll}
   data-label-state-pending="pending"
   data-label-filter-by-code={eFilterByCode}
 >
@@ -103,7 +105,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.actor ?? 'Actor'}</span>
-        <input id="errors-actor" type="text" placeholder="uuid or username" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="errors-actor" type="text" placeholder={tr.console.placeholder_user} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <div class="flex flex-col gap-1 text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300">{eFilters.state ?? 'State'}</span>
@@ -113,7 +115,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
         </div>
       </div>
       <div class="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-        <button id="errors-clear" type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">Clear filters</button>
+        <button id="errors-clear" type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.console.entityBrowser.clearFilters}</button>
         <button id="errors-bulk-ack" type="button" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled>
           {eActions.acknowledgeAll ?? 'Acknowledge all matching'}
         </button>
@@ -192,6 +194,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { memberNames } from '../lib/member-name';
   import { getUserRoles } from '../lib/user-roles';
@@ -647,11 +650,15 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       // no actor scope, so we say so rather than misrepresent it.
       if (actorId) pieces.push(`actor=${actorId}`);
       pieces.push(`state=${stateUnackOnly ? 'unack' : 'all'}`);
-      if (summary) summary.textContent = pieces.length ? `Filters: ${pieces.join(' · ')}` : 'No filters set — will scope to ALL unacknowledged rows.';
+      if (summary) {
+        summary.textContent = pieces.length
+          ? (sectionEl.dataset.labelBulkScope ?? '').replace('{filters}', pieces.join(' · '))
+          : (sectionEl.dataset.labelBulkScopeAll ?? '');
+      }
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-error-ack-bulk',
-          title: 'Acknowledge all matching errors',
+          title: sectionEl.dataset.labelBulkTitle ?? '',
           action: 'error.acknowledge_bulk',
           payload: { filters: { functionName: f.fn, code: f.code, from: f.from, to: f.to, actorId } },
         },
@@ -664,7 +671,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     const detail = (ev as CustomEvent<{ id: string; action: string; payload: { errorId?: string; filters?: ErrorAcknowledgeBulkFilters }; reason: string }>).detail;
     if (detail.id !== 'console-slideover-error-ack' && detail.id !== 'console-slideover-error-ack-bulk') return;
     if (!jwt) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: detail.id, ok: false, error: 'Not signed in' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: detail.id, ok: false, error: consoleText('notSignedIn') } }));
       return;
     }
 

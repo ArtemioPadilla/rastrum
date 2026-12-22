@@ -14,6 +14,30 @@
  * utility on the element wins. `.not-prose` opts a block out.
  */
 @layer components {
+  /*
+   * Where a bottom toast sits. On a phone the bottom bar's camera button
+   * rises 1.75rem above the 4rem bar, with a 4px ring, so a toast starts
+   * above it, and is narrow enough (centred) to clear the round buttons in
+   * the right column (report, share: 4.5rem from the edge). From `sm` up
+   * there is no bottom bar. tests/unit/toast-offset.test.ts keeps every
+   * bottom toast on it.
+   */
+  .toast-offset {
+    /* --toast-floor: above an open bottom panel (Toast.astro measures it). */
+    bottom: max(calc(6.5rem + env(safe-area-inset-bottom)), var(--toast-floor, 0px));
+    /* As wide as its text, up to the cap: centred with left: 50%, an auto
+       width would only get the half of the screen right of the centre. */
+    width: max-content;
+    max-width: calc(100vw - 10rem);
+  }
+  @media (min-width: 640px) {
+    .toast-offset {
+      bottom: max(1rem, var(--toast-floor, 0px));
+      width: auto;
+      max-width: none;
+    }
+  }
+
   .prose {
     @apply leading-7 text-zinc-700 dark:text-zinc-300;
     overflow-wrap: break-word;

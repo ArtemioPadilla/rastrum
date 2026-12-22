@@ -28,6 +28,8 @@ const tr = t(lang);
   data-label-active-filters={tr.console.audit_active_filters}
   data-label-csv={tr.console.audit_csv_export}
   data-label-search-placeholder={tr.console.audit_search_placeholder}
+  data-label-empty={tr.console.audit_empty}
+  data-label-reason={tr.console.audit_reason_label}
 >
   <h1 class="text-xl font-semibold mb-4">{tr.console.audit}</h1>
   <div id="audit-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
@@ -272,7 +274,7 @@ const tr = t(lang);
     const wrap = document.getElementById('audit-rows')!;
 
     if (rows.length === 0) {
-      wrap.innerHTML = '<div class="rounded border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">No audit entries match the current filters.</div>';
+      wrap.innerHTML = `<div class="rounded border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">${escapeHtml(sectionEl.dataset.labelEmpty ?? '')}</div>`;
       show('audit-rows');
       return;
     }
@@ -286,7 +288,7 @@ const tr = t(lang);
           <span class="text-xs text-zinc-600 dark:text-zinc-300">#${r.id}</span>
         </summary>
         <div class="mt-2 text-xs text-zinc-700 dark:text-zinc-300">
-          <div class="mb-1"><strong>Reason:</strong> ${escapeHtml(r.reason)}</div>
+          <div class="mb-1"><strong>${escapeHtml(sectionEl.dataset.labelReason ?? '')}</strong> ${escapeHtml(r.reason)}</div>
           <div class="grid grid-cols-2 gap-2">
             <pre class="bg-zinc-50 dark:bg-zinc-900 p-2 rounded overflow-x-auto"><code>${escapeHtml(JSON.stringify(r.before, null, 2))}</code></pre>
             <pre class="bg-zinc-50 dark:bg-zinc-900 p-2 rounded overflow-x-auto"><code>${escapeHtml(JSON.stringify(r.after, null, 2))}</code></pre>
@@ -303,8 +305,8 @@ const tr = t(lang);
     const pills: { key: string; label: string }[] = [];
 
     if (actor) pills.push({ key: 'actor', label: `${labelActor}: ${actor.slice(0, 12)}…` });
-    if (op) pills.push({ key: 'op', label: `op: ${op}` });
-    if (target) pills.push({ key: 'target', label: `target: ${target}` });
+    if (op) pills.push({ key: 'op', label: `${sectionEl.dataset.labelOp ?? ''}: ${op}` });
+    if (target) pills.push({ key: 'target', label: `${sectionEl.dataset.labelTarget ?? ''}: ${target}` });
     if (search) pills.push({ key: 'search', label: `"${search}"` });
 
     if (pills.length === 0) {

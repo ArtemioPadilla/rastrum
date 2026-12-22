@@ -48,12 +48,12 @@ const labels = {
   title={labels.title}
   description={labels.description}
   filters={[
-    { key: 'owner',      kind: 'text',   label: labels.filterOwner, placeholder: 'uuid or @username' },
+    { key: 'owner',      kind: 'text',   label: labels.filterOwner, placeholder: 'user' },
     { key: 'visibility', kind: 'select', label: labels.filterVisibility, options: [
       { value: 'public',  label: labels.visPublic },
       { value: 'private', label: labels.visPrivate },
     ] },
-    { key: 'name',       kind: 'text',   label: labels.filterName, placeholder: 'contains…' },
+    { key: 'name',       kind: 'text',   label: labels.filterName, placeholder: 'contains' },
   ]}
   columns={[
     { key: 'created_at', label: labels.colCreated },
@@ -65,7 +65,7 @@ const labels = {
   ]}
 />
 
-<div id="prj-config" class="hidden" data-lang={lang} data-drill-view={labels.drillView} data-drill-obs={labels.drillObs}></div>
+<div id="prj-config" class="hidden" data-lang={lang} data-drill-view={labels.drillView} data-drill-obs={labels.drillObs} data-drill-species={v?.drillSpecies ?? ''}></div>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -73,6 +73,7 @@ const labels = {
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     renderUserPill,
@@ -121,15 +122,14 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'owner',
-      label: 'Owner',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
         return { q: id ? q.eq('owner_user_id', id) : null };
       },
     },
-    { key: 'visibility', label: 'Visibility', kind: 'select', apply: filterPredicates.eq('visibility') },
-    { key: 'name',       label: 'Name',       kind: 'text',   apply: filterPredicates.ilike('name') },
+    { key: 'visibility', kind: 'select', apply: filterPredicates.eq('visibility') },
+    { key: 'name',       kind: 'text',   apply: filterPredicates.ilike('name') },
   ];
 
   function projectHref(slug: string, lang: 'en' | 'es'): string {
@@ -140,18 +140,15 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'slug',
-      label: 'Slug',
       render: r => `<code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.slug)}</code>`,
     },
     {
       key: 'name',
-      label: 'Name',
       render: r => {
         const localised = langAttr === 'es' && r.name_es ? r.name_es : r.name;
         return `<span class="text-zinc-700 dark:text-zinc-300">${escapeHtml(localised)}</span>`;
@@ -159,12 +156,10 @@ const labels = {
     },
     {
       key: 'owner',
-      label: 'Owner',
       render: (r, ctx: RenderContext) => renderUserPill(r.owner_user_id, ctx),
     },
     {
       key: 'visibility',
-      label: 'Visibility',
       render: r => {
         const cls =
           r.visibility === 'public'
@@ -175,7 +170,6 @@ const labels = {
     },
     {
       key: 'area_km2',
-      label: 'Area',
       align: 'right',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-700 dark:text-zinc-300',
       render: r => {
@@ -203,7 +197,7 @@ const labels = {
         <pre class="whitespace-pre-wrap break-all bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(geojson)}</pre>
       </details>
       <details class="rounded border border-zinc-200 dark:border-zinc-800">
-        <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">species_list</summary>
+        <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">${escapeHtml(cfgEl?.dataset.drillSpecies ?? '')}</summary>
         <pre class="whitespace-pre-wrap break-all bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-40 overflow-y-auto">${escapeHtml(species)}</pre>
       </details>
     </div>`;
@@ -273,12 +267,5 @@ const labels = {
     wireLazyObsCounts();
   }
 
-  init().catch(err => {
-    document.getElementById('prj-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('prj-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('prj', err));
 </script>
