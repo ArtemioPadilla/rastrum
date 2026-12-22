@@ -14460,7 +14460,10 @@ ALTER TABLE public.notifications
     'vertex_token_expiring',
     'ban_received','ban_lifted','appeal_rejected',
     'expert_id_lottery_win',
-    'ops_watch_stale'
+    'ops_watch_stale',
+    -- a project handed to its longest-standing member when its owner
+    -- deletes their account (delete_account)
+    'project_owner'
   ));
 
 -- One lottery winner per ISO week, enforced by the database: the EF's own
@@ -22192,3 +22195,448 @@ $retention_sweep$;
 
 REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Delete my account (docs/runbooks/account-deletion.md).
+--
+-- former_member_id(): one fixed account that cannot sign in (no identity, no
+-- email). It owns observations kept anonymous after their observer deleted
+-- their account, and stands in for "who did this" columns in moderation
+-- history. Its profile is public with every facet closed, so anonymised
+-- observations stay visible; it is left out of leaderboards, karma, badges,
+-- streaks, notifications, follows and blocks.
+-- ═══════════════════════════════════════════════════════════════════════════
+CREATE OR REPLACE FUNCTION public.former_member_id()
+RETURNS uuid LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$ SELECT 'f0000000-0000-4000-8000-000000000001'::uuid $$;
+
+DO $former_member$
+DECLARE
+  fm CONSTANT uuid := public.former_member_id();
+  v_col text;
+  v_val text;
+BEGIN
+  INSERT INTO auth.users (id) VALUES (fm) ON CONFLICT (id) DO NOTHING;
+  -- Supabase's auth.users has banned_until; CI's stand-in does not.
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'auth' AND table_name = 'users' AND column_name = 'banned_until') THEN
+    EXECUTE 'UPDATE auth.users SET banned_until = ''2999-01-01'' WHERE id = $1 AND banned_until IS DISTINCT FROM ''2999-01-01''' USING fm;
+  END IF;
+  -- Supabase Auth reads these as non-null text: a row made here must not
+  -- hold NULL in them, or listing users fails. Only columns that exist.
+  FOR v_col, v_val IN
+    SELECT c.column_name, x.val
+      FROM (VALUES ('confirmation_token', ''), ('recovery_token', ''), ('email_change_token_new', ''),
+                   ('email_change_token_current', ''), ('email_change', ''), ('phone_change', ''),
+                   ('phone_change_token', ''), ('reauthentication_token', ''),
+                   ('aud', 'authenticated'), ('role', 'authenticated'),
+                   ('instance_id', '00000000-0000-0000-0000-000000000000')) x(col, val)
+      JOIN information_schema.columns c
+        ON c.table_schema = 'auth' AND c.table_name = 'users' AND c.column_name = x.col
+       AND c.is_generated = 'NEVER'
+  LOOP
+    EXECUTE format('UPDATE auth.users SET %1$I = %2$L WHERE id = $1 AND %1$I IS NULL', v_col, v_val) USING fm;
+  END LOOP;
+  -- handle_new_user() made the profile row; this is what it should hold.
+  -- The name is reserved (below); someone who took it before keeps it, and
+  -- this account keeps its generated name.
+  INSERT INTO public.users (id) VALUES (fm) ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET username = 'former_member'
+   WHERE id = fm AND username IS DISTINCT FROM 'former_member'
+     AND NOT EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = 'former_member' AND u.id <> fm);
+  UPDATE public.users
+     SET display_name = NULL,
+         bio = NULL,
+         avatar_url = NULL,
+         profile_public = true,
+         profile_privacy = (SELECT jsonb_object_agg(k, CASE WHEN k = 'profile' THEN 'public' ELSE 'private' END)
+                              FROM jsonb_object_keys(
+                                '{"bio":1,"goals":1,"badges":1,"streak":1,"pokedex":1,"profile":1,"location":1,"obs_list":1,"expertise":1,"real_name":1,"watchlist":1,"karma_total":1,"top_species":1,"stats_counts":1,"activity_feed":1,"validation_rep":1,"observation_map":1,"taxonomic_donut":1,"calendar_heatmap":1}'::jsonb) k),
+         hide_from_leaderboards = true,
+         gamification_opt_in = false,
+         streak_digest_opt_in = false,
+         surprises_opt_in = false,
+         email_notifications_enabled = false
+   WHERE id = fm;
+END
+$former_member$;
+
+-- Nobody else may take a name that reads as the former-member account.
+CREATE OR REPLACE FUNCTION public.users_reserved_username()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.id <> public.former_member_id()
+     AND lower(coalesce(NEW.username, '')) LIKE 'former\_member%'
+     AND (TG_OP = 'INSERT' OR NEW.username IS DISTINCT FROM OLD.username) THEN
+    RAISE EXCEPTION 'users: that username is reserved' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS users_reserved_username ON public.users;
+CREATE TRIGGER users_reserved_username BEFORE INSERT OR UPDATE OF username ON public.users
+  FOR EACH ROW EXECUTE FUNCTION public.users_reserved_username();
+
+-- Nothing is owed to, sent to or taken from the former-member account.
+CREATE OR REPLACE FUNCTION public.former_member_skip_row()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.user_id = public.former_member_id() THEN RETURN NULL; END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS former_member_skip ON public.notifications;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.notifications
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+DROP TRIGGER IF EXISTS former_member_skip ON public.karma_events;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.karma_events
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+DROP TRIGGER IF EXISTS former_member_skip ON public.user_badges;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.user_badges
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+DROP TRIGGER IF EXISTS former_member_skip ON public.user_streaks;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.user_streaks
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+
+CREATE OR REPLACE FUNCTION public.former_member_no_follow()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF public.former_member_id() IN (NEW.follower_id, NEW.followee_id) THEN
+    RAISE EXCEPTION 'follows: the former-member account cannot be followed' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS former_member_no_follow ON public.follows;
+CREATE TRIGGER former_member_no_follow BEFORE INSERT OR UPDATE ON public.follows
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_no_follow();
+
+CREATE OR REPLACE FUNCTION public.former_member_no_block()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF public.former_member_id() IN (NEW.blocker_id, NEW.blocked_id) THEN
+    RAISE EXCEPTION 'blocks: the former-member account cannot be blocked' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS former_member_no_follow ON public.blocks;
+DROP TRIGGER IF EXISTS former_member_no_block ON public.blocks;
+CREATE TRIGGER former_member_no_block BEFORE INSERT OR UPDATE ON public.blocks
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_no_block();
+
+-- What is left to remove after the database step: R2 objects and the auth
+-- account. Object keys and the account id only, no name or email. Written in
+-- the same transaction as the database step, drained by delete-account right
+-- away and by account-deletion-drain (cron) until empty; a row goes once its
+-- work is done. Service role only.
+CREATE TABLE IF NOT EXISTS public.account_deletion_queue (
+  id          bigserial PRIMARY KEY,
+  batch       uuid NOT NULL,
+  kind        text NOT NULL CHECK (kind IN ('r2_object', 'storage_object', 'auth_user')),
+  value       text NOT NULL,
+  attempts    integer NOT NULL DEFAULT 0,
+  last_error  text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS account_deletion_queue_batch_idx ON public.account_deletion_queue (batch);
+ALTER TABLE public.account_deletion_queue DROP CONSTRAINT IF EXISTS account_deletion_queue_kind_check;
+ALTER TABLE public.account_deletion_queue ADD CONSTRAINT account_deletion_queue_kind_check
+  CHECK (kind IN ('r2_object', 'storage_object', 'auth_user'));
+ALTER TABLE public.account_deletion_queue ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_deletion_queue FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_deletion_queue TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.account_deletion_queue_id_seq TO service_role;
+
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'account_delete';
+EXCEPTION WHEN others THEN NULL; END $$;
+
+-- The R2 key behind a stored media URL: the path on Rastrum's media host
+-- (current or retired), or a bare key; NULL for any other host or a path
+-- that climbs (..). Mirrors r2KeyFromUrl in _shared/r2-media-keys.ts.
+CREATE OR REPLACE FUNCTION public.media_url_key(p_url text)
+RETURNS text LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE WHEN k IS NULL OR k = '' OR k LIKE '%..%' THEN NULL ELSE k END
+    FROM (SELECT CASE
+                   WHEN p_url IS NULL THEN NULL
+                   WHEN p_url ~* '^https?://' THEN
+                     substring(p_url FROM '^[Hh][Tt][Tt][Pp][Ss]?://(?:media\.rastrum\.(?:org|app)|pub-[0-9a-f]+\.r2\.dev)/([^?#]+)')
+                   WHEN p_url LIKE '%/%' THEN ltrim(p_url, '/')
+                 END AS k) s;
+$$;
+
+-- The key in the Supabase Storage 'media' bucket behind a public URL (the
+-- early upload fallback, src/lib/upload.ts); NULL for anything else.
+CREATE OR REPLACE FUNCTION public.media_storage_key(p_url text)
+RETURNS text LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE WHEN k IS NULL OR k = '' OR k LIKE '%..%' THEN NULL ELSE k END
+    FROM (SELECT substring(p_url FROM '^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/media/([^?#]+)') AS k) s;
+$$;
+
+-- delete_account(user, mode): the database step of deleting an account, in
+-- one transaction. mode 'delete' removes their observations; 'anonymous'
+-- keeps them under the former-member account, at their public location and
+-- without notes or device data. Both remove their identifications on other
+-- people's observations (and recompute those observations' consensus), their
+-- comments (one others replied to stays, emptied, under former member), and
+-- everything else of theirs. Projects they own go to the longest-standing
+-- member, else to former member if observations are still in them (others',
+-- or their own kept ones in anonymous mode), else they are deleted. Who-did-this columns in moderation history point at
+-- former member. Writes the R2 keys and the auth account to
+-- account_deletion_queue and an audit row without personal data.
+-- Called only by the delete-account Edge Function, with the id of the
+-- signed-in caller; a second call for the same id returns already_deleted.
+CREATE OR REPLACE FUNCTION public.delete_account(p_user_id uuid, p_mode text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  fm       CONSTANT uuid := public.former_member_id();
+  v_batch  uuid := gen_random_uuid();
+  v_obs    uuid[];
+  v_others uuid[];
+  r        record;
+  v_heir   uuid;
+  n_obs    integer := 0;
+  n_ids    integer := 0;
+  n_proj_kept integer := 0;
+  n_proj_deleted integer := 0;
+  v_edits  jsonb;
+  v_license text;
+BEGIN
+  IF p_mode NOT IN ('delete', 'anonymous') THEN
+    RAISE EXCEPTION 'invalid_mode' USING ERRCODE = '22023';
+  END IF;
+  IF p_user_id IS NULL OR p_user_id = fm THEN
+    RAISE EXCEPTION 'invalid_user' USING ERRCODE = '22023';
+  END IF;
+  -- Lock the row: two calls for one account run one after the other.
+  PERFORM 1 FROM public.users WHERE id = p_user_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'already_deleted');
+  END IF;
+
+  -- The last admin stays until someone else is one.
+  IF public.has_role(p_user_id, 'admin') AND NOT EXISTS (
+    SELECT 1 FROM public.user_roles ur
+     WHERE ur.role = 'admin' AND ur.user_id <> p_user_id AND ur.user_id <> fm
+       AND ur.revoked_at IS NULL AND (ur.expires_at IS NULL OR ur.expires_at > now())
+  ) THEN
+    RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+  END IF;
+
+  SELECT observer_license INTO v_license FROM public.users WHERE id = p_user_id;
+  SELECT coalesce(array_agg(id), '{}') INTO v_obs FROM public.observations WHERE observer_id = p_user_id;
+  n_obs := cardinality(v_obs);
+
+  -- R2: their avatar and the share cards of their observations (the cards
+  -- show their name); in delete mode also their photos. Only keys in their
+  -- own folders: avatars/<them>/, observations/<them>/, and
+  -- observations/<observation>/ unless that id is some user's id (then the
+  -- folder is that user's). Anything left unreferenced in those folders is
+  -- removed by gc-orphan-media after its orphan window.
+  WITH media AS (
+    -- delete mode: every photo of theirs; anonymous: the ones they had
+    -- already deleted (gc-orphan-media would no longer take them for theirs).
+    SELECT x.url, m.observation_id AS obs
+      FROM public.media_files m
+      CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(url)
+     WHERE m.observation_id = ANY (v_obs)
+       AND (p_mode = 'delete' OR m.deleted_at IS NOT NULL)
+  ), keys AS (
+    SELECT 'r2_object' AS kind, public.media_url_key(u.avatar_url) AS key, NULL::uuid AS obs
+      FROM public.users u WHERE u.id = p_user_id
+    UNION ALL
+    SELECT 'r2_object', 'og/' || o || '.png', o FROM unnest(v_obs) o
+    UNION ALL
+    SELECT 'r2_object', public.media_url_key(url), obs FROM media
+    UNION ALL
+    SELECT 'storage_object', public.media_storage_key(url), obs FROM media
+  )
+  INSERT INTO public.account_deletion_queue (batch, kind, value)
+  SELECT DISTINCT v_batch, k.kind, k.key FROM keys k
+  WHERE k.key IS NOT NULL
+    AND (k.key = 'og/' || k.obs || '.png'
+      OR k.key LIKE 'avatars/' || p_user_id || '/%'
+      OR k.key LIKE 'observations/' || p_user_id || '/%'
+      OR (k.obs IS NOT NULL AND k.key LIKE 'observations/' || k.obs || '/%'
+          AND NOT EXISTS (SELECT 1 FROM public.users u2 WHERE u2.id = k.obs)));
+  INSERT INTO public.account_deletion_queue (batch, kind, value) VALUES (v_batch, 'auth_user', p_user_id::text);
+
+  -- Their identifications on other people's observations go; consensus there
+  -- is recomputed. On their own observations (anonymous mode) they stay,
+  -- under former member.
+  SELECT coalesce(array_agg(DISTINCT i.observation_id), '{}') INTO v_others
+    FROM public.identifications i JOIN public.observations o ON o.id = i.observation_id
+   WHERE i.validated_by = p_user_id AND o.observer_id <> p_user_id;
+  DELETE FROM public.identifications i
+   USING public.observations o
+   WHERE o.id = i.observation_id AND i.validated_by = p_user_id AND o.observer_id <> p_user_id;
+  GET DIAGNOSTICS n_ids = ROW_COUNT;
+  FOR r IN SELECT unnest(v_others) AS id LOOP
+    PERFORM public.recompute_consensus(r.id);
+  END LOOP;
+
+  -- Comments: one with another person's reply anywhere below it stays,
+  -- emptied, under former member (deleting it would take that reply with it).
+  WITH RECURSIVE threads AS (
+    SELECT DISTINCT observation_id FROM public.observation_comments WHERE author_id = p_user_id
+  ), above AS (
+    SELECT k.parent_id AS id
+      FROM public.observation_comments k
+     WHERE k.author_id <> p_user_id AND k.parent_id IS NOT NULL
+       AND k.observation_id IN (SELECT observation_id FROM threads)
+    UNION
+    SELECT c.parent_id FROM public.observation_comments c JOIN above ON c.id = above.id
+     WHERE c.parent_id IS NOT NULL
+  )
+  UPDATE public.observation_comments c
+     SET body = '[deleted]', deleted_at = coalesce(c.deleted_at, now()), author_id = fm
+   WHERE c.author_id = p_user_id AND c.id IN (SELECT id FROM above);
+  DELETE FROM public.observation_comments WHERE author_id = p_user_id;
+
+  -- Projects they own (decided before their observations change).
+  FOR r IN SELECT p.id, p.slug FROM public.projects p WHERE p.owner_user_id = p_user_id LOOP
+    SELECT pm.user_id INTO v_heir FROM public.project_members pm
+     WHERE pm.project_id = r.id AND pm.user_id NOT IN (p_user_id, fm)
+     ORDER BY pm.added_at ASC, pm.user_id LIMIT 1;
+    IF v_heir IS NOT NULL THEN
+      UPDATE public.projects SET owner_user_id = v_heir, updated_at = now() WHERE id = r.id;
+      INSERT INTO public.notifications (user_id, kind, payload)
+      VALUES (v_heir, 'project_owner', jsonb_build_object('project_id', r.id, 'slug', r.slug));
+      n_proj_kept := n_proj_kept + 1;
+    -- Others' observations, or (anonymous mode) their own kept ones: the
+    -- project stays with them, under former member.
+    ELSIF EXISTS (SELECT 1 FROM public.observations o
+                   WHERE o.project_id = r.id
+                     AND (p_mode = 'anonymous' OR o.observer_id <> p_user_id)) THEN
+      UPDATE public.projects SET owner_user_id = fm, updated_at = now() WHERE id = r.id;
+      n_proj_kept := n_proj_kept + 1;
+    ELSE
+      DELETE FROM public.projects WHERE id = r.id;
+      n_proj_deleted := n_proj_deleted + 1;
+    END IF;
+  END LOOP;
+
+  IF p_mode = 'delete' THEN
+    DELETE FROM public.observations WHERE observer_id = p_user_id;
+  ELSE
+    UPDATE public.identifications i SET validated_by = fm
+      FROM public.observations o
+     WHERE o.id = i.observation_id AND o.observer_id = p_user_id AND i.validated_by = p_user_id;
+    DELETE FROM public.media_files WHERE observation_id = ANY (v_obs) AND deleted_at IS NOT NULL;
+    UPDATE public.media_files m
+       SET exif_data = NULL, device_make = NULL, device_model = NULL, original_filename = NULL,
+           gps_lat = NULL, gps_lng = NULL, gps_alt = NULL, gps_direction_deg = NULL
+      FROM public.observations o
+     WHERE o.id = m.observation_id AND o.observer_id = p_user_id;
+    -- A kept observation stays in its private project: former member joins
+    -- it (the link needs the observer to be owner or member).
+    INSERT INTO public.project_members (project_id, user_id, role)
+    SELECT DISTINCT o.project_id, fm, 'member'
+      FROM public.observations o JOIN public.projects p ON p.id = o.project_id
+     WHERE o.observer_id = p_user_id AND p.visibility <> 'public' AND p.owner_user_id <> fm
+    ON CONFLICT (project_id, user_id) DO NOTHING;
+    -- The precise point is replaced by the public one (none for 'full').
+    -- That move is not an edit, and must not link an observation to a
+    -- project it was not in (the link trigger would now judge it as former
+    -- member): project_id and last_material_edit_at are put back after.
+    SELECT jsonb_object_agg(id, jsonb_build_object('e', last_material_edit_at, 'p', project_id)) INTO v_edits
+      FROM public.observations WHERE observer_id = p_user_id;
+    UPDATE public.observations o
+       SET observer_id = fm,
+           -- Their licence choice stays with the observation (an empty one
+           -- would otherwise take former member's default).
+           license = coalesce(o.license, v_license),
+           location = o.location_public,
+           -- A place name says more than an obscured point.
+           locality = CASE WHEN o.obscure_level = 'none' THEN o.locality END,
+           accuracy_m = CASE WHEN o.obscure_level = 'none' THEN o.accuracy_m END,
+           altitude_m = CASE WHEN o.obscure_level = 'none' THEN o.altitude_m END,
+           notes = NULL, device_make = NULL, device_model = NULL, device_os = NULL,
+           app_version = NULL, gps_direction_deg = NULL, hidden_by = CASE WHEN o.hidden_by = p_user_id THEN fm ELSE o.hidden_by END
+     WHERE o.observer_id = p_user_id;
+    UPDATE public.observations o
+       SET project_id = (v_edits->o.id::text->>'p')::uuid
+     WHERE o.id = ANY (v_obs)
+       AND o.project_id IS DISTINCT FROM (v_edits->o.id::text->>'p')::uuid;
+    UPDATE public.observations o
+       SET last_material_edit_at = (v_edits->o.id::text->>'e')::timestamptz
+     WHERE o.id = ANY (v_obs)
+       AND o.last_material_edit_at IS DISTINCT FROM (v_edits->o.id::text->>'e')::timestamptz;
+  END IF;
+
+
+  -- Sponsoring, in this order (credential_id is ON DELETE RESTRICT), and
+  -- their stored secrets (Vault does not cascade).
+  DELETE FROM public.sponsorships WHERE sponsor_id = p_user_id OR beneficiary_id = p_user_id;
+  DELETE FROM public.sponsorship_requests WHERE requester_id = p_user_id OR target_sponsor_id = p_user_id;
+  DELETE FROM public.sponsor_pools WHERE sponsor_id = p_user_id;
+  DELETE FROM public.pool_donation_awards WHERE sponsor_id = p_user_id;
+  FOR r IN SELECT id, vault_secret_id FROM public.sponsor_credentials WHERE user_id = p_user_id LOOP
+    PERFORM public.delete_vault_secret(r.vault_secret_id);
+  END LOOP;
+  DELETE FROM public.sponsor_credentials WHERE user_id = p_user_id;
+
+  -- Other people's notifications and activity that name them.
+  DELETE FROM public.notifications
+   WHERE payload->>'actor_id' = p_user_id::text OR payload->>'commenter_id' = p_user_id::text;
+  DELETE FROM public.activity_events WHERE subject_id = p_user_id;
+  DELETE FROM public.rate_limit_buckets WHERE actor_id = p_user_id;
+  DELETE FROM public.sync_failures WHERE user_id = p_user_id;
+  DELETE FROM public.ai_errors_log WHERE beneficiary_id = p_user_id;
+  UPDATE public.function_errors SET actor_id = NULL WHERE actor_id = p_user_id;
+  UPDATE public.admin_action_proposals SET status = 'expired'
+   WHERE status = 'pending' AND target_id = p_user_id::text;
+
+  -- Who did this, in moderation and admin history: former member.
+  UPDATE public.observations SET hidden_by = fm WHERE hidden_by = p_user_id;
+  UPDATE public.user_expertise SET verified_by = fm WHERE verified_by = p_user_id;
+  UPDATE public.user_roles SET granted_by = fm WHERE granted_by = p_user_id;
+  UPDATE public.user_bans SET banned_by = fm WHERE banned_by = p_user_id;
+  UPDATE public.user_bans SET revoked_by = fm WHERE revoked_by = p_user_id;
+  UPDATE public.ban_appeals SET reviewer_id = fm WHERE reviewer_id = p_user_id;
+  UPDATE public.expert_applications SET reviewer_id = fm WHERE reviewer_id = p_user_id;
+  UPDATE public.institutional_affiliations SET verified_by_admin = fm WHERE verified_by_admin = p_user_id;
+  UPDATE public.featured_observers SET picked_by_admin = fm WHERE picked_by_admin = p_user_id;
+  UPDATE public.app_feature_flags SET updated_by = fm WHERE updated_by = p_user_id;
+  UPDATE public.karma_config SET updated_by = fm WHERE updated_by = p_user_id;
+  UPDATE public.users SET credentialed_by = fm WHERE credentialed_by = p_user_id;
+  UPDATE public.admin_anomalies SET actor_id = fm WHERE actor_id = p_user_id;
+  UPDATE public.admin_anomalies SET acknowledged_by = fm WHERE acknowledged_by = p_user_id;
+  UPDATE public.function_errors SET acknowledged_by = fm WHERE acknowledged_by = p_user_id;
+  UPDATE public.admin_action_proposals SET approver_id = fm WHERE approver_id = p_user_id;
+  UPDATE public.admin_webhooks SET created_by = fm WHERE created_by = p_user_id;
+  UPDATE public.admin_audit SET actor_id = fm, ip = NULL, user_agent = NULL WHERE actor_id = p_user_id;
+  -- Content other people use stays, without their name on it.
+  UPDATE public.places SET created_by = NULL WHERE created_by = p_user_id;
+  UPDATE public.events SET organiser_id = NULL WHERE organiser_id = p_user_id;
+  UPDATE public.trails SET creator_id = NULL WHERE creator_id = p_user_id;
+  UPDATE public.community_themes SET creator_id = NULL WHERE creator_id = p_user_id;
+  UPDATE public.taxon_traits SET updated_by = NULL WHERE updated_by = p_user_id;
+
+  -- Everything else of theirs goes with the profile (ON DELETE CASCADE).
+  DELETE FROM public.users WHERE id = p_user_id;
+  -- The auth account waits in the queue; until then it cannot sign in
+  -- (signing in would re-create a profile). Supabase only: CI has no column.
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'auth' AND table_name = 'users' AND column_name = 'banned_until') THEN
+    EXECUTE 'UPDATE auth.users SET banned_until = ''2999-01-01'' WHERE id = $1' USING p_user_id;
+  END IF;
+
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, after)
+  VALUES (fm, 'account_delete', 'user', NULL, 'self_service',
+          jsonb_build_object('mode', p_mode, 'observations', n_obs,
+                             'identifications_on_others', n_ids,
+                             'projects_kept', n_proj_kept, 'projects_deleted', n_proj_deleted));
+
+  RETURN jsonb_build_object('status', 'deleted', 'batch', v_batch, 'mode', p_mode,
+                            'observations', n_obs, 'identifications_on_others', n_ids);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.delete_account(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_account(uuid, text) TO service_role;

@@ -1,0 +1,90 @@
+# Account deletion ("Delete my account")
+
+Settings → Data → Delete my account. The person chooses what happens to
+their observations; everything else of theirs is removed.
+
+## Flow
+
+1. **Page** (`src/components/DeleteAccountSection.astro`, EN/ES): says what is
+   deleted, what stays and under what name, that it can't be undone, and that
+   backup copies (where any are kept) age out within 90 days. Offers the data
+   export first. The person picks *delete* or *anonymous* and types their
+   username.
+2. **`delete-account` Edge Function** (verify_jwt): acts only on the signed-in
+   caller (no user id in the request). Refuses unless the session making the
+   request signed in within the last 10 minutes, read from the token's `amr`
+   (a sign-in on another device does not count) (`reauth_required`; the page
+   signs out and returns here after signing in), the username matches exactly (`username_mismatch`; a profile
+   without one gets `username_missing`), and the per-account rate limit allows
+   it (`rate_limited`).
+3. **`public.delete_account(user, mode)`**: the database step, one
+   transaction, service_role only, idempotent (`already_deleted`). Writes the
+   R2 keys and the auth account to `account_deletion_queue` in the same
+   transaction, and an `admin_audit` row (`account_delete`) whose actor is the
+   former-member account, with mode and counts only.
+4. The function drains the queue for that deletion for up to 20 seconds: R2
+   and Storage objects first, the auth account only once nothing else of the
+   deletion is left. Until then the auth account cannot sign in (it is banned
+   in the same transaction), so no profile is re-created.
+5. **`account-deletion-drain`** (cron, hourly at :23, X-Cron-Secret) retries
+   whatever is left until the queue is empty, least-tried rows first; each row
+   goes once its work is done. Answers 500 and records `drain_incomplete` in
+   `function_errors` while anything still fails. An object row that has
+   failed 24 times (`MAX_ATTEMPTS`, about a day) is no longer tried and no
+   longer holds back the auth account, so the sign-in record is never kept
+   because of one object; it stays in the queue for the operator (`gave_up`
+   in the error context). The auth account row is never given up: it is
+   tried, and reported, every run until it goes.
+6. A retry after the database step (the profile row is gone) finishes the
+   drain without asking for a fresh sign-in: it cannot delete anything more.
+7. The page signs out and clears the offline outbox and `rastrum.*` storage.
+
+The last admin is refused (`last_admin`) until someone else holds the role.
+
+## What happens to what
+
+| | delete | anonymous |
+|---|---|---|
+| Their observations | deleted, with what is on them (others' IDs and comments too) | kept under **former member**; location replaced by the public point (none for `full`); notes, device data, photo EXIF/GPS/file names cleared, and the place name where the point is obscured; their licence choice is written on each observation (an empty one would take former member's default); they stay in their projects (former member joins private ones) |
+| Their photos (R2, r2.dev, early Supabase Storage copies) | deleted (their own folders only) | kept; photos they had already deleted are removed |
+| Their IDs on others' observations | deleted, consensus recomputed (`recompute_consensus` only promotes: research grade reached with their vote stays) | same |
+| Their comments | deleted; one others replied to stays, emptied, under former member | same |
+| Projects they own | longest-standing member becomes owner (notified, without the leaver's name); else former member if others' observations are in it; else deleted | same, and a project holding their kept observations goes to former member |
+| Sponsoring | sponsorships, requests, pools, credentials and their Vault secrets deleted | same |
+| Who-did-this columns (bans, roles, hidden observations, audit actor …) | former member | same |
+| Avatar, share cards | deleted from R2 | same |
+| Everything else of theirs | deleted (profile row cascade) | same |
+| Auth account, sessions, identities | deleted (auth admin API) | same |
+
+Anything left unreferenced in their R2 folders is removed by
+`gc-orphan-media` after its orphan window.
+
+## Known limits
+
+- **Photo addresses in anonymous mode.** Kept photos stay at their R2 keys,
+  and a key made by the app is `observations/<observer id>/…`, so a kept
+  photo's address still holds the former account's id. Moving them needs an
+  object copy the vendored S3 client does not include; tracked as a
+  follow-up.
+- **Research grade.** `recompute_consensus` only promotes, so research grade
+  that was reached with the person's vote stays after it is removed.
+
+## Former member
+
+`public.former_member_id()` (`f0000000-0000-4000-8000-000000000001`): an auth
+account with no identity (banned until 2999 on Supabase), a public profile with
+every facet closed, off leaderboards. It cannot be followed or blocked and gets
+no notifications, karma, badges or streaks.
+
+## Checking
+
+- Queue: `SELECT kind, count(*), max(attempts), max(last_error) FROM account_deletion_queue GROUP BY 1;`
+  (service role). An empty queue is the normal state.
+- Failures: `function_errors` where `function_name = 'account-deletion-drain'`.
+
+## Tests
+
+`tests/sql/account-delete.sql` (db-validate, ephemeral Postgres only) runs
+both modes on a fixture with other people's rows and checks theirs are
+unchanged. Edge Function tests stub Supabase and R2. Nothing in tests or CI
+calls a real project.
