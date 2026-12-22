@@ -12,7 +12,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
 <div class="max-w-2xl mx-auto">
   <h1 class="text-2xl font-bold tracking-tight mb-6">{tr.profile.edit}</h1>
 
-  <form id="edit-form" class="space-y-5" novalidate>
+  <form id="edit-form" class="space-y-5" novalidate data-save-error={tr.common.save_error}>
     <div>
       <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.profile.username}</label>
       <input name="username" type="text" pattern="[a-zA-Z0-9_]{3,30}" maxlength="30" class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" />
@@ -156,6 +156,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { errorCode } from '../lib/load-error';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
   import type { UserProfile } from '../lib/types';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
@@ -322,7 +323,9 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
         } else if (error.message.includes('username') && error.message.includes('unique')) {
           err.textContent = isEs ? 'Ese nombre de usuario ya está en uso.' : 'That username is already taken.';
         } else {
-          err.textContent = error.message;
+          // Anything else: one plain sentence; the form keeps what was typed.
+          console.warn(`[rastrum] profile save failed (${errorCode(error)})`);
+          err.textContent = (document.getElementById('edit-form') as HTMLElement | null)?.dataset.saveError ?? '';
         }
         err.classList.remove('hidden');
       }
@@ -336,16 +339,18 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     try {
       const username = (payload.username as string | null) ?? null;
       if (username) {
-        const { count: obsCount } = await getSupabase()
+        const { count: obsCount, error: countErr } = await getSupabase()
           .from('observations')
           .select('id', { count: 'exact', head: true })
           .eq('observer_id', user.id);
+        // The card goes without a count rather than a wrong one.
+        if (countErr) console.warn(`[rastrum] profile card count failed (${errorCode(countErr)})`);
         const { renderProfileOgPng } = await import('../lib/og-card');
         const { uploadMedia } = await import('../lib/upload');
         const png = await renderProfileOgPng({
           displayName:        (payload.display_name as string) || username,
           username,
-          observationsCount:  obsCount ?? undefined,
+          observationsCount:  countErr ? undefined : (obsCount ?? undefined),
           region:             (payload.region_primary as string) || null,
         });
         await uploadMedia(png, `og/u/${username}.png`, 'image/png');
@@ -417,6 +422,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     const state = sppBtn.dataset.state;
     const turningOn = state !== 'on';
     setSppLabel(turningOn ? SPP_TXT.enabling : SPP_TXT.disabling);
+    let prefSaveFailed = false;
     const lib = await import('../lib/push');
     const r = turningOn ? await lib.enableStreakPush() : await lib.disableStreakPush();
     sppBtn.disabled = false;
@@ -431,10 +437,17 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
       const supabase = getSupabase();
       const user = await getCachedUser();
       if (user) {
-        await supabase.from('users').update({ streak_digest_opt_in: turningOn }).eq('id', user.id);
+        const { error } = await supabase.from('users').update({ streak_digest_opt_in: turningOn }).eq('id', user.id);
+        if (error) {
+          console.warn(`[rastrum] streak reminder preference failed (${errorCode(error)})`);
+          prefSaveFailed = true;
+        }
       }
     }
     await refreshSpp();
+    // The reminder itself changed; say so (after the refresh, which clears
+    // warnings) if the saved preference did not.
+    if (prefSaveFailed) setSppWarn((document.getElementById('edit-form') as HTMLElement | null)?.dataset.saveError ?? '');
   });
 
   refreshSpp().catch(() => {});

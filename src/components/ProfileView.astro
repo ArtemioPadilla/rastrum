@@ -4,6 +4,7 @@ import StreakCard from './StreakCard.astro';
 import ExpertiseLegendBadge from './ExpertiseLegendBadge.astro';
 import ExpertiseCoverageGrid from './ExpertiseCoverageGrid.astro';
 import Skeleton from './Skeleton.astro';
+import LoadError from './LoadError.astro';
 import PrivacyIntroBanner from './PrivacyIntroBanner.astro';
 import ProfileObservationMap from './profile/ProfileObservationMap.astro';
 import ProfileCalendarHeatmap from './profile/ProfileCalendarHeatmap.astro';
@@ -111,6 +112,8 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
   </div>
 
   <!-- Signed-in state -->
+  <LoadError id="profile-load-error" lang={lang} class="my-8" />
+
   <div id="signed-in" class="hidden">
     <PrivacyIntroBanner lang={lang} />
 
@@ -344,6 +347,8 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
       <!-- 4-thumbnail grid -->
       <div id="recent-grid" class="hidden grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
 
+      <LoadError id="profile-recent-load-error" lang={lang} />
+
       <div id="no-observations" class="hidden rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-8 text-center">
         <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.profile.no_observations_yet}</p>
         <a href={`/${lang}/${lang === 'es' ? 'observar' : 'observe'}/`} class="mt-3 inline-block text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline">
@@ -370,6 +375,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
   import type { UserProfile } from '../lib/types';
   import { getMyProfile } from '../lib/my-profile';
   import { listCredentials } from '../lib/sponsorships';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const signedOut    = document.getElementById('signed-out') as HTMLDivElement | null;
   const signedIn     = document.getElementById('signed-in') as HTMLDivElement | null;
@@ -408,10 +414,20 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     // Own row, public and private columns (get_my_profile()).
     const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
+    const loadErrEl = document.getElementById('profile-load-error');
     if (!profile) {
-      signedOut?.classList.remove('hidden');
+      // getMyProfile() answers null both when the read failed and when there
+      // is no row yet; only a failure gets "We couldn't load this".
+      const { error: probeErr } = await supabase.rpc('get_my_profile').maybeSingle();
+      if (probeErr) {
+        logLoadFailure('your profile', probeErr);
+        showLoadError(loadErrEl, run);
+      } else {
+        signedOut?.classList.remove('hidden');
+      }
       return;
     }
+    hideLoadError(loadErrEl);
 
     signedIn?.classList.remove('hidden');
 
@@ -480,7 +496,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     // #866 Streak freeze ledger — load from user_streaks and populate disclosure.
     void (async () => {
       try {
-        const { data: sRow } = await supabase
+        const { data: sRow, error: sErr } = await supabase
           .from('user_streaks')
           .select('streak_freezes_available, streak_freezes_used, streak_freeze_last_used_at')
           .eq('user_id', user.id)
@@ -489,6 +505,8 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
             streak_freezes_used: number | null;
             streak_freeze_last_used_at: string | null;
           }>();
+        // The ledger stays hidden rather than showing zero freezes.
+        if (sErr) { logLoadFailure('streak freezes', sErr); return; }
         if (!sRow) return;
         const freezesAvail = sRow.streak_freezes_available ?? 0;
         const freezesUsed  = sRow.streak_freezes_used ?? 0;
@@ -524,11 +542,13 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     })();
 
     // Watchlist count — table is 'watchlists' (not 'watchlist_entries', fixes #698)
-    const { count: watchlistCount } = await supabase
+    const { count: watchlistCount, error: watchErr } = await supabase
       .from('watchlists')
       .select('*', { count: 'exact', head: true })
       .eq('user_id', user.id);
-    if (statWatchlist) statWatchlist.textContent = String(watchlistCount ?? 0);
+    // A count that could not be read shows "—", not 0.
+    if (watchErr) logLoadFailure('watchlist count', watchErr);
+    if (statWatchlist) statWatchlist.textContent = watchErr ? '—' : String(watchlistCount ?? 0);
 
     // Expert-apply CTA (#223)
     void (async () => {
@@ -539,10 +559,12 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
         // Count distinct taxa rows for this user — user_expertise has no taxon_count
         // column; the count of rows IS the taxon diversity metric (fixes #699)
-        const { count: userTaxonCount } = await supabase
+        const { count: userTaxonCount, error: taxErr } = await supabase
           .from('user_expertise')
           .select('*', { count: 'exact', head: true })
           .eq('user_id', user.id);
+        // No invitation on a count that could not be read.
+        if (taxErr) { logLoadFailure('expertise count', taxErr); return; }
 
         const eligibility = evaluateExpertEligibility(
           {
@@ -580,13 +602,15 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
     // Badges
     if (profile.gamification_opt_in) {
-      const { data: rows } = await supabase
+      const { data: rows, error: badgesErr } = await supabase
         .from('user_badges')
         .select('awarded_at, badges:badge_key(key,name_es,name_en,tier,category)')
         .eq('user_id', user.id)
         .is('revoked_at', null)
         .order('awarded_at', { ascending: false })
         .limit(8);
+      // The section stays hidden; the badges grid below says if it fails.
+      if (badgesErr) logLoadFailure('recent badges', badgesErr);
       const earned = (rows ?? []).map(r => r.badges as unknown as { key: string; name_es: string; name_en: string; tier: string; category: string });
       if (earned.length) {
         const sec  = document.getElementById('badges-section');
@@ -610,11 +634,15 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
       }
     }
 
+    await loadRecentObs(supabase, user.id);
+  }
+
+  async function loadRecentObs(supabase: ReturnType<typeof getSupabase>, userId: string): Promise<void> {
     // Recent observations — 4 thumbnails
-    const { data: obsRows } = await supabase
+    const { data: obsRows, error: obsErr } = await supabase
       .from('observations')
       .select('id, sync_status, obscure_level, observed_at')
-      .eq('observer_id', user.id)
+      .eq('observer_id', userId)
       .eq('sync_status', 'synced')
       .order('observed_at', { ascending: false })
       .limit(4);
@@ -622,7 +650,16 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     const skeleton = document.getElementById('recent-skeleton');
     const grid     = document.getElementById('recent-grid');
     const empty    = document.getElementById('no-observations');
+    const recentErrEl = document.getElementById('profile-recent-load-error');
     skeleton?.classList.add('hidden');
+    if (obsErr) {
+      // Not "no observations yet": they could not be read.
+      logLoadFailure('recent observations', obsErr);
+      empty?.classList.add('hidden');
+      showLoadError(recentErrEl, () => loadRecentObs(supabase, userId));
+      return;
+    }
+    hideLoadError(recentErrEl);
 
     if (!obsRows?.length) {
       empty?.classList.remove('hidden');
@@ -630,10 +667,13 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     }
 
     const obsIds = obsRows.map(o => (o as { id: string }).id);
-    const [{ data: idRows }, { data: mediaRows }] = await Promise.all([
+    const [{ data: idRows, error: idErr }, { data: mediaRows, error: mediaErr }] = await Promise.all([
       supabase.from('identifications').select('observation_id, scientific_name, is_primary').in('observation_id', obsIds).eq('is_primary', true),
       supabase.from('media_files').select('observation_id, url, is_primary').in('observation_id', obsIds),
     ]);
+    // The tiles still link to each observation, just without a name or photo.
+    if (idErr) logLoadFailure('recent names', idErr);
+    if (mediaErr) logLoadFailure('recent photos', mediaErr);
 
     const sciByObs   = new Map<string, string>();
     const photoByObs = new Map<string, string>();
@@ -668,7 +708,14 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     }
   }
 
-  run().catch(console.error);
+  run().catch((err) => {
+    logLoadFailure('profile', err);
+    // Sections already on screen say their own failures; the page-level
+    // block is only for a profile that never appeared, and starts over.
+    if (signedIn?.classList.contains('hidden')) {
+      showLoadError(document.getElementById('profile-load-error'), () => location.reload());
+    }
+  });
 
   (async () => {
     try {
@@ -683,6 +730,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
   import { formatDelta, escAttr } from '../lib/karma';
+  import { logLoadFailure } from '../lib/load-error';
 
   (async function hydrateKarma() {
     const totalEl   = document.getElementById('karma-total');
@@ -694,7 +742,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     const user = await getCachedUser();
     if (!user) return;
 
-    const [{ data: u }, { data: events }, { data: expertise }] = await Promise.all([
+    const [{ data: u, error: uErr }, { data: events, error: evErr }, { data: expertise, error: exErr }] = await Promise.all([
       supabase.from('users').select('karma_total').eq('id', user.id).maybeSingle(),
       supabase.from('karma_events')
         .select('delta, created_at')
@@ -707,11 +755,15 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
         .limit(5),
     ]);
 
+    // Numbers that could not be read show "—" (or nothing), never 0.
+    if (uErr) logLoadFailure('karma total', uErr);
+    if (evErr) logLoadFailure('karma this week', evErr);
+    if (exErr) logLoadFailure('expertise', exErr);
     const userRow = u as { karma_total?: number } | null;
-    totalEl.textContent = String(Math.round(userRow?.karma_total ?? 0));
+    totalEl.textContent = uErr ? '—' : String(Math.round(userRow?.karma_total ?? 0));
     const eventList = (events ?? []) as Array<{ delta: number; created_at: string }>;
     const weekly = eventList.reduce((acc, e) => acc + Number(e.delta), 0);
-    if (weeklyEl) weeklyEl.textContent = weekly !== 0 ? formatDelta(weekly) : '';
+    if (weeklyEl) weeklyEl.textContent = !evErr && weekly !== 0 ? formatDelta(weekly) : '';
 
     const rows = (expertise ?? []) as Array<{
       taxon_id: string; score: number; verified_at: string | null;
