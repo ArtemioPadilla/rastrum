@@ -637,6 +637,14 @@ Three load-bearing rules:
 Resolution order: BYO key → personal sponsorship → platform pool →
 skip Claude (PlantNet only).
 
+**Hidden (2026-12-22).** Sponsoring another person, the platform pool and
+the console Bioblitz tab are taken out of the product by one list,
+[`src/lib/hidden-features.ts`](src/lib/hidden-features.ts): no menu,
+drawer, profile, docs-list or console entry, no new donations in the UI,
+pages noindex and out of the sitemap. Existing sponsorships and pools keep
+working and stay manageable; a person's own saved key (`use_personally`)
+is unchanged. Bringing one back is deleting its line from `HIDDEN`.
+
 UI shipped 2026-04-30 in `SponsoringView` (PR #215 / issue #152) —
 provider radio (7 kinds, auto-detected from secret prefix) + model
 field + conditional endpoint field for Azure/Bedrock/Vertex, plus
