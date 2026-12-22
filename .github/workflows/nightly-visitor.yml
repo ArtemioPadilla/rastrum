@@ -1,0 +1,59 @@
+name: Nightly visitor test
+
+# A signed-out visitor in production, once a night: a species page, one
+# photo through the identify page, one public observation
+# (tests/e2e/prod-visitor.spec.ts). Read-only and at most one free PlantNet
+# call per run, enforced in the test itself: the page's network is routed so
+# writes, paid AI hosts and any identify call past the first are refused.
+#
+# Not re-run on failure: Playwright retries are off, and this workflow is
+# deliberately not in RERUN_SAFE (scripts/ops-alert.sh), because a re-run
+# would be a second PlantNet call. A manual run also spends one call.
+# Failures open an ops-alert issue (ops-alert.yml watches this name).
+#
+# Only schedule and manual runs: this workflow produces no required check.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-visitor
+  cancel-in-progress: false
+
+jobs:
+  visitor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+
+      - name: Visit production as a signed-out visitor
+        env:
+          PLAYWRIGHT_BASE_URL: https://rastrum.org
+          PROD_VISITOR: '1'
+        run: npx playwright test tests/e2e/prod-visitor.spec.ts --project=chromium --retries=0 --trace=off --reporter=list
+
+      - name: Upload screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-visitor-results
+          path: test-results/
+          retention-days: 7
