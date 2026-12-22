@@ -76,17 +76,19 @@ function authOk(req: Request): boolean {
 
 async function selectOne(db: SupabaseClient, payload: SinglePayload): Promise<TaxonRow | null> {
   if (payload.taxon_id) {
-    const { data } = await db.from('taxa')
+    const { data, error } = await db.from('taxa')
       .select(TAXON_COLUMNS)
       .eq('id', payload.taxon_id)
       .maybeSingle();
+    if (error) throw new Error(`taxa read failed (${error.code ?? 'no code'})`);
     return (data as unknown as TaxonRow) ?? null;
   }
   if (payload.scientific_name) {
-    const { data } = await db.from('taxa')
+    const { data, error } = await db.from('taxa')
       .select(TAXON_COLUMNS)
       .eq('scientific_name', payload.scientific_name)
       .maybeSingle();
+    if (error) throw new Error(`taxa read failed (${error.code ?? 'no code'})`);
     return (data as unknown as TaxonRow) ?? null;
   }
   return null;
@@ -101,7 +103,7 @@ async function selectBatch(db: SupabaseClient, limit: number): Promise<TaxonRow[
   // Empty-string `scientific_name` rows would just waste lookups; skip them
   // so the run's attempted/enriched counters stay meaningful.
   const retryBefore = new Date(Date.now() - RETRY_AFTER_DAYS * 86_400_000).toISOString();
-  const { data } = await db.from('taxa')
+  const { data, error } = await db.from('taxa')
     .select(TAXON_COLUMNS)
     .or(`and(enrich_attempted_at.is.null,or(${MISSING_ANY})),`
       + `and(enrich_attempted_at.lt.${retryBefore},or(${MISSING_ANY}))`)
@@ -109,6 +111,8 @@ async function selectBatch(db: SupabaseClient, limit: number): Promise<TaxonRow[
     .neq('scientific_name', '')
     .order('enrich_attempted_at', { ascending: true, nullsFirst: true })
     .limit(capped);
+  // A failed read is not "nothing to enrich": the run must not report 0 done.
+  if (error) throw new Error(`taxa batch read failed (${error.code ?? 'no code'})`);
   return ((data as unknown as TaxonRow[]) ?? []);
 }
 

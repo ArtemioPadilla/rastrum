@@ -5,6 +5,7 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -90,7 +91,7 @@ const c = tr.console as unknown as Record<string, string>;
       </div>
     </div>
 
-    <p id="appeals-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+    <LoadError id="appeals-error" lang={lang} class="mt-3" />
   </div>
 </section>
 
@@ -122,6 +123,7 @@ const c = tr.console as unknown as Record<string, string>;
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { adminClient, AdminClientError } from '../lib/admin-client';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type AppealRow = {
     id: string;
@@ -256,11 +258,13 @@ const c = tr.console as unknown as Record<string, string>;
     }
     jwt = session.access_token;
 
-    const { data: roles } = await supabase
+    const { data: roles, error: rolesError } = await supabase
       .from('user_roles')
       .select('role')
       .eq('user_id', session.user.id)
       .is('revoked_at', null);
+    // A failed read is not "not authorized".
+    if (rolesError) throw rolesError;
     const roleSet = new Set((roles ?? []).map((r: { role: string }) => r.role));
     if (!roleSet.has('moderator') && !roleSet.has('admin')) {
       document.getElementById('appeals-not-auth')?.classList.remove('hidden');
@@ -276,11 +280,8 @@ const c = tr.console as unknown as Record<string, string>;
       .order('created_at', { ascending: true });
 
     document.getElementById('appeals-list-loading')?.classList.add('hidden');
-    if (error) {
-      const errEl = document.getElementById('appeals-error');
-      if (errEl) { errEl.textContent = error.message; errEl.classList.remove('hidden'); }
-      return;
-    }
+    // A failed read is not "no appeals".
+    if (error) throw error;
     allAppeals = (data ?? []) as AppealRow[];
     renderList();
 
@@ -315,7 +316,16 @@ const c = tr.console as unknown as Record<string, string>;
     document.getElementById('appeals-action-reject')?.addEventListener('click', () => doAction('reject'));
   }
 
-  init().catch(() => {
-    document.getElementById('appeals-not-auth')?.classList.remove('hidden');
-  });
+  // Everything that can fail runs before the listeners are wired, so
+  // "Try again" can run init again.
+  function start() {
+    const errEl = document.getElementById('appeals-error');
+    hideLoadError(errEl);
+    init().catch((err) => {
+      document.getElementById('appeals-list-loading')?.classList.add('hidden');
+      logLoadFailure('ban appeals', err);
+      showLoadError(errEl, start);
+    });
+  }
+  start();
 </script>

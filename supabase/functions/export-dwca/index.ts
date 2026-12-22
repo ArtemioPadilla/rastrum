@@ -175,13 +175,14 @@ export async function handler(req: Request): Promise<Response> {
   try {
     const fileSizeBytes = zipBytes.byteLength;
     if (userId) {
-      await db.from('dwc_export_log').insert({
+      const { error: logErr } = await db.from('dwc_export_log').insert({
         user_id: userId,
         observation_count: archive.records,
         file_size_bytes: fileSizeBytes,
         format: 'dwca',
         triggered_by: 'user',
       });
+      if (logErr) console.error(`[export-dwca] dwc_export_log insert failed (${logErr.code ?? 'no code'})`);
     } else if (isServiceRole && archive.observers.size > 0) {
       const logRows = [...archive.observers].map(([oid, count]) => ({
         user_id: oid,
@@ -192,7 +193,8 @@ export async function handler(req: Request): Promise<Response> {
       }));
       const BATCH = 100;
       for (let i = 0; i < logRows.length; i += BATCH) {
-        await db.from('dwc_export_log').insert(logRows.slice(i, i + BATCH));
+        const { error: logErr } = await db.from('dwc_export_log').insert(logRows.slice(i, i + BATCH));
+        if (logErr) console.error(`[export-dwca] dwc_export_log insert failed (${logErr.code ?? 'no code'})`);
       }
     }
   } catch (_logErr) {

@@ -20,13 +20,14 @@ export const userBanHandler: ActionHandler<Payload> = {
     // instead of creating a duplicate. The audit row is still written so the
     // attempt is logged. Future v1.x might extend the existing ban's expires_at
     // if the new request has a longer duration; for v1 we just no-op.
-    const { data: existing } = await admin
+    const { data: existing, error: existingErr } = await admin
       .from('user_bans')
       .select('id, expires_at, reason')
       .eq('user_id', payload.target_user_id)
       .is('revoked_at', null)
       .or('expires_at.is.null,expires_at.gt.' + new Date().toISOString())
       .maybeSingle();
+    if (existingErr) throw new Error(`user.ban existing: ${existingErr.message}`);
 
     if (existing) {
       return {
@@ -53,8 +54,8 @@ export const userBanHandler: ActionHandler<Payload> = {
       .limit(1)
       .single();
 
-    try {
-      await admin.from('notifications').insert({
+    // The action is done; a missing notification is logged, not fatal.
+    const { error: notifErr } = await admin.from('notifications').insert({
         user_id: payload.target_user_id,
         kind: 'ban_received',
         payload: {
@@ -64,9 +65,7 @@ export const userBanHandler: ActionHandler<Payload> = {
           appealable: true,
         },
       });
-    } catch (notifErr) {
-      console.warn('[user.ban] notification insert failed:', notifErr);
-    }
+    if (notifErr) console.warn(`[user.ban] notification insert failed (${notifErr.code ?? 'no code'})`);
 
     return { before: null, after, target: { type: 'user', id: payload.target_user_id } };
   },
