@@ -13,6 +13,7 @@
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import Skeleton from './Skeleton.astro';
 import FirstObservationCelebration from './FirstObservationCelebration.astro';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -44,7 +45,6 @@ const draftStatusLabel  = profileStrings.my_observations_status_draft  ?? (lang 
 const shareLabel        = profileStrings.my_observations_share         ?? (lang === 'es' ? 'Compartir' : 'Share');
 const retryLabel        = profileStrings.my_observations_retry         ?? (lang === 'es' ? 'Reintentar' : 'Retry');
 const retryingLabel     = profileStrings.my_observations_retrying      ?? (lang === 'es' ? 'Sincronizando…' : 'Syncing…');
-const retryFailedTpl    = profileStrings.my_observations_retry_failed  ?? (lang === 'es' ? 'No se pudo: {error}' : 'Sync failed: {error}');
 const syncReportBugLabel = profileStrings.my_observations_sync_report_bug ?? (lang === 'es' ? 'Reportar bug' : 'Report bug');
 const retryOkLabel      = profileStrings.my_observations_retry_ok      ?? (lang === 'es' ? 'Sincronizada.' : 'Synced.');
 const lastSyncTpl       = profileStrings.my_observations_last_sync     ?? (lang === 'es' ? 'Última sincronización: {when}' : 'Last sync: {when}');
@@ -86,7 +86,7 @@ const tabs = [
   data-label-share={shareLabel}
   data-label-retry={retryLabel}
   data-label-retrying={retryingLabel}
-  data-label-retry-failed={retryFailedTpl}
+  data-label-action-error={tr.common.action_error}
   data-label-sync-report-bug={syncReportBugLabel}
   data-label-retry-ok={retryOkLabel}
   data-label-last-sync={lastSyncTpl}
@@ -201,6 +201,7 @@ const tabs = [
       <Skeleton variant="row" count={5} ariaLabel={tr.profile.my_observations_loading} />
     </div>
 
+    <LoadError id="mo-load-error" lang={lang} class="mb-4" />
     <div id="mo-empty" class="hidden rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-8 text-center">
       <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.profile.my_observations_empty}</p>
       <a
@@ -226,7 +227,7 @@ const tabs = [
 <FirstObservationCelebration lang={lang} />
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { errorCode, hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
   import { isSyncFilter, type SyncFilter } from '../lib/social';
@@ -439,6 +440,12 @@ const tabs = [
     } catch { /* user cancelled */ }
   }
 
+  // The remote read failed but this device still has rows to list (the
+  // unsynced ones at the top of "All"): show those, and the error.
+  class PartialPage extends Error {
+    constructor(readonly rows: Row[], readonly reason: unknown) { super('partial page'); }
+  }
+
   async function fetchPage(): Promise<Row[]> {
     if (!userId) return [];
 
@@ -500,19 +507,21 @@ const tabs = [
     // The RPC mirrors compute_user_impact's predicates one-for-one and
     // is scoped to sync_status='synced'.
     if (impactFilter) {
-      const { data: idRows } = await supabase.rpc('list_user_impact_obs', {
+      const { data: idRows, error: idErr } = await supabase.rpc('list_user_impact_obs', {
         p_user_id: userId,
         p_filter:  impactFilter,
         p_limit:   PAGE_SIZE,
         p_offset:  offset,
       });
+      if (idErr) throw idErr;
       const ids = ((idRows ?? []) as { id: string }[]).map(r => r.id);
       if (ids.length === 0) return [];
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('observations')
         .select('id, observed_at, sync_status, state_province, hidden, hidden_reason, identifications(scientific_name, is_primary, is_research_grade), media_files(url, is_primary, media_type)')
         .in('id', ids)
         .order('observed_at', { ascending: false });
+      if (error) throw error;
       return ((data ?? []) as unknown) as Row[];
     }
 
@@ -523,14 +532,18 @@ const tabs = [
       .order('observed_at', { ascending: false })
       .range(offset, offset + PAGE_SIZE - 1);
     if (currentTab !== 'all') q = q.eq('sync_status', currentTab);
-    const { data } = await q;
+    const { data, error } = await q;
+    const top = currentTab === 'all' && offset === 0;
+    // A failed read must not look like "no observations yet".
+    if (error && !top) throw error;
     const remote = ((data ?? []) as unknown) as Row[];
 
-    if (currentTab !== 'all' || offset !== 0) return remote;
+    if (!top) return remote;
 
     // Top of "All" tab: merge in Dexie unsynced rows so users see their
     // pending/error/draft work alongside successfully synced rows.
     const local = await fetchDexie(['pending', 'error', 'draft']);
+    if (error) throw new PartialPage(local.slice(0, PAGE_SIZE), error);
     const merged = [...local, ...remote].sort((a, b) =>
       (b.observed_at ?? '').localeCompare(a.observed_at ?? '')
     );
@@ -588,8 +601,8 @@ const tabs = [
               showToast(root?.dataset.labelRetryOk ?? 'Synced.', 'ok');
               await resetAndLoad();
             } else if (res.last_error) {
-              const tpl = root?.dataset.labelRetryFailed ?? 'Sync failed: {error}';
-              showToast(tpl.replace('{error}', res.last_error), 'err');
+              logLoadFailure('mo:sync-retry', res.last_error);
+              showToast(root?.dataset.labelActionError ?? 'That did not go through. Try again.', 'err');
             }
           } finally {
             retry.disabled = false;
@@ -637,13 +650,12 @@ const tabs = [
         showToast(root.dataset.labelRetryOk ?? 'Synced.', 'ok');
         await resetAndLoad();
       } else if (res.last_error) {
-        const tpl = root.dataset.labelRetryFailed ?? 'Sync failed: {error}';
-        showToast(tpl.replace('{error}', res.last_error), 'err');
+        console.warn('[rastrum] sync retry failed');
+        showToast(root.dataset.labelActionError ?? '', 'err');
       }
     } catch (err) {
-      const msg = errorMessage(err);
-      const tpl = root.dataset.labelRetryFailed ?? 'Sync failed: {error}';
-      showToast(tpl.replace('{error}', msg), 'err');
+      console.warn(`[rastrum] sync retry failed (${errorCode(err)})`);
+      showToast(root.dataset.labelActionError ?? '', 'err');
     } finally {
       btn.disabled = false;
       btn.innerHTML = origLabel;
@@ -655,11 +667,13 @@ const tabs = [
     if (ids.length === 0) return;
     try {
       const sb = getSupabase();
-      const { data } = await sb
+      const { data, error } = await sb
         .from('observation_reaction_summary')
         .select('observation_id, kind, count')
         .in('observation_id', ids)
         .eq('kind', 'fave');
+      // Unknown counts stay hidden rather than showing a false 0.
+      if (error) { logLoadFailure('fave counts', error); return; }
       const byId = new Map<string, number>();
       for (const row of (data ?? []) as { observation_id: string; kind: string; count: number }[]) {
         byId.set(row.observation_id, row.count);
@@ -684,8 +698,25 @@ const tabs = [
     if (busy || exhausted) return;
     busy = true;
     document.getElementById('mo-loading')?.classList.remove('hidden');
+    const loadErrEl = document.getElementById('mo-load-error');
     try {
-      const page = await fetchPage();
+      let page: Row[];
+      let partial = false;
+      try {
+        page = await fetchPage();
+        hideLoadError(loadErrEl);
+      } catch (err) {
+        if (!(err instanceof PartialPage)) {
+          logLoadFailure('your observations', err);
+          showLoadError(loadErrEl, loadMore);
+          return;
+        }
+        logLoadFailure('your observations', err.reason);
+        page = err.rows;
+        partial = true;
+        // "Try again" starts over, so the local rows are not listed twice.
+        showLoadError(loadErrEl, resetAndLoad);
+      }
       const list = document.getElementById('mo-list');
       if (list) {
         list.insertAdjacentHTML('beforeend', page.map(rowMarkup).join(''));
@@ -753,13 +784,16 @@ const tabs = [
           });
         });
       }
-      offset += page.length;
+      // After a partial page the offset counts local rows, not remote ones:
+      // no "Load more" until a full read succeeds.
+      if (partial) exhausted = true;
+      else offset += page.length;
       if (page.length < PAGE_SIZE) exhausted = true;
       const wrap = document.getElementById('mo-load-more-wrap');
       wrap?.classList.toggle('hidden', exhausted);
       const list2 = document.getElementById('mo-list');
       const empty = list2 ? list2.children.length === 0 : true;
-      setEmptyState(empty);
+      setEmptyState(empty && !partial);
     } finally {
       document.getElementById('mo-loading')?.classList.add('hidden');
       busy = false;
