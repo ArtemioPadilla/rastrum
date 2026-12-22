@@ -48,7 +48,7 @@ test.describe('sign-out', () => {
     await clickSignOut(page);
     const dialog = page.locator('#rastrum-confirm-dialog');
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('2 observation(s)');
+    await expect(dialog).toContainText('2 observations that');
     const stay = dialog.locator('[data-cd-cancel]');
     await expect(stay).toHaveText('Stay signed in');
     await expect(stay).toBeFocused();
@@ -79,10 +79,12 @@ test.describe('sign-out', () => {
 test('another account\'s waiting observations are said, not listed', async ({ authedPage: page }) => {
   await mockServer(page);
   await page.goto('/en/profile/observations/');
-  await seed(page, { observations: [pending('mine-1'), pending('theirs-1', 'someone-else'), pending('theirs-2', 'someone-else')] });
+  await seed(page, { observations: [pending('mine-1'), pending('theirs-1', 'someone-else'), pending('theirs-2', 'someone-else'),
+    // A draft isn't uploaded by a sync, so the line doesn't count it.
+    { ...pending('theirs-draft', 'someone-else'), sync_status: 'draft' }] });
   await page.reload();
 
-  await expect(page.locator('#mo-other-account')).toContainText('2 observation(s) from another account');
+  await expect(page.locator('#mo-other-account')).toContainText('2 observations from another account');
   await expect(page.locator('#mo-list > li')).toHaveCount(1);
   await expect(page.locator('#mo-list > li[data-obs-id="mine-1"]')).toHaveCount(1);
   // Counts say what this account can upload.
@@ -126,6 +128,6 @@ test('a file the server refused is said in its row and can be saved', async ({ a
   const row = page.locator(`#mo-list > li[data-obs-id="${SYNCED_ID}"]`);
   await expect(row.locator('[data-files-only-here]')).toContainText('1 file is only on this device');
   const download = page.waitForEvent('download');
-  await row.getByRole('button', { name: 'Save to this device' }).click();
+  await row.getByRole('button', { name: 'Download' }).click();
   expect((await download).suggestedFilename()).toMatch(/^rastrum-00000000-1\.jpg$/);
 });

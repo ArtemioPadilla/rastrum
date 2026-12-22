@@ -87,7 +87,8 @@ const tabs = [
   data-label-retry={retryLabel}
   data-label-retrying={retryingLabel}
   data-label-action-error={tr.common.action_error}
-  data-label-other-account={tr.observe.other_account_waiting}
+  data-label-other-account-one={tr.observe.other_account_waiting_one}
+  data-label-other-account-other={tr.observe.other_account_waiting_other}
   data-label-file-only-one={tr.observe.file_only_on_device_one}
   data-label-file-only-other={tr.observe.file_only_on_device_other}
   data-label-save-file={tr.observe.save_file_to_device}
@@ -715,7 +716,9 @@ const tabs = [
     try {
       const { countOtherAccount } = await import('../lib/unsynced');
       const n = await countOtherAccount(uid);
-      el.textContent = (root?.dataset.labelOtherAccount ?? '').replace('{n}', String(n));
+      el.textContent = n === 1
+        ? (root?.dataset.labelOtherAccountOne ?? '')
+        : (root?.dataset.labelOtherAccountOther ?? '').replace('{n}', String(n));
       el.classList.toggle('hidden', n === 0);
     } catch (err) {
       logLoadFailure('other account count', err);
