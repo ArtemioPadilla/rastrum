@@ -116,6 +116,7 @@ you need from there.
 |---|---|---|
 | Dump, restore check, encrypt, decrypt with a throwaway key | Yes | `scripts/backup-selftest.sh`, on every pull request that touches these files |
 | A copy with missing rows, or with one function missing, is refused | Yes | Same |
+| Dump of production and its restore check | Yes | `rehearse` run on 2026-12-22: 93 tables, 3,975 rows, all matching; 1.2 MB, nothing stored |
 | `restore` into a new project, then the schema file again; refusal of a database in use | Yes | Same, on plain Postgres with the CI stand-in for Supabase's own objects |
 | `restore` into a real new Supabase project | No | Needs a second project |
 | Storing, reading back, the 90-day rules, the 500-file stop | Rules only | With local folders. First real run: step 5 |

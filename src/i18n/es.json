@@ -4244,8 +4244,8 @@
     "nom059_Pr": "Sujeta a protección especial",
     "nom059_source": "Según la lista de 2019 de la NOM-059-SEMARNAT-2010. Rastrum muestra sus registros en un área aproximada.",
     "no_common_name_heading": "Aún sin nombre común en español",
-    "detail_meta_description": "{name} ({sci}) en {country}: {photo}meses y estados con más registros, y clasificación (familia {family}). {count} registros en GBIF.",
-    "detail_meta_description_no_name": "{sci} en {country}: {photo}meses y estados con más registros, y clasificación (familia {family}). {count} registros en GBIF.",
+    "detail_meta_description": "{name} ({sci}) en {country}: {what}. {count} registros en GBIF.",
+    "detail_meta_description_no_name": "{sci} en {country}: {what}. {count} registros en GBIF.",
     "breadcrumb_species": "Especies",
     "classification": "Clasificación",
     "rank_kingdom": "Reino",
@@ -4276,7 +4276,9 @@
     "records_state_count": "Hay registros en {n} de los 32 estados.",
     "records_note": "También influye cuándo y dónde sale la gente a observar. Según GBIF, consultado el {date}.",
     "related_heading": "Otras especies de la familia {family}",
-    "detail_meta_photo": "foto, "
+    "detail_meta_photo": "foto",
+    "detail_meta_records": "meses y estados con más registros",
+    "detail_meta_classification": "clasificación (familia {family})"
   },
   "my_lists": {
     "page_title": "Mis listas — Rastrum",

@@ -4244,8 +4244,8 @@
     "nom059_Pr": "Subject to special protection",
     "nom059_source": "From the 2019 list of Mexico's NOM-059-SEMARNAT-2010. Rastrum shows its records in an approximate area.",
     "no_common_name_heading": "Without a common name in English yet",
-    "detail_meta_description": "{name} ({sci}) in {country}: {photo}the months and states with the most records, and classification (family {family}). {count} records on GBIF.",
-    "detail_meta_description_no_name": "{sci} in {country}: {photo}the months and states with the most records, and classification (family {family}). {count} records on GBIF.",
+    "detail_meta_description": "{name} ({sci}) in {country}: {what}. {count} records on GBIF.",
+    "detail_meta_description_no_name": "{sci} in {country}: {what}. {count} records on GBIF.",
     "breadcrumb_species": "Species",
     "classification": "Classification",
     "rank_kingdom": "Kingdom",
@@ -4276,7 +4276,9 @@
     "records_state_count": "There are records in {n} of Mexico's 32 states.",
     "records_note": "It also depends on when and where people go out to look. From GBIF, retrieved {date}.",
     "related_heading": "Other species in the family {family}",
-    "detail_meta_photo": "photo, "
+    "detail_meta_photo": "photo",
+    "detail_meta_records": "the months and states with the most records",
+    "detail_meta_classification": "classification (family {family})"
   },
   "my_lists": {
     "page_title": "My lists — Rastrum",
