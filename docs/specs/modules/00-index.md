@@ -28,7 +28,7 @@ narrative source.
 > numbers reflect the actual filename on disk; gaps and the duplicated
 > `15-*.md` are historical (`15-map-location-picker.md` was claimed first,
 > then `15-mcp-server.md` shipped under the same number — see the note
-> below the table). 34 module specs are tracked here today.
+> below the table).
 
 ---
 
@@ -134,7 +134,7 @@ ML training pipeline) rather than waiting on engineering capacity.
 | Doc | Purpose |
 |---|---|
 | [`infra/supabase-schema.sql`](../infra/supabase-schema.sql) | Canonical idempotent schema |
-| [`infra/seed-badges.sql`](../infra/seed-badges.sql) | 39-badge multilingual seed |
+| [`infra/seed-badges.sql`](../infra/seed-badges.sql) | Multilingual badge seed |
 | [`infra/cron-schedules.sql`](../infra/cron-schedules.sql) | `pg_cron` schedules for nightly Edge Functions |
 | [`infra/cron-test.sql`](../infra/cron-test.sql) | One-shot cron job verification |
 | [`infra/future-migrations.md`](../infra/future-migrations.md) | Deferred schema changes (partitioning, pgvector, …) |
