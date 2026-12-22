@@ -2067,6 +2067,10 @@ BEGIN
   -- Soft-delete as the Edge Function would, for the next test.
   UPDATE public.sponsor_pools SET deleted_at = now(), status = 'paused'
    WHERE id = 'cd000000-0000-0000-0000-0000000000a1';
+  -- The client-created pool starts pending; approve it as the admin
+  -- pool.approve action (service_role) does, for pools2-5.
+  UPDATE public.sponsor_pools SET status = 'active'
+   WHERE credential_id = 'cd000000-0000-0000-0000-0000000000c2' AND status = 'pending';
 END $$;
 
 -- Test pools2-4: a soft-deleted pool cannot be reactivated by the client.
@@ -2842,5 +2846,174 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- sponsor_pools: a client names only the pool's settings; the pool starts
+-- pending with the server's timestamps and usage, the sponsor cannot approve
+-- it, consume_pool_slot() does not serve it, and only an admin (service_role
+-- here) moves it to active. sponsor_credentials.endpoint must be on the
+-- provider's own hosts.
+-- policy:public.sponsor_pools.sponsor_pools_owner_insert
+-- policy:public.sponsor_pools.sponsor_pools_owner_update
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  other CONSTANT uuid := 'ce000000-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (donor, 'pool3-donor@test.rastrum'), (other, 'pool3-other@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (donor, 'rls_pool3_donor', 'Donor'), (other, 'rls_pool3_other', 'Other')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    ('ce000000-0000-0000-0000-0000000000c1', donor, 'anthropic', 'api_key', 'p3', gen_random_uuid());
+  -- No other pool may be served in this transaction.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'ce000000-0000-0000-0000-000000000001';
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  cred  CONSTANT uuid := 'ce000000-0000-0000-0000-0000000000c1';
+BEGIN
+  -- Test pools3-1: status, usage and timestamps are not client columns.
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap, status)
+      VALUES (donor, cred, 100, 'active');
+    RAISE EXCEPTION 'FAIL [pools3-1]: client set status on insert';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap, created_at)
+      VALUES (donor, cred, 100, '2000-01-01');
+    RAISE EXCEPTION 'FAIL [pools3-1]: client set created_at on insert';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.sponsor_pools (sponsor_id, credential_id, total_cap, used)
+      VALUES (donor, cred, 100, 0);
+    RAISE EXCEPTION 'FAIL [pools3-1]: client set used on insert';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test pools3-2: what SponsoringView sends works, and the pool is pending.
+  INSERT INTO public.sponsor_pools
+    (sponsor_id, credential_id, total_cap, preferred_model, daily_user_cap, monthly_reset)
+    VALUES (donor, cred, 100, 'claude-haiku-4-5', 10, false);
+  IF (SELECT status FROM public.sponsor_pools WHERE sponsor_id = donor) <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [pools3-2]: a new client pool is not pending';
+  END IF;
+
+  -- Test pools3-3: the sponsor cannot approve their own pool.
+  BEGIN
+    UPDATE public.sponsor_pools SET status = 'active' WHERE sponsor_id = donor;
+    RAISE EXCEPTION 'FAIL [pools3-3]: the sponsor activated a pending pool';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test pools3-4: another user cannot touch it either.
+SET LOCAL "request.jwt.claim.sub" = 'ce000000-0000-0000-0000-000000000002';
+DO $$
+DECLARE n int;
+BEGIN
+  UPDATE public.sponsor_pools SET status = 'active'
+   WHERE sponsor_id = 'ce000000-0000-0000-0000-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [pools3-4]: another user updated % pools', n;
+  END IF;
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  slot record;
+BEGIN
+  -- Test pools3-5: a pending pool is never served.
+  SELECT * INTO slot FROM public.consume_pool_slot('ce000000-0000-0000-0000-000000000002');
+  IF slot.pool_id IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [pools3-5]: consume_pool_slot served a pending pool';
+  END IF;
+  -- Test pools3-6: once approved (the admin path runs as service_role), it is.
+  UPDATE public.sponsor_pools SET status = 'active' WHERE sponsor_id = donor;
+  SELECT * INTO slot FROM public.consume_pool_slot('ce000000-0000-0000-0000-000000000002');
+  IF slot.pool_id IS NULL THEN
+    RAISE EXCEPTION 'FAIL [pools3-6]: an approved pool was not served';
+  END IF;
+END $$;
+
+-- Test pools3-7: credential endpoints must be on the provider's own hosts
+-- (or a bare region for Bedrock / Vertex). Cases mirror
+-- tests/unit/vision-endpoint-allowlist.test.ts.
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  c record;
+  i int := 0;
+BEGIN
+  FOR c IN SELECT * FROM (VALUES
+    ('azure_openai',   'azure_openai', 'https://res.openai.azure.com/openai/deployments/d/chat/completions?api-version=2024-02-01', true),
+    ('azure_openai',   'azure_openai', 'https://res.cognitiveservices.azure.com/openai/deployments/d/chat/completions', true),
+    ('azure_openai',   'azure_openai', 'https://example.com/openai.azure.com/', false),
+    ('azure_openai',   'azure_openai', 'https://res.openai.azure.com.example.com/', false),
+    ('azure_openai',   'azure_openai', 'http://res.openai.azure.com/', false),
+    ('openai',         'openai_api_key', 'https://api.openai.com/v1/chat/completions', true),
+    ('openai',         'openai_api_key', 'https://api.openai.com.example.com/v1/', false),
+    ('bedrock',        'bedrock', 'us-east-1', true),
+    ('bedrock',        'bedrock', 'us-gov-west-1', true),
+    ('bedrock',        'bedrock', 'example.com/x#', false),
+    ('vertex_ai',      'vertex_ai', 'us-central1', true),
+    ('vertex_ai',      'vertex_ai', 'example.com/x?', false),
+    ('anthropic',      'api_key', 'https://example.com/', false),
+    ('gemini',         'gemini_api_key', 'https://example.com/', false)
+  ) AS t(provider, kind, endpoint, ok)
+  LOOP
+    i := i + 1;
+    BEGIN
+      INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id, endpoint)
+        VALUES (donor, c.provider::public.ai_provider, c.kind::public.ai_credential_kind,
+                'ep-' || i, gen_random_uuid(), c.endpoint);
+      IF NOT c.ok THEN
+        RAISE EXCEPTION 'FAIL [pools3-7]: endpoint accepted for %: %', c.kind, c.endpoint;
+      END IF;
+    EXCEPTION WHEN check_violation THEN
+      IF c.ok THEN
+        RAISE EXCEPTION 'FAIL [pools3-7]: endpoint refused for %: %', c.kind, c.endpoint;
+      END IF;
+    END;
+  END LOOP;
+END $$;
+
+-- Test pools3-8: an older credential whose endpoint no longer passes can
+-- still be revoked and tested, but not repointed elsewhere.
+DO $$
+DECLARE
+  donor CONSTANT uuid := 'ce000000-0000-0000-0000-000000000001';
+  cred uuid;
+BEGIN
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_endpoint_guard;
+  INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id, endpoint)
+    VALUES (donor, 'openai', 'openai_api_key', 'legacy', gen_random_uuid(), 'https://legacy.example/v1/')
+  RETURNING id INTO cred;
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_endpoint_guard;
+  UPDATE public.sponsor_credentials SET validated_at = now(), revoked_at = now() WHERE id = cred;
+  BEGIN
+    UPDATE public.sponsor_credentials SET endpoint = 'https://other.example/v1/' WHERE id = cred;
+    RAISE EXCEPTION 'FAIL [pools3-8]: endpoint changed to a host that is not allowed';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
 
 ROLLBACK;

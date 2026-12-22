@@ -99,6 +99,11 @@ describe('early narrowing lists equal the late grants', () => {
     }
     expect(sorted(earlyArray('v_sponsor_pools_update')))
       .toEqual(sorted(union(lateColumnGrants('UPDATE', 'sponsor_pools', 'authenticated'))));
+    expect(sorted(earlyArray('v_sponsor_pools_insert')))
+      .toEqual(sorted(union(lateColumnGrants('INSERT', 'sponsor_pools', 'authenticated'))));
+    for (const serverOnly of ['status', 'used', 'created_at', 'updated_at', 'deleted_at']) {
+      expect(earlyArray('v_sponsor_pools_insert')).not.toContain(serverOnly);
+    }
   });
 
   it('objects without RLS: early revokes exactly the privilege the late block revokes', () => {
@@ -154,7 +159,7 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
       ['observations', ['SELECT'], ['anon', 'authenticated']],
       ['users', ['UPDATE'], ['authenticated']],
       ['sponsorships', ['SELECT'], ['anon', 'authenticated']],
-      ['sponsor_pools', ['UPDATE'], ['authenticated']],
+      ['sponsor_pools', ['UPDATE', 'INSERT'], ['authenticated']],
       ...earlyArray('v_no_client_select').map((o): [string, string[], string[]] =>
         [o, ['SELECT'], ['anon', 'authenticated']]),
       ...earlyArray('v_no_client_all').map((o): [string, string[], string[]] =>

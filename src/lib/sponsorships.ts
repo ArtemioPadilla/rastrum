@@ -116,7 +116,7 @@ export interface SponsorPool {
   total_cap: number;
   used: number;
   monthly_reset: boolean;
-  status: 'active' | 'paused' | 'exhausted';
+  status: 'pending' | 'active' | 'paused' | 'exhausted';
   preferred_model: string;
   daily_user_cap: number;
   created_at: string;
@@ -151,7 +151,6 @@ export async function createPool(input: {
       preferred_model: input.preferred_model,
       daily_user_cap:  input.daily_user_cap  ?? 10,
       monthly_reset:   input.monthly_reset   ?? false,
-      status:          'active',
     })
     .select('id')
     .single();
