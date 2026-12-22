@@ -4770,7 +4770,7 @@ AS $$
   WITH relevant_jobs AS (
     SELECT j.jobid, j.jobname, j.schedule
     FROM cron.job j
-    WHERE j.jobname ~ '^(streak-|badges-|enrich-|plantnet-|recompute-|refresh-|nightly-)'
+    WHERE j.jobname ~ '^(streaks?-|badges-|enrich-|plantnet-|recompute-|refresh-|nightly-)'
   ),
   last_runs AS (
     SELECT DISTINCT ON (r.jobid)
@@ -5468,6 +5468,10 @@ ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_pause';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_unpause';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_revoke';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_sponsorship_quota_hit';
+-- The sponsorships Edge Function audits pool edits and soft-deletes with
+-- these ops; without them each of those audit rows was rejected.
+ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_pool_update';
+ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'ai_pool_delete';
 ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'vault_failure';
 
 -- 15. Helper para increment atómico del bucket de rate limit.
@@ -6129,6 +6133,7 @@ VALUES
   ('darwinCoreExport',       'Darwin Core Archive export',            'Allow authenticated users to download their observations as a DwC-A ZIP via the export-dwca Edge Function.',                                                            true,  'admin'),
   ('socialGraph',            'Social graph (follows / reactions)',    'Module 26 social surfaces: follow/unfollow, notification bell, reactions strip on observation cards.',                                                                     true,  'social'),
   ('bioblitzEvents',         'Bioblitz events UI',                    'Public listing and participation UI for bioblitz events. Ships when the first organizer requests an event.',                                                              false, 'admin'),
+  ('weeklyDigest',           'Weekly email digest',                   'Send the weekly digest email (Monday 14:00 local) to users who opted in and have been inactive for 7 days. Also needs UNSUBSCRIBE_SECRET. Off until the owner turns it on.', false, 'notifications'),
   ('enforce_two_person_irreversible', 'Enforce two-person rule on irreversible ops', 'When enabled, the admin dispatcher rejects direct calls to role.revoke / user.ban / observation.hide / badge.revoke unless the call is invoked from proposal.approve. Off by default; flip after operators trust the Proposals queue.', false, 'admin')
 ON CONFLICT (key) DO UPDATE
   SET name        = EXCLUDED.name,
@@ -13498,14 +13503,33 @@ SELECT cron.schedule(
 -- users.email and 500'd every run). This SECURITY DEFINER RPC joins the
 -- two tables and applies the eligibility filter in one place. preferred_lang
 -- is aliased to preferred_language to match the EF's existing row shape.
+-- Returns email addresses: created, and locked down, inside one
+-- transaction so it never holds the default EXECUTE grants (PUBLIC, and
+-- anon/authenticated via default privileges) between statements of a
+-- non-transactional apply. The return shape gained last_digest_sent_at,
+-- which CREATE OR REPLACE cannot change: drop only a stored version that
+-- lacks it (once), so ordinary applies keep the function and its ACL.
+BEGIN;
+DO $drop_old_digest_recipients$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_proc
+     WHERE oid = to_regprocedure('public.digest_recipients()')
+       AND NOT ('last_digest_sent_at' = ANY (COALESCE(proargnames, ARRAY[]::text[])))
+  ) THEN
+    DROP FUNCTION public.digest_recipients();
+  END IF;
+END
+$drop_old_digest_recipients$;
 CREATE OR REPLACE FUNCTION public.digest_recipients()
 RETURNS TABLE (
-  id                 uuid,
-  display_name       text,
-  email              text,
-  preferred_language text,
-  country_code       text,
-  timezone           text
+  id                  uuid,
+  display_name        text,
+  email               text,
+  preferred_language  text,
+  country_code        text,
+  timezone            text,
+  last_digest_sent_at timestamptz
 )
 LANGUAGE sql
 SECURITY DEFINER
@@ -13516,16 +13540,99 @@ AS $$
          au.email::text,
          u.preferred_lang AS preferred_language,
          u.country_code,
-         u.timezone
+         u.timezone,
+         u.last_digest_sent_at
   FROM public.users u
   JOIN auth.users au ON au.id = u.id
   WHERE u.email_notifications_enabled = true
+    -- The "weekly digest" email toggle in notification settings (on unless
+    -- the user turned it off, as NotificationPrefsView shows it).
+    AND COALESCE(u.notification_prefs #>> '{email,weekly_digest}', 'true') <> 'false'
     AND u.last_observation_at < now() - interval '7 days'
     AND au.email IS NOT NULL
 $$;
 
-REVOKE ALL    ON FUNCTION public.digest_recipients() FROM PUBLIC;
+REVOKE ALL    ON FUNCTION public.digest_recipients() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.digest_recipients() TO service_role;
+COMMIT;
+
+-- Unsubscribe link (email-unsubscribe, after the HMAC check): turn off only
+-- the "Weekly digest" email toggle that Profile → Notifications shows, in
+-- one statement, so a concurrent settings write cannot lose it half-way and
+-- no other preference changes. Returns false when the user does not exist.
+-- Created and locked down in one transaction (see digest_recipients).
+BEGIN;
+CREATE OR REPLACE FUNCTION public.digest_unsubscribe(p_uid uuid)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  WITH done AS (
+    UPDATE public.users
+       SET notification_prefs = jsonb_set(
+             CASE WHEN jsonb_typeof(notification_prefs -> 'email') = 'object'
+                  THEN notification_prefs
+                  ELSE jsonb_set(COALESCE(notification_prefs, '{}'::jsonb), '{email}', '{}'::jsonb, true)
+             END,
+             '{email,weekly_digest}', 'false'::jsonb, true)
+     WHERE id = p_uid
+    RETURNING 1
+  )
+  SELECT EXISTS (SELECT 1 FROM done)
+$$;
+
+REVOKE ALL    ON FUNCTION public.digest_unsubscribe(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.digest_unsubscribe(uuid) TO service_role;
+COMMIT;
+
+-- Recent observations by the people p_uid follows, for p_uid's weekly
+-- digest: only rows obs_public_read shows anyone, only followees whose
+-- privacy settings let p_uid see their observations and activity
+-- (observations + activity_feed facets) and with no block between them, and
+-- their display name only where
+-- their real_name facet allows it (else the username). The Edge Function
+-- runs as service_role, which bypasses RLS, so these checks live here.
+-- Created and locked down in one transaction (see digest_recipients).
+BEGIN;
+CREATE OR REPLACE FUNCTION public.digest_followee_observations(p_uid uuid, p_limit integer DEFAULT 3)
+RETURNS TABLE (id uuid, observed_at timestamptz, scientific_name text, observer_name text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT o.id,
+         o.observed_at,
+         t.scientific_name,
+         CASE WHEN public.can_see_facet(u.id, 'real_name', p_uid)
+              THEN COALESCE(u.display_name, u.username)
+              ELSE u.username
+         END
+    FROM public.follows f
+    JOIN public.users u        ON u.id = f.followee_id
+    JOIN public.observations o ON o.observer_id = f.followee_id
+    JOIN public.taxa t         ON t.id = o.primary_taxon_id
+   WHERE f.follower_id = p_uid
+     AND f.status = 'accepted'
+     AND public.can_see_facet(f.followee_id, 'observations', p_uid)
+     AND public.can_see_facet(f.followee_id, 'activity_feed', p_uid)
+     -- A block either way hides them (blocking keeps the follow row).
+     AND NOT EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = f.followee_id AND b.blocked_id = p_uid)
+           OR (b.blocker_id = p_uid AND b.blocked_id = f.followee_id)
+     )
+     AND o.sync_status = 'synced'
+     AND o.hidden = false
+     AND (o.obscure_level = 'none' OR o.location_obscured IS NOT NULL)
+   ORDER BY o.observed_at DESC
+   LIMIT LEAST(GREATEST(COALESCE(p_limit, 3), 0), 10)
+$$;
+
+REVOKE ALL    ON FUNCTION public.digest_followee_observations(uuid, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.digest_followee_observations(uuid, integer) TO service_role;
+COMMIT;
 
 -- ============================================================
 -- #866 — Streak freeze / skip-day mechanic
@@ -15216,6 +15323,8 @@ BEGIN
     'public.observation_project_for(uuid,text,geography)',
     'public.observation_project_allowed(uuid,uuid,text,geography)',
     'public.prune_orphan_auto_places(uuid)',
+    'public.digest_unsubscribe(uuid)',
+    'public.digest_followee_observations(uuid,integer)',
     'public.add_karma_simple(uuid,numeric,text)',
     'public.award_pool_donation_karma()',
     'public.award_sponsor_karma()',

@@ -14,19 +14,19 @@ export const observationLicenseOverrideHandler: ActionHandler<Payload> = {
   async execute(admin, payload, _actor, _reason) {
     const { data: before } = await admin
       .from('observations')
-      .select('id, observer_license')
+      .select('id, license')
       .eq('id', payload.observation_id)
       .single();
 
     const { error } = await admin
       .from('observations')
-      .update({ observer_license: payload.license })
+      .update({ license: payload.license })
       .eq('id', payload.observation_id);
     if (error) throw new Error(`observation.license_override: ${error.message}`);
 
     const { data: after } = await admin
       .from('observations')
-      .select('id, observer_license')
+      .select('id, license')
       .eq('id', payload.observation_id)
       .single();
 

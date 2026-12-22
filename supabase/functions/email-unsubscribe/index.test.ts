@@ -25,9 +25,10 @@ async function withEnv<T>(env: Record<string, string | undefined>, fn: (updates:
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(String(input), init);
     const url = new URL(req.url);
-    if (url.pathname === '/rest/v1/users' && req.method === 'PATCH') {
-      updates.push(`${url.searchParams.get('id')} ${await req.text()}`);
-      return new Response(null, { status: 204 });
+    if (url.pathname === '/rest/v1/rpc/digest_unsubscribe' && req.method === 'POST') {
+      const { p_uid } = await req.json();
+      updates.push(p_uid);
+      return new Response(JSON.stringify(p_uid === UID), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     throw new Error(`unexpected fetch ${req.method} ${url.href}`);
   };
@@ -64,7 +65,7 @@ Deno.test('email-unsubscribe: a valid token turns the digest off for that user o
     const res = await handler(post({ uid: UID, token }));
     assertEquals(res.status, 200);
     assertEquals(await res.json(), { ok: true });
-    assertEquals(updates, [`eq.${UID} {"email_notifications_enabled":false}`]);
+    assertEquals(updates, [UID]);
   });
 });
 

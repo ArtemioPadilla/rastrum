@@ -6,8 +6,9 @@
  * link changes nothing.
  *
  *   POST { uid, token }  → verifies HMAC-SHA256(uid + 'weekly-digest') under
- *                          UNSUBSCRIBE_SECRET and sets
- *                          users.email_notifications_enabled = false.
+ *                          UNSUBSCRIBE_SECRET and turns the "Weekly digest"
+ *                          email toggle off (notification_prefs.email.
+ *                          weekly_digest = false), keeping the rest.
  *                          200 { ok: true } | 400 invalid_request |
  *                          403 invalid_token | 503 not_configured | 500 error
  *   GET  ?uid&token[&lang] → 302 to that page (links that pointed here).
@@ -66,12 +67,16 @@ export async function handler(req: Request): Promise<Response> {
 
   if (!(await verifyUnsubscribeToken(uid, token, secret))) return json({ error: 'invalid_token' }, 403);
 
+  // Turn off the same switch Profile → Notifications shows ("Weekly digest"),
+  // so the settings page reflects it and the user can turn it back on there.
+  // One SQL statement (digest_unsubscribe) changes only that key.
   const db = createClient(supabaseUrl, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { error } = await db.from('users').update({ email_notifications_enabled: false }).eq('id', uid);
+  const { data: done, error } = await db.rpc('digest_unsubscribe', { p_uid: uid });
   if (error) {
     console.warn('[email-unsubscribe] update failed');
     return json({ error: 'error' }, 500);
   }
+  if (done !== true) return json({ error: 'invalid_token' }, 403);
   return json({ ok: true }, 200);
 }
 
