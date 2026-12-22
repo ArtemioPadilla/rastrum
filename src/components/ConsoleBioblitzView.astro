@@ -246,11 +246,13 @@ const tr = t(lang);
     }
 
     try {
-      const { count: obsCount } = await supabase
+      const { count: obsCount, error: countError } = await supabase
         .from('observations')
         .select('id', { count: 'exact', head: true })
         .gte('observed_at', ev.starts_at)
         .lte('observed_at', ev.ends_at);
+      // A count that failed is "—" (below), not 0.
+      if (countError) throw countError;
       document.getElementById('bioblitz-detail-obs')!.textContent = String(obsCount ?? 0);
     } catch {
       document.getElementById('bioblitz-detail-obs')!.textContent = '—';

@@ -119,7 +119,7 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="obs-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <p id="obs-error" data-load-error={tr.common.load_error} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
 </section>
 
 <ConsoleSlideOver
@@ -163,6 +163,8 @@ const tr = t(lang);
 
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
+  import { ilikeAny } from '../lib/postgrest-search';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState, applyFilterStateToForm } from '../lib/console-filter-state';
@@ -232,7 +234,16 @@ const tr = t(lang);
     return { status, obscure, license, hiddenVal, owner };
   }
 
+  /** "Couldn't load" in plain words; the cause goes to the log. */
+  function showObsError(what: string, err: unknown) {
+    logLoadFailure(what, err);
+    const e = document.getElementById('obs-error')!;
+    e.textContent = e.dataset.loadError ?? '';
+    show('obs-error');
+  }
+
   async function loadObs() {
+    hide('obs-error');
     hide('obs-list-empty');
     hide('obs-list');
     show('obs-list-loading');
@@ -254,11 +265,16 @@ const tr = t(lang);
     if (hiddenVal === 'false') query = query.eq('hidden', false);
     if (owner) {
       // Filter via users subquery — approximate with a join search
-      const { data: matchedUsers } = await supabase
-        .from('users')
-        .select('id')
-        .or(`username.ilike.%${owner}%,display_name.ilike.%${owner}%`)
-        .limit(20);
+      const ownerFilter = ilikeAny(['username', 'display_name'], owner);
+      const { data: matchedUsers, error: ownerError } = ownerFilter
+        ? await supabase.from('users').select('id').or(ownerFilter).limit(20)
+        : { data: [], error: null };
+      // A failed search is not "no observations".
+      if (ownerError) {
+        hide('obs-list-loading');
+        showObsError('observations owner search', ownerError);
+        return;
+      }
       const ids = (matchedUsers ?? []).map((u: { id: string }) => u.id);
       if (ids.length === 0) {
         hide('obs-list-loading');
@@ -272,9 +288,7 @@ const tr = t(lang);
     hide('obs-list-loading');
 
     if (error) {
-      const e = document.getElementById('obs-error')!;
-      e.textContent = error.message;
-      show('obs-error');
+      showObsError('console observations', error);
       return;
     }
 
@@ -492,9 +506,5 @@ const tr = t(lang);
   });
   document.getElementById('obs-filter-owner')?.addEventListener('input', onFilterChange);
 
-  init().catch(err => {
-    const e = document.getElementById('obs-error')!;
-    e.textContent = (err as Error).message;
-    show('obs-error');
-  });
+  init().catch((err) => showObsError('console observations page', err));
 </script>

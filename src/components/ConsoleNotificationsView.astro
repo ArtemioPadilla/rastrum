@@ -95,7 +95,10 @@ const labels = {
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
     const supabase = getSupabase();
-    const { data } = await supabase.from('users').select('id').eq('username', trimmed).maybeSingle();
+    const { data, error } = await supabase.from('users').select('id').eq('username', trimmed).maybeSingle();
+    // A failed lookup is not "no such user" (an empty list): the browser
+    // shows its load error instead.
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
