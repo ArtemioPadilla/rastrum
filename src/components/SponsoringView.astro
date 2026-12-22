@@ -2,6 +2,7 @@
 import { t, routes } from '../i18n/utils';
 import { MODEL_COSTS, formatCostBadge } from '../lib/model-costs';
 import PoolDashboardView from './PoolDashboardView.astro';
+import LoadError from './LoadError.astro';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
@@ -17,6 +18,11 @@ const i18nBag = {
   self_sponsorship_badge:     tr.sponsoring.self_sponsorship_badge,
   report_abuse:               tr.sponsoring.report_abuse,
   calls_last_Nd:              tr.sponsoring.calls_last_Nd,
+  analytics_total:            tr.sponsoring.analytics_total,
+  analytics_tokens:           tr.sponsoring.analytics_tokens,
+  analytics_calls_one:        tr.sponsoring.analytics_calls_one,
+  analytics_calls_other:      tr.sponsoring.analytics_calls_other,
+  unpause:                    tr.sponsoring.unpause,
   requests_empty:             tr.sponsoring.requests_empty,
   request_approve:            tr.sponsoring.request_approve,
   request_reject:             tr.sponsoring.request_reject,
@@ -262,6 +268,7 @@ const langJson = JSON.stringify(lang);
         <option value="90">{tr.sponsoring.range_90d}</option>
       </select>
     </div>
+    <LoadError id="analytics-load-error" lang={lang} />
     <div id="analytics-content" class="grid grid-cols-1 md:grid-cols-2 gap-4">
       <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
         <h3 id="sparkline-heading" class="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 mb-2">{tr.sponsoring.calls_last_30d}</h3>
@@ -409,6 +416,7 @@ const langJson = JSON.stringify(lang);
     listPoolBeneficiaries,
   } from '../lib/sponsorships';
   import { showToast } from '../lib/toast';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type I18nBag = {
     below_engagement_threshold: string;
@@ -416,6 +424,11 @@ const langJson = JSON.stringify(lang);
     self_sponsorship_badge: string;
     report_abuse: string;
     calls_last_Nd: string;
+    analytics_total: string;
+    analytics_tokens: string;
+    analytics_calls_one: string;
+    analytics_calls_other: string;
+    unpause: string;
     requests_empty: string;
     request_approve: string;
     request_reject: string;
@@ -1188,7 +1201,9 @@ const langJson = JSON.stringify(lang);
     const ids = Array.from(new Set(bens.map(b => b.beneficiary_id)));
     let usersMap: Record<string, { username: string; display_name?: string }> = {};
     if (ids.length > 0) {
-      const { data: users } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      // Without usernames the rows still show, with a short id.
+      if (usersError) logLoadFailure('sponsorship usernames', usersError);
       const userRows = (users ?? []) as Array<{ id: string; username: string; display_name?: string }>;
       usersMap = Object.fromEntries(userRows.map(u => [u.id, u]));
     }
@@ -1200,7 +1215,7 @@ const langJson = JSON.stringify(lang);
                           b.status === 'paused' ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-600 dark:text-zinc-300';
       const pausedExtra = b.paused_reason ? ` (${escHtml(friendlyPausedReason(b.paused_reason))})` : '';
       const unpauseBtn = b.status === 'paused'
-        ? `<button data-unpause="${escHtml(b.id)}" class="text-sm text-emerald-700">Reactivate</button>`
+        ? `<button data-unpause="${escHtml(b.id)}" class="text-sm text-emerald-700 dark:text-emerald-400">${escHtml(tr.unpause)}</button>`
         : '';
       const u = usersMap[b.beneficiary_id];
       const benName = u ? escHtml(u.display_name || u.username) : escHtml(b.beneficiary_id.slice(0, 8) + '…');
@@ -1290,12 +1305,27 @@ const langJson = JSON.stringify(lang);
     const headingEl = document.getElementById('sparkline-heading');
     if (headingEl) headingEl.textContent = tr.calls_last_Nd.replace('{n}', String(days));
 
-    const { data: usageRows } = await supabase
+    // A failed read shows "—" and the load error, never a flat line or "+0".
+    const loadErrEl = document.getElementById('analytics-load-error');
+    hideLoadError(loadErrEl);
+    let failed: unknown = null;
+    const setDash = (id: string) => { const el = document.getElementById(id); if (el) el.textContent = '—'; };
+
+    const { data: usageRows, error: usageError } = await supabase
       .from('ai_usage')
       .select('occurred_at, beneficiary_id, tokens_in, tokens_out')
       .eq('sponsor_id', user.id)
       .gte('occurred_at', sinceIso)
       .order('occurred_at', { ascending: true });
+    if (usageError) {
+      failed = usageError;
+      document.getElementById('sparkline-path')?.setAttribute('points', '');
+      setDash('sparkline-total');
+      document.getElementById('top-bens')?.replaceChildren();
+      setDash('estimated-cost');
+      const note = document.getElementById('estimated-cost-note');
+      if (note) note.textContent = '';
+    }
 
     const byDay: Record<string, number> = {};
     let totalTokensIn = 0, totalTokensOut = 0;
@@ -1323,16 +1353,18 @@ const langJson = JSON.stringify(lang);
     const sparklineEl = document.getElementById('sparkline-path') as SVGPolylineElement | null;
     if (sparklineEl) sparklineEl.setAttribute('points', points);
     const totalEl = document.getElementById('sparkline-total');
-    if (totalEl) totalEl.textContent = `${counts.reduce((s, c) => s + c, 0)} total`;
+    if (totalEl && !usageError) totalEl.textContent = tr.analytics_total.replace('{n}', String(counts.reduce((s, c) => s + c, 0)));
 
     const topIds = Object.entries(benCounts).sort((a, b) => b[1] - a[1]).slice(0, 3);
     const topBensEl = document.getElementById('top-bens');
-    if (topBensEl) {
+    if (topBensEl && !usageError) {
       if (topIds.length === 0) {
         topBensEl.innerHTML = `<li class="text-zinc-600 dark:text-zinc-300">—</li>`;
       } else {
         const ids = topIds.map(([id]) => id);
-        const { data: users } = await supabase.from('users').select('id,username,display_name,karma_total').in('id', ids);
+        const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name,karma_total').in('id', ids);
+        // Without names the top list still shows, with short ids.
+        if (usersError) logLoadFailure('sponsorship top beneficiaries', usersError);
         type UserRow = { id: string; username: string; display_name?: string; karma_total: number };
         const userRows = (users ?? []) as UserRow[];
         const usersMap: Record<string, UserRow> = Object.fromEntries(userRows.map(u => [u.id, u]));
@@ -1343,12 +1375,12 @@ const langJson = JSON.stringify(lang);
           const note = lowKarma
             ? `<span class="block text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${escHtml(tr.below_engagement_threshold.replace('{username}', u.username))}</span>`
             : '';
-          return `<li><span class="font-medium">${escHtml(name)}</span> <span class="text-zinc-600 dark:text-zinc-300">— ${count} calls</span>${note}</li>`;
+          return `<li><span class="font-medium">${escHtml(name)}</span> <span class="text-zinc-600 dark:text-zinc-300">— ${escHtml(count === 1 ? tr.analytics_calls_one : tr.analytics_calls_other.replace('{n}', String(count)))}</span>${note}</li>`;
         }).join('');
       }
     }
 
-    const { data: karmaRows } = await supabase
+    const { data: karmaRows, error: karmaError } = await supabase
       .from('karma_events')
       .select('delta')
       .eq('user_id', user.id)
@@ -1356,11 +1388,12 @@ const langJson = JSON.stringify(lang);
       .gte('created_at', monthStart);
     const karma = ((karmaRows ?? []) as Array<{ delta: number }>).reduce((s, r) => s + Number(r.delta), 0);
     const karmaEl = document.getElementById('karma-this-month');
-    if (karmaEl) karmaEl.textContent = `+${karma}`;
+    if (karmaError) failed ??= karmaError;
+    if (karmaEl) karmaEl.textContent = karmaError ? '—' : `+${karma}`;
 
     const costEl = document.getElementById('estimated-cost');
     const costNoteEl = document.getElementById('estimated-cost-note');
-    if (costEl && costNoteEl) {
+    if (costEl && costNoteEl && !usageError) {
       if (hasOauthOnly && (totalTokensIn === 0 && totalTokensOut === 0)) {
         costEl.textContent = '$0.00';
         costNoteEl.textContent = tr.covered_by_subscription;
@@ -1368,8 +1401,15 @@ const langJson = JSON.stringify(lang);
         const usd = (totalTokensIn / 1000) * HAIKU_45_INPUT_USD_PER_1K
                   + (totalTokensOut / 1000) * HAIKU_45_OUTPUT_USD_PER_1K;
         costEl.textContent = `$${usd.toFixed(2)}`;
-        costNoteEl.textContent = `${totalTokensIn.toLocaleString()} in / ${totalTokensOut.toLocaleString()} out (last ${days}d)`;
+        costNoteEl.textContent = tr.analytics_tokens
+          .replace('{in}', totalTokensIn.toLocaleString(pageLang))
+          .replace('{out}', totalTokensOut.toLocaleString(pageLang))
+          .replace('{n}', String(days));
       }
+    }
+    if (failed) {
+      logLoadFailure('sponsorship analytics', failed);
+      showLoadError(loadErrEl, () => refreshAnalytics(days));
     }
   }
 
@@ -1397,7 +1437,9 @@ const langJson = JSON.stringify(lang);
     const ids = Array.from(new Set(requests.map(r => r.requester_id)));
     let usersMap: Record<string, { username: string; display_name?: string }> = {};
     if (ids.length > 0) {
-      const { data: users } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      const { data: users, error: usersError } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      // Without usernames the requests still show, with a short id.
+      if (usersError) logLoadFailure('sponsorship request usernames', usersError);
       const userRows = (users ?? []) as Array<{ id: string; username: string; display_name?: string }>;
       usersMap = Object.fromEntries(userRows.map(u => [u.id, u]));
     }
