@@ -13503,10 +13503,25 @@ SELECT cron.schedule(
 -- users.email and 500'd every run). This SECURITY DEFINER RPC joins the
 -- two tables and applies the eligibility filter in one place. preferred_lang
 -- is aliased to preferred_language to match the EF's existing row shape.
--- The return shape changed (last_digest_sent_at), which CREATE OR REPLACE
--- cannot do: drop first (only the weekly-digest Edge Function calls it).
-DROP FUNCTION IF EXISTS public.digest_recipients();
-CREATE FUNCTION public.digest_recipients()
+-- Returns email addresses: created, and locked down, inside one
+-- transaction so it never holds the default EXECUTE grants (PUBLIC, and
+-- anon/authenticated via default privileges) between statements of a
+-- non-transactional apply. The return shape gained last_digest_sent_at,
+-- which CREATE OR REPLACE cannot change: drop only a stored version that
+-- lacks it (once), so ordinary applies keep the function and its ACL.
+BEGIN;
+DO $drop_old_digest_recipients$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_proc
+     WHERE oid = to_regprocedure('public.digest_recipients()')
+       AND NOT ('last_digest_sent_at' = ANY (COALESCE(proargnames, ARRAY[]::text[])))
+  ) THEN
+    DROP FUNCTION public.digest_recipients();
+  END IF;
+END
+$drop_old_digest_recipients$;
+CREATE OR REPLACE FUNCTION public.digest_recipients()
 RETURNS TABLE (
   id                  uuid,
   display_name        text,
@@ -13537,13 +13552,16 @@ AS $$
     AND au.email IS NOT NULL
 $$;
 
-REVOKE ALL    ON FUNCTION public.digest_recipients() FROM PUBLIC;
+REVOKE ALL    ON FUNCTION public.digest_recipients() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.digest_recipients() TO service_role;
+COMMIT;
 
 -- Unsubscribe link (email-unsubscribe, after the HMAC check): turn off only
 -- the "Weekly digest" email toggle that Profile → Notifications shows, in
 -- one statement, so a concurrent settings write cannot lose it half-way and
 -- no other preference changes. Returns false when the user does not exist.
+-- Created and locked down in one transaction (see digest_recipients).
+BEGIN;
 CREATE OR REPLACE FUNCTION public.digest_unsubscribe(p_uid uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -13564,8 +13582,9 @@ AS $$
   SELECT EXISTS (SELECT 1 FROM done)
 $$;
 
-REVOKE ALL    ON FUNCTION public.digest_unsubscribe(uuid) FROM PUBLIC;
+REVOKE ALL    ON FUNCTION public.digest_unsubscribe(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.digest_unsubscribe(uuid) TO service_role;
+COMMIT;
 
 -- Recent observations by the people p_uid follows, for p_uid's weekly
 -- digest: only rows obs_public_read shows anyone, only followees whose
@@ -13574,6 +13593,8 @@ GRANT EXECUTE ON FUNCTION public.digest_unsubscribe(uuid) TO service_role;
 -- their display name only where
 -- their real_name facet allows it (else the username). The Edge Function
 -- runs as service_role, which bypasses RLS, so these checks live here.
+-- Created and locked down in one transaction (see digest_recipients).
+BEGIN;
 CREATE OR REPLACE FUNCTION public.digest_followee_observations(p_uid uuid, p_limit integer DEFAULT 3)
 RETURNS TABLE (id uuid, observed_at timestamptz, scientific_name text, observer_name text)
 LANGUAGE sql
@@ -13609,8 +13630,9 @@ AS $$
    LIMIT LEAST(GREATEST(COALESCE(p_limit, 3), 0), 10)
 $$;
 
-REVOKE ALL    ON FUNCTION public.digest_followee_observations(uuid, integer) FROM PUBLIC;
+REVOKE ALL    ON FUNCTION public.digest_followee_observations(uuid, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.digest_followee_observations(uuid, integer) TO service_role;
+COMMIT;
 
 -- ============================================================
 -- #866 — Streak freeze / skip-day mechanic

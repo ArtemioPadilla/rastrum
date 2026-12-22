@@ -78,7 +78,7 @@ describe('weekly-digest stays off until turned on', () => {
 
   it('digest_recipients honours the weekly-digest email toggle', () => {
     const schema = readFileSync(join(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
-    const fn = schema.slice(schema.indexOf('CREATE FUNCTION public.digest_recipients()'));
+    const fn = schema.slice(schema.indexOf('CREATE OR REPLACE FUNCTION public.digest_recipients()'));
     expect(fn.slice(0, fn.indexOf('$$;'))).toContain("COALESCE(u.notification_prefs #>> '{email,weekly_digest}', 'true') <> 'false'");
   });
 });

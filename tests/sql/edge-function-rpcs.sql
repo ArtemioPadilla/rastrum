@@ -449,6 +449,12 @@ BEGIN
   SELECT last_digest_sent_at INTO sent FROM public.digest_recipients() WHERE id = 'dddddddd-0000-0000-0000-000000000001';
   ASSERT sent = '2026-12-14 20:00+00'::timestamptz, 'digest_recipients returns last_digest_sent_at';
 
+  -- It returns email addresses: never callable by signed-in users or anon
+  -- (the CI stub sets Supabase's default EXECUTE grants to both).
+  ASSERT NOT has_function_privilege('authenticated', 'public.digest_recipients()', 'EXECUTE'), 'authenticated must not execute digest_recipients';
+  ASSERT NOT has_function_privilege('anon', 'public.digest_recipients()', 'EXECUTE'), 'anon must not execute digest_recipients';
+  ASSERT NOT has_function_privilege('public', 'public.digest_recipients()', 'EXECUTE'), 'PUBLIC must not execute digest_recipients';
+
   -- An explicit true is on too.
   UPDATE public.users SET notification_prefs = '{"email":{"weekly_digest":true}}'::jsonb WHERE id = 'dddddddd-0000-0000-0000-000000000002';
   SELECT count(*) INTO n FROM public.digest_recipients() WHERE id::text LIKE 'dddddddd-%';
