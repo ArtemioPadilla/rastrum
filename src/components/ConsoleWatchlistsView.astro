@@ -60,6 +60,7 @@ const labels = {
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     renderUserPill,
@@ -191,12 +192,5 @@ const labels = {
     await browser.init();
   }
 
-  init().catch(err => {
-    document.getElementById('wl-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('wl-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('wl', err, init));
 </script>

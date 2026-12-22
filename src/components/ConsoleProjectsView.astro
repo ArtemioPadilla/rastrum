@@ -73,6 +73,7 @@ const labels = {
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     renderUserPill,
@@ -266,12 +267,5 @@ const labels = {
     wireLazyObsCounts();
   }
 
-  init().catch(err => {
-    document.getElementById('prj-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('prj-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('prj', err, init));
 </script>

@@ -512,7 +512,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
         count?: number | null;
       }>));
 
-      if (result.error) throw new Error(result.error.message);
+      if (result.error) throw result.error; // logged by its code, never shown
       this.st.rows = result.data ?? [];
       if (filtersChanged && typeof result.count === 'number') {
         this.st.pagination.totalCount = result.count;
@@ -645,16 +645,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
 
   /** The translated "couldn't load" sentence (never the database's text), with "Try again". */
   showError(): void {
-    const el = this.$('error');
-    if (!el) return;
-    el.textContent = el.dataset.loadError ?? '';
-    const retry = document.createElement('button');
-    retry.type = 'button';
-    retry.className = 'ml-2 underline font-medium';
-    retry.textContent = el.dataset.retry ?? '';
-    retry.addEventListener('click', () => { void this.refresh(true); });
-    el.append(' ', retry);
-    el.classList.remove('hidden');
+    showBrowserError(this.$('error'), () => this.refresh(true));
   }
 }
 
@@ -671,4 +662,28 @@ export function paginationSummary(
   if (p.totalCount === null) return fill(labels.page, { page: p.page + 1 });
   if (p.totalCount === 0) return labels.none ?? '';
   return fill(labels.range, { start: p.start, end: p.end, total: p.totalCount, page: p.page + 1, pages: p.totalPages });
+}
+
+/** The browser's error line: the translated sentence (never the error's text) and "Try again". */
+function showBrowserError(el: HTMLElement | null, retry: () => Promise<void>): void {
+  if (!el) return;
+  el.textContent = el.dataset.loadError ?? '';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'ml-2 underline font-medium';
+  btn.textContent = el.dataset.retry ?? '';
+  btn.addEventListener('click', () => {
+    el.classList.add('hidden');
+    void retry();
+  });
+  el.append(' ', btn);
+  el.classList.remove('hidden');
+}
+
+/** A browser page whose setup (sign-in, roles, first load) threw: say so, log the code, offer "Try again". */
+export function browserSetupFailed(prefix: string, err: unknown, retry: () => Promise<void>): void {
+  document.getElementById(`${prefix}-skeleton`)?.classList.add('hidden');
+  logLoadFailure(`${prefix} setup`, err);
+  showBrowserError(document.getElementById(`${prefix}-error`), () =>
+    retry().catch((e: unknown) => browserSetupFailed(prefix, e, retry)));
 }
