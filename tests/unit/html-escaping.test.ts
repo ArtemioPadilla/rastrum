@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { astroSources } from '../../scripts/check-client-schema-contract.mjs';
 import { describe, expect, it } from 'vitest';
 
 // Text people can write (names, places, identifications, file names) must be
@@ -37,7 +38,7 @@ describe('HTML strings built in the browser', () => {
     for (const f of [...files('src/components', '.astro'), ...files('src/pages', '.astro'), ...files('src/lib', '.ts')]) {
       const src = readFileSync(f, 'utf8');
       const code = f.endsWith('.astro')
-        ? [...src.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)].map((m) => m[1]).join('\n')
+        ? astroSources(src).map((s: { code: string }) => s.code).join('\n')
         : src;
       for (const expr of plainInterpolations(code)) offenders.push(`${f}: ${expr}`);
     }
