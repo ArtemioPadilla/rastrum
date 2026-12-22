@@ -134,6 +134,7 @@ describe.skipIf(!hasJq)('check-domain-expiry.sh', () => {
 const FAKE_CURL_FIXED = `#!/usr/bin/env bash
 url="\${!#}"
 echo "$url" >> "$FAKE/calls.log"
+echo "$*" >> "$FAKE/args.log"
 printf '%s' "$(cat "$FAKE/code")"
 `;
 
@@ -156,6 +157,17 @@ describe('check-plantnet-route.sh', () => {
     expect(u.hostname).toBe('my-api.plantnet.org');
     expect(u.pathname).toBe('/v2/quota/daily');
     expect(u.searchParams.get('api-key')).toMatch(/dummy/);
+  });
+
+  it('retries a blip (3 times, 5 s apart, bounded) before deciding', () => {
+    runPn('401');
+    const args = readFileSync(join(fake, 'args.log'), 'utf8');
+    expect(args).toMatch(/--retry 3 /);
+    expect(args).toMatch(/--retry-delay 5 /);
+    expect(args).toMatch(/--retry-all-errors /);
+    expect(args).toMatch(/--connect-timeout 10 /);
+    expect(args).toMatch(/--max-time 20 /);
+    expect(args).toMatch(/--retry-max-time 60 /); // a long Retry-After cannot stall the job
   });
 
   it('passes when the route rejects the dummy key', () => {
