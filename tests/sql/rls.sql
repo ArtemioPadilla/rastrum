@@ -3596,6 +3596,9 @@ BEGIN
     ('a4000000-0000-0000-0000-0000000000c3', 'idv_v2'),
     ('a4000000-0000-0000-0000-0000000000d4', 'idv_other')
   ON CONFLICT (id) DO NOTHING;
+  -- Established validators, past the research-grade account-age bar.
+  UPDATE public.users SET created_at = now() - interval '30 days'
+   WHERE id IN ('a4000000-0000-0000-0000-0000000000b2', 'a4000000-0000-0000-0000-0000000000c3');
   INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
     ('a4000000-0000-0000-0000-00000000c001', 'Testus validatus', 'species', 'Animalia');
   INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
