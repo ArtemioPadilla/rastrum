@@ -4187,3 +4187,94 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ── Member names: member_name() follows each member's real_name setting ──────
+-- community_observers, community_observers_with_centroid and
+-- place_top_observers() read names only through it.
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('a6000000-0000-0000-0000-0000000000a1', 'name-default@example.test'),
+  ('a6000000-0000-0000-0000-0000000000a2', 'name-public@example.test'),
+  ('a6000000-0000-0000-0000-0000000000a3', 'name-private@example.test')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id) VALUES
+  ('a6000000-0000-0000-0000-0000000000a1'), ('a6000000-0000-0000-0000-0000000000a2'),
+  ('a6000000-0000-0000-0000-0000000000a3')
+ON CONFLICT (id) DO NOTHING;
+UPDATE public.users SET username = 'name_default', display_name = 'Default Name', hide_from_leaderboards = false
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a1';
+UPDATE public.users SET username = 'name_public', display_name = 'Public Name', hide_from_leaderboards = false,
+       profile_privacy = profile_privacy || '{"real_name":"public"}'
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a2';
+UPDATE public.users SET username = 'name_private', display_name = 'Private Name', hide_from_leaderboards = false,
+       profile_privacy = profile_privacy || '{"real_name":"private"}'
+ WHERE id = 'a6000000-0000-0000-0000-0000000000a3';
+INSERT INTO public.places (id, slug, name, place_type, source, geometry) VALUES
+  ('a6000000-0000-0000-0000-0000000000f1', 'member-name-test', 'Member name test', 'custom', 'user',
+   'SRID=4326;POLYGON((-99.2 19.3, -99.0 19.3, -99.0 19.5, -99.2 19.5, -99.2 19.3))');
+
+CREATE FUNCTION pg_temp.names_seen() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(coalesce(display_name, '-'), ',' ORDER BY username)
+    FROM public.community_observers WHERE username LIKE 'name\_%';
+$$;
+
+-- Test member-name-1: signed out, only the name its owner made public shows.
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF pg_temp.names_seen() IS DISTINCT FROM '-,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-1]: anon sees % in community_observers', pg_temp.names_seen();
+  END IF;
+  IF public.member_name('a6000000-0000-0000-0000-0000000000a1') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-name-1]: anon got a name through member_name()';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test member-name-2: signed in, default names show and private ones do not;
+-- the owner of a private name sees it.
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF pg_temp.names_seen() IS DISTINCT FROM 'Default Name,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: a signed-in member sees % in community_observers', pg_temp.names_seen();
+  END IF;
+  IF (SELECT string_agg(coalesce(display_name, '-'), ',' ORDER BY username)
+        FROM public.community_observers_with_centroid WHERE username LIKE 'name\_%') IS DISTINCT FROM 'Default Name,-,Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: wrong names in community_observers_with_centroid';
+  END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a3', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF public.member_name('a6000000-0000-0000-0000-0000000000a3') IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-name-2]: the owner cannot see their own private name';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test member-name-3: place_top_observers() falls back to the username.
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+  ('a6000000-0000-0000-0000-00000000d001', 'a6000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced');
+UPDATE public.observations SET place_id = 'a6000000-0000-0000-0000-0000000000f1', hidden = false, obscure_level = 'none'
+ WHERE id = 'a6000000-0000-0000-0000-00000000d001';
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+DECLARE v text;
+BEGIN
+  SELECT display_name INTO v FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5);
+  IF v IS DISTINCT FROM 'name_default' THEN
+    RAISE EXCEPTION 'FAIL [member-name-3]: anon sees % in place_top_observers', v;
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;

@@ -24,6 +24,11 @@
  *   - observations/<user-id>/<blob-id>.<ext>         — the api EF's
  *     /api/upload-url twin generates this shape server-side; here it is
  *     allowed only when the segment equals the caller's own id.
+ *   - avatars/<own user id>/…, og/<own observation id>.png (the row must
+ *     exist), og/u/<own username>.png.
+ *
+ * Content types and sizes per prefix: _shared/upload-rules.ts. Both are
+ * signed into the URL.
  *
  * Env (set via `supabase secrets set`):
  *   CF_ACCOUNT_ID         Cloudflare account id (32-char hex)
@@ -39,25 +44,13 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { allowedContentType, checkSize, classifyKey } from '../_shared/upload-rules.ts';
 
 type Body = {
   key: string;          // e.g. 'observations/<obs-id>/<blob-id>.jpg'
-  contentType: string;  // e.g. 'image/jpeg'
+  contentType: string;  // e.g. 'image/jpeg'; signed, so the PUT must send it
+  size?: number;        // bytes; signed when present (see upload-rules.ts)
 };
-
-const STATIC_PREFIXES = (userId: string) => [
-  `avatars/${userId}/`,
-  `og/`,                                     // pre-rendered OG cards (1200×630 PNG)
-                                             //   og/<obs-id>.png (observation cards)
-                                             //   og/u/<username>.png (profile cards)
-];
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function keyShapeOk(key: string): boolean {
-  // Block traversal
-  return !key.includes('..') && !key.startsWith('/') && !key.includes('//');
-}
 
 // CORS headers — applied to every response (including errors and the
 // preflight OPTIONS). Without these, browsers from rastrum.org block the
@@ -141,16 +134,31 @@ export async function handler(req: Request): Promise<Response> {
   }
   if (!body?.key || !body?.contentType) return textResponse('Missing key or contentType', 400);
 
-  if (!keyShapeOk(body.key)) return textResponse('Forbidden key prefix', 403);
+  // Keys: observations/<obs or own user id>/…, avatars/<own id>/…,
+  // og/<own observation id>.png, og/u/<own username>.png. Nothing else.
+  const cls = classifyKey(body.key, user.id);
+  if (!cls) return textResponse('Forbidden key prefix', 403);
+  const baseType = allowedContentType(cls.kind, body.contentType);
+  if (!baseType) return textResponse('Content type not allowed for this key', 415);
+  const sized = checkSize(cls.kind, baseType, body.size);
+  if (!sized.ok) return textResponse(sized.reason === 'too_large' ? 'File too large' : 'Invalid size', sized.reason === 'too_large' ? 413 : 400);
+  const svc = () => createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
 
-  if (body.key.startsWith('observations/')) {
-    const [, segment, ...rest] = body.key.split('/');
-    if (!segment || !UUID_RE.test(segment) || rest.length === 0 || rest[rest.length - 1] === '') {
-      return textResponse('Forbidden key prefix', 403);
-    }
+  if (cls.kind === 'og_observation') {
+    // Rendered after the row is upserted (sync.ts step 3.5): it must exist
+    // and be the caller's.
+    const { data: row, error } = await svc().from('observations').select('observer_id').eq('id', cls.observationId).maybeSingle();
+    if (error) return textResponse('Ownership check failed', 500);
+    if (!row || row.observer_id !== user.id) return textResponse('Forbidden key prefix', 403);
+  } else if (cls.kind === 'og_user') {
+    // Uploaded after the profile save, so the stored username is the new one.
+    const { data: row, error } = await svc().from('users').select('username').eq('id', user.id).maybeSingle();
+    if (error) return textResponse('Ownership check failed', 500);
+    if (!row || row.username !== cls.username) return textResponse('Forbidden key prefix', 403);
+  } else if (cls.kind === 'observation') {
+    const segment = cls.segment;
     if (segment !== user.id) {
-      const svc = createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
-      const { data: obsRow, error: obsErr } = await svc
+      const { data: obsRow, error: obsErr } = await svc()
         .from('observations')
         .select('observer_id')
         .eq('id', segment)
@@ -161,7 +169,7 @@ export async function handler(req: Request): Promise<Response> {
       } else {
         // Not-yet-synced observation id (see header comment) — allowed,
         // unless it is actually another user's id-prefix.
-        const { data: userRow, error: userRowErr } = await svc
+        const { data: userRow, error: userRowErr } = await svc()
           .from('users')
           .select('id')
           .eq('id', segment)
@@ -170,8 +178,6 @@ export async function handler(req: Request): Promise<Response> {
         if (userRow) return textResponse('Forbidden key prefix', 403);
       }
     }
-  } else if (!STATIC_PREFIXES(user.id).some(p => body.key.startsWith(p))) {
-    return textResponse('Forbidden key prefix', 403);
   }
 
   const safe = body.key;
@@ -190,9 +196,12 @@ export async function handler(req: Request): Promise<Response> {
     Bucket: env('R2_BUCKET_NAME')!,
     Key: safe,
     ContentType: body.contentType,
+    ...(sized.size !== null ? { ContentLength: sized.size } : {}),
   });
 
-  const signedUrl = await getSignedUrl(r2, command, { expiresIn: 300 });
+  // content-type is signed (it is not by default), and content-length when
+  // the client declared a size: the PUT must send exactly these.
+  const signedUrl = await getSignedUrl(r2, command, { expiresIn: 300, signableHeaders: new Set(['content-type']) });
   const publicUrl = `${env('R2_PUBLIC_URL')!.replace(/\/$/, '')}/${safe}`;
 
   return jsonResponse({ uploadUrl: signedUrl, publicUrl, expiresIn: 300 });

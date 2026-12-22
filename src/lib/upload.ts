@@ -14,6 +14,55 @@ import {getCachedSession, getSupabase} from './supabase';
 
 const R2_PUBLIC_URL = import.meta.env.PUBLIC_R2_MEDIA_URL;
 
+/** The server refused this file for good (a type it never stores, or too
+ *  large): retrying cannot help. */
+export class UploadRejectedError extends Error {
+  constructor(public readonly reason: 'unsupported_type' | 'too_large') {
+    super(`upload rejected: ${reason}`);
+  }
+}
+
+/** A failed PUT to the presigned URL; status 0 = network error or a
+ *  CORS-blocked error response (the browser hides the real status). */
+export class R2PutError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/**
+ * Get a presigned URL with the size signed and PUT; if R2 refuses that PUT
+ * (403, or 0 when the browser hides it behind CORS), ask once for a URL
+ * without a signed size and PUT again. The size check is new and has not
+ * been seen working against the real bucket yet, so a mismatch there must
+ * not stop uploads. Any other failure, or a second failure, is thrown.
+ */
+export async function presignAndPut(
+  getUrl: (withSize: boolean) => Promise<{ uploadUrl: string; publicUrl: string }>,
+  put: (uploadUrl: string) => Promise<void>,
+): Promise<string> {
+  const first = await getUrl(true);
+  try {
+    await put(first.uploadUrl);
+    return first.publicUrl;
+  } catch (err) {
+    if (!(err instanceof R2PutError) || (err.status !== 403 && err.status !== 0)) throw err;
+    console.warn(`[rastrum] upload with a signed size was refused (HTTP ${err.status}); retrying once without it`);
+  }
+  const second = await getUrl(false);
+  await put(second.uploadUrl);
+  return second.publicUrl;
+}
+
+/** The rejection behind a functions.invoke error, if it is one. */
+export function uploadRejection(err: unknown): UploadRejectedError | null {
+  const ctx = (err as { context?: unknown } | null)?.context;
+  const status = typeof ctx === 'object' && ctx !== null && 'status' in ctx ? (ctx as { status: unknown }).status : null;
+  if (status === 415) return new UploadRejectedError('unsupported_type');
+  if (status === 413) return new UploadRejectedError('too_large');
+  return null;
+}
+
 /** Returns true when the build was made with R2 env vars set. */
 export function r2Enabled(): boolean {
   return !!R2_PUBLIC_URL && R2_PUBLIC_URL.startsWith('http');
@@ -104,18 +153,22 @@ async function uploadToR2(
   // so the new preflight succeeds.
   const buildVersion = (import.meta.env.PUBLIC_BUILD_VERSION as string | undefined)
     ?? new Date().toISOString().slice(0, 10);
-  const { data, error } = await supabase.functions.invoke<PresignedResponse>('get-upload-url', {
-    body: { key, contentType },
-    headers: { 'x-rastrum-build': buildVersion },
-  });
-  if (error || !data) throw error ?? new Error('Failed to get presigned URL');
+  const getUrl = async (withSize: boolean) => {
+    const { data, error } = await supabase.functions.invoke<PresignedResponse>('get-upload-url', {
+      // size and contentType are signed into the URL, so the PUT must send
+      // exactly this blob with exactly this Content-Type.
+      body: withSize ? { key, contentType, size: blob.size } : { key, contentType },
+      headers: { 'x-rastrum-build': buildVersion },
+    });
+    if (error || !data) throw uploadRejection(error) ?? error ?? new Error('Failed to get presigned URL');
+    return data;
+  };
 
   // XHR over fetch so we can emit upload progress events. fetch() in browsers
   // gives no insight into PUT-body progress (the streams API workaround is
   // not yet broadly supported), and a frozen spinner on a 12 MP photo over
   // a slow Telcel connection looks identical to a hung app.
-  await xhrPut(data.uploadUrl, blob, contentType, opts.onProgress);
-  return data.publicUrl;
+  return presignAndPut(getUrl, (url) => xhrPut(url, blob, contentType, opts.onProgress));
 }
 
 function xhrPut(
@@ -142,7 +195,7 @@ function xhrPut(
         // bucket, or when the signed URL doesn't match the request shape.
         // Either way, surface the status — "R2 upload failed" alone hid
         // a 403 behind a CORS-shaped error for hours during the launch.
-        reject(new Error(`R2 upload failed: HTTP ${xhr.status}${xhr.statusText ? ' ' + xhr.statusText : ''} — likely access key lacks Object Write permission on the bucket`));
+        reject(new R2PutError(xhr.status, `R2 upload failed: HTTP ${xhr.status}${xhr.statusText ? ' ' + xhr.statusText : ''} — likely access key lacks Object Write permission on the bucket`));
       }
     });
     xhr.addEventListener('error', () => {
@@ -152,7 +205,7 @@ function xhrPut(
       // response, the readyState fires error, and xhr.status is 0. Same
       // symptom as "DNS unreachable", different cause. The DevTools
       // Network tab is the only place that shows the real status.
-      reject(new Error('R2 upload network error or CORS rejection — open DevTools → Network → click the failed PUT → Status shows the real code (403 = bad access key, 0 = network)'));
+      reject(new R2PutError(0, 'R2 upload network error or CORS rejection — open DevTools → Network → click the failed PUT → Status shows the real code (403 = bad access key, 0 = network)'));
     });
     xhr.addEventListener('abort', () => reject(new Error('R2 upload aborted')));
     xhr.send(blob);

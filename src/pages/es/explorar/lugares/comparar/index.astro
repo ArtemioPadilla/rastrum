@@ -51,6 +51,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
 <noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 <script>
   import { getSupabase } from '../../../../../lib/supabase';
+  import { escapeHtml } from '../../../../../lib/escape';
   const params = new URLSearchParams(window.location.search);
   if (params.get('a')) (document.getElementById('slug-a') as HTMLInputElement).value = params.get('a')!;
   if (params.get('b')) (document.getElementById('slug-b') as HTMLInputElement).value = params.get('b')!;
@@ -87,7 +88,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
     ]);
     const renderSp = (list: {scientific_name: string; obs_count: number}[], id: string) => {
       const el = document.getElementById(id)!;
-      el.innerHTML = list?.length ? list.map((s,i) => `<li class="text-xs flex justify-between gap-2"><span><span class="text-zinc-400">${i+1}.</span> <em>${s.scientific_name}</em></span><span class="text-zinc-400">${s.obs_count}</span></li>`).join('') : '<li class="text-xs text-zinc-400">Sin especies aún</li>';
+      el.innerHTML = list?.length ? list.map((s,i) => `<li class="text-xs flex justify-between gap-2"><span><span class="text-zinc-400">${i+1}.</span> <em>${escapeHtml(s.scientific_name ?? '')}</em></span><span class="text-zinc-400">${s.obs_count}</span></li>`).join('') : '<li class="text-xs text-zinc-400">Sin especies aún</li>';
     };
     renderSp(spA ?? [], 'species-a'); renderSp(spB ?? [], 'species-b');
     results.classList.remove('hidden');

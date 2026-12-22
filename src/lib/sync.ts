@@ -10,11 +10,11 @@
  */
 import { getDB, type ObservationRecord } from './db';
 import { getSupabase, getCachedSession, getCachedUser } from './supabase';
-import { uploadMedia, resizeImage, r2Enabled } from './upload';
+import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './upload';
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
-  type SyncDoneDetail, type SyncProgressDetail, type SyncRowDetail,
+  type MediaRejectedDetail, type SyncDoneDetail, type SyncProgressDetail, type SyncRowDetail,
 } from './sync-events';
 import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
@@ -59,16 +59,30 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     }
     const ext = mime === 'image/jpeg' ? '.jpg' : '';
     const key = `observations/${record.id}/${b.id}${ext}`;
-    const url = await uploadMedia(payload, key, mime, {
-      onProgress: (loaded, total) => {
-        emit<SyncProgressDetail>(SYNC_EVENTS.progress, {
-          observation_id: record.id,
-          blob_id: b.id,
-          loaded,
-          total,
-        });
-      },
-    });
+    let url: string;
+    try {
+      url = await uploadMedia(payload, key, mime, {
+        onProgress: (loaded, total) => {
+          emit<SyncProgressDetail>(SYNC_EVENTS.progress, {
+            observation_id: record.id,
+            blob_id: b.id,
+            loaded,
+            total,
+          });
+        },
+      });
+    } catch (err) {
+      // A file the server never stores (e.g. SVG) or one over the size cap
+      // would fail on every retry and hold back the whole observation: let
+      // the rest sync without it. No URL, so no media_files row (step 3).
+      if (err instanceof UploadRejectedError) {
+        console.warn(`[rastrum] media file not uploaded (${err.reason}); syncing the observation without it`);
+        await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });
+        emit<MediaRejectedDetail>(SYNC_EVENTS.mediaRejected, { observation_id: record.id, blob_id: b.id, reason: err.reason });
+        continue;
+      }
+      throw err;
+    }
     await db.mediaBlobs.update(b.id, { uploaded: true, upload_url: url });
   }
 
@@ -190,9 +204,12 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   // 3. Insert media_files rows for every uploaded blob
   const uploaded = await db.mediaBlobs.where('observation_id').equals(record.id).toArray();
   if (uploaded.length) {
+    // Keep each blob's own index: a blob without a URL (refused by the
+    // server) must not shift which photo is primary.
     const mediaRows = uploaded
-      .filter(b => b.upload_url)
-      .map((b, idx) => ({
+      .map((b, idx) => ({ b, idx }))
+      .filter(({ b }) => b.upload_url)
+      .map(({ b, idx }) => ({
         id: b.id,
         observation_id: record.id,
         media_type: ((): 'photo' | 'audio' | 'video' => {
@@ -214,6 +231,12 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         sort_order: idx,
         is_primary: idx === obs.primaryPhotoIndex,
       }));
+    // The primary file itself may have been refused: then the first photo
+    // that did upload (or the first file) is primary, so the observation
+    // never ends up without one.
+    if (mediaRows.length > 0 && !mediaRows.some((r) => r.is_primary)) {
+      (mediaRows.find((r) => r.media_type === 'photo') ?? mediaRows[0]).is_primary = true;
+    }
     const { error: mediaErr } = await supabase
       .from('media_files')
       .upsert(mediaRows, { onConflict: 'id' });
