@@ -8258,7 +8258,7 @@ CREATE TABLE IF NOT EXISTS public.places (
   h3_cells        text[],
   h3_resolution   int,
   source          text NOT NULL
-                  CHECK (source IN ('wdpa','user','auto_h3','nominatim')),
+                  CHECK (source IN ('conanp','wdpa','user','auto_h3','nominatim')),
   source_id       text,
   country_code    text,
   state_province  text,
@@ -8272,6 +8272,14 @@ CREATE TABLE IF NOT EXISTS public.places (
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- 'conanp': Mexico's federal protected areas (scripts/import-conanp.ts).
+-- 'wdpa' stays allowed for rows labelled before 2026-12.
+ALTER TABLE public.places DROP CONSTRAINT IF EXISTS places_source_check;
+ALTER TABLE public.places ADD CONSTRAINT places_source_check
+  CHECK (source IN ('conanp','wdpa','user','auto_h3','nominatim'));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_places_conanp_source_id
+  ON public.places(source_id) WHERE source = 'conanp';
 
 CREATE INDEX IF NOT EXISTS idx_places_geometry  ON public.places USING GIST(geometry);
 CREATE INDEX IF NOT EXISTS idx_places_h3_cells  ON public.places USING GIN(h3_cells);
@@ -8515,6 +8523,45 @@ CREATE TRIGGER observation_place_left_trigger
   FOR EACH ROW
   EXECUTE FUNCTION public.observation_place_left();
 
+-- The public counts of each place (cron 'refresh-place-stats', and the
+-- protected-areas import). Hidden observations do not count, as in the
+-- place RPCs below; a place its last observation left goes back to zero.
+CREATE OR REPLACE FUNCTION public.refresh_place_stats()
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH s AS (
+    SELECT place_id,
+           count(*)::int                         AS obs_count,
+           count(DISTINCT primary_taxon_id)::int AS species_count,
+           count(DISTINCT observer_id)::int      AS observer_count,
+           min(observed_at)                      AS first_obs_at,
+           max(observed_at)                      AS last_obs_at
+      FROM public.observations
+     WHERE sync_status = 'synced' AND NOT hidden AND place_id IS NOT NULL
+     GROUP BY place_id
+  ), changed AS (
+    UPDATE public.places p
+       SET obs_count      = coalesce(n.obs_count, 0),
+           species_count  = coalesce(n.species_count, 0),
+           observer_count = coalesce(n.observer_count, 0),
+           first_obs_at   = n.first_obs_at,
+           last_obs_at    = n.last_obs_at,
+           updated_at     = now()
+      FROM (SELECT pl.id, s.* FROM public.places pl LEFT JOIN s ON s.place_id = pl.id) n
+     WHERE p.id = n.id
+       AND (p.obs_count, p.species_count, p.observer_count, p.first_obs_at, p.last_obs_at)
+           IS DISTINCT FROM
+           (coalesce(n.obs_count, 0), coalesce(n.species_count, 0), coalesce(n.observer_count, 0), n.first_obs_at, n.last_obs_at)
+    RETURNING 1
+  )
+  SELECT count(*)::int FROM changed;
+$$;
+REVOKE EXECUTE ON FUNCTION public.refresh_place_stats() FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.refresh_place_stats() TO service_role;
+
 -- ── M-Loc-3: Place detail RPCs ────────────────────────────────────────────────
 
 CREATE OR REPLACE FUNCTION public.place_top_species(
@@ -8571,6 +8618,18 @@ AS $$
   LIMIT p_limit;
 $$;
 
+-- A place's outline for a map: detail finer than 1/2000 of its size is
+-- not visible when the whole place is in view, and some outlines have tens
+-- of thousands of points. Assignment always uses the full outline.
+CREATE OR REPLACE FUNCTION public.place_outline(p_geometry geography)
+RETURNS json
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT ST_AsGeoJSON(ST_SimplifyPreserveTopology(g, greatest(ST_XMax(g) - ST_XMin(g), ST_YMax(g) - ST_YMin(g)) / 2000), 6)::json
+    FROM (SELECT p_geometry::geometry AS g) x;
+$$;
+
 CREATE OR REPLACE FUNCTION public.place_geojson_by_slug(p_slug text)
 RETURNS json
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
@@ -8581,7 +8640,7 @@ AS $$
       country_code, state_province, description,
       obs_count, species_count, observer_count,
       first_obs_at, last_obs_at,
-      ST_AsGeoJSON(geometry)::json AS geometry_geojson,
+      public.place_outline(geometry) AS geometry_geojson,
       ST_AsGeoJSON(ST_Centroid(geometry::geometry))::json AS centroid_geojson
     FROM public.places
     WHERE slug = p_slug
@@ -8606,7 +8665,7 @@ AS $$
   FROM (
     SELECT json_build_object(
       'type',       'Feature',
-      'geometry',   ST_AsGeoJSON(geometry)::json,
+      'geometry',   public.place_outline(geometry),
       'properties', json_build_object(
         'id',            id,
         'slug',          slug,
@@ -15004,6 +15063,7 @@ BEGIN
     'public.observation_project_for(uuid,text,geography)',
     'public.observation_project_allowed(uuid,uuid,text,geography)',
     'public.prune_orphan_auto_places(uuid)',
+    'public.refresh_place_stats()',
     'public.digest_unsubscribe(uuid)',
     'public.digest_followee_observations(uuid,integer)',
     'public.add_karma_simple(uuid,numeric,text)',

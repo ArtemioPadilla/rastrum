@@ -121,6 +121,8 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
         class="px-4 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
       >{page.next}</button>
     </div>
+
+    <p class="mt-6 text-xs text-zinc-600 dark:text-zinc-300">{page.credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{page.credit.source}</a></p>
   </div>
 
   <!-- DETAIL MODE (shown when ?slug= is present) -->
@@ -269,6 +271,9 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       .from('places')
       .select('id,slug,name,place_type,obs_count,species_count,observer_count,last_obs_at', { count: 'exact' })
       .order('obs_count', { ascending: false })
+      // Most areas have no observations yet: a stable order for the pages.
+      .order('name')
+      .order('id')
       .range(offset, offset + PAGE_SIZE - 1);
 
     if (typeFilter)   query = query.eq('place_type', typeFilter);
@@ -391,7 +396,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       const { data, error } = await supabase
         .from('places')
         .select('slug, name, place_type, obs_count')
-        .ilike('name', `${val}%`)
+        .ilike('name', `%${val}%`)
         .order('obs_count', { ascending: false })
         .limit(6);
       // Suggestions only: the search itself still runs and reports its own failure.

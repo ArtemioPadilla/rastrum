@@ -6,11 +6,13 @@
  * "Try again"; it is never shown as "place not found" or "no species".
  */
 import LoadError from './LoadError.astro';
+import { t } from '../i18n/utils';
 // MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
 import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
+const credit = t(lang).explore_pages.places.credit;
 
 const s = lang === 'es'
   ? {
@@ -52,7 +54,8 @@ const s = lang === 'es'
   <LoadError id="compare-load-error" lang={lang} class="my-4" />
 
   <div id="compare-results" class="hidden">
-    <div id="compare-map" class="rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 mb-6" style="height:300px"></div>
+    <div id="compare-map" class="rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800" style="height:300px"></div>
+    <p class="mt-2 mb-6 text-xs text-zinc-600 dark:text-zinc-300">{credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{credit.source}</a></p>
 
     <div class="grid grid-cols-2 gap-4 mb-6">
       <div class="rounded-xl border border-emerald-200 dark:border-emerald-800 p-4">
@@ -94,6 +97,7 @@ const s = lang === 'es'
 <script>
   import { getSupabase } from '../lib/supabase';
   import { escapeHtml } from '../lib/escape';
+  import { geometryBounds } from '../lib/geo';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type Place = {
@@ -118,7 +122,7 @@ const s = lang === 'es'
       timer = setTimeout(async () => {
         const { data, error } = await getSupabase()
           .from('places').select('slug, name, place_type, obs_count')
-          .ilike('name', `${val}%`).order('obs_count', { ascending: false }).limit(5);
+          .ilike('name', `%${val}%`).order('obs_count', { ascending: false }).limit(5);
         // Suggestions only: without them the typed text is used as the slug.
         if (error) { logLoadFailure('place suggestions', error); ac.classList.add('hidden'); return; }
         if (!data?.length) { ac.classList.add('hidden'); return; }
@@ -280,6 +284,8 @@ const s = lang === 'es'
         map.addLayer({ id: `fill-${id}`, type: 'fill', source: `place-${id}`, paint: { 'fill-color': fill, 'fill-opacity': 0.2 } });
         map.addLayer({ id: `outline-${id}`, type: 'line', source: `place-${id}`, paint: { 'line-color': line, 'line-width': 2 } });
       }
+      const bounds = geometryBounds({ coordinates: layers.map(([p]) => (p.geometry_geojson as { coordinates?: unknown } | null)?.coordinates) });
+      if (bounds) map.fitBounds(bounds, { padding: 40, maxZoom: 13, animate: false });
     });
   }
 </script>
