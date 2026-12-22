@@ -143,12 +143,15 @@ export async function handler(req: Request): Promise<Response> {
   // -------------------------------------------------------------------------
   // Upsert cache
   // -------------------------------------------------------------------------
-  await db
+  // The figures are still returned when the cache write fails; the next
+  // visit builds them again.
+  const { error: cacheWriteError } = await db
     .from('wrapped_cache')
     .upsert(
       { user_id: userId, year, payload, generated_at: payload.generated_at },
       { onConflict: 'user_id,year' },
     );
+  if (cacheWriteError) console.warn('[generate-wrapped] cache write failed');
 
   return new Response(JSON.stringify(payload), {
     headers: { 'content-type': 'application/json', 'x-cache': 'MISS' },

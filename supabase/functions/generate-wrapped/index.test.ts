@@ -54,6 +54,7 @@ type Opts = {
   user?: string | null;
   cached?: { payload: unknown; generated_at: string } | null;
   fail?: string;
+  failWrite?: boolean;
   observations?: unknown[];
 };
 
@@ -79,7 +80,9 @@ function stubSupabase(opts: Opts = {}) {
     if (opts.fail && table === failTable && req.method !== 'POST' && (!failMethod || failMethod === req.method)) {
       return json(500, { code: 'XX000', message: 'boom' });
     }
-    if (table === 'wrapped_cache' && req.method === 'POST') return json(201, null);
+    if (table === 'wrapped_cache' && req.method === 'POST') {
+      return opts.failWrite ? json(500, { code: 'XX000', message: 'boom' }) : json(201, null);
+    }
     if (table === 'wrapped_cache') return json(200, opts.cached ? [opts.cached] : []);
     if (table === 'observations' && req.method === 'HEAD') {
       const n = (opts.observations ?? []).length;
@@ -210,4 +213,18 @@ Deno.test({ name: 'generate-wrapped: a payload cached by an older version is reb
     assertEquals((await res.json()).total_observations, 3);
     assertEquals(upserts(stub.calls).length, 1);
   } finally { stub.restore(); }
+} });
+
+Deno.test({ name: 'generate-wrapped: a failed cache write still returns the figures', ...loose, fn: async () => {
+  const stub = stubSupabase({ observations: OBS, failWrite: true });
+  const warn = console.warn;
+  const warned: string[] = [];
+  console.warn = (msg: string) => { warned.push(msg); };
+  try {
+    const res = await handler(get(`year=${YEAR}`));
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).total_observations, 3);
+    assertEquals(upserts(stub.calls).length, 1);
+    assertEquals(warned, ['[generate-wrapped] cache write failed']);
+  } finally { stub.restore(); console.warn = warn; }
 } });
