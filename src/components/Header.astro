@@ -48,6 +48,7 @@ const exploreMapPath = getLocalizedPath(lang, routes.exploreMap[locale] + '/');
 const exploreRecentPath = getLocalizedPath(lang, routes.exploreRecent[locale] + '/');
 const exploreWatchlistPath = getLocalizedPath(lang, routes.exploreWatchlist[locale] + '/');
 const exploreSpeciesPath = getLocalizedPath(lang, routes.exploreSpecies[locale] + '/');
+const speciesGuidePath = getLocalizedPath(lang, routes.species[locale] + '/');
 const exploreValidatePath = getLocalizedPath(lang, routes.exploreValidate[locale] + '/');
 const projectsPath = getLocalizedPath(lang, routes.projects[locale] + '/');
 
@@ -87,6 +88,7 @@ const exploreColumns = [
       { key: 'exploreRecent',    label: tr.nav.explore_dropdown.recent,    href: exploreRecentPath },
       { key: 'exploreWatchlist', label: tr.nav.explore_dropdown.watchlist, href: exploreWatchlistPath },
       { key: 'exploreSpecies',   label: tr.nav.explore_dropdown.species,   href: exploreSpeciesPath },
+      { key: 'species',          label: tr.nav.explore_dropdown.species_guide, href: speciesGuidePath },
       { key: 'exploreValidate',  label: validateLabel,                     href: exploreValidatePath },
       { key: 'projects',         label: em.projects ?? (lang === 'es' ? 'Proyectos' : 'Projects'), href: projectsPath },
     ],
