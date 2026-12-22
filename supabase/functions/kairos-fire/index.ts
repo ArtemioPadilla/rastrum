@@ -32,7 +32,6 @@ import { computeSunset, inGoldenHourPromptWindow, tzLocalDate } from '../_shared
 import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '../_shared/web-push.ts';
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { getRecentRainfallMm } from '../_shared/weather.ts';
-import { captureServerEvent } from '../_shared/analytics.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
 
@@ -187,7 +186,6 @@ export async function handler(
   const vapidPub = Deno.env.get('VAPID_PUBLIC_KEY');
   const vapidPriv = Deno.env.get('VAPID_PRIVATE_KEY');
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
-  const posthogKey = Deno.env.get('POSTHOG_PROJECT_KEY');
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
   if (!vapidPub || !vapidPriv) {
@@ -287,10 +285,6 @@ export async function handler(
           } catch { /* best effort */ }
         }
 if (anyOk) {
-          await captureServerEvent(posthogKey, user.id, 'push_sent', {
-            trigger: 'day3_nudge',
-            lang,
-          });
           const iso = now.toISOString();
           // Upsert a day3_nudge subscription record so we track last_sent_at.
           await db.from('kairos_subscriptions').upsert(
@@ -448,10 +442,6 @@ if (anyOk) {
     }
 
     if (anySuccess) {
-      await captureServerEvent(posthogKey, userId, 'push_sent', {
-        trigger: firedKind,
-        tz,
-      });
       const iso = now.toISOString();
       // Update last_sent_at on all opted-in kinds for this user (shared cap).
       for (const s of userSubs) {

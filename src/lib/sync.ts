@@ -161,7 +161,6 @@ async function syncOne(record: ObservationRecord): Promise<void> {
           .posthog?.capture('onboarding:first_observation', {
             days_since_signup: userRow?.created_at ? daysSince(userRow.created_at as string) : 0,
             cohort_week: cohortWeek(),
-            observation_id: obs.id,
           });
       }
     } catch { /* non-fatal */ }
