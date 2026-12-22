@@ -49,6 +49,15 @@ function toLanguage(raw: string | null): 'en' | 'es' {
   return raw === 'es' ? 'es' : 'en';
 }
 
+/** Resend refused the message (or no API key): nothing went out. */
+export function certainlyNotSent(result: { skipped?: boolean; error?: string }): boolean {
+  if (result.skipped) return true;
+  const m = /^resend_(\d{3})/.exec(result.error ?? '');
+  if (!m) return false;
+  const status = Number(m[1]);
+  return status >= 400 && status < 500 && status !== 408 && status !== 409;
+}
+
 function ok(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 }
@@ -247,10 +256,13 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
       if (result.ok) {
         sent++;
       } else {
-        // Not sent: release the claim so the next hour retries (only if it
-        // is still ours).
-        await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
-          .eq('id', u.id).eq('last_digest_sent_at', claimAt);
+        // Release the claim (so the next hour retries) only when the email
+        // certainly was not sent. After a network error or a 5xx it may have
+        // gone out: keep the claim, a missed digest beats a duplicate.
+        if (certainlyNotSent(result)) {
+          await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
+            .eq('id', u.id).eq('last_digest_sent_at', claimAt);
+        }
         if (!result.skipped) {
           failed++;
           const code = emailErrorCode(result.error);

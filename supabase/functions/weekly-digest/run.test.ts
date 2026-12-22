@@ -115,14 +115,28 @@ Deno.test({ name: 'weekly-digest: a recipient another run already claimed is not
   assertEquals(t.resendCalls, 0);
 } });
 
-Deno.test({ name: 'weekly-digest: a failed send releases the claim, and a 429 stops the run', ...opts, fn: async () => {
-  const failed = await run({ flag: true, resendStatus: 500 });
-  assertEquals(failed.body.sent, 0);
-  assertEquals(failed.t.released, [`eq.${UID}`].map((s) => s.replace(/^eq\./, '')));
+Deno.test({ name: 'weekly-digest: a refused send releases the claim, a 5xx keeps it, and a 429 stops the run', ...opts, fn: async () => {
+  const refused = await run({ flag: true, resendStatus: 422 });
+  assertEquals(refused.body.sent, 0);
+  assertEquals(refused.t.released, [UID]);
+  // A 5xx may have gone out: the claim is kept, so no second copy later.
+  const maybe = await run({ flag: true, resendStatus: 500 });
+  assertEquals(maybe.t.released, []);
   const limited = await run({ flag: true, resendStatus: 429, more: 3 });
   assertEquals(limited.t.resendCalls, 1); // stopped after the first 429
   assertEquals(limited.body.failed, 1);
+  assertEquals(limited.t.released, [UID]);
 } });
+
+Deno.test('weekly-digest: certainlyNotSent', async () => {
+  const { certainlyNotSent } = await import('./index.ts');
+  assertEquals(certainlyNotSent({ skipped: true }), true);
+  assertEquals(certainlyNotSent({ error: 'resend_422: bad' }), true);
+  assertEquals(certainlyNotSent({ error: 'resend_429: slow down' }), true);
+  for (const error of ['resend_500: x', 'resend_408: x', 'resend_409: x', 'network: reset', undefined]) {
+    assertEquals(certainlyNotSent({ error }), false, String(error));
+  }
+});
 
 Deno.test({ name: 'weekly-digest: outside Monday 14:00 local nobody is sent', ...opts, fn: async () => {
   const { body, t } = await run({ flag: true }, new Date('2026-12-22T20:00:00Z'));

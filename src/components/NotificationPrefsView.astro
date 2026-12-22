@@ -234,6 +234,7 @@ const EMAIL_TOGGLES = [
 <script>
 import { getCachedUser, getSupabase } from '../lib/supabase';
 import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
+import { applyPrefChanges, type PrefChange } from '../lib/notification-prefs-merge';
 
 type NotifPrefs = {
   push?: Record<string, boolean>;
@@ -245,6 +246,8 @@ type NotifPrefs = {
 const DEBOUNCE_MS = 500;
 
 let prefs: NotifPrefs = {};
+// What the user changed since the last save, keyed by path.
+const changes = new Map<string, PrefChange>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 const root = document.getElementById('notif-prefs-root');
@@ -288,6 +291,7 @@ function prefSet(channel: string, trigger: string, value: boolean) {
     (prefs as Record<string, Record<string, boolean>>)[channel] = {};
   }
   (prefs as Record<string, Record<string, boolean>>)[channel][trigger] = value;
+  changes.set(`${channel}.${trigger}`, { path: [channel, trigger], value });
 }
 
 async function savePrefs() {
@@ -295,14 +299,25 @@ async function savePrefs() {
   const user = await getCachedUser();
   if (!user) return;
 
-  const { error } = await sb
-    .from('users')
-    .update({ notification_prefs: prefs })
-    .eq('id', user.id);
-  invalidateMyProfile();
-
   const savedMsg   = root?.getAttribute('data-msg-saved')   ?? 'Saved.';
   const errorMsg   = root?.getAttribute('data-msg-error')   ?? 'Error saving.';
+
+  // Only the toggles changed here, on top of what is stored now (another
+  // tab or the email unsubscribe link may have changed other keys).
+  const pending = [...changes.values()];
+  const fresh = await getMyProfile({ fresh: true });
+  if (!fresh) { showToast(errorMsg, true); return; }
+  const merged = applyPrefChanges(fresh.notification_prefs, pending);
+
+  const { error } = await sb
+    .from('users')
+    .update({ notification_prefs: merged })
+    .eq('id', user.id);
+  invalidateMyProfile();
+  if (!error) {
+    for (const c of pending) changes.delete(c.path.join('.'));
+    prefs = merged as NotifPrefs;
+  }
   showToast(error ? errorMsg : savedMsg, !!error);
 }
 
@@ -370,6 +385,7 @@ async function init() {
     const startVal = parseInt(quietStart?.value ?? '22', 10);
     const endVal   = parseInt(quietEnd?.value   ?? '07', 10);
     prefs.quiet_hours = { start: isNaN(startVal) ? 22 : startVal, end: isNaN(endVal) ? 7 : endVal };
+    changes.set('quiet_hours', { path: ['quiet_hours'], value: prefs.quiet_hours });
     scheduleSave();
   }
 
