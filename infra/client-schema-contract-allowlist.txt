@@ -9,6 +9,5 @@
 
 src/components/ConsoleExpertTaxonNotesView.astro | unknown-relation | taxon_notes   # console stub for a table that was never created (deferred stub)
 src/components/ConsoleModDisputesView.astro | unknown-relation | license_disputes   # console stub for a table that was never created (deferred stub)
-src/components/PlacesNearby.astro | unknown-rpc | places_near_point   # RPC not in the schema
 supabase/functions/_shared/sponsorship.ts | unknown-column | users.email   # email lives in auth.users, not public.users
 supabase/functions/stripe-webhook/index.ts | unknown-column | users.subscription_tier (update)   # column not in users

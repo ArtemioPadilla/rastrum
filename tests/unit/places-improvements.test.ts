@@ -10,8 +10,6 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { existsSync } from 'fs';
-import { resolve } from 'path';
 
 // The social line of each card: src/lib/place-card.ts, imported by ExplorePlacesView.astro.
 import { placeSocialLayer as buildSocialLayer } from '../../src/lib/place-card';
@@ -87,15 +85,5 @@ describe('Place card social layer (#711)', () => {
     expect(lastActivityStr).toContain('2026');
     // Month will be in Spanish
     expect(lastActivityStr.toLowerCase()).toContain('abr');
-  });
-});
-
-describe('PlacesNearby component (#711)', () => {
-  it('component file exists', () => {
-    const componentPath = resolve(
-      import.meta.dirname ?? __dirname,
-      '../../src/components/PlacesNearby.astro'
-    );
-    expect(existsSync(componentPath)).toBe(true);
   });
 });
