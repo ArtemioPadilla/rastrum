@@ -301,7 +301,7 @@ describe('syncOutbox retries work that already reached the server', () => {
     expect(serverMedia(id)).toHaveLength(1);
   });
 
-  for (const locks of ['with Web Locks'] as const) {
+  for (const locks of ['with Web Locks', 'without Web Locks (Safari before 15.4)'] as const) {
     it(`two syncs started together upload and write each observation once (${locks})`, async () => {
       if (locks === 'with Web Locks') vi.spyOn(navigator, 'locks', 'get').mockReturnValue(fakeLocks());
       const id = await queue();
