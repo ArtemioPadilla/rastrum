@@ -16,6 +16,11 @@
 import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
+// The handler answers 500 before it validates anything when its env is
+// missing; set it here rather than rely on a test file that ran earlier.
+Deno.env.set('SUPABASE_URL', 'http://localhost:54321');
+Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role');
+
 Deno.test('generate-wrapped: no Authorization → 401', async () => {
   const res = await handler(new Request('http://localhost/generate-wrapped?year=2024&user_id=abc'));
   assertEquals(res.status, 401);

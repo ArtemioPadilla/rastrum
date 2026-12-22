@@ -75,6 +75,27 @@ export interface GcReport {
   errors: number | null;
 }
 
+/** The PlantNet benchmark (scripts/sql/maintainer-digest-plantnet.sql). */
+export interface PlantnetBench {
+  measured: {
+    run_date: string;
+    age_days: number;
+    reason: string | null;
+    n: number;
+    unavailable: number | null;
+    top1_species: number;
+    top1_genus: number;
+    top5_species: number;
+    no_answer: number;
+    median_conf_right: number | null;
+    median_conf_wrong: number | null;
+  } | null;
+  latest: { run_date: string; status: 'measured' | 'skipped' | 'failed'; reason: string | null } | null;
+}
+
+/** Without a measured run for this many days, the line says the benchmark stopped. */
+export const PLANTNET_STALE_DAYS = 21;
+
 export interface RunCounts {
   success: number;
   failure: number;
@@ -104,6 +125,27 @@ export interface ReportsSummary {
   oldest_waiting_days: number | null;
 }
 
+/** How many accounts reached each step, as of the end of the digest week. */
+export interface FunnelCounts {
+  joined: number;
+  /** Recorded at least one observation. */
+  observed: number;
+  /** Recorded another at least 24 hours after the first. */
+  came_back: number;
+}
+
+export interface Funnel {
+  all: FunnelCounts;
+  /** Accounts created in the four weeks up to the end of the digest week. */
+  recent: FunnelCounts;
+}
+
+/**
+ * The digest is a public issue: with fewer new accounts than this, what they
+ * did next could point at one person, so only how many joined is printed.
+ */
+export const FUNNEL_MIN_COHORT = 5;
+
 /** Where moderators work through reports (the moderator flag queue). */
 export const REPORTS_CONSOLE_URL = 'https://rastrum.org/en/console/flag-queue/';
 
@@ -115,12 +157,16 @@ export interface DigestInput {
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
   reports: ReportsSummary | null;
+  funnel: Funnel | null;
   ops_alerts: { opened: number; closed: number; open_now: number } | null;
   failed_runs: Array<{ workflow: string; n: number }> | null;
   heartbeat: RunCounts | null;
   /** Latest non-PR run of the schema drift report; 'none' when it never ran. */
   schema_drift: LatestRun | 'none' | null;
+  /** Date of the last backup that reached the bucket; 'none' when no recent run stored one. */
+  backup: string | 'none' | null;
   gc: GcReport | null;
+  plantnet: PlantnetBench | null;
   pages_deploys: RunCounts | null;
   owner_prs: PrRef[] | null;
   /** The owner's PRs opened from a claude/ branch (lane work awaiting review). */
@@ -153,9 +199,10 @@ export interface DbSection {
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
   reports: ReportsSummary | null;
+  funnel: Funnel | null;
 }
 
-export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null };
+export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null, funnel: null };
 
 /** The reports document (total waiting and oldest age), or null when malformed. */
 export function parseReports(raw: unknown): ReportsSummary | null {
@@ -167,10 +214,29 @@ export function parseReports(raw: unknown): ReportsSummary | null {
   return { waiting, oldest_waiting_days: oldest };
 }
 
+function parseFunnelCounts(raw: unknown): FunnelCounts | null {
+  if (!isObj(raw)) return null;
+  const joined = cleanCount(raw.joined);
+  const observed = cleanCount(raw.observed);
+  const cameBack = cleanCount(raw.came_back);
+  if (joined === null || observed === null || cameBack === null) return null;
+  // Each step is part of the one before it.
+  return observed <= joined && cameBack <= observed ? { joined, observed, came_back: cameBack } : null;
+}
+
+/** The funnel document, or null when malformed. */
+export function parseFunnel(raw: unknown): Funnel | null {
+  if (!isObj(raw)) return null;
+  const all = parseFunnelCounts(raw.all);
+  const recent = parseFunnelCounts(raw.recent);
+  return all !== null && recent !== null && recent.joined <= all.joined ? { all, recent } : null;
+}
+
 /** Parses the activity/AI JSON document. Anything malformed becomes null. */
 export function parseDbSection(raw: unknown): DbSection {
   if (!isObj(raw)) return EMPTY_DB;
   const reports = parseReports(raw.reports);
+  const funnel = parseFunnel(raw.funnel);
 
   let weeks: WeekActivity[] | null = null;
   if (Array.isArray(raw.weeks) && raw.weeks.length === 5) {
@@ -221,7 +287,7 @@ export function parseDbSection(raw: unknown): DbSection {
     acc = publishableAccuracy(rows);
   }
 
-  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc, reports };
+  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc, reports, funnel };
 }
 
 /** Parses the gc-orphan-media JSON document (latest log row), or null. */
@@ -231,6 +297,63 @@ export function parseGcSection(raw: unknown): GcReport | null {
   if (date === null) return null;
   const mode = raw.mode === 'delete' || raw.mode === 'dry_run' ? raw.mode : 'unknown';
   return { run_date: date, mode, moved: cleanCount(raw.moved), purged: cleanCount(raw.purged), errors: cleanCount(raw.errors) };
+}
+
+const REASON_RE = /^[a-z0-9_]{1,40}$/;
+const cleanReason = (v: unknown): string | null => (typeof v === 'string' && REASON_RE.test(v) ? v : null);
+
+/** Parses the PlantNet benchmark document, or null when it is malformed (a missing run is not). */
+export function parsePlantnetSection(raw: unknown): PlantnetBench | null {
+  if (!isObj(raw) || !('measured' in raw) || !('latest' in raw)) return null;
+  let measured: PlantnetBench['measured'] = null;
+  if (raw.measured !== null) {
+    const m = raw.measured;
+    if (!isObj(m)) return null;
+    const date = cleanIsoDate(m.run_date);
+    const age = cleanCount(m.age_days);
+    const n = cleanCount(m.n);
+    const t1 = cleanCount(m.top1_species), g1 = cleanCount(m.top1_genus), t5 = cleanCount(m.top5_species), na = cleanCount(m.no_answer);
+    if (date === null || age === null || n === null || t1 === null || g1 === null || t5 === null || na === null) return null;
+    if (t1 > n || g1 > n || t5 > n || na > n) return null;
+    measured = {
+      run_date: date, age_days: age, reason: cleanReason(m.reason), n, unavailable: cleanCount(m.unavailable),
+      top1_species: t1, top1_genus: g1, top5_species: t5, no_answer: na,
+      median_conf_right: cleanRate(m.median_conf_right), median_conf_wrong: cleanRate(m.median_conf_wrong),
+    };
+  }
+  let latest: PlantnetBench['latest'] = null;
+  if (raw.latest !== null) {
+    const l = raw.latest;
+    if (!isObj(l)) return null;
+    const date = cleanIsoDate(l.run_date);
+    const status = l.status === 'measured' || l.status === 'skipped' || l.status === 'failed' ? l.status : null;
+    if (date === null || status === null) return null;
+    latest = { run_date: date, status, reason: cleanReason(l.reason) };
+  }
+  return { measured, latest };
+}
+
+/** The digest line for the PlantNet benchmark: its age, and a plain "no run" when it stopped. */
+export function plantnetLine(b: PlantnetBench | null): string {
+  if (b === null) return `- PlantNet benchmark: ${NO_DATA}`;
+  const m = b.measured;
+  const l = b.latest;
+  const newer = l !== null && (m === null || l.run_date > m.run_date) && l.status !== 'measured'
+    ? `; latest run ${l.run_date}: ${l.status}${l.reason ? ` (${l.reason})` : ''}`
+    : '';
+  if (m === null) return `- PlantNet benchmark: no measured run yet${newer}`;
+  if (m.age_days >= PLANTNET_STALE_DAYS) {
+    return `- PlantNet benchmark: no run in the last ${Math.floor(m.age_days / 7)} weeks (last measured ${m.run_date})${newer}`;
+  }
+  const conf = (v: number | null) => (v === null ? 'none' : v.toFixed(2));
+  const extra = [
+    m.unavailable ? `${fmtInt(m.unavailable)} photos unavailable` : '',
+    m.reason ? `failed: ${m.reason}` : '',
+  ].filter(Boolean).join('; ');
+  return `- PlantNet benchmark (labelled plant photos, ${m.run_date}, ${fmtInt(m.age_days)} d ago): `
+    + `top-1 species ${m.top1_species}/${m.n}, genus ${m.top1_genus}/${m.n}, top-5 ${m.top5_species}/${m.n}, `
+    + `no answer ${m.no_answer}; median confidence right ${conf(m.median_conf_right)} / wrong ${conf(m.median_conf_wrong)}`
+    + (extra ? `; ${extra}` : '') + newer;
 }
 
 // ── GitHub data ──────────────────────────────────────────────────────────
@@ -267,6 +390,20 @@ export function latestRun(runs: Array<{ event?: unknown; status?: unknown; concl
   const date = cleanIsoDate(String(r.updated_at).slice(0, 10)) ?? NO_DATA;
   const conclusion = typeof r.conclusion === 'string' && CONCLUSIONS.includes(r.conclusion) ? r.conclusion : 'other';
   return { conclusion, date };
+}
+
+/**
+ * Date of the newest backup run whose `stored` job succeeded. A run can end
+ * green without storing anything (settings missing, a rehearsal), so the
+ * run's own conclusion is not looked at.
+ */
+export function lastStoredBackup(runs: Array<{ updated_at?: unknown; jobs: Array<{ name?: unknown; conclusion?: unknown }> }>): string | 'none' {
+  const dates = runs
+    .filter((r) => r.jobs.some((j) => j.name === 'stored' && j.conclusion === 'success'))
+    .map((r) => cleanIsoDate(String(r.updated_at).slice(0, 10)))
+    .filter((d): d is string => d !== null)
+    .sort();
+  return dates.at(-1) ?? 'none';
 }
 
 export function countRuns(runs: Array<{ conclusion?: unknown }>): RunCounts {
@@ -453,6 +590,25 @@ function accuracyLines(week: string | null, rows: AiAccuracyRow[] | null): strin
   ];
 }
 
+function funnelTable(f: Funnel | null): string[] {
+  const share = (n: number, of: number) => (of === 0 ? fmtInt(n) : `${fmtInt(n)} (${fmtPct(n / of)})`);
+  const everyone = (key: 'observed' | 'came_back') => (f === null ? NO_DATA : share(f.all[key], f.all.joined));
+  const recent = (key: 'observed' | 'came_back') => {
+    if (f === null) return NO_DATA;
+    if (f.recent.joined === 0) return '–';
+    return f.recent.joined < FUNNEL_MIN_COHORT ? 'too few to show' : share(f.recent[key], f.recent.joined);
+  };
+  return [
+    '| Metric | Everyone so far | Joined in the last 4 weeks |',
+    '|---|---:|---:|',
+    `| Created an account | ${fmtInt(f?.all.joined)} | ${fmtInt(f?.recent.joined)} |`,
+    `| Recorded a first observation | ${everyone('observed')} | ${recent('observed')} |`,
+    `| Came back and recorded another (a day or more later) | ${everyone('came_back')} | ${recent('came_back')} |`,
+    '',
+    'Visits are not here: analytics run only for visitors who accept them, so any count is partial.',
+  ];
+}
+
 function reportLines(r: ReportsSummary | null): string[] {
   if (r === null) return [`- User reports: ${NO_DATA}`];
   if (r.waiting === 0) return ['- User reports: none waiting'];
@@ -492,11 +648,16 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
     '',
     ...activityTable(input.weeks),
     '',
+    '## From sign-up to coming back',
+    '',
+    ...funnelTable(input.funnel),
+    '',
     '## AI',
     '',
     ...idsTable(input.ids_by_source_kingdom),
     '',
     ...accuracyLines(input.ai_accuracy_week, input.ai_accuracy),
+    plantnetLine(input.plantnet),
     '',
     '## Health',
     '',
@@ -510,6 +671,11 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
       : input.schema_drift === 'none'
         ? '- Schema drift: no report yet'
         : `- Schema drift: last report ${input.schema_drift.conclusion}, ${input.schema_drift.date}`,
+    input.backup === null
+      ? `- Backup: ${NO_DATA}`
+      : input.backup === 'none'
+        ? '- Backup: none stored in the last runs (docs/runbooks/backups.md)'
+        : `- Backup: last stored ${input.backup}`,
     gcLine,
     '',
     '## Reach',

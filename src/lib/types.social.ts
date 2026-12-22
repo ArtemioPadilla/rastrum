@@ -13,7 +13,7 @@ export interface Follow {
 export type ReactionTarget = 'observation' | 'photo' | 'identification';
 export type ReactionKind =
   | 'fave' | 'agree_id' | 'needs_id' | 'confirm_id'
-  | 'disagree_id' | 'helpful';
+  | 'disagree_id' | 'helpful' | 'best_shot';
 
 export interface Reaction {
   id: string;

@@ -57,11 +57,16 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 <script>
   import * as maplibregl from '../lib/maplibre';
   import { Protocol } from 'pmtiles';
-  import { getSupabase } from '../lib/supabase';
+  import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { pointHandle, type MapViewer, type ObserverPrivacy } from '../lib/observer-handle';
+  import { getMyProfile } from '../lib/my-profile';
   import { logLoadFailure, waitForRetry } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
+  import {
+    matchesExploreFilters, localDay, EMPTY_EXPLORE_FILTERS, type ExploreFilters, type MapPointProps,
+  } from '../lib/explore-filters';
   import { escapeHtml } from '../lib/escape';
   import {
     decideTileSource,
@@ -71,6 +76,11 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
 
   const isEs = document.documentElement.lang === 'es';
+
+  function observerOf(row: unknown): ObserverPrivacy | null {
+    const u = (row as { users?: ObserverPrivacy | ObserverPrivacy[] | null }).users;
+    return Array.isArray(u) ? u[0] ?? null : u ?? null;
+  }
   const isDark = document.documentElement.classList.contains('dark');
   const tr = (en: string, es: string): string => (isEs ? es : en);
 
@@ -239,7 +249,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     // RLS still gates the rows.
     const fetchPoints = () => supabase
       .from('observations')
-      .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
+      .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type), users:observer_id(username, profile_public, profile_privacy)')
       .eq('sync_status', 'synced')
       .limit(500);
     let { data, error } = await fetchPoints();
@@ -250,6 +260,10 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
       ({ data, error } = await fetchPoints());
     }
     const sensitiveViewer = await getSensitiveViewer();
+    const viewerUser = await getCachedUser().catch(() => null);
+    const viewer: MapViewer | null = viewerUser
+      ? { id: viewerUser.id, username: (await getMyProfile().catch(() => null))?.username ?? null }
+      : null;
 
     const features: GeoJSON.Feature[] = [];
     for (const row of data ?? []) {
@@ -292,6 +306,9 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           audioUrl,
           videoUrl,
           date: dateStr,
+          observed_on: observedAt ? localDay(new Date(observedAt)) : null,
+          // For the observer filter only; the popup does not print it.
+          observer_handle: pointHandle(observerOf(row), (row as { observer_id?: string | null }).observer_id, viewer),
           observed_month: observedMonth,
           pending: false,
         },
@@ -301,15 +318,19 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     // Merge in the user's local Dexie unsynced rows so a just-uploaded
     // observation appears immediately, before the round-trip to Supabase
     // resolves. Marked `pending: true` so the styling can differentiate
-    // (semi-transparent / dashed outline). RLS guarantees we only ever
-    // see our own local rows here.
+    // (semi-transparent / dashed outline). This device can hold another
+    // account's rows at precise coordinates: only this account's are shown.
     try {
-      const { getDB } = await import('../lib/db');
+      const [{ getDB }, { isOtherAccount }, { getCachedSession }] = await Promise.all([
+        import('../lib/db'), import('../lib/unsynced'), import('../lib/supabase'),
+      ]);
       const db = getDB();
+      const uid = (await getCachedSession())?.user?.id;
       const local = await db.observations
         .where('sync_status').anyOf('pending', 'error')
         .toArray();
       for (const rec of local) {
+        if (isOtherAccount(rec, uid)) continue;
         const loc = rec.data?.location;
         if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) continue;
         if (loc.lat === 0 && loc.lng === 0) continue;
@@ -322,6 +343,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
             id: rec.id,
             kingdom: 'Unknown',
             observed_month: observedMonth,
+            // A guest row saved on this device is nobody's: no handle.
+            observer_handle: pointHandle(null, rec.observer_kind === 'user' ? rec.data?.observerRef?.id : null, viewer),
             pending: true,
           },
         });
@@ -343,49 +366,11 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 
     const allFeatures = features;
     let activeMonth: number | null = null;
-    let activeFilters: { taxon: string; dateFrom: string; dateTo: string; observer: string } = {
-      taxon: '', dateFrom: '', dateTo: '', observer: '',
-    };
+    let activeFilters: ExploreFilters = { ...EMPTY_EXPLORE_FILTERS };
 
     function applyAllFilters(): void {
-      const { taxon, dateFrom, dateTo, observer } = activeFilters;
-      const taxonLc   = taxon.toLowerCase();
-      const fromMs    = dateFrom ? Date.parse(dateFrom) : null;
-      const toMs      = dateTo   ? Date.parse(dateTo)   : null;
-      const observerLc = observer.startsWith('@') ? observer.slice(1).toLowerCase() : observer.toLowerCase();
-
-      const filtered = allFeatures.filter((f) => {
-        const props = f.properties as Record<string, unknown>;
-
-        // Month filter (from TimeSlider)
-        if (activeMonth !== null) {
-          const m = props.observed_month;
-          if (typeof m !== 'number' || m !== activeMonth) return false;
-        }
-
-        // Taxon filter
-        if (taxonLc) {
-          const species = (props.species as string ?? '').toLowerCase();
-          if (!species.includes(taxonLc)) return false;
-        }
-
-        // Date range filter
-        if (fromMs !== null || toMs !== null) {
-          const date = props.date as string | undefined;
-          const ms = date ? Date.parse(date) : null;
-          if (ms === null) return false;
-          if (fromMs !== null && ms < fromMs) return false;
-          if (toMs   !== null && ms > toMs  ) return false;
-        }
-
-        // Observer filter (matches handle stored in properties.observer_handle if present)
-        if (observerLc) {
-          const handle = (props.observer_handle as string ?? '').toLowerCase();
-          if (!handle.includes(observerLc)) return false;
-        }
-
-        return true;
-      });
+      const filtered = allFeatures.filter((f) =>
+        matchesExploreFilters(f.properties as MapPointProps, activeFilters, activeMonth));
 
       const src = map.getSource('observations') as maplibregl.GeoJSONSource | undefined;
       src?.setData({ type: 'FeatureCollection', features: filtered });
@@ -408,7 +393,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 
     // ── Explore filter bar (issue #670) ────────────────────────────────────
     document.addEventListener('rastrum:explore-filter-changed', (ev) => {
-      const detail = (ev as CustomEvent<{ taxon: string; dateFrom: string; dateTo: string; observer: string }>).detail;
+      const detail = (ev as CustomEvent<ExploreFilters>).detail;
       if (detail) activeFilters = { ...detail };
       applyAllFilters();
     });

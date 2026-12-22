@@ -72,7 +72,7 @@ unblock, but keep it visible.
 |---|---|---|
 | Playwright | `*.flaky.spec.ts` | `testMatch` exclude in `playwright.config.ts` |
 | Vitest     | `*.flaky.test.ts` | `exclude` in `vitest.config.ts` |
-| Deno EF    | `*.flaky.test.ts` | runner glob in `verify` job |
+| Deno EF    | `*.flaky.test.ts` | `--ignore` in `npm run test:functions` (the `verify` job's "Edge Function tests (Deno 2)" step) |
 
 Both runners already glob with `*.spec.ts` / `*.test.ts`; adding `.flaky.`
 in the middle changes the file's group but keeps it discoverable. The CI
@@ -108,9 +108,9 @@ Snapshot as of 2026-05-13 (`main` branch protection):
 | `audit`   | `pr-audit.yml`           | Karma audit (module 23) — schema invariants, link rot, etc. |
 | `test`    | `ci.yml` → `test` job    | Vitest unit suite. |
 | `validate`| `db-validate.yml`        | Idempotent SQL apply twice against Postgres 17 + PostGIS 3.4. Includes the RLS regression suite, schema security invariants, **and the RLS policy-coverage check** (`scripts/check-rls-coverage.sh`) that fails the PR when a new `CREATE POLICY` ships without a paired assertion in `tests/sql/rls.sql` and no entry in `tests/sql/rls-coverage-allowlist.txt` — see issue #1172. |
-| `verify`  | `ci.yml` → `verify` job  | Typecheck, build, search-index drift, `define:vars` check, per-route JS bundle budgets (`bundle-budgets` step — see below). Deno EF contract tests join once Tier 1a lands. |
-| `coverage` | `ci.yml` → `verify` job step "Coverage floor (#1174)" | `npm run test:coverage`; floor in `tests/coverage-floor.txt`; -5% vs baseline. |
-| `bundle-budgets` | `ci.yml` → `verify` → "Bundle budgets (size-limit)" step | Per-route brotli-compressed JS budgets enforced by `size-limit` (config: `.size-limit.cjs`; rationale: `.size-limit.md`). Five routes covered v1: home, observe, console, species, chat. Exits non-zero when any route's chunks exceed budget; emits a markdown table to `$GITHUB_STEP_SUMMARY`. |
+| `verify`  | `ci.yml` → `verify` job  | Typecheck, build, search-index drift, `define:vars` check, per-route JS bundle budgets (`bundle-budgets` step — see below), every Edge Function test on Deno 2 (`npm run test:functions`), and `deno check` of every function entry point. |
+| `coverage` | `ci.yml` → `verify` job step "Coverage floor (#1174)" | `npm run test:coverage`; line coverage against the `coverage-lines` ratchet in `tests/ratchets.json`. |
+| `bundle-budgets` | `ci.yml` → `verify` → "Bundle budgets (size-limit)" step | Per-route brotli-compressed JS budgets enforced by `size-limit` (budgets: `tests/ratchets.json`, read by `.size-limit.cjs`; rationale: `.size-limit.md`). Five routes covered v1: home, observe, console, species, chat. Exits non-zero when any route's chunks exceed budget; emits a markdown table to `$GITHUB_STEP_SUMMARY`. |
 | `CodeQL`                       | GitHub default | Security scan parent. |
 | `Analyze (javascript-typescript)` | GitHub default | CodeQL sub-job. |
 | `GitGuardian Security Checks`  | GitGuardian app | Secret scanning. |
@@ -163,34 +163,41 @@ Every required check is a tax on every PR. New gates must clear all four:
 If a check is slow OR flaky, run it as informational with an alert on
 failure (issue auto-open, email, Slack — pick one). Do not gate PRs on it.
 
-The Deno EF contract suite is on track to clear all four once Tier 1a
-finishes wiring it into the `verify` job.
+The Deno EF contract suite runs in the required `verify` job (step
+"Edge Function tests (Deno 2)", `npm run test:functions`): every
+`*.test.ts` under `supabase/functions`, on the Deno the functions deploy
+with, with network limited to local listeners so no test reaches a real
+host. The next step in `verify`, "Edge Function type check (Deno 2)",
+runs `deno check` on every function entry point and fails the job on any
+type error.
 
-### Coverage floor (#1174)
+### Ratchets: coverage, bundle sizes, accessibility
 
-The `coverage` step is the cheapest possible quality gate: it captures
-today's line-coverage number and trips when a PR drops more than 5
-percentage points below it. The floor lives in
-[`tests/coverage-floor.txt`](../tests/coverage-floor.txt) as a single
-number plus a header comment naming the capture date and SHA.
+Three measured numbers only move one way. Their recorded values live in
+[`tests/ratchets.json`](../tests/ratchets.json), and
+[`scripts/ratchet.mjs`](../scripts/ratchet.mjs) checks each in CI right
+after it is measured:
 
-The floor **stays put** between PRs — improvements happen organically,
-and we don't push for *more* coverage on every change.
+| Ratchet | Measured in | Fails when worse | Fails when better by more than |
+|---|---|---|---|
+| `coverage-lines` | `ci.yml` → `verify`, coverage step | below the value | 2 points (records the new % − 1, rounded down) |
+| `bundle-*` (5 routes) | `ci.yml` → `verify`, size-limit step | above the value (the size-limit budget) | 10% under the value (records new size + 5%) |
+| `lighthouse-accessibility` | `lhci.yml` → `audit` | below the value (also the lhci assertion) | 0.03 (records lowest URL's best run − 0.03) |
 
-A PR can **raise the floor in the same PR** when a refactor genuinely
-removes branches (so coverage % rises without adding tests). Procedure:
+A "better" failure is good news, not a regression: the message names the
+one-line edit to `tests/ratchets.json`, and making it in the same PR keeps
+the gain. Only a pull request fails on it; a push or scheduled run prints
+the same message and passes, since nothing there can record it. The margins are wide because several PRs land in parallel, so a
+PR is not asked to record a gain someone else made.
 
-1. Run `make coverage-update` locally — prints current %, current
-   floor, and the suggested new floor (current − 5).
-2. Bump the number in `tests/coverage-floor.txt` and refresh the
-   `# Captured <date> on main @ <sha>` header.
-3. Commit both files in the same PR that did the refactor; the CI step
-   will validate against the new floor.
+Do **not** make a number worse to turn CI green. If a PR legitimately
+needs a bigger bundle or lower coverage, change the value in
+`tests/ratchets.json` in that PR and say why in its description (§5).
 
-Do **not** lower the floor to make a red CI green. If a PR drops
-coverage by more than 5 points, the right move is to add a happy-path
-test for the new code; if that's truly out of scope, fall back to the
-§5 override procedure and file the follow-up issue.
+The lists that hold known exceptions — the RLS coverage allowlist, the
+definer-EXEC, plpgsql and client-contract allowlists, the
+unchecked-queries baseline and the small in-test allowlists — already
+only shrink: each fails on an entry that is no longer needed.
 
 ### Bundle-budget override knob (#1173)
 
@@ -198,7 +205,7 @@ The `bundle-budgets` step gates PRs on per-route JS size. When a route
 **legitimately** needs more headroom (real new feature, not a regression
 from a drive-by import), raise the budget in the same PR:
 
-1. Edit the relevant `limit` in [`.size-limit.cjs`](../.size-limit.cjs).
+1. Edit the route's `bundle-*` `value` in [`tests/ratchets.json`](../tests/ratchets.json).
    The file lives at the repo root and lists one entry per route.
 2. **One-line justification in the PR description**, e.g.:
    > Raises `chat` budget 50 → 60 kB: ships voice-input dictation

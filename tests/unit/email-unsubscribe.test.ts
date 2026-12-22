@@ -74,12 +74,13 @@ describe('wiring', () => {
 
   it('weekly-digest sends nothing without the secret and signs with the shared helper', () => {
     const fn = read('supabase/functions/weekly-digest/index.ts');
-    const guard = fn.indexOf('if (!unsubscribeSecret) {');
+    const guard = fn.indexOf('if (missing.length > 0) {');
     expect(guard).toBeGreaterThan(-1);
+    expect(fn.indexOf("...(unsubscribeSecret ? [] : ['UNSUBSCRIBE_SECRET'])")).toBeLessThan(guard);
     expect(guard).toBeLessThan(fn.indexOf('sendEmail('));
-    expect(guard).toBeLessThan(fn.indexOf('createClient('));
-    // 200 with sent: 0, so the hourly cron does not raise an alert every hour.
-    expect(fn).toContain("JSON.stringify({ sent: 0, disabled: 'unsubscribe_secret_missing' })");
+    // Before any recipient query; the flag (off → 200) is read first.
+    expect(guard).toBeLessThan(fn.indexOf(".rpc('digest_recipients'"));
+    expect(fn.indexOf("disabled: 'flag_off'")).toBeLessThan(guard);
     expect(fn).toContain('await signUnsubscribeToken(u.id, unsubscribeSecret)');
     expect(fn).not.toContain("let unsubToken = 'PLACEHOLDER'");
   });

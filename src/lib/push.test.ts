@@ -1,101 +1,169 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// ── Mock navigator.serviceWorker + PushManager ──
-// happy-dom doesn't provide a full PushManager, so we wire up the
-// minimum surface that push.ts touches.
-
-const mockUnsubscribe = vi.fn().mockResolvedValue(true);
-const mockSubscription = {
-  endpoint: 'https://push.example.com/sub/abc',
-  unsubscribe: mockUnsubscribe,
-  toJSON: () => ({ keys: { p256dh: 'dGVzdA', auth: 'dGVzdA' } }),
+// The minimum of the browser's push surface that push.ts touches.
+const ENDPOINT = 'https://push.example.com/sub/abc';
+const unsubscribe = vi.fn();
+const subscription = {
+  endpoint: ENDPOINT,
+  unsubscribe,
+  toJSON: () => ({ keys: { p256dh: 'key', auth: 'secret' } }),
   getKey: () => new ArrayBuffer(0),
-};
+} as unknown as PushSubscription;
+const getSubscription = vi.fn<() => Promise<PushSubscription | null>>();
+const subscribe = vi.fn();
+const registration = { pushManager: { getSubscription, subscribe } };
+const requestPermission = vi.fn();
 
-const mockGetSubscription = vi.fn<() => Promise<PushSubscription | null>>();
-const mockPushManager = { getSubscription: mockGetSubscription };
-const mockRegistration = { pushManager: mockPushManager, showNotification: vi.fn() };
-
-Object.defineProperty(navigator, 'serviceWorker', {
-  configurable: true,
-  value: { ready: Promise.resolve(mockRegistration) },
-});
-
-// PushManager must exist on window for pushSupported() to return true.
-if (!('PushManager' in window)) {
-  Object.defineProperty(window, 'PushManager', { configurable: true, value: class {} });
-}
-
-// Notification must exist for pushSupported().
-if (typeof globalThis.Notification === 'undefined') {
-  Object.defineProperty(globalThis, 'Notification', {
+function installPush() {
+  Object.defineProperty(navigator, 'serviceWorker', {
     configurable: true,
-    value: { requestPermission: vi.fn().mockResolvedValue('granted') },
+    value: { ready: Promise.resolve(registration), getRegistration: async () => registration },
   });
+  Object.defineProperty(window, 'PushManager', { configurable: true, value: class {} });
+  Object.defineProperty(globalThis, 'Notification', { configurable: true, value: { requestPermission, permission: 'default' } });
 }
 
-// ── Mock supabase client ──
-const mockDelete = vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) }) });
-const mockFrom = vi.fn().mockReturnValue({ delete: mockDelete });
-const mockGetUser = vi.fn().mockResolvedValue({ id: 'user-123' });
-const mockSupabase = { from: mockFrom };
-
+/**
+ * push_subscriptions as the database guards it: SELECT, INSERT and DELETE
+ * policies, no UPDATE policy, unique (user_id, endpoint). An upsert that
+ * meets an existing row is refused, as Postgres refuses it
+ * (tests/sql/rls.sql, push-subs-1).
+ */
+type Row = { user_id: string; endpoint: string; tz?: string };
+let rows: Row[] = [];
+let failOn: 'insert' | 'delete' | null = null;
+const refused = { code: '42501', message: 'new row violates row-level security policy (USING expression)' };
+const same = (a: Row, b: Row) => a.user_id === b.user_id && a.endpoint === b.endpoint;
+const table = {
+  upsert: async (row: Row) => {
+    if (rows.some((r) => same(r, row))) return { error: refused };
+    rows.push(row);
+    return { error: null };
+  },
+  insert: async (row: Row) => {
+    if (failOn === 'insert') return { error: refused };
+    if (rows.some((r) => same(r, row))) return { error: { code: '23505', message: 'duplicate key' } };
+    rows.push(row);
+    return { error: null };
+  },
+  delete: () => {
+    const filters: Array<[string, string]> = [];
+    const chain = {
+      eq: (column: string, value: string) => { filters.push([column, value]); return chain; },
+      then: (resolve: (r: { error: unknown }) => void) => {
+        if (failOn === 'delete') return resolve({ error: refused });
+        rows = rows.filter((r) => !filters.every(([c, v]) => (r as unknown as Record<string, string>)[c] === v));
+        return resolve({ error: null });
+      },
+    };
+    return chain;
+  },
+};
+const user = vi.fn();
 vi.mock('./supabase', () => ({
-  getCachedUser: () => mockGetUser(),
-  getSupabase: () => mockSupabase,
+  getCachedUser: () => user(),
+  getSupabase: () => ({ from: () => table }),
 }));
 
-import { disableStreakPush, isStreakPushEnabled } from './push';
+import { deviceEndpoint, subscribeDevice, unsubscribeDevice } from './push';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubEnv('PUBLIC_VAPID_PUBLIC_KEY', 'AAAA');
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  installPush();
+  rows = [];
+  failOn = null;
+  user.mockResolvedValue({ id: 'me' });
+  requestPermission.mockResolvedValue('granted');
+  getSubscription.mockResolvedValue(null);
+  subscribe.mockResolvedValue(subscription);
+  unsubscribe.mockResolvedValue(true);
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+describe('subscribeDevice', () => {
+  it('stores this device for the signed-in account', async () => {
+    expect(await subscribeDevice()).toEqual({ ok: true });
+    expect(rows).toEqual([expect.objectContaining({ user_id: 'me', endpoint: ENDPOINT, p256dh: 'key', auth: 'secret' })]);
+  });
+
+  it('works again on a device already stored: every alert after the first', async () => {
+    await subscribeDevice();
+    getSubscription.mockResolvedValue(subscription);
+    expect(await subscribeDevice()).toEqual({ ok: true });
+    expect(rows).toHaveLength(1);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for permission before anything else, while the click is handled', () => {
+    void subscribeDevice();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps other accounts and other devices', async () => {
+    rows = [{ user_id: 'someone', endpoint: ENDPOINT }, { user_id: 'me', endpoint: 'https://push.example.com/phone' }];
+    await subscribeDevice();
+    expect(rows).toHaveLength(3);
+  });
+
+  it.each([
+    ['permission_blocked', () => requestPermission.mockResolvedValue('denied')],
+    ['vapid_missing', () => vi.stubEnv('PUBLIC_VAPID_PUBLIC_KEY', '')],
+    ['no_user', () => user.mockResolvedValue(null)],
+    ['unknown', () => { failOn = 'insert'; }],
+    ['unknown', () => { failOn = 'delete'; }],
+    ['unknown', () => subscribe.mockRejectedValue(new Error('push service unreachable'))],
+    ['unsupported', () => { delete (navigator as unknown as Record<string, unknown>).serviceWorker; }],
+  ])('says %s and stores nothing', async (reason, arrange) => {
+    arrange();
+    expect(await subscribeDevice()).toEqual({ ok: false, reason });
+    expect(rows).toEqual([]);
+  });
 });
 
-describe('disableStreakPush', () => {
-  it('returns unsupported when push APIs are missing', async () => {
-    // Temporarily remove PushManager to simulate unsupported browser.
-    const origSW = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
-    // @ts-expect-error — deleting to simulate unsupported env
-    delete (navigator as Record<string, unknown>).serviceWorker;
+describe('unsubscribeDevice', () => {
+  const phone = { user_id: 'me', endpoint: 'https://push.example.com/phone' };
 
-    const result = await disableStreakPush();
-    expect(result).toEqual({ ok: false, reason: 'unsupported' });
-
-    // Restore.
-    if (origSW) Object.defineProperty(navigator, 'serviceWorker', origSW);
+  it('forgets this device only', async () => {
+    getSubscription.mockResolvedValue(subscription);
+    rows = [{ user_id: 'me', endpoint: ENDPOINT }, phone];
+    expect(await unsubscribeDevice()).toEqual({ ok: true });
+    expect(unsubscribe).toHaveBeenCalled();
+    expect(rows).toEqual([phone]);
   });
 
-  it('unsubscribes and deletes the push subscription from the DB', async () => {
-    mockGetSubscription.mockResolvedValue(mockSubscription as unknown as PushSubscription);
-
-    const eqUser = vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ error: null }) });
-    mockDelete.mockReturnValue({ eq: eqUser });
-
-    const result = await disableStreakPush();
-    expect(result).toEqual({ ok: true });
-    expect(mockUnsubscribe).toHaveBeenCalled();
-    expect(mockFrom).toHaveBeenCalledWith('push_subscriptions');
-    expect(mockDelete).toHaveBeenCalled();
-    expect(eqUser).toHaveBeenCalledWith('user_id', 'user-123');
+  it('forgets every device of the account when asked, this browser subscribed or not', async () => {
+    rows = [phone, { user_id: 'someone', endpoint: ENDPOINT }];
+    expect(await unsubscribeDevice({ everywhere: true })).toEqual({ ok: true });
+    expect(rows).toEqual([{ user_id: 'someone', endpoint: ENDPOINT }]);
   });
 
-  it('returns ok even when there is no active subscription', async () => {
-    mockGetSubscription.mockResolvedValue(null);
+  it('still silences this browser when the row cannot be deleted', async () => {
+    getSubscription.mockResolvedValue(subscription);
+    failOn = 'delete';
+    expect(await unsubscribeDevice()).toEqual({ ok: true });
+    expect(unsubscribe).toHaveBeenCalled();
+  });
 
-    const result = await disableStreakPush();
-    expect(result).toEqual({ ok: true });
-    expect(mockUnsubscribe).not.toHaveBeenCalled();
+  it('is fine with nothing to stop, or no push at all', async () => {
+    expect(await unsubscribeDevice()).toEqual({ ok: true });
+    delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+    expect(await unsubscribeDevice()).toEqual({ ok: true });
   });
 });
 
-describe('isStreakPushEnabled', () => {
-  it('returns true when a subscription exists', async () => {
-    mockGetSubscription.mockResolvedValue(mockSubscription as unknown as PushSubscription);
-    expect(await isStreakPushEnabled()).toBe(true);
+describe('deviceEndpoint', () => {
+  it('is this browser\'s endpoint, or null', async () => {
+    expect(await deviceEndpoint()).toBeNull();
+    getSubscription.mockResolvedValue(subscription);
+    expect(await deviceEndpoint()).toBe(ENDPOINT);
   });
 
-  it('returns false when no subscription exists', async () => {
-    mockGetSubscription.mockResolvedValue(null);
-    expect(await isStreakPushEnabled()).toBe(false);
+  it('does not wait for a service worker that was never registered', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true, value: { ready: new Promise(() => {}), getRegistration: async () => undefined },
+    });
+    expect(await deviceEndpoint()).toBeNull();
   });
 });

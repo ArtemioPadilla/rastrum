@@ -37,6 +37,12 @@ gh workflow run deploy-functions.yml --ref main -f function=identify -f sync_sec
 gh run watch
 ```
 
+The weekly PlantNet benchmark (`.github/workflows/plantnet-benchmark.yml`)
+reads the same GitHub secret directly, so step 2 is all it needs: until this
+secret is set in GitHub, the benchmark only skips (reason `no_key`). After
+rotating, start one run (`gh workflow run plantnet-benchmark.yml --ref
+main`): a revoked or wrong key fails it with `plantnet_key_rejected`.
+
 An empty `PLANTNET_API_KEY` in GitHub leaves the stored Supabase secret
 as it is ("skipping PLANTNET_API_KEY" in the log): it never blanks it.
 Check the result with an identify call that forces PlantNet, or the

@@ -1,8 +1,10 @@
 ---
+import { nom059ListInForce } from '../lib/nom059-list';
 import StructuredData from './StructuredData.astro';
 import { t } from '../i18n/utils';
 import {
-  countryName, fill, formatCount, observeSpeciesQuery, retrievedDate, speciesPath, snapshot,
+  countryName, fill, formatCount, listOf, monthName, observeSpeciesQuery, peakMonths, PHOTO_LICENCES, photoFile,
+  relatedSpecies, retrievedDate, speciesPath, snapshot, stateName,
   type Lang, type SpeciesEntry,
 } from '../data/species';
 
@@ -29,6 +31,29 @@ const ranks = [
   ['rank_family', species.family],
   ['rank_genus', species.genus],
 ].filter((r): r is [string, string] => Boolean(r[1]));
+
+const displayName = common?.name ?? species.scientificName;
+const photo = species.photo ? {
+  ...photoFile(species.photo, 'medium'),
+  author: species.photo.by,
+  page: `https://www.inaturalist.org/photos/${species.photo.id}`,
+  licence: PHOTO_LICENCES[species.photo.licence],
+} : null;
+
+const records = species.records ?? null;
+const maxMonth = Math.max(1, ...(records?.months ?? []));
+const months = (records?.months ?? []).map((n, i) => ({
+  name: monthName(lang, i),
+  letter: monthName(lang, i, 'narrow'),
+  count: formatCount(lang, n),
+  height: n === 0 ? 0 : Math.max(3, Math.round((n / maxMonth) * 100)),
+}));
+const peak = records ? peakMonths(records.months) : null;
+const when = peak ? fill(sp.records_peak, { months: listOf(lang, peak.map((m) => monthName(lang, m))) }) : sp.records_spread;
+const states = (records?.states ?? []).map(([name]) => stateName(lang, name));
+const related = relatedSpecies(species, snapshot.species);
+const nom059Names = t(lang).nom059_lists as Record<string, { source: string }>;
+const nom059ListName = nom059Names[nom059ListInForce().id].source;
 ---
 
 <StructuredData
@@ -41,6 +66,7 @@ const ranks = [
   rank={species.rank}
   parent={species.genus ? { name: species.genus, rank: 'genus' } : null}
   gbifKey={species.key}
+  image={photo ? { url: photo.url, page: photo.page, author: photo.author, licenceUrl: photo.licence.url, licence: photo.licence.label } : null}
 />
 <StructuredData
   type="breadcrumb"
@@ -71,11 +97,31 @@ const ranks = [
     )}
   </header>
 
+  {photo && (
+    <figure class="mb-6" data-species-photo>
+      <img
+        src={photo.url}
+        width={photo.width}
+        height={photo.height}
+        alt={fill(sp.photo_alt, { name: displayName })}
+        decoding="async"
+        referrerpolicy="no-referrer"
+        class="h-auto max-h-[70vh] w-auto max-w-full rounded-lg bg-zinc-100 dark:bg-zinc-800"
+        onerror="this.closest('figure').remove()"
+      />
+      <figcaption class="mt-2 text-sm text-zinc-600 dark:text-zinc-300">
+        <a href={photo.page} rel="noopener" class="underline">{fill(sp.photo_credit, { author: photo.author })}</a>
+        {' · '}<a href={photo.licence.url} rel="license noopener" class="underline">{photo.licence.label}</a>
+        {' · '}iNaturalist
+      </figcaption>
+    </figure>
+  )}
+
   {species.nom059 && (
     <section class="mb-6 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-4" data-nom059={species.nom059}>
       <h2 class="text-lg font-semibold text-amber-900 dark:text-amber-200">{sp.nom059_heading}</h2>
       <p class="mt-1 font-medium text-amber-900 dark:text-amber-200">{sp[`nom059_${species.nom059}`]}</p>
-      <p class="mt-1 text-sm text-amber-900 dark:text-amber-200">{sp.nom059_source}</p>
+      <p class="mt-1 text-sm text-amber-900 dark:text-amber-200">{fill(sp.nom059_source, { list: nom059ListName })}</p>
     </section>
   )}
 
@@ -87,6 +133,31 @@ const ranks = [
       <a href={gbifUrl} rel="noopener" class="inline-flex items-center rounded-md border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-zinc-900 dark:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800">{sp.cta_gbif}</a>
     </div>
   </section>
+
+  {records && (
+    <section class="mb-6 rounded-lg border border-zinc-200 dark:border-zinc-700 p-4" data-species-records>
+      <h2 class="text-lg font-semibold mb-2 text-zinc-900 dark:text-zinc-100">{fill(sp.records_heading, { country })}</h2>
+      <p class="text-zinc-700 dark:text-zinc-300">{when}</p>
+      <ol class="mt-4 grid grid-cols-12 gap-1 sm:gap-2" aria-label={sp.records_months_label}>
+        {months.map((m) => (
+          <li>
+            <span class="sr-only">{m.name}: {m.count}</span>
+            <span aria-hidden="true" title={`${m.name}: ${m.count}`} class="flex h-24 items-end border-b border-zinc-300 dark:border-zinc-600">
+              <span class="block w-full rounded-t-sm bg-emerald-700 dark:bg-emerald-500" style={`height:${m.height}%`}></span>
+            </span>
+            <span aria-hidden="true" class="mt-1 block text-center text-xs text-zinc-600 dark:text-zinc-300">{m.letter}</span>
+          </li>
+        ))}
+      </ol>
+      {states.length === 1 && <p class="mt-4 text-zinc-700 dark:text-zinc-300">{fill(sp.records_one_state, { state: states[0] })}</p>}
+      {states.length > 1 && (
+        <p class="mt-4 text-zinc-700 dark:text-zinc-300">
+          {fill(sp.records_states, { states: listOf(lang, states) })} {fill(sp.records_state_count, { n: records.stateCount })}
+        </p>
+      )}
+      <p class="mt-3 text-sm text-zinc-600 dark:text-zinc-300">{fill(sp.records_note, { date: retrievedDate(lang, snapshot.detailsAt) })}</p>
+    </section>
+  )}
 
   <section class="mb-6 rounded-lg border border-zinc-200 dark:border-zinc-700 p-4">
     <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{sp.classification}</h2>
@@ -102,6 +173,21 @@ const ranks = [
       {fill(sp.occurrences_label, { country })}: <strong>{formatCount(lang, species.occurrences)}</strong>
     </p>
   </section>
+
+  {related.length > 0 && (
+    <section class="mb-6" data-species-related>
+      <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">{fill(sp.related_heading, { family: species.family ?? '' })}</h2>
+      <ul class="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+        {related.map((s) => (
+          <li>
+            <a href={speciesPath(lang, s.slug)} class="inline-block py-1 text-zinc-900 dark:text-zinc-100 underline decoration-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400">
+              {s.vernacular[lang] ? <>{s.vernacular[lang]?.name} (<i>{s.scientificName}</i>)</> : <i>{s.scientificName}</i>}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
 
   <footer class="text-xs text-zinc-600 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-700 pt-4">
     <h2 class="font-semibold mb-1">{sp.source_heading}</h2>

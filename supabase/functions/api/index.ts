@@ -9,10 +9,11 @@
  *
  * See docs/specs/modules/14-user-api-tokens.md
  */
-import { createClient } from '@supabase/supabase-js';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { r2Client } from '../_shared/r2-client.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
 import { allowedContentType, checkSize } from '../_shared/upload-rules.ts';
@@ -28,10 +29,18 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The user_api_tokens columns verifyToken reads. */
+interface TokenRow {
+  id: string;
+  user_id: string;
+  scopes: string[] | null;
+  expires_at: string | null;
+}
+
 async function verifyToken(
   token: string,
   requiredScope: string,
-  supabase: ReturnType<typeof createClient>
+  supabase: SupabaseClient
 ): Promise<{ user_id: string; scopes: string[] } | null> {
   const hash = await sha256(token);
 
@@ -40,7 +49,7 @@ async function verifyToken(
     .select('id, user_id, scopes, expires_at')
     .eq('token_hash', hash)
     .is('revoked_at', null)
-    .maybeSingle();
+    .maybeSingle<TokenRow>();
 
   if (error || !data) return null;
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
@@ -249,11 +258,7 @@ export async function handler(req: Request): Promise<Response> {
     // get-upload-url uses, so RLS / cleanup tooling sees one shape.
     const blobId = crypto.randomUUID();
     const key = `observations/${auth.user_id}/${blobId}.${ext}`;
-    const s3 = new S3Client({
-      region: 'auto',
-      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
-      credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
-    });
+    const s3 = r2Client(`https://${accountId}.r2.cloudflarestorage.com`, { accessKeyId: accessKey, secretAccessKey: secretKey });
     const command = new PutObjectCommand({
       Bucket: bucket, Key: key, ContentType: contentType,
       ...(sized.size !== null ? { ContentLength: sized.size } : {}),

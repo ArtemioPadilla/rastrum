@@ -144,6 +144,7 @@ export async function saveObservationToOutbox(draft: ObservationDraft): Promise<
       mime_type: m.mimeType,
       size_bytes: m.sizeBytes,
       uploaded: false,
+      created_at: new Date().toISOString(),
     });
   }
 

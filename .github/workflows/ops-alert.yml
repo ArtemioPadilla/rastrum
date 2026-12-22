@@ -20,6 +20,7 @@ on:
   workflow_run:
     workflows:
       - Nightly Smoke Test
+      - Nightly visitor test
       - CodeQL
       - Scheduled scans
       - db-advisor-smoke
@@ -35,6 +36,8 @@ on:
       - Triage issue
       - Weekly maintainer digest
       - Schema drift report
+      - PlantNet benchmark
+      - Weekly backup
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'

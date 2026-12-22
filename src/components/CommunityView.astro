@@ -14,6 +14,7 @@
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import WhyAmISeeingThis from './WhyAmISeeingThis.astro';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -184,6 +185,8 @@ const stringsJson = JSON.stringify({
     <p class="text-sm text-zinc-600 dark:text-zinc-300 italic" data-loading>{cm.loading}</p>
   </div>
 
+  <LoadError id="community-load-error" lang={lang} class="mt-8" />
+
   <div id="community-empty" class="hidden mt-8 text-center text-sm text-zinc-600 dark:text-zinc-300"></div>
 
   <aside
@@ -219,7 +222,7 @@ const stringsJson = JSON.stringify({
 </section>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { parseFilters, serializeFilters, loadGps, saveGps, clearGps, type CommunityFilters, type CommunityGps } from '../lib/community-url';
   import { loadCommunity, loadCommunityNearbyAt, viewerHasCentroid, loadViewerCommunityMeta, loadIsoCountries, COMMUNITY_PAGE_SIZE, type CommunityObserver } from '../lib/community';
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -316,8 +319,9 @@ const stringsJson = JSON.stringify({
         opt.textContent = c.name;
         countryEl!.appendChild(opt);
       }
-    } catch {
-      // non-fatal
+    } catch (err) {
+      // The picker keeps just "Any"; the list still works.
+      logLoadFailure('country list', err);
     }
   })();
 
@@ -400,7 +404,19 @@ const stringsJson = JSON.stringify({
   let filters: CommunityFilters = parseFilters(window.location.search);
   writeUI(filters);
 
+  const loadErrEl = document.getElementById('community-load-error');
+
+  /** Not "nobody matches" or "sign in": the list could not be read. */
+  function showFailed(what: string, err: unknown): void {
+    logLoadFailure(what, err);
+    list!.innerHTML = '';
+    empty!.classList.add('hidden');
+    pager!.classList.add('hidden');
+    showLoadError(loadErrEl, refresh);
+  }
+
   function showLoading(): void {
+    hideLoadError(loadErrEl);
     list!.innerHTML = `<p class="text-sm text-zinc-600 dark:text-zinc-300 italic" data-loading>${escapeHtml(STRINGS.loading)}</p>`;
     empty!.classList.add('hidden');
     pager!.classList.add('hidden');
@@ -508,17 +524,23 @@ const stringsJson = JSON.stringify({
       // session" → render the sign-in CTA. The privacy gate is also
       // enforced server-side via the centroid view's grant; this UI
       // layer is purely UX.
+      let user;
       try {
-        const user = await getCachedUser();
-        if (!user) { showEmpty(STRINGS.emptyNearbyAnon); return; }
-        // Only require centroid when no GPS overlay is set.
-        if (!gpsCoords) {
-          const has = await viewerHasCentroid();
-          if (!has) { showEmpty(STRINGS.emptyNearbyNoCentroid); return; }
-        }
+        user = await getCachedUser();
       } catch {
-        showEmpty(STRINGS.emptyNearbyAnon);
-        return;
+        user = null;
+      }
+      if (!user) { showEmpty(STRINGS.emptyNearbyAnon); return; }
+      // Only require centroid when no GPS overlay is set.
+      if (!gpsCoords) {
+        let has: boolean;
+        try {
+          has = await viewerHasCentroid();
+        } catch (err) {
+          showFailed('your area', err);
+          return;
+        }
+        if (!has) { showEmpty(STRINGS.emptyNearbyNoCentroid); return; }
       }
     }
 
@@ -539,8 +561,7 @@ const stringsJson = JSON.stringify({
       prev!.disabled = filters.page <= 1;
       next!.disabled = filters.page * COMMUNITY_PAGE_SIZE >= total;
     } catch (err) {
-      const msg = errorMessage(err);
-      list!.innerHTML = `<p class="text-sm text-red-600 dark:text-red-400">${escapeHtml(msg)}</p>`;
+      showFailed('observers', err);
     }
   }
 

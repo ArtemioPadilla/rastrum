@@ -14,6 +14,8 @@ export interface ActionHandler<TPayload = unknown> {
   op: AuditOp;
   requiredRole: UserRole;
   payloadSchema: z.ZodType<TPayload>;
+  /** Gated by the two-person rule: the action must be in IRREVERSIBLE_OPS (tested). */
+  irreversible?: boolean;
   execute: (admin: SupabaseClient, payload: TPayload, actor: Actor, reason: string) => Promise<ActionResult>;
 }
 

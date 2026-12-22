@@ -4,19 +4,32 @@
  * Gate: expert OR admin. The /console/ root picks this view when the active
  * role pill is 'expert'.
  */
-import { t } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+const consoleHref = (key: 'consoleExpertValidation' | 'consoleExpertExpertise') => getLocalizedPath(lang, routes[key][lang] + '/');
 ---
 
-<section class="max-w-5xl">
+<section
+  id="exp-overview-section"
+  class="max-w-5xl"
+  data-pending-one={tr.console.exp_overview_pending_item_one}
+  data-pending-other={tr.console.exp_overview_pending_item_other}
+  data-total-score={tr.console.exp_overview_total_score}
+  data-link-validation={tr.console.exp_overview_link_validation}
+  data-link-expertise={tr.console.exp_overview_link_expertise}
+  data-href-validation={consoleHref('consoleExpertValidation')}
+  data-href-expertise={consoleHref('consoleExpertExpertise')}
+>
   <div id="exp-overview-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="exp-overview-shell" class="hidden space-y-6">
+    <LoadError id="exp-overview-load-error" lang={lang} />
     <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.console.exp_overview_heading}</p>
 
     <!-- KPI counters -->
@@ -60,13 +73,14 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="exp-overview-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="exp-overview-init-error" lang={lang} class="mt-3" />
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { escapeHtml } from '../lib/escape';
   import { getUserRoles } from '../lib/user-roles';
+  import { dash, runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function setText(id: string, val: string) {
@@ -75,6 +89,8 @@ const tr = t(lang);
   }
 
   const supabase = getSupabase();
+  /** The server-rendered "no recent contributions" text, put back after a failed read. */
+  let noRecentHtml: string | null = null;
 
   async function init() {
     const user = await getCachedUser();
@@ -85,7 +101,9 @@ const tr = t(lang);
       return;
     }
     show('exp-overview-shell');
-    await loadKpis(user.id);
+    const userId = user.id;
+    const loadErrEl = document.getElementById('exp-overview-load-error');
+    await runWithRetry(loadErrEl, 'expert overview', () => loadKpis(userId));
   }
 
   async function loadKpis(userId: string) {
@@ -97,20 +115,29 @@ const tr = t(lang);
       supabase.from('users').select('expert_taxa').eq('id', userId).single(),
     ]);
 
+    // A number that failed to load is unknown ("—"), never 0, and raises no item.
+    let firstError: unknown = null;
+    const fail = (e: unknown) => { firstError ??= e; };
+    if (scoreResult.error) fail(scoreResult.error);
+    if (verifiedResult.error) fail(verifiedResult.error);
     const scores = scoreResult.data ?? [];
-    const totalScore = scores.reduce((sum, r) => sum + (r.score ?? 0), 0);
-    setText('exp-kpi-total-score', String(Math.round(totalScore)));
-    setText('exp-kpi-verified-taxa', String(verifiedResult.count ?? 0));
+    const totalScoreText = scoreResult.error ? '—' : String(Math.round(scores.reduce((sum, r) => sum + (r.score ?? 0), 0)));
+    setText('exp-kpi-total-score', totalScoreText);
+    setText('exp-kpi-verified-taxa', verifiedResult.error ? '—' : dash(verifiedResult.count ?? 0));
 
     // Filter validation queue by expert kingdoms
     const expertTaxa: string[] = userResult.data?.expert_taxa ?? [];
-    let pendingCount = 0;
-    if (expertTaxa.length > 0 && queueResult.data && queueResult.data.length > 0) {
+    let pendingCount: number | null = 0;
+    if (queueResult.error || userResult.error) {
+      fail(queueResult.error ?? userResult.error);
+      pendingCount = null;
+    } else if (expertTaxa.length > 0 && queueResult.data && queueResult.data.length > 0) {
       const taxonIds = queueResult.data.map(r => r.current_taxon_id).filter(Boolean) as string[];
       if (taxonIds.length > 0) {
-        const { data: taxaData } = await supabase.from('taxa').select('id, kingdom').in('id', taxonIds);
+        const { data: taxaData, error: taxaError } = await supabase.from('taxa').select('id, kingdom').in('id', taxonIds);
+        if (taxaError) fail(taxaError);
         const kingdomMap = new Map((taxaData ?? []).map(t => [t.id, t.kingdom]));
-        pendingCount = queueResult.data.filter(r => {
+        pendingCount = taxaError ? null : queueResult.data.filter(r => {
           const kingdom = kingdomMap.get(r.current_taxon_id ?? '');
           return kingdom && expertTaxa.includes(kingdom);
         }).length;
@@ -118,34 +145,36 @@ const tr = t(lang);
     } else if (expertTaxa.length === 0 && queueResult.data) {
       pendingCount = queueResult.data.length;
     }
-    setText('exp-kpi-pending', String(pendingCount));
+    setText('exp-kpi-pending', dash(pendingCount));
 
     // Action items
+    const ds = document.getElementById('exp-overview-section')?.dataset ?? {};
     const itemsEl = document.getElementById('exp-overview-items');
-    if (itemsEl && pendingCount > 0) {
+    const scoreItem = `
+        <div class="flex items-center justify-between rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-2 text-sm">
+          <span class="text-zinc-700 dark:text-zinc-300">${escapeHtml(ds.totalScore ?? '')}: ${totalScoreText}</span>
+          <a href="${escapeHtml(ds.hrefExpertise ?? '')}" class="text-zinc-600 dark:text-zinc-400 underline text-xs">${escapeHtml(ds.linkExpertise ?? '')}</a>
+        </div>`;
+    if (itemsEl && pendingCount !== null && pendingCount > 0) {
+      const pendingText = pendingCount === 1 ? (ds.pendingOne ?? '') : (ds.pendingOther ?? '').replace('{n}', String(pendingCount));
       itemsEl.innerHTML = `
         <div class="flex items-center justify-between rounded-md border border-amber-200 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm">
-          <span class="text-amber-900 dark:text-amber-100">${pendingCount} pending validation(s) in your taxa</span>
-          <a href="../validation/" class="text-amber-700 dark:text-amber-300 underline text-xs">Pending validations →</a>
-        </div>
-        <div class="flex items-center justify-between rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-2 text-sm">
-          <span class="text-zinc-700 dark:text-zinc-300">Total score: ${Math.round(totalScore)}</span>
-          <a href="../expertise/" class="text-zinc-600 dark:text-zinc-400 underline text-xs">Your expertise →</a>
-        </div>
-      `;
+          <span class="text-amber-900 dark:text-amber-100">${escapeHtml(pendingText)}</span>
+          <a href="${escapeHtml(ds.hrefValidation ?? '')}" class="text-amber-700 dark:text-amber-300 underline text-xs">${escapeHtml(ds.linkValidation ?? '')}</a>
+        </div>${scoreItem}`;
     } else if (itemsEl) {
-      itemsEl.innerHTML = `
-        <div class="flex items-center justify-between rounded-md border border-zinc-200 dark:border-zinc-700 px-3 py-2 text-sm">
-          <span class="text-zinc-700 dark:text-zinc-300">Total score: ${Math.round(totalScore)}</span>
-          <a href="../expertise/" class="text-zinc-600 dark:text-zinc-400 underline text-xs">Your expertise →</a>
-        </div>
-      `;
+      itemsEl.innerHTML = scoreItem;
     }
 
     // Recent contributions
     const recentEl = document.getElementById('exp-overview-recent');
+    if (recentEl && noRecentHtml === null) noRecentHtml = recentEl.innerHTML;
     const recent = recentResult.data ?? [];
-    if (recentEl && recent.length > 0) {
+    // A failed read is not "nothing recent".
+    if (recentResult.error) {
+      fail(recentResult.error);
+      if (recentEl) recentEl.innerHTML = '';
+    } else if (recentEl && recent.length > 0) {
       const rows = recent.map(r => {
         // Embedded taxa via FK come back as either an object or array depending
         // on the supabase-js version + cardinality detection. Handle both.
@@ -161,12 +190,11 @@ const tr = t(lang);
         </div>`;
       }).join('');
       recentEl.innerHTML = rows;
+    } else if (recentEl) {
+      recentEl.innerHTML = noRecentHtml ?? '';
     }
+    if (firstError) throw firstError;
   }
 
-  init().catch(err => {
-    const e = document.getElementById('exp-overview-error')!;
-    e.textContent = (err as Error).message;
-    e.classList.remove('hidden');
-  });
+  void runWithRetry(document.getElementById('exp-overview-init-error'), 'expert overview', init);
 </script>

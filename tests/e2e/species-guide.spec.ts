@@ -53,3 +53,32 @@ test('a species nobody has recorded yet offers to record the first one', async (
   await expect(page.locator('.es-d-empty-observe')).toHaveAttribute('href', /\/es\/observar\/\?species=Panthera\+onca$/);
   await expect(page.locator('.es-d-map')).toBeHidden();
 });
+
+// 1×1 PNG: the page must not depend on iNaturalist's bucket to pass.
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const PHOTOS = 'https://inaturalist-open-data.s3.amazonaws.com/**';
+
+test('a species page shows a credited photo, its months and states, and its family', async ({ page }) => {
+  await page.route(PHOTOS, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL }));
+  await page.goto('/es/especies/panthera-onca/');
+  const figure = page.locator('[data-species-photo]');
+  await expect(figure.getByRole('img')).toHaveAttribute('alt', 'Foto de Jaguar');
+  await expect(figure.getByRole('link', { name: /^Foto: ./ })).toHaveAttribute('href', /^https:\/\/www\.inaturalist\.org\/photos\/\d+$/);
+  await expect(figure.locator('a[rel~="license"]')).toHaveAttribute('href', /^https:\/\/creativecommons\.org\//);
+
+  const records = page.locator('[data-species-records]');
+  await expect(records.getByRole('listitem')).toHaveCount(12);
+  await expect(records.getByRole('listitem').first()).toContainText(/enero: [\d,]+/);
+  await expect(records).toContainText('Estados con más registros:');
+
+  await page.locator('[data-species-related] a').first().click();
+  await expect(page).toHaveURL(/\/es\/especies\/[a-z-]+\/$/);
+  await expect(page.locator('[data-species-related] a[href="/es/especies/panthera-onca/"]')).toHaveCount(1);
+});
+
+test('a photo that no longer loads leaves no empty frame', async ({ page }) => {
+  await page.route(PHOTOS, (route) => route.fulfill({ status: 404, body: '' }));
+  await page.goto('/en/species/panthera-onca/');
+  await expect(page.locator('[data-species-photo]')).toHaveCount(0);
+  await expect(page.locator('[data-species-records]')).toBeVisible();
+});

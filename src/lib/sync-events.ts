@@ -79,9 +79,11 @@ export function getLastSyncAt(): string | null {
 export async function getPendingCount(): Promise<number> {
   if (typeof indexedDB === 'undefined') return 0;
   try {
-    const { getDB } = await import('./db');
-    const db = getDB();
-    return await db.observations.where('sync_status').anyOf('pending', 'error').count();
+    // Another account's rows wait here for that account: not this one's to upload.
+    const [{ countWaitingToUpload }, { getCachedSession }] = await Promise.all([
+      import('./unsynced'), import('./supabase'),
+    ]);
+    return await countWaitingToUpload((await getCachedSession())?.user?.id);
   } catch {
     return 0;
   }

@@ -5,6 +5,7 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -55,6 +56,7 @@ const tr = t(lang);
       <aside class="flex flex-col border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
         <div id="flagq-list-loading" class="p-3 text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.flagq_loading}</div>
         <div id="flagq-list-empty" class="hidden p-3 text-sm text-zinc-600 dark:text-zinc-300">{tr.console.flagq_empty}</div>
+        <LoadError id="flagq-list-load-error" lang={lang} class="m-3" />
         <ul id="flagq-list" class="hidden flex-1 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800"></ul>
       </aside>
 
@@ -95,6 +97,7 @@ const tr = t(lang);
           </a>
         </div>
         <p id="flagq-preview-unavailable" class="hidden text-xs text-zinc-600 dark:text-zinc-400 italic">{tr.console.flagq_preview_unavailable}</p>
+        <LoadError id="flagq-preview-load-error" lang={lang} />
 
         <div id="flagq-detail-note-row" class="hidden text-sm">
           <span class="text-zinc-600 dark:text-zinc-300">{tr.console.flagq_note_label}: </span>
@@ -121,7 +124,7 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="flagq-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="flagq-init-error" lang={lang} class="mt-3" />
 </section>
 
 <ConsoleSlideOver
@@ -143,6 +146,7 @@ const tr = t(lang);
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState, applyFilterStateToForm } from '../lib/console-filter-state';
   import { reportTargetHref } from '../lib/report-target-href';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const pageLang: 'en' | 'es' = document.documentElement.lang === 'es' ? 'es' : 'en';
 
@@ -199,6 +203,7 @@ const tr = t(lang);
   }
 
   async function loadReports() {
+    hideLoadError(document.getElementById('flagq-list-load-error'));
     hide('flagq-list-empty');
     hide('flagq-list');
     show('flagq-list-loading');
@@ -225,10 +230,10 @@ const tr = t(lang);
     const { data, error } = await query;
     hide('flagq-list-loading');
 
+    // A failed read is not "no reports".
     if (error) {
-      const e = document.getElementById('flagq-error')!;
-      e.textContent = error.message;
-      show('flagq-error');
+      logLoadFailure('flag queue', error);
+      showLoadError(document.getElementById('flagq-list-load-error'), loadReports);
       return;
     }
 
@@ -323,6 +328,7 @@ const tr = t(lang);
     const snippetEl = document.getElementById('flagq-preview-snippet')!;
     hide('flagq-detail-preview');
     hide('flagq-preview-unavailable');
+    hideLoadError(document.getElementById('flagq-preview-load-error'));
     thumb.classList.add('hidden');
     thumb.removeAttribute('src');
     snippetEl.classList.add('hidden');
@@ -337,14 +343,16 @@ const tr = t(lang);
     let snip = '';
     let img = '';
     let href = '';
+    let failed = false;
 
     try {
       if (r.target_type === 'observation') {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('observations')
           .select('id, observed_at, state_province, users:observer_id(username, display_name), identifications(scientific_name, is_primary)')
           .eq('id', r.target_id)
           .maybeSingle();
+        if (error) throw error;
         const obs = data as unknown as {
           id: string; observed_at: string | null; state_province: string | null;
           users: { username: string | null; display_name: string | null } | null;
@@ -357,7 +365,7 @@ const tr = t(lang);
           const when = obs.observed_at ? fmtDate(obs.observed_at) : '';
           sub = [who, when, obs.state_province ?? ''].filter(Boolean).join(' · ');
           href = reportTargetHref({ type: 'observation', observationId: obs.id }, pageLang);
-          const { data: m } = await supabase
+          const { data: m, error: mediaError } = await supabase
             .from('media_files')
             .select('url, thumbnail_url, is_primary, sort_order, media_type, deleted_at')
             .eq('observation_id', r.target_id)
@@ -365,15 +373,18 @@ const tr = t(lang);
             .order('is_primary', { ascending: false })
             .order('sort_order', { ascending: true })
             .limit(1);
+          // The thumbnail is optional: the preview still says what was reported.
+          if (mediaError) logLoadFailure('flag queue thumbnail', mediaError);
           const mf = (m as unknown as { url: string | null; thumbnail_url: string | null; media_type: string | null }[] | null)?.[0];
           if (mf && mf.media_type === 'photo') img = mf.thumbnail_url ?? mf.url ?? '';
         }
       } else if (r.target_type === 'photo') {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('media_files')
           .select('url, thumbnail_url, observation_id, media_type')
           .eq('id', r.target_id)
           .maybeSingle();
+        if (error) throw error;
         const mf = data as unknown as { url: string | null; thumbnail_url: string | null; observation_id: string | null; media_type: string | null } | null;
         if (mf) {
           title = r.target_type;
@@ -381,22 +392,24 @@ const tr = t(lang);
           if (mf.observation_id) href = reportTargetHref({ type: 'observation', observationId: mf.observation_id }, pageLang);
         }
       } else if (r.target_type === 'identification') {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('identifications')
           .select('scientific_name, observation_id')
           .eq('id', r.target_id)
           .maybeSingle();
+        if (error) throw error;
         const idn = data as unknown as { scientific_name: string | null; observation_id: string | null } | null;
         if (idn) {
           title = idn.scientific_name ?? '—';
           if (idn.observation_id) href = reportTargetHref({ type: 'observation', observationId: idn.observation_id }, pageLang);
         }
       } else if (r.target_type === 'comment') {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('observation_comments')
           .select('body, observation_id, deleted_at')
           .eq('id', r.target_id)
           .maybeSingle();
+        if (error) throw error;
         const c = data as unknown as { body: string | null; observation_id: string | null; deleted_at: string | null } | null;
         if (c) {
           title = r.target_type;
@@ -404,11 +417,12 @@ const tr = t(lang);
           if (c.observation_id) href = reportTargetHref({ type: 'observation', observationId: c.observation_id }, pageLang);
         }
       } else if (r.target_type === 'user') {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('users')
           .select('username, display_name, avatar_url')
           .eq('id', r.target_id)
           .maybeSingle();
+        if (error) throw error;
         const u = data as unknown as { username: string | null; display_name: string | null; avatar_url: string | null } | null;
         if (u) {
           title = u.display_name ?? (u.username ? `@${u.username}` : '—');
@@ -417,10 +431,18 @@ const tr = t(lang);
           if (u.username) href = reportTargetHref({ type: 'user', username: u.username }, pageLang);
         }
       }
-    } catch { /* RLS / network — fall through to the unavailable state */ }
+    } catch (err) {
+      // A failed read is not "target unavailable" (deleted or hidden).
+      logLoadFailure('flag queue preview', err);
+      failed = true;
+    }
 
     if (selectedId !== r.id) return;
     hide('flagq-preview-loading');
+    if (failed) {
+      showLoadError(document.getElementById('flagq-preview-load-error'), () => renderTargetPreview(r));
+      return;
+    }
     setTargetLinks(href);
 
     if (!title && !snip && !img) { show('flagq-preview-unavailable'); return; }
@@ -517,9 +539,12 @@ const tr = t(lang);
     document.getElementById(id)?.addEventListener('change', onFilterChange);
   });
 
-  init().catch(err => {
-    const e = document.getElementById('flagq-error')!;
-    e.textContent = (err as Error).message;
-    show('flagq-error');
-  });
+  function start() {
+    hideLoadError(document.getElementById('flagq-init-error'));
+    init().catch((err) => {
+      logLoadFailure('flag queue', err);
+      showLoadError(document.getElementById('flagq-init-error'), start);
+    });
+  }
+  start();
 </script>

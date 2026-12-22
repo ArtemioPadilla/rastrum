@@ -28,7 +28,7 @@ narrative source.
 > numbers reflect the actual filename on disk; gaps and the duplicated
 > `15-*.md` are historical (`15-map-location-picker.md` was claimed first,
 > then `15-mcp-server.md` shipped under the same number — see the note
-> below the table). 34 module specs are tracked here today.
+> below the table).
 
 ---
 
@@ -98,6 +98,7 @@ narrative source.
 | 24 | Diversity Indices & Spatial Analytics (Shannon, Simpson, Hill numbers, ANPs, municipios) | v1.5 | planned (spec v1.0) | [`24-diversity-indices.md`](24-diversity-indices.md) |
 | 33 | User Journeys: Comprehensive Testing, Guided Tours & Feedback Loop | v1.2 → v1.4 | partial (spec + Phase 1 E2E tests + Phase 2 guides + Phase 3 feedback) | [`33-user-journeys-testing.md`](33-user-journeys-testing.md) |
 | 35 | Submit-time outlier alert ("Possible range extension") | v1.5 | shipped 2026-05-08 (closes #742); v1.1 follow-up: GBIF ETL replaces `rastrum_proxy` source. | [`35-range-outlier-alert.md`](35-range-outlier-alert.md) |
+| 36 | Import a person's own iNaturalist observations (`inat-bridge`, import half) | v2.0 | design v0.1 (2026-12-22), owner decisions open; no code or migration yet | [`36-inaturalist-import.md`](36-inaturalist-import.md) |
 
 > **Numbering note.** Two specs share the `15-` prefix:
 > [`15-map-location-picker.md`](15-map-location-picker.md) was claimed first
@@ -124,7 +125,7 @@ ML training pipeline) rather than waiting on engineering capacity.
 | `oauth-custom-domain` (`auth.rastrum.org`) | v1.0 | Supabase Pro $25/mo (deferred for zero-cost target) |
 | `capacitor-ios` (App Store wrapper) | v1.2 | Apple Developer Program $99/yr |
 | `biodiversity-trails`, `pits-qr`, `trail-pdf-export` | v1.5 | future spec (`spatial-analysis` + `diversity-indices` now live as module 24) |
-| `camera-trap-advanced`, `gbif-publisher`, `regional-ml`, `b2g-dashboard`, `inat-bridge` | v2.0 | future spec |
+| `camera-trap-advanced`, `gbif-publisher`, `regional-ml`, `b2g-dashboard` | v2.0 | future spec (`inat-bridge` import: module 36) |
 | `scout-full`, `ar-overlay`, `voice-indigenous`, `conabio-api` | v2.5 | future spec |
 
 ---
@@ -134,7 +135,7 @@ ML training pipeline) rather than waiting on engineering capacity.
 | Doc | Purpose |
 |---|---|
 | [`infra/supabase-schema.sql`](../infra/supabase-schema.sql) | Canonical idempotent schema |
-| [`infra/seed-badges.sql`](../infra/seed-badges.sql) | 39-badge multilingual seed |
+| [`infra/seed-badges.sql`](../infra/seed-badges.sql) | Multilingual badge seed |
 | [`infra/cron-schedules.sql`](../infra/cron-schedules.sql) | `pg_cron` schedules for nightly Edge Functions |
 | [`infra/cron-test.sql`](../infra/cron-test.sql) | One-shot cron job verification |
 | [`infra/future-migrations.md`](../infra/future-migrations.md) | Deferred schema changes (partitioning, pgvector, …) |
@@ -147,7 +148,7 @@ ML training pipeline) rather than waiting on engineering capacity.
 
 ## How to add a new module spec
 
-1. Claim the next free `NN-*.md` slot (currently `34-`).
+1. Claim the next free `NN-*.md` slot (currently `37-`).
 2. Copy the structure of an existing spec
    (`01-photo-id.md` is a good template).
 3. Include: **Overview → Data model → APIs / logic → Edge cases → Cost / risk

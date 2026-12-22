@@ -30,9 +30,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-SCHEMA_FILE="docs/specs/infra/supabase-schema.sql"
-TESTS_FILE="tests/sql/rls.sql"
-ALLOWLIST_FILE="tests/sql/rls-coverage-allowlist.txt"
+# Overridable for tests/unit/rls-coverage-script.test.ts.
+SCHEMA_FILE="${RLS_SCHEMA_FILE:-docs/specs/infra/supabase-schema.sql}"
+TESTS_FILE="${RLS_TESTS_FILE:-tests/sql/rls.sql}"
+ALLOWLIST_FILE="${RLS_ALLOWLIST_FILE:-tests/sql/rls-coverage-allowlist.txt}"
 
 for f in "$SCHEMA_FILE" "$TESTS_FILE"; do
   if [ ! -f "$f" ]; then
@@ -119,7 +120,11 @@ allowlist_count=$(printf '%s\n' "$allowlist" | grep -c . || true)
 # ─── 4. Compute untested ─────────────────────────────────────────────────────
 tested_count=0
 untested=""
+stale=""
 
+# Look-ups read here-strings, never `printf | grep -q`: under pipefail grep's
+# early exit on a match kills printf with SIGPIPE on a long list, and the
+# pipeline then reports "not found".
 while IFS= read -r policy; do
   [ -z "$policy" ] && continue
   # `policy` is "<schema>.<table>.<name>"; isolate the bare policy name.
@@ -128,24 +133,33 @@ while IFS= read -r policy; do
   is_tested=0
 
   # (a) explicit marker hit?
-  if printf '%s\n' "$explicit_markers" | grep -Fxq "$policy" 2>/dev/null; then
+  if grep -Fxq -- "$policy" <<< "$explicit_markers" 2>/dev/null; then
     is_tested=1
   fi
 
   # (b) policy name appears as a word in the test file?
   if [ "$is_tested" -eq 0 ]; then
-    if printf '%s\n' "$test_words" | grep -Fxq "$policy_name" 2>/dev/null; then
+    if grep -Fxq -- "$policy_name" <<< "$test_words" 2>/dev/null; then
       is_tested=1
     fi
   fi
 
   if [ "$is_tested" -eq 1 ]; then
     tested_count=$((tested_count + 1))
+    # Tested and still allowlisted: the entry is stale. A name match only
+    # counts when no other policy shares the name (storage.objects and
+    # public.media_files both have a media_public_read).
+    same_name=$(printf '%s\n' "$policies_raw" | awk -F. -v n="$policy_name" '$NF == n' | grep -c . || true)
+    if { grep -Fxq -- "$policy" <<< "$explicit_markers" 2>/dev/null || [ "$same_name" -eq 1 ]; } \
+       && grep -Fxq -- "$policy" <<< "$allowlist" 2>/dev/null; then
+      stale="${stale}${policy} (now tested)
+"
+    fi
     continue
   fi
 
   # not tested — allowlisted?
-  if printf '%s\n' "$allowlist" | grep -Fxq "$policy" 2>/dev/null; then
+  if grep -Fxq -- "$policy" <<< "$allowlist" 2>/dev/null; then
     continue
   fi
 
@@ -153,13 +167,24 @@ while IFS= read -r policy; do
 "
 done <<< "$policies_raw"
 
+# Allowlisted policies that no longer exist are stale too.
+while IFS= read -r entry; do
+  [ -z "$entry" ] && continue
+  if ! grep -Fxq -- "$entry" <<< "$policies_raw" 2>/dev/null; then
+    stale="${stale}${entry} (no such policy)
+"
+  fi
+done <<< "$allowlist"
+
 untested_count=$(printf '%s' "$untested" | grep -c . || true)
+stale_count=$(printf '%s' "$stale" | grep -c . || true)
 
 # ─── 5. Report + exit ────────────────────────────────────────────────────────
 echo "policies: $policy_count"
 echo "tested: $tested_count"
 echo "allowlisted: $allowlist_count"
 echo "untested-not-allowlisted: $untested_count"
+echo "stale-allowlist-entries: $stale_count"
 
 if [ "$untested_count" -gt 0 ]; then
   echo
@@ -175,6 +200,15 @@ if [ "$untested_count" -gt 0 ]; then
   echo
   echo "Untested policies:"
   printf '%s' "$untested" | sed 's/^/  - /'
+  exit 1
+fi
+
+if [ "$stale_count" -gt 0 ]; then
+  echo
+  echo "FAIL: $stale_count entry/entries in $ALLOWLIST_FILE no longer need to be there."
+  echo "      The list only shrinks: delete these lines (good news, not a regression)."
+  echo
+  printf '%s' "$stale" | sed 's/^/  - /'
   exit 1
 fi
 

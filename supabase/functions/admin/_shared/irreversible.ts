@@ -5,14 +5,17 @@
  * console UI to decide whether the "Require approval" toggle is shown.
  *
  * Adding to this set is forward-compatible — existing direct-call paths
- * are not blocked. v1 ships with the four highest-risk ops; v2 may
- * tighten enforcement to require proposals for these ops.
+ * are not blocked unless the enforce_two_person_irreversible flag is on.
+ * Every handler that declares `irreversible: true` must be listed here,
+ * and src/components/ConsoleSlideOver.astro mirrors the list; both are
+ * checked by tests/unit/console-admin-actions.test.ts.
  */
 export const IRREVERSIBLE_OPS = [
   'role.revoke',
   'user.ban',
   'observation.hide',
   'badge.revoke',
+  'user.merge',
 ] as const;
 
 export type IrreversibleOp = (typeof IRREVERSIBLE_OPS)[number];

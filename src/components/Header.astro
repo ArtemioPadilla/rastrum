@@ -433,6 +433,12 @@ const docColumns = [
   avatarBtn?.addEventListener('click', (e) => { e.stopPropagation(); avatarMenu?.classList.toggle('hidden'); });
   document.addEventListener('click', () => avatarMenu?.classList.add('hidden'));
   signOutBtn?.addEventListener('click', async () => {
+    // Observations not uploaded yet would be lost if this browser's data is
+    // cleared after signing out: ask first (default: stay signed in).
+    const goAhead = await import('../lib/unsynced')
+      .then((m) => m.confirmSignOutWithUnsynced((document.documentElement.lang === 'es' ? 'es' : 'en')))
+      .catch(() => true);
+    if (!goAhead) return;
     try { await signOut(); } catch { /* dead refresh token — fall through to local cleanup */ }
     try {
       window.posthog?.reset();

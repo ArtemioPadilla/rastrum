@@ -1,117 +1,33 @@
 /**
- * explore-map-filters.test.ts — unit tests for ExploreMapView filter logic
- * (issue #670).
- *
- * Tests the pure client-side filter functions that would live in
- * ExploreMapView.astro's <script> block and ExploreMap.astro's
- * applyAllFilters function.
- *
- * We extract the filter predicate logic into testable pure functions here.
+ * Explore → Map filter bar (#670): src/lib/explore-filters.ts, which
+ * ExploreMapView.astro (URL state) and ExploreMap.astro (per-point
+ * predicate) import.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import {
+  matchesExploreFilters as matchesFilters, filtersFromParams, writeFiltersToUrl, localDay,
+  countActiveFilters as countActive, type ExploreFilters, type MapPointProps as FeatureProperties,
+} from '../../src/lib/explore-filters';
 
-// ── Types (mirror ExploreMapView types) ────────────────────────────────────
-
-interface ExploreFilters {
-  taxon:    string;
-  dateFrom: string;
-  dateTo:   string;
-  observer: string;
-}
-
-interface FeatureProperties {
-  id:               string;
-  species:          string;
-  date:             string;
-  observer_handle?: string;
-  observed_month?:  number | null;
-  pending?:         boolean;
-  kingdom?:         string;
-}
-
-// ── Filter predicate (extracted from ExploreMap.astro logic) ───────────────
-
-function matchesFilters(
-  props: FeatureProperties,
-  filters: ExploreFilters,
-  activeMonth: number | null = null,
-): boolean {
-  const { taxon, dateFrom, dateTo, observer } = filters;
-  const taxonLc    = taxon.toLowerCase();
-  const observerLc = observer.startsWith('@') ? observer.slice(1).toLowerCase() : observer.toLowerCase();
-  const fromMs     = dateFrom ? Date.parse(dateFrom) : null;
-  const toMs       = dateTo   ? Date.parse(dateTo)   : null;
-
-  // Month filter
-  if (activeMonth !== null) {
-    const m = props.observed_month;
-    if (typeof m !== 'number' || m !== activeMonth) return false;
-  }
-
-  // Taxon filter
-  if (taxonLc && !props.species.toLowerCase().includes(taxonLc)) return false;
-
-  // Date range filter
-  if (fromMs !== null || toMs !== null) {
-    const ms = props.date ? Date.parse(props.date) : null;
-    if (ms === null) return false;
-    if (fromMs !== null && ms < fromMs) return false;
-    if (toMs   !== null && ms > toMs  ) return false;
-  }
-
-  // Observer filter
-  if (observerLc && !(props.observer_handle ?? '').toLowerCase().includes(observerLc)) return false;
-
-  return true;
-}
-
-// ── URL param helpers ──────────────────────────────────────────────────────
-
-function filtersToParams(f: ExploreFilters): URLSearchParams {
-  const p = new URLSearchParams();
-  if (f.taxon)    p.set('taxon',    f.taxon);
-  if (f.dateFrom) p.set('dateFrom', f.dateFrom);
-  if (f.dateTo)   p.set('dateTo',   f.dateTo);
-  if (f.observer) p.set('observer', f.observer);
-  return p;
-}
-
-function paramsToFilters(p: URLSearchParams): ExploreFilters {
-  return {
-    taxon:    p.get('taxon')    ?? '',
-    dateFrom: p.get('dateFrom') ?? '',
-    dateTo:   p.get('dateTo')   ?? '',
-    observer: p.get('observer') ?? '',
-  };
-}
-
-function countActive(f: ExploreFilters): number {
-  return [f.taxon, f.dateFrom, f.dateTo, f.observer].filter(Boolean).length;
-}
-
-// ── Test fixtures ──────────────────────────────────────────────────────────
-
+// Fixtures: observed_on is the reader's local day ExploreMap.astro stores on each point.
 const OBS_QUERCUS: FeatureProperties = {
-  id:              'obs-1',
   species:         'Quercus robur',
-  date:            '2026-03-15',
+  observed_on:     '2026-03-15',
   observer_handle: 'artemio',
   observed_month:  2,  // 0-indexed (UTC month)
 };
 
 const OBS_JAGUAR: FeatureProperties = {
-  id:              'obs-2',
   species:         'Panthera onca',
-  date:            '2026-07-04',
+  observed_on:     '2026-07-04',
   observer_handle: 'pame',
   observed_month:  6,
 };
 
 const OBS_PENDING: FeatureProperties = {
-  id:              'obs-3',
   species:         'Unknown',
-  date:            '',
-  pending:         true,
+  observed_on:     null,
   observed_month:  null,
 };
 
@@ -155,6 +71,12 @@ describe('ExploreMapView — matchesFilters: date range', () => {
   it('rejects observation with empty date when date filter is active', () => {
     const f: ExploreFilters = { taxon: '', dateFrom: '2026-01-01', dateTo: '', observer: '' };
     expect(matchesFilters(OBS_PENDING, f)).toBe(false);
+  });
+
+  it('includes the whole end day', () => {
+    const late: FeatureProperties = { species: 'x', observed_on: '2026-03-15' };
+    expect(matchesFilters(late, { taxon: '', dateFrom: '', dateTo: '2026-03-15', observer: '' })).toBe(true);
+    expect(matchesFilters(late, { taxon: '', dateFrom: '', dateTo: '2026-03-14', observer: '' })).toBe(false);
   });
 
   it('only dateFrom set — rejects older observations', () => {
@@ -217,27 +139,48 @@ describe('ExploreMapView — matchesFilters: combined', () => {
 // ── URL param round-trip ───────────────────────────────────────────────────
 
 describe('ExploreMapView — URL param round-trip', () => {
-  it('encodes and decodes filters via URLSearchParams', () => {
-    const original: ExploreFilters = {
-      taxon:    'Quercus',
-      dateFrom: '2026-01-01',
-      dateTo:   '2026-12-31',
-      observer: 'artemio',
-    };
-    const params = filtersToParams(original);
-    const decoded = paramsToFilters(params);
-    expect(decoded).toEqual(original);
+  it('writes filters into the URL and reads them back', () => {
+    const original: ExploreFilters = { taxon: 'Quercus', dateFrom: '2026-01-01', dateTo: '2026-12-31', observer: 'artemio' };
+    const url = new URL('https://rastrum.org/en/explore/map/?view=x');
+    writeFiltersToUrl(url, original);
+    expect(filtersFromParams(url.searchParams)).toEqual(original);
+    expect(url.searchParams.get('view')).toBe('x');
   });
 
-  it('empty filters produce no URL params', () => {
-    const empty: ExploreFilters = { taxon: '', dateFrom: '', dateTo: '', observer: '' };
-    const params = filtersToParams(empty);
-    expect(params.toString()).toBe('');
+  it('removes cleared filters from the URL', () => {
+    const url = new URL('https://rastrum.org/en/explore/map/?taxon=q&observer=a');
+    writeFiltersToUrl(url, { taxon: '', dateFrom: '', dateTo: '', observer: '' });
+    expect(url.search).toBe('');
   });
 
   it('countActive returns correct count', () => {
     expect(countActive({ taxon: 'q', dateFrom: '', dateTo: '', observer: '' })).toBe(1);
     expect(countActive({ taxon: 'q', dateFrom: '2026-01-01', dateTo: '', observer: 'a' })).toBe(3);
     expect(countActive({ taxon: '', dateFrom: '', dateTo: '', observer: '' })).toBe(0);
+  });
+});
+
+describe('ExploreMap.astro wiring', () => {
+  const src = readFileSync('src/components/ExploreMap.astro', 'utf8');
+
+  it('filters on the ISO day, not the localized display date', () => {
+    // "15 ene 2026" (es-MX) does not parse, so a date range could not apply in Spanish.
+    expect(Number.isNaN(Date.parse('15 ene 2026'))).toBe(true);
+    expect(src).toContain('observed_on: observedAt ? localDay(new Date(observedAt)) : null');
+    expect(src).toContain('matchesExploreFilters(f.properties as MapPointProps, activeFilters, activeMonth)');
+  });
+});
+
+describe('localDay', () => {
+  it('is the day in the reader\'s time zone, as the popup shows it', () => {
+    const tz = process.env.TZ;
+    try {
+      process.env.TZ = 'America/Mexico_City';
+      expect(localDay(new Date('2026-12-20T03:00:00Z'))).toBe('2026-12-19');
+      process.env.TZ = 'UTC';
+      expect(localDay(new Date('2026-12-20T03:00:00Z'))).toBe('2026-12-20');
+    } finally {
+      process.env.TZ = tz;
+    }
   });
 });

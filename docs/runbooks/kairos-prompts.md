@@ -71,7 +71,7 @@ console.log({ data, error });
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Response is `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | See `rotate-secret.md` → VAPID keys, then redeploy. |
+| Response is HTTP 503 `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | See `rotate-secret.md` → VAPID keys, then redeploy. |
 | Response is `403 forbidden` | `X-Cron-Secret` header missing or stale | Verify Vault and GitHub secret match; rotate via `rotate-secret.md`. |
 | `candidates` > 0 but `sent` = 0 | Push endpoints returning 4xx — the SW endpoint may have changed (browser uninstall, extension cleanup) | EF auto-deletes 404/410 endpoints. Check `errored` for transient 5xx. |
 | User never receives push | `notification` permission revoked, or device offline at fire time | Web Push has at-most-once semantics; the EF doesn't queue. Wait for next day. |
@@ -225,20 +225,49 @@ DELETE FROM public.push_subscriptions;
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set the Supabase secrets and re-deploy `kairos-fire`. |
+| HTTP 503 `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set the Supabase secrets and re-deploy `kairos-fire`. |
 | Push 401 from FCM/APNS endpoint (visible in `errored`) | `VAPID_SUBJECT` not a `mailto:` URL or an https origin, or the public/private keys are mismatched halves | Verify `VAPID_SUBJECT` per RFC 8292; regenerate the pair if half is missing. |
 | No `push_subscriptions` rows after opt-in | `PUBLIC_VAPID_PUBLIC_KEY` is missing or doesn't match `VAPID_PUBLIC_KEY` on the EF | Re-set the GitHub secret to the SAME value as the Supabase secret and re-deploy `deploy.yml`. |
-| Cron fires `"sent": 1` but no notification arrives | SW push handler not wired, or `_shared/web-push.ts` import path stale | Check `supabase/functions/kairos-fire/index.ts` imports `sendPushNoPayload` from `../_shared/web-push.ts`, and that the SW (`public/sw.js`) has a `push` event listener rendering the kairos copy. |
+| Cron fires `"sent": 1` but no notification arrives | The push service accepted a body the browser cannot decrypt (it then drops the message silently), or the SW push handler is not wired | Run `npx vitest run tests/unit/web-push-encrypt.test.ts` (RFC 8291 test vector + browser-side decrypt), and check that the SW (`public/sw.js`) has a `push` event listener. |
 | `errored` > 0 with 5xx statuses | Transient FCM/APNS outage | Retry on the next 15-min tick. The EF doesn't queue. |
 | `errored` > 0 with 410 statuses | Browser uninstalled the SW or the user revoked permission | The EF auto-deletes 404/410 endpoints. No action needed. |
 
 ## v1.1 follow-ups (separate issues)
 
-- After-rain trigger.
 - Migration window trigger.
 - Lunar event trigger.
-- Encrypted payloads (RFC 8291) so the SW can render per-place copy.
+- Per-place copy in the encrypted payload.
 
 ## After-rain trigger — operator notes
+
+- **Place.** Each subscriber's latest located observation, from
+  `kairos_last_points()` (one row per user; service role only). Golden hour
+  uses it too, with Mexico City as the fallback.
+- **Source.** kairos-fire asks Open-Meteo's forecast API (`past_hours=12`,
+  hourly `precipitation`) for the coarse cell of each after-rain
+  subscriber's last observation (`coarsePoint`, 0.2°; the key is
+  `rainCellKey` in `_shared/weather.ts`). Only subscribers with a push
+  endpoint, a located observation, and no prompt yet today are counted. A
+  prompt goes out at ≥ 5 mm.
+- **Cache.** Each answer is a row in `weather_snapshots` (key in the
+  `geohash5` column, 12-hour total in `precipitation_mm`), reused for an
+  hour. Every run deletes rows older than 48 hours.
+- **Cap.** At most `MAX_RAIN_CELLS_PER_RUN` (40) cells are fetched per
+  run, 20 coordinates per request; the rest wait, each run starting at a
+  different place in the list, and the run logs `rain_cells_capped`.
+- **Failure.** A request that times out, fails on the network or gets a
+  429 or 5xx is retried once after 2 s. A cell still without an answer is
+  unknown, not dry:
+  nothing is cached, its users get no rain prompt that run (golden hour and
+  lunar prompts still go out), the run answers **502**, and a
+  `weather_fetch_failed` row lands in `function_errors`. The response
+  counts `rain_cells`, `rain_cached`, `rain_fetched`, `rain_failed`,
+  `rain_capped`, `rain_unknown`.
+- **Toggle first.** A subscriber's after-rain toggle is read before the
+  rain. Someone who turned it off is not asked about and doesn't count
+  toward the cap (`pref_off`); the answer is reused for their push, so
+  the toggle is read once per run.
+- **Attribution.** Weather data by Open-Meteo.com (CC BY 4.0). The push
+  text shows no figures.
 
 > **RLS caveat:** La vista `recent_rainfall_12h` solo es accesible por `service_role`. Si se hace query directamente como `authenticated` devolverá 0 filas silenciosamente por RLS en `weather_snapshots`.

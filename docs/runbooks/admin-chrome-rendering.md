@@ -62,8 +62,8 @@ would cause a ~200 ms blank-sidebar flash on every nav. Not worth it.
 
 ## When adding a new console tab
 
-The contract is described in [`CLAUDE.md` § "Console / privileged
-surfaces"](../../CLAUDE.md). One entry in `src/lib/console-tabs.ts`,
+The contract is described in [`AGENTS.md` § "Console / privileged
+surfaces"](../../AGENTS.md). One entry in `src/lib/console-tabs.ts`,
 one route pair in `src/i18n/utils.ts`, one EN page, one ES page. Both
 pages **must** wrap their content in `ConsoleLayout`:
 
