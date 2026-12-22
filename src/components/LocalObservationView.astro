@@ -64,7 +64,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
 
 <script>
   import { logLoadFailure, showLoadError } from '../lib/load-error';
-  import { localStepFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
+  import { actionFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   type Lang = 'en' | 'es';
   const root = document.querySelector<HTMLElement>('.rastrum-local-obs');
@@ -209,7 +209,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
         location.href = root!.dataset.obsList!;
       } catch (err) {
         // Nothing was deleted (one transaction); say so plainly.
-        showToast(localStepFailedMessage(err, 'action'), 'err');
+        showToast(actionFailedMessage(err), 'err');
       }
     });
   }

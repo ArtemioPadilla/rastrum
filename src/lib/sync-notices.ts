@@ -70,3 +70,9 @@ export function savedNotUploadedMessage(reason: unknown, lang: Lang = pageLang()
   console.warn(`[rastrum] observation saved, upload pending (${errorCode(reason)})`);
   return (t(lang).observe as unknown as Record<string, string>).saved_not_uploaded;
 }
+
+/** A plain "that didn't go through" for a local action (no download reasons). */
+export function actionFailedMessage(err: unknown, lang: Lang = pageLang()): string {
+  console.warn(`[rastrum] action failed (${errorCode(err)})`);
+  return (t(lang).common as unknown as Record<string, string>).action_error;
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  identifyFailedMessage, mediaRejectedMessage, saveFailedMessage, saveFailureKind, savedNotUploadedMessage,
+  actionFailedMessage, identifyFailedMessage, mediaRejectedMessage, saveFailedMessage, saveFailureKind, savedNotUploadedMessage,
 } from '../../src/lib/sync-notices';
 import en from '../../src/i18n/en.json';
 import es from '../../src/i18n/es.json';
@@ -31,6 +31,11 @@ describe('observe-flow sentences carry no error text', () => {
   it('a refused file says why and that it stayed on the device', () => {
     expect(mediaRejectedMessage('too_large', 'en')).toBe(en.observe.media_rejected_too_large);
     expect(mediaRejectedMessage('unsupported_type', 'es')).toBe(es.observe.media_rejected_unsupported);
+  });
+
+  it('a local action that failed is never read as a cancelled download', () => {
+    const aborted = Object.assign(new Error('Transaction aborted'), { name: 'AbortError' });
+    expect(actionFailedMessage(aborted, 'en')).toBe(en.common.action_error);
   });
 
   it('on-device steps say why when retrying will not help', () => {
