@@ -1293,7 +1293,15 @@ const langJson = JSON.stringify(lang);
     }
   });
 
+  /** The newest refresh wins: an older one that finishes later changes nothing. */
+  let analyticsSeq = 0;
+  function selectedRange(): number {
+    const days = parseInt((document.getElementById('analytics-range') as HTMLSelectElement | null)?.value ?? '30', 10);
+    return Number.isFinite(days) ? days : 30;
+  }
+
   async function refreshAnalytics(days = 30) {
+    const seq = ++analyticsSeq;
     const { getSupabase, getCachedUser } = await import('../lib/supabase');
     const supabase = getSupabase();
     const user = await getCachedUser();
@@ -1317,6 +1325,7 @@ const langJson = JSON.stringify(lang);
       .eq('sponsor_id', user.id)
       .gte('occurred_at', sinceIso)
       .order('occurred_at', { ascending: true });
+    if (seq !== analyticsSeq) return;
     if (usageError) {
       failed = usageError;
       document.getElementById('sparkline-path')?.setAttribute('points', '');
@@ -1351,7 +1360,7 @@ const langJson = JSON.stringify(lang);
     const denom = Math.max(days - 1, 1);
     const points = counts.map((c, i) => `${(i / denom) * 300},${64 - (c / maxCount) * 60}`).join(' ');
     const sparklineEl = document.getElementById('sparkline-path') as SVGPolylineElement | null;
-    if (sparklineEl) sparklineEl.setAttribute('points', points);
+    if (sparklineEl && !usageError) sparklineEl.setAttribute('points', points);
     const totalEl = document.getElementById('sparkline-total');
     if (totalEl && !usageError) totalEl.textContent = tr.analytics_total.replace('{n}', String(counts.reduce((s, c) => s + c, 0)));
 
@@ -1386,6 +1395,7 @@ const langJson = JSON.stringify(lang);
       .eq('user_id', user.id)
       .eq('reason', 'ai_sponsor_call')
       .gte('created_at', monthStart);
+    if (seq !== analyticsSeq) return;
     const karma = ((karmaRows ?? []) as Array<{ delta: number }>).reduce((s, r) => s + Number(r.delta), 0);
     const karmaEl = document.getElementById('karma-this-month');
     if (karmaError) failed ??= karmaError;
@@ -1409,13 +1419,12 @@ const langJson = JSON.stringify(lang);
     }
     if (failed) {
       logLoadFailure('sponsorship analytics', failed);
-      showLoadError(loadErrEl, () => refreshAnalytics(days));
+      showLoadError(loadErrEl, () => refreshAnalytics(selectedRange()));
     }
   }
 
-  document.getElementById('analytics-range')?.addEventListener('change', (e) => {
-    const days = parseInt((e.target as HTMLSelectElement).value, 10);
-    refreshAnalytics(Number.isFinite(days) ? days : 30);
+  document.getElementById('analytics-range')?.addEventListener('change', () => {
+    refreshAnalytics(selectedRange());
   });
 
   async function refreshRequests() {
