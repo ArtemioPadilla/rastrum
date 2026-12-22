@@ -12,10 +12,12 @@ const workflows = readdirSync(join(ROOT, '.github/workflows'))
   .map((f) => readFileSync(join(ROOT, '.github/workflows', f), 'utf8'))
   .join('\n');
 
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 function unrunSuites(files: string[], workflowText: string): string[] {
   return files
     .filter((f) => f.endsWith('.sql'))
-    .filter((f) => !new RegExp(`-f\\s+"?tests/sql/${f.replace(/\./g, '\\.')}"?`).test(workflowText));
+    .filter((f) => !new RegExp(`-f\\s+"?tests/sql/${escapeRegExp(f)}"?`).test(workflowText));
 }
 
 describe('tests/sql suites run in CI', () => {
