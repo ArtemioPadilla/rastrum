@@ -28,6 +28,9 @@ async function backend(page: Page, signedIn: boolean, names: () => Promise<unkno
   await page.route(/\/rest\/v1\//, async (r) => {
     const url = new URL(r.request().url());
     if (url.pathname.endsWith('/rpc/member_names')) {
+      // The header asks for the reader's own name; count the list's request.
+      const ids = (r.request().postDataJSON()?.p_ids ?? []) as string[];
+      if (ids.includes(VIEWER)) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
       asked.push(url.pathname);
       return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(await names()) });
     }

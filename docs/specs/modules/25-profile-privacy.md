@@ -477,10 +477,23 @@ copied when the row was written).
    `community_observers`. `tests/sql/member-names.sql` checks each kind of
    reader: visitor, member, follower, the member themself, admin, moderator,
    a former moderator.
-2. Phase B (later): take `display_name` off `authenticated`'s column grant on
-   `users` and on `karma_leaderboard_30d`, as was done for `anon`. Before it,
-   the reader's own name moves to `get_my_profile()` (the header, the home
-   greeting, the chat self card), so the own row keeps working.
+2. Phase B, in two PRs.
+   - B1: the reader's own name comes from `member_name()` too (it always
+     gives a member their own): `getMyProfile()` reads the table without it
+     (`MY_TABLE_COLUMNS`), as do the header, the home greeting and
+     `chat_self_profile_card`. `tests/unit/member-name.test.ts` fails on any
+     client column list or `users` embed with `display_name` or `real_name`
+     (src, cli, workers; `community_observers` excepted, its column is
+     `member_name()`). `tests/sql/member-names.sql` rehearses B2 in its
+     rolled-back transaction.
+   - B2: take `display_name` off `authenticated`'s column grant on `users`
+     and on `karma_leaderboard_30d`, as was done for `anon`. Not before a
+     week after B1 is live: the service worker activates a new version at
+     once and checks on every open and every five minutes, so a week covers
+     people who open the app weekly, and the weekly rebuild makes sure B1
+     reached the site. An install opened later runs one old page before it
+     updates; that page shows usernames and the profile form asks to try
+     again.
 
 ### RLS on `profile_privacy` itself
 
