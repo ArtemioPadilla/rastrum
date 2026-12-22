@@ -28,6 +28,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { mediaHosts, observationDeleteKeys } from '../_shared/r2-media-keys.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -47,22 +48,6 @@ function textResponse(body: string, status: number): Response {
     status,
     headers: { ...CORS_HEADERS, 'content-type': 'text/plain' },
   });
-}
-
-/** Pull the R2 key from a public URL like https://media.rastrum.org/observations/<id>/<blob>.jpg */
-function urlToKey(url: string, publicBase: string | null): string | null {
-  try {
-    const u = new URL(url);
-    const path = u.pathname.replace(/^\//, '');
-    if (publicBase) {
-      const base = new URL(publicBase);
-      if (u.host === base.host && path.length > 0) return path;
-    }
-    // Fallback: any non-empty pathname.
-    return path || null;
-  } catch {
-    return null;
-  }
 }
 
 export async function handler(req: Request): Promise<Response> {
@@ -105,18 +90,26 @@ export async function handler(req: Request): Promise<Response> {
   if (!obs) return textResponse('Observation not found', 404);
   if (obs.observer_id !== user.id) return textResponse('Not the observer', 403);
 
-  // List media_files keys to delete.
+  // List the media keys to delete. media_files.url is client-written, so
+  // only keys on our media host inside this observation's or this
+  // observer's own folder are removed; anything else is skipped and counted.
   const { data: media, error: mediaErr } = await supaUser
     .from('media_files')
-    .select('url')
+    .select('url, thumbnail_url')
     .eq('observation_id', obsId);
   if (mediaErr) return textResponse('Media list failed: ' + mediaErr.message, 500);
-  const publicBase = env('R2_PUBLIC_URL') ?? null;
-  const r2Keys: string[] = [];
-  for (const m of (media ?? [])) {
-    const k = urlToKey((m as { url: string }).url, publicBase);
-    if (k) r2Keys.push(k);
-  }
+  const supaAdmin = createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
+  const { keys: r2Keys, skipped: r2Skipped } = await observationDeleteKeys(
+    (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
+    { observation_id: obsId, observer_id: user.id },
+    mediaHosts(env('R2_PUBLIC_URL')),
+    async (id) => {
+      const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
+      if (error) throw new Error('users lookup failed');
+      return !!data;
+    },
+  );
+  if (r2Skipped > 0) console.warn(`[delete-observation] skipped ${r2Skipped} media key(s) not owned by the observation`);
   // OG card lives at og/<obs-id>.png — always attempt to remove it.
   r2Keys.push(`og/${obsId}.png`);
 
@@ -169,7 +162,6 @@ export async function handler(req: Request): Promise<Response> {
   // already verified ownership above; this bypasses RLS so we're
   // guaranteed the cascade actually happens (the ON DELETE CASCADE
   // FKs on identifications + media_files do the rest).
-  const supaAdmin = createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
   const { error: delErr } = await supaAdmin
     .from('observations')
     .delete()
@@ -181,6 +173,7 @@ export async function handler(req: Request): Promise<Response> {
       stage: 'db_delete',
       error: delErr.message,
       r2_deleted: r2Deleted,
+      r2_skipped: r2Skipped,
       r2_errors: r2Errors,
     }, 500);
   }
@@ -189,6 +182,7 @@ export async function handler(req: Request): Promise<Response> {
     ok: true,
     observation_id: obsId,
     r2_deleted: r2Deleted,
+    r2_skipped: r2Skipped,
     r2_errors: r2Errors,
     r2_cleanup: r2Deferred ? 'deferred' : 'done',
   });

@@ -1,0 +1,106 @@
+/**
+ * delete-observation removes only R2 keys the observation owns
+ * (supabase/functions/_shared/r2-media-keys.ts, shared with gc-orphan-media).
+ */
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  mediaHosts,
+  observationDeleteKeys,
+  ownedKey,
+  planObservationKeys,
+} from '../../supabase/functions/_shared/r2-media-keys';
+
+const OBS = '11111111-1111-4111-8111-111111111111';
+const ME = '22222222-2222-4222-8222-222222222222';
+const OTHER_OBS = '33333333-3333-4333-8333-333333333333';
+const OTHER_USER = '44444444-4444-4444-8444-444444444444';
+const owner = { observation_id: OBS, observer_id: ME };
+const at = (key: string, host = 'media.rastrum.org') => `https://${host}/${key}`;
+const hosts = mediaHosts('https://media.rastrum.org');
+const noUser = async () => false;
+
+describe('observationDeleteKeys', () => {
+  it('keeps own keys: this observation folder and this observer folder', async () => {
+    const out = await observationDeleteKeys([
+      { url: at(`observations/${OBS}/a.jpg`), thumbnail_url: at(`observations/${OBS}/a.thumb.jpg`) },
+      { url: at(`observations/${ME}/b.jpg`) },
+      { url: `observations/${OBS}/c.jpg` },
+    ], owner, hosts, noUser);
+    expect(out.keys).toEqual([
+      `observations/${OBS}/a.jpg`, `observations/${OBS}/a.thumb.jpg`,
+      `observations/${ME}/b.jpg`, `observations/${OBS}/c.jpg`,
+    ]);
+    expect(out.skipped).toBe(0);
+  });
+
+  it('skips a key on another host (and a lookalike host)', async () => {
+    const out = await observationDeleteKeys([
+      { url: at(`observations/${OBS}/a.jpg`, 'other.example') },
+      { url: at(`observations/${OBS}/a.jpg`, 'media.rastrum.org.other.example') },
+      { url: `https://stub.supabase.co/storage/v1/object/public/media/observations/${OBS}/a.jpg` },
+    ], owner, hosts, noUser);
+    expect(out.keys).toEqual([]);
+    expect(out.skipped).toBe(3);
+  });
+
+  it("skips another observation's folder and other prefixes", async () => {
+    const out = await observationDeleteKeys([
+      { url: at(`observations/${OTHER_OBS}/a.jpg`) },
+      { url: at(`avatars/${ME}/me.png`) },
+      { url: at(`og/${OTHER_OBS}.png`) },
+      { url: at(`observations/${OBS}/../${OTHER_OBS}/a.jpg`) },
+      { url: `observations/${OBS}/../${OTHER_OBS}/a.jpg` },
+    ], owner, hosts, noUser);
+    expect(out.keys).toEqual([]);
+    expect(out.skipped).toBe(5);
+  });
+
+  it("skips another user's folder, even when the observation id is that user's id", async () => {
+    const clash = { observation_id: OTHER_USER, observer_id: ME };
+    const plain = await observationDeleteKeys([{ url: at(`observations/${OTHER_USER}/a.jpg`) }], owner, hosts, noUser);
+    expect(plain).toEqual({ keys: [], skipped: 1 });
+    const isUser = async (id: string) => id === OTHER_USER;
+    const out = await observationDeleteKeys([
+      { url: at(`observations/${OTHER_USER}/a.jpg`) },
+      { url: at(`observations/${ME}/mine.jpg`) },
+    ], clash, hosts, isUser);
+    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1 });
+  });
+
+  it('fails closed when the user-id check errors', async () => {
+    const out = await observationDeleteKeys([{ url: at(`observations/${OBS}/a.jpg`) }], owner, hosts,
+      async () => { throw new Error('down'); });
+    expect(out).toEqual({ keys: [], skipped: 1 });
+  });
+
+  it('does not run the user-id check when only observer-folder keys are present', async () => {
+    let called = false;
+    await observationDeleteKeys([{ url: at(`observations/${ME}/a.jpg`) }], owner, hosts,
+      async () => { called = true; return true; });
+    expect(called).toBe(false);
+  });
+
+  it('accepts the configured R2_PUBLIC_URL host as well', () => {
+    const h = mediaHosts('https://cdn.example.org/');
+    expect(ownedKey(at(`observations/${OBS}/a.jpg`, 'cdn.example.org'), owner, h)?.key).toBe(`observations/${OBS}/a.jpg`);
+    expect(ownedKey(at(`observations/${OBS}/a.jpg`, 'cdn.example.org'), owner)).toBeNull();
+    expect(mediaHosts('not a url').has('media.rastrum.org')).toBe(true);
+  });
+
+  it('deduplicates keys that appear twice', () => {
+    const u = at(`observations/${OBS}/a.jpg`);
+    expect(planObservationKeys([{ url: u, thumbnail_url: u }, { url: u }], owner).keys).toHaveLength(1);
+  });
+});
+
+describe('delete-observation wiring', () => {
+  const src = readFileSync(join(__dirname, '../../supabase/functions/delete-observation/index.ts'), 'utf8');
+  it('builds its R2 key list only from observationDeleteKeys() (plus its own og card)', () => {
+    expect(src).toContain('observationDeleteKeys(');
+    expect(src).not.toMatch(/urlToKey|pathname/);
+    expect([...src.matchAll(/r2Keys\.push\([^;]*;/g)].map((m) => m[0]))
+      .toEqual(['r2Keys.push(`og/${obsId}.png`);']);
+  });
+});
