@@ -24,16 +24,6 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 // `foo.astro` (flat) OR `foo/index.astro` (directory) — since both route to
 // the same URL.
 const PAGE_PAIRS: Array<{ en: string[]; es: string[]; description: string }> = [
-  // Trails (Agent A)
-  { description: 'trails list/detail (merged)',
-    en: ['src/pages/en/explore/trails/index.astro'],
-    es: ['src/pages/es/explorar/senderos/index.astro'] },
-  { description: 'trails field-guide',
-    en: ['src/pages/en/explore/trails/field-guide/index.astro',
-         'src/pages/en/explore/trails/field-guide.astro'],
-    es: ['src/pages/es/explorar/senderos/guia-de-campo/index.astro',
-         'src/pages/es/explorar/senderos/guia-de-campo.astro'] },
-
   // PITs (Agent B)
   { description: 'pits landing',
     en: ['src/pages/en/explore/pits/index.astro'],

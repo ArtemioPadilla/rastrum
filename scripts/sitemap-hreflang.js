@@ -62,8 +62,6 @@ const ROUTES = {
   '/explore/pits':           '/explorar/pits',
   '/explore/places':         '/explorar/lugares',
   '/explore/places/compare': '/explorar/lugares/comparar',
-  '/explore/trails':         '/explorar/senderos',
-  '/explore/trails/field-guide': '/explorar/senderos/guia-de-campo',
 };
 
 /** Build lookup: canonical URL → { en, es } absolute URLs */

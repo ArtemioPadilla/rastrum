@@ -111,6 +111,11 @@ export default defineConfig({
     // Species pages have per-locale slugs (/en/species/ ↔ /es/especies/).
     // The header/footer language switchers swap only the locale prefix
     // (getAlternateUrl), so the cross-locale spellings must resolve too.
+    // The trail pages were removed; old links land on Explore.
+    '/en/explore/trails':         { status: 301, destination: '/en/explore/' },
+    '/es/explorar/senderos':      { status: 301, destination: '/es/explorar/' },
+    '/en/explore/trails/field-guide':          { status: 301, destination: '/en/explore/' },
+    '/es/explorar/senderos/guia-de-campo':     { status: 301, destination: '/es/explorar/' },
     '/es/species':                { status: 301, destination: '/es/especies/' },
     '/en/especies':               { status: 301, destination: '/en/species/' },
     '/es/species/[slug]':         { status: 301, destination: '/es/especies/[slug]' },
