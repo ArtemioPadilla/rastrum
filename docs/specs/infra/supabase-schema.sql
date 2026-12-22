@@ -5151,6 +5151,8 @@ CREATE OR REPLACE FUNCTION public.resolve_sponsorship(
     JOIN   public.sponsor_credentials c ON c.id = s.credential_id
     WHERE  s.beneficiary_id = p_beneficiary AND s.provider = p_provider
       AND  s.status = 'active' AND c.revoked_at IS NULL
+      -- Claude subscription tokens are no longer used; skip as if absent.
+      AND  c.kind <> 'oauth_token'
     ORDER  BY s.priority ASC, s.created_at ASC
   ),
   with_usage AS (
@@ -9749,10 +9751,12 @@ BEGIN
    WHERE sp.status = 'active'
      AND sp.used < sp.total_cap
      AND sp.deleted_at IS NULL
-     -- Never hand out a pool whose credential has been revoked.
+     -- Never hand out a pool whose credential has been revoked, or is a
+     -- Claude subscription token (no longer used).
      AND NOT EXISTS (
        SELECT 1 FROM public.sponsor_credentials c
-        WHERE c.id = sp.credential_id AND c.revoked_at IS NOT NULL
+        WHERE c.id = sp.credential_id
+          AND (c.revoked_at IS NOT NULL OR c.kind = 'oauth_token')
      )
    ORDER BY sp.created_at ASC
    FOR UPDATE SKIP LOCKED
@@ -9874,6 +9878,7 @@ BEGIN
        WHERE s.beneficiary_id = v_uid
          AND s.status = 'active'
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_sponsor,
     EXISTS (
       SELECT 1
@@ -9883,6 +9888,7 @@ BEGIN
          AND sp.used   < sp.total_cap
          AND sp.deleted_at IS NULL
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_pool,
     COALESCE(
       (SELECT count FROM public.pool_consumption

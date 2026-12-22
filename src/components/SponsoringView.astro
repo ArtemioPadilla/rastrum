@@ -58,6 +58,8 @@ const i18nBag = {
   creds_load_failed:          tr.sponsoring.creds_load_failed,
   add_credential_first:       tr.sponsoring.add_credential_first,
   three_strike_msg:           tr.sponsoring.three_strike_msg,
+  subscription_token_refused: tr.sponsoring.subscription_token_refused,
+  subscription_token_stored:  tr.sponsoring.subscription_token_stored,
   report_dialog_unavailable:  tr.sponsoring.report_dialog_unavailable,
   paused_reason: {
     rate_limit:         tr.sponsoring.paused_reason_rate_limit,
@@ -161,7 +163,7 @@ const langJson = JSON.stringify(lang);
       </div>
       <div>
         <label class="block text-sm font-medium" for="pool-model-input">{lang === 'es' ? 'Modelo' : 'Model'}</label>
-        <input id="pool-model-input" type="text" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5" data-defaults='{"api_key":"claude-haiku-4-5","oauth_token":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}' />
+        <input id="pool-model-input" type="text" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5" data-defaults='{"api_key":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}' />
         <div id="pool-model-cost" class="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400"></div>
       </div>
       <div>
@@ -316,7 +318,6 @@ const langJson = JSON.stringify(lang);
         <label class="block text-sm font-medium" for="cred-kind-select">{lang === 'es' ? 'Proveedor' : 'Provider'}</label>
         <select id="cred-kind-select" name="kind" class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900">
           <option value="api_key">Anthropic — API key (sk-ant-api03-…)</option>
-          <option value="oauth_token">Anthropic — OAuth token (sk-ant-oat01-…)</option>
           <option value="bedrock">AWS Bedrock — IAM JSON envelope</option>
           <option value="openai_api_key">OpenAI — API key (sk-…)</option>
           <option value="azure_openai">Azure OpenAI — deployment URL</option>
@@ -328,8 +329,8 @@ const langJson = JSON.stringify(lang);
         <label class="block text-sm font-medium" for="cred-model-input">{lang === 'es' ? 'Modelo preferido' : 'Preferred model'}</label>
         <input id="cred-model-input" name="preferred_model" type="text" list="cred-model-suggestions" autocomplete="off"
           class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5"
-          data-defaults='{"api_key":"claude-haiku-4-5","oauth_token":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}'
-          data-suggestions='{"api_key":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","claude-haiku-4-6","claude-sonnet-4-6"],"oauth_token":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5"],"bedrock":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","amazon.titan-text-express-v1"],"openai_api_key":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5-nano-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"azure_openai":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"gemini_api_key":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro","gemini-2.5-pro-preview"],"vertex_ai":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro"]}' />
+          data-defaults='{"api_key":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}'
+          data-suggestions='{"api_key":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","claude-haiku-4-6","claude-sonnet-4-6"],"bedrock":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","amazon.titan-text-express-v1"],"openai_api_key":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5-nano-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"azure_openai":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"gemini_api_key":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro","gemini-2.5-pro-preview"],"vertex_ai":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro"]}' />
         <datalist id="cred-model-suggestions"></datalist>
         <a id="cred-model-docs-link" href="#" target="_blank" rel="noopener" class="mt-0.5 block text-xs text-emerald-700 dark:text-emerald-400 hover:underline hidden">
           {lang === 'es' ? 'Ver modelos disponibles →' : 'Browse available models →'}
@@ -411,7 +412,7 @@ const langJson = JSON.stringify(lang);
     listCredentials, createCredential, rotateCredential, deleteCredential,
     listSponsorships, createSponsorship, unpauseSponsorship, revokeSponsorship, testCredential,
     setCredentialPersonal,
-    detectKind,
+    isSubscriptionToken,
     listMyPools, createPool, setPoolStatus, updatePool, deletePool,
     listPoolBeneficiaries,
   } from '../lib/sponsorships';
@@ -465,6 +466,8 @@ const langJson = JSON.stringify(lang);
     creds_load_failed: string;
     add_credential_first: string;
     three_strike_msg: string;
+    subscription_token_refused: string;
+    subscription_token_stored: string;
     report_dialog_unavailable: string;
     paused_reason: {
       rate_limit: string;
@@ -477,6 +480,11 @@ const langJson = JSON.stringify(lang);
   const tr: I18nBag = JSON.parse(
     (document.getElementById('sponsoring-i18n') as HTMLScriptElement | null)?.textContent ?? '{}'
   ) as I18nBag;
+
+  /** The server answers subscription_token_not_accepted for a Claude subscription token. */
+  function subscriptionTokenMessage(msg: string): string | null {
+    return msg.includes('subscription_token_not_accepted') ? tr.subscription_token_refused : null;
+  }
 
   const poolDashViewLabel = tr.pool_dashboard_view ?? 'View';
   const poolEditLabel     = tr.pool_mgmt_edit ?? 'Edit';
@@ -603,10 +611,14 @@ const langJson = JSON.stringify(lang);
       const personalBadge = isPersonal
         ? `<span class="ml-2 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 text-[10px] font-medium uppercase tracking-wide">${escHtml(tr.personal_badge)}</span>`
         : '';
+      const subscriptionNote = c.kind === 'oauth_token'
+        ? `<div class="text-xs text-amber-800 dark:text-amber-400" data-subscription-token>${escHtml(tr.subscription_token_stored)}</div>`
+        : '';
       li.innerHTML = `
         <div class="min-w-0 flex-1">
           <div class="font-medium">${escHtml(c.label)} <span class="text-xs text-zinc-600 dark:text-zinc-300">${escHtml(c.kind)} · ${escHtml(c.preferred_model ?? "")}</span>${personalBadge}</div>
           <div class="text-xs text-zinc-600 dark:text-zinc-300">${escHtml(validated)}</div>
+          ${subscriptionNote}
           <label class="mt-1.5 inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
             <input type="checkbox" data-personal-toggle="${escHtml(c.id)}" ${isPersonal ? 'checked' : ''} class="rounded border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
             <span>
@@ -652,7 +664,7 @@ const langJson = JSON.stringify(lang);
     const secret = (document.getElementById('cred-secret-input') as HTMLInputElement).value.trim();
     const kindSel = document.getElementById('cred-kind-select') as HTMLSelectElement | null;
     const kind = (kindSel?.value ?? 'api_key') as
-      'api_key'|'oauth_token'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
+      'api_key'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
     const modelInput = document.getElementById('cred-model-input') as HTMLInputElement | null;
     const modelDefaults = JSON.parse(modelInput?.dataset.defaults ?? '{}') as Record<string, string>;
     const preferred_model = modelInput?.value.trim() || modelDefaults[kind] || 'claude-haiku-4-5';
@@ -664,6 +676,14 @@ const langJson = JSON.stringify(lang);
       if (resEl) {
         resEl.textContent = tr.test_paste_first;
         resEl.className = 'text-xs text-amber-700 dark:text-amber-400';
+      }
+      return;
+    }
+    if (isSubscriptionToken(secret)) {
+      if (resEl) {
+        resEl.textContent = tr.subscription_token_refused;
+        resEl.className = 'text-xs text-red-600 dark:text-red-400';
+        resEl.classList.remove('hidden');
       }
       return;
     }
@@ -721,7 +741,6 @@ const langJson = JSON.stringify(lang);
 
   const MODEL_DOCS: Record<string, string> = {
     api_key:        'https://docs.anthropic.com/en/docs/about-claude/models/overview',
-    oauth_token:    'https://docs.anthropic.com/en/docs/about-claude/models/overview',
     bedrock:        'https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html',
     openai_api_key: 'https://platform.openai.com/docs/models',
     azure_openai:   'https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models',
@@ -767,6 +786,7 @@ const langJson = JSON.stringify(lang);
     const kindSel = document.getElementById('cred-kind-select') as HTMLSelectElement | null;
     if (preview) {
       if (!val)        preview.textContent = '';
+      else if (isSubscriptionToken(val)) preview.textContent = `✗ ${tr.subscription_token_refused}`;
       else if (kind)   preview.textContent = `✓ Detected kind: ${kind}`;
       else             preview.textContent = '⚠ Unrecognized prefix — pick the provider above (Bedrock / Azure / Vertex use JSON envelopes)';
     }
@@ -785,7 +805,7 @@ const langJson = JSON.stringify(lang);
     const label  = (document.getElementById('cred-label-input')  as HTMLInputElement).value.trim();
     const secret = (document.getElementById('cred-secret-input') as HTMLInputElement).value.trim();
     const kind   = (document.getElementById('cred-kind-select')  as HTMLSelectElement).value as
-      'api_key'|'oauth_token'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
+      'api_key'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
     const modelInput = document.getElementById('cred-model-input') as HTMLInputElement | null;
     const modelVal = modelInput?.value.trim() || '';
     const modelDefaults = JSON.parse(modelInput?.dataset.defaults ?? '{}') as Record<string, string>;
@@ -797,6 +817,10 @@ const langJson = JSON.stringify(lang);
     const originalSubmitText = submitBtn?.textContent ?? '';
     const errEl = document.getElementById('cred-submit-error');
     if (errEl) errEl.classList.add('hidden');
+    if (isSubscriptionToken(secret)) {
+      if (errEl) { errEl.textContent = tr.subscription_token_refused; errEl.classList.remove('hidden'); }
+      return;
+    }
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = tr.saving; }
     if (testBtn)   { testBtn.disabled = true; }
     try {
@@ -823,7 +847,7 @@ const langJson = JSON.stringify(lang);
         labelInput?.focus();
         labelInput?.select();
       } else if (errEl) {
-        errEl.textContent = `Error: ${msg}`;
+        errEl.textContent = subscriptionTokenMessage(msg) ?? `Error: ${msg}`;
         errEl.classList.remove('hidden');
       } else {
         showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
@@ -841,12 +865,19 @@ const langJson = JSON.stringify(lang);
     const id = (document.getElementById('rotate-cred-id') as HTMLInputElement).value;
     const secret = (document.getElementById('rotate-secret-input') as HTMLInputElement).value.trim();
     if (!id || !secret) return;
+    if (isSubscriptionToken(secret)) {
+      showToast({ message: tr.subscription_token_refused, variant: 'error' });
+      return;
+    }
     try {
       await rotateCredential(id, secret);
       (document.getElementById('rotate-secret-input') as HTMLInputElement).value = '';
       rotateDialog?.close();
       await refreshCreds();
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) {
+      const msg = (err as Error).message;
+      showToast({ message: subscriptionTokenMessage(msg) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
+    }
   });
 
   // ── M32 (#152): platform pool wiring ───────────────────────────────
@@ -855,7 +886,8 @@ const langJson = JSON.stringify(lang);
     // Populate the credential dropdown with the sponsor's active creds.
     let creds: Awaited<ReturnType<typeof listCredentials>> = [];
     try { creds = await listCredentials(); } catch { showToast({ message: tr.creds_load_failed ?? 'Could not load credentials.', variant: 'error' }); return; }
-    creds = creds.filter(c => !c.revoked_at);
+    // A subscription token would never serve a pool.
+    creds = creds.filter(c => !c.revoked_at && c.kind !== 'oauth_token');
     const sel = document.getElementById('pool-cred-select') as HTMLSelectElement | null;
     if (!sel) return;
     sel.innerHTML = creds.map((c) => `<option value="${escHtml(c.id)}" data-model="${escHtml(c.preferred_model ?? '')}" data-kind="${escHtml(c.kind ?? '')}">${escHtml(c.label)}</option>`).join('');
@@ -1244,10 +1276,12 @@ const langJson = JSON.stringify(lang);
   document.getElementById('add-ben-btn')?.addEventListener('click', async () => {
     let creds: Awaited<ReturnType<typeof listCredentials>> = [];
     try { creds = await listCredentials(); } catch { showToast({ message: tr.creds_load_failed ?? 'Could not load credentials.', variant: 'error' }); return; }
+    // A subscription token cannot sponsor anyone.
+    creds = creds.filter(c => !c.revoked_at && c.kind !== 'oauth_token');
     if (creds.length === 0) { showToast({ message: tr.add_credential_first ?? 'Add a credential first.', variant: 'error' }); return; }
     const select = document.getElementById('ben-cred-select') as HTMLSelectElement | null;
     if (select) {
-      select.innerHTML = creds.filter(c => !c.revoked_at).map(c =>
+      select.innerHTML = creds.map(c =>
         `<option value="${escHtml(c.id)}">${escHtml(c.label)} (${escHtml(c.kind)})</option>`
       ).join('');
     }
@@ -1267,7 +1301,10 @@ const langJson = JSON.stringify(lang);
       (document.getElementById('ben-username-input') as HTMLInputElement).value = '';
       addBenDialog?.close();
       await refreshBens();
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) {
+      const msg = (err as Error).message;
+      showToast({ message: subscriptionTokenMessage(msg) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
+    }
   });
 
   document.getElementById('bens-tbody')?.addEventListener('click', async (e) => {
@@ -1481,14 +1518,15 @@ const langJson = JSON.stringify(lang);
       const { approveRequest, listCredentials } = await import('../lib/sponsorships');
       let creds: Awaited<ReturnType<typeof listCredentials>> = [];
       try { creds = await listCredentials(); } catch { showToast({ message: tr.creds_load_failed ?? 'Could not load credentials.', variant: 'error' }); return; }
-      const activeCreds = creds.filter(c => !c.revoked_at);
+      const activeCreds = creds.filter(c => !c.revoked_at && c.kind !== 'oauth_token');
       if (activeCreds.length === 0) { showToast({ message: tr.add_credential_first ?? tr.add_credential ?? 'Add a credential first.', variant: 'error' }); return; }
       try {
         await approveRequest(target.dataset.approve, { credential_id: activeCreds[0].id, monthly_call_cap: 200 });
         await refreshRequests();
         await refreshBens();
       } catch (err) {
-        showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' });
+        const msg = (err as Error).message;
+        showToast({ message: subscriptionTokenMessage(msg) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
       }
     } else if (target.dataset.reject) {
       const { rejectRequest } = await import('../lib/sponsorships');

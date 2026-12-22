@@ -11,10 +11,15 @@ export type CredentialKind =
   | 'api_key' | 'oauth_token'
   | 'bedrock' | 'openai_api_key' | 'azure_openai' | 'gemini_api_key' | 'vertex_ai';
 
-export function detectKind(secret: string): 'api_key' | 'oauth_token' | null {
+export function detectKind(secret: string): 'api_key' | null {
   if (secret.startsWith('sk-ant-api03-')) return 'api_key';
-  if (secret.startsWith('sk-ant-oat01-')) return 'oauth_token';
   return null;
+}
+
+/** Claude subscription tokens (sk-ant-oat…) cannot be used for sponsoring;
+ *  the server refuses them too (subscription_token_not_accepted). */
+export function isSubscriptionToken(secret: string): boolean {
+  return secret.trim().startsWith('sk-ant-oat');
 }
 
 /** Best-effort prefix detection across all 7 supported credential
@@ -23,7 +28,7 @@ export function detectKind(secret: string): 'api_key' | 'oauth_token' | null {
  *  envelopes). Pure helper — exported for tests. */
 export function detectAnyKind(secret: string): CredentialKind | null {
   if (secret.startsWith('sk-ant-api03-')) return 'api_key';
-  if (secret.startsWith('sk-ant-oat01-')) return 'oauth_token';
+  if (secret.startsWith('sk-ant-'))       return null;
   if (secret.startsWith('sk-'))           return 'openai_api_key';
   if (secret.startsWith('AIza'))          return 'gemini_api_key';
   // Bedrock + Vertex are JSON envelopes; can't disambiguate by prefix.

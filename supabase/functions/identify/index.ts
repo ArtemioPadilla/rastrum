@@ -177,6 +177,8 @@ async function resolvePersonalCredential(
     .eq('user_id', userId)
     .eq('use_personally', true)
     .eq('provider', 'anthropic')
+    // Claude subscription tokens are kept but no longer used.
+    .neq('kind', 'oauth_token')
     .is('revoked_at', null)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -776,7 +778,8 @@ export async function handler(req: Request): Promise<Response> {
         return null;
       }
       const ctx = await resolveSponsorship(db(), beneficiaryId, 'anthropic');
-      if (!ctx) return null;
+      // resolve_sponsorship skips subscription tokens; never use one either way.
+      if (!ctx || ctx.kind === 'oauth_token') return null;
       const secret = await decryptCredential(db(), ctx.vaultSecretId);
       return {
         cred: {
@@ -819,8 +822,10 @@ export async function handler(req: Request): Promise<Response> {
         return null;
       }
       if (!credRow) return null;
-      const secret = await decryptCredential(db(), (credRow as { vault_secret_id: string }).vault_secret_id);
       const kind = (credRow as { kind: CredentialKind }).kind;
+      // consume_pool_slot skips subscription-token pools; never use one either way.
+      if (kind === 'oauth_token') return null;
+      const secret = await decryptCredential(db(), (credRow as { vault_secret_id: string }).vault_secret_id);
       return {
         cred: {
           kind:     kind as ResolvedCredential['kind'],

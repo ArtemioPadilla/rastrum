@@ -2132,6 +2132,102 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- Claude subscription tokens (kind oauth_token) are kept but no longer used:
+-- resolve_sponsorship() and consume_pool_slot() skip them as if absent and
+-- fall through to an API-key credential when there is one.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  sub_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000001';
+  key_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000002';
+  member      CONSTANT uuid := 'cf000000-0000-0000-0000-000000000003';
+  lone        CONSTANT uuid := 'cf000000-0000-0000-0000-000000000004';
+  c_sub CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c1';
+  c_key CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c2';
+  got_cred uuid;
+  got_pool uuid;
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (sub_sponsor, 'oat-sub@test.rastrum'), (key_sponsor, 'oat-key@test.rastrum'),
+    (member, 'oat-member@test.rastrum'), (lone, 'oat-lone@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (sub_sponsor, 'rls_oat_sub', 'Sub'), (key_sponsor, 'rls_oat_key', 'Key'),
+    (member, 'rls_oat_member', 'Member'), (lone, 'rls_oat_lone', 'Lone')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid()),
+    (c_key, key_sponsor, 'anthropic', 'api_key',     'key',          gen_random_uuid());
+
+  -- Test oat-1: the subscription-token sponsorship ranks first, yet the
+  -- API-key one is resolved.
+  INSERT INTO public.sponsorships (sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap, priority) VALUES
+    (sub_sponsor, member, c_sub, 'anthropic', 100, 1),
+    (key_sponsor, member, c_key, 'anthropic', 100, 2),
+    (sub_sponsor, lone,   c_sub, 'anthropic', 100, 1);
+  SELECT credential_id INTO got_cred FROM public.resolve_sponsorship(member, 'anthropic');
+  IF got_cred IS DISTINCT FROM c_key THEN
+    RAISE EXCEPTION 'FAIL [oat-1]: resolve_sponsorship gave %, expected the API-key credential', got_cred;
+  END IF;
+
+  -- Test oat-2: only a subscription-token sponsorship -> nothing resolved.
+  SELECT count(*) INTO n FROM public.resolve_sponsorship(lone, 'anthropic');
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-2]: resolve_sponsorship resolved a subscription token';
+  END IF;
+
+  -- Test oat-3: the older pool on a subscription token is skipped, and its
+  -- counters are untouched; the API-key pool serves.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap, status, created_at) VALUES
+    ('cf000000-0000-0000-0000-0000000000a1', sub_sponsor, c_sub, 100, 'active', now() - interval '2 days'),
+    ('cf000000-0000-0000-0000-0000000000a2', key_sponsor, c_key, 100, 'active', now() - interval '1 day');
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS DISTINCT FROM 'cf000000-0000-0000-0000-0000000000a2'::uuid THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: consume_pool_slot gave pool %, expected the API-key pool', got_pool;
+  END IF;
+  SELECT used INTO n FROM public.sponsor_pools WHERE id = 'cf000000-0000-0000-0000-0000000000a1';
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: the subscription-token pool was charged';
+  END IF;
+
+  -- Test oat-4: only the subscription-token pool left -> no slot.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = 'cf000000-0000-0000-0000-0000000000a2';
+  got_pool := NULL;
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [oat-4]: consume_pool_slot handed out a subscription-token pool';
+  END IF;
+
+  -- Test oat-5: the stored credential itself is kept.
+  SELECT count(*) INTO n FROM public.sponsor_credentials WHERE id = c_sub AND revoked_at IS NULL;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [oat-5]: the subscription-token credential was changed';
+  END IF;
+END $$;
+
+-- Test oat-6: claude_eligibility() does not count a subscription-token
+-- sponsorship or pool (only those are left for 'lone').
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cf000000-0000-0000-0000-000000000004';
+DO $$
+DECLARE
+  e record;
+BEGIN
+  SELECT * INTO e FROM public.claude_eligibility();
+  IF e.has_sponsor OR e.has_pool THEN
+    RAISE EXCEPTION 'FAIL [oat-6]: claude_eligibility counted a subscription token (sponsor %, pool %)', e.has_sponsor, e.has_pool;
+  END IF;
+END $$;
+RESET ROLE;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- taxa enrichment columns (enrich-taxon): the Wikipedia attribution for each
 -- description and the retry timestamp exist, and anon can read the
 -- attribution, because signed-out species pages must show it.
