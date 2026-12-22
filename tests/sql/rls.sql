@@ -4960,3 +4960,349 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Comment notifications (#873, #970): notify_on_comment() tells the
+-- observation's owner and, on a reply, the parent comment's author; the
+-- commenter is never told about their own comment, nobody is told twice
+-- about one comment, and one person gets at most one 'comment'
+-- notification per observation per 30 minutes.
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  a CONSTANT uuid := 'eb000000-0000-0000-0000-0000000000a1';
+  b CONSTANT uuid := 'eb000000-0000-0000-0000-0000000000a2';
+  c CONSTANT uuid := 'eb000000-0000-0000-0000-0000000000a3';
+  o uuid[] := ARRAY(SELECT ('eb000000-0000-0000-0001-0000000000' || lpad(i::text, 2, '0'))::uuid FROM generate_series(1, 10) i);
+  cid uuid; pid uuid; n int; p jsonb;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'cn-a@test.local'), (b, 'cn-b@test.local'), (c, 'cn-c@test.local');
+  INSERT INTO public.users (id, username) VALUES (a, 'cn_a'), (b, 'cn_b'), (c, 'cn_c') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, sync_status) SELECT x, a, 'synced' FROM unnest(o) x;
+
+  -- Test comment-notify-1: a stranger's comment tells the owner, with the comment, observation and commenter.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[1], b, 'hola') RETURNING id INTO cid;
+  SELECT count(*), max(payload::text)::jsonb INTO n, p FROM public.notifications WHERE kind = 'comment' AND payload->>'observation_id' = o[1]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-1]: the owner got % notifications, expected 1', n; END IF;
+  IF p->>'comment_id' IS DISTINCT FROM cid::text OR p->>'commenter_id' IS DISTINCT FROM b::text
+     OR p->>'observation_id' IS DISTINCT FROM o[1]::text OR p ? 'is_reply' THEN
+    RAISE EXCEPTION 'FAIL [comment-notify-1]: payload %', p;
+  END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE user_id = b;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-1]: the commenter was notified of their own comment'; END IF;
+
+  -- Test comment-notify-2: the owner commenting on their own observation tells nobody.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[2], a, 'nota');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[2]::text;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-2]: % notifications for the owner''s own comment', n; END IF;
+
+  -- Test comment-notify-3: a reply tells the owner and the parent's author (marked as a reply), not the replier.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[3], b, 'primero') RETURNING id INTO pid;
+  DELETE FROM public.notifications WHERE payload->>'observation_id' = o[3]::text;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[3], c, 'respuesta', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[3]::text AND user_id = a AND NOT payload ? 'is_reply';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-3]: the owner got % notifications for a reply, expected 1', n; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[3]::text AND user_id = b AND (payload->>'is_reply')::boolean;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-3]: the parent''s author got % reply notifications, expected 1', n; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[3]::text AND user_id = c;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-3]: the replier was notified'; END IF;
+
+  -- Test comment-notify-10: replying to your own comment does not notify you.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[10], c, 'mía') RETURNING id INTO pid;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[10], c, 'y otra', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[10]::text AND user_id = c;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-10]: notified of a reply to their own comment'; END IF;
+  DELETE FROM public.notifications WHERE payload->>'observation_id' = o[10]::text;
+
+  -- Test comment-notify-4: the owner replying on their own observation tells the parent's author only.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[4], b, 'pregunta') RETURNING id INTO pid;
+  DELETE FROM public.notifications WHERE payload->>'observation_id' = o[4]::text;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[4], a, 'respuesta', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[4]::text AND user_id = a;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-4]: the owner was notified of their own reply'; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[4]::text AND user_id = b;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-4]: the parent''s author got % notifications, expected 1', n; END IF;
+
+  -- Test comment-notify-5: a reply to the owner's own comment tells the owner once, not twice.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[5], a, 'mi nota') RETURNING id INTO pid;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[5], b, 'respuesta', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[5]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-5]: the owner got % notifications, expected 1', n; END IF;
+
+  -- Test comment-notify-6: within 30 minutes a second comment on the same observation tells the owner nothing more.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[6], b, 'uno');
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[6], c, 'dos');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[6]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-6]: % notifications within 30 minutes, expected 1', n; END IF;
+
+  -- Test comment-notify-7: after 30 minutes the owner is told again.
+  INSERT INTO public.notifications (user_id, kind, payload, created_at)
+  VALUES (a, 'comment', jsonb_build_object('observation_id', o[7]), now() - interval '31 minutes');
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[7], b, 'otra vez');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[7]::text AND user_id = a;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL [comment-notify-7]: % notifications after the window, expected 2', n; END IF;
+
+  -- Test comment-notify-8: the window is per observation (o[1] was notified above) and per kind.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[8], b, 'otra');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[8]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-8]: a recent notification on another observation held this one back'; END IF;
+  INSERT INTO public.notifications (user_id, kind, payload) VALUES (a, 'reaction', jsonb_build_object('observation_id', o[10]));
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[10], b, 'tras reacción');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[10]::text AND user_id = a AND kind = 'comment';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-8]: a recent reaction held back the comment notification'; END IF;
+
+  -- Test comment-notify-9: within 30 minutes a second reply tells the parent's author nothing more.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[9], b, 'raíz') RETURNING id INTO pid;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[9], c, 'r1', pid);
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[9], c, 'r2', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[9]::text AND user_id = b;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-9]: the parent''s author got % reply notifications, expected 1', n; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[9]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-9]: the owner got % notifications, expected 1', n; END IF;
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- normalize_country_code(): a free-text region becomes an ISO code, by
+-- exact code or name (English or Spanish, any case, trimmed), else by a
+-- close spelling (pg_trgm similarity > 0.6); anything else is NULL.
+-- Read by visitors without an account (granted to anon).
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+-- A look-alike with a smaller code: an exact name must still win over it.
+INSERT INTO public.iso_countries (code, name_en, name_es) VALUES ('AA', 'Mexicoo', 'Méxicoo');
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+DECLARE r record; bad text[] := '{}'; n int;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('MX', 'MX'), ('mx', 'MX'), (' MX ', 'MX'), ('Mexico', 'MX'), ('  mexico  ', 'MX'), ('México', 'MX'),
+    ('United States', 'US'), ('Estados Unidos', 'US'), ('Brazil', 'BR'), ('Brasil', 'BR'), ('España', 'ES'),
+    ('Perú', 'PE'), ('Peru', 'PE'),
+    ('México DF', 'MX'), ('Argentin', 'AR'),
+    ('xyzzy', NULL), ('not-a-country', NULL), ('Atlantis', NULL), ('', NULL), ('   ', NULL),
+    ('Ciudad de México', NULL)
+  ) v(q, want) LOOP
+    IF public.normalize_country_code(r.q) IS DISTINCT FROM r.want THEN
+      bad := bad || format('%L -> %s (want %s)', r.q, coalesce(public.normalize_country_code(r.q), 'NULL'), coalesce(r.want, 'NULL'));
+    END IF;
+  END LOOP;
+  IF public.normalize_country_code(NULL) IS NOT NULL THEN bad := bad || 'NULL input'::text; END IF;
+  SELECT count(*) INTO n FROM public.iso_countries WHERE public.normalize_country_code(code) IS DISTINCT FROM code;
+  IF n > 0 THEN bad := bad || format('%s codes do not map to themselves', n); END IF;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [country-normalize-1]: %', bad; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- is_first_in_sector(): "first in this area today" is claimed only for the
+-- caller's own observation, only where the 1 km around it holds at least
+-- 50 other public observations (honest-norms, MIN_N_THRESHOLD), and only
+-- when none of them is from the same UTC day. Hidden, unsynced and
+-- farther observations do not count.
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('ec000000-0000-0000-0000-0000000000a1', 'sector-me@test.local'),
+  ('ec000000-0000-0000-0000-0000000000a2', 'sector-other@test.local');
+INSERT INTO public.users (id, username) VALUES
+  ('ec000000-0000-0000-0000-0000000000a1', 'sector_me'),
+  ('ec000000-0000-0000-0000-0000000000a2', 'sector_other')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+VALUES ('ec000000-0000-0000-0001-000000000000', 'ec000000-0000-0000-0000-0000000000a1', '2026-06-10T12:00:00Z',
+        ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326)::geography, 'synced', 'none');
+-- 49 neighbours within 1 km on earlier days, plus same-day ones that must not count:
+-- hidden, not synced, and 2 km away.
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level, hidden)
+SELECT 'ec000000-0000-0000-0000-0000000000a2', '2026-06-01T12:00:00Z'::timestamptz - (i || ' days')::interval,
+       ST_SetSRID(ST_MakePoint(-99.0 + i * 0.00005, 19.0), 4326)::geography, 'synced', 'none', false
+  FROM generate_series(1, 48) i;
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level, hidden) VALUES
+  -- The evening before, in UTC: an earlier day, not today.
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-09T23:59:59Z', ST_SetSRID(ST_MakePoint(-99.0, 18.9995), 4326)::geography, 'synced', 'none', false),
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T08:00:00Z', ST_SetSRID(ST_MakePoint(-99.001, 19.0), 4326)::geography, 'synced', 'none', true),
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T08:00:00Z', ST_SetSRID(ST_MakePoint(-99.001, 19.0), 4326)::geography, 'pending', 'none', false),
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T08:00:00Z', ST_SetSRID(ST_MakePoint(-98.981, 19.0), 4326)::geography, 'synced', 'none', false);
+
+SELECT set_config('request.jwt.claim.sub', 'ec000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test first-in-sector-1: 49 neighbours are too few to claim anything.
+DO $$ BEGIN
+  IF public.is_first_in_sector('ec000000-0000-0000-0001-000000000000') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-1]: claimed "first" with 49 neighbours';
+  END IF;
+END $$;
+RESET ROLE;
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+VALUES ('ec000000-0000-0000-0001-000000000050', 'ec000000-0000-0000-0000-0000000000a2', '2025-01-01T12:00:00Z', ST_SetSRID(ST_MakePoint(-99.0, 19.0005), 4326)::geography, 'synced', 'none');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test first-in-sector-2: at 50, with no countable neighbour today, it is first.
+DO $$ BEGIN
+  IF NOT public.is_first_in_sector('ec000000-0000-0000-0001-000000000000') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-2]: not "first" with 50 neighbours and none today (hidden, unsynced or farther ones counted?)';
+  END IF;
+  -- Another person's observation, alone on its day in the same busy sector:
+  -- the caller is told nothing about it.
+  IF public.is_first_in_sector('ec000000-0000-0000-0001-000000000050') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-2]: answered for another person''s observation';
+  END IF;
+END $$;
+RESET ROLE;
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level)
+VALUES ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T03:00:00Z', ST_SetSRID(ST_MakePoint(-99.002, 19.0), 4326)::geography, 'synced', 'none');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test first-in-sector-3: one public neighbour the same UTC day (03:00, the evening
+-- before in Mexico) and it is not first.
+DO $$ BEGIN
+  IF public.is_first_in_sector('ec000000-0000-0000-0001-000000000000') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-3]: claimed "first" with a neighbour the same day';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Species lists (#875): a public list and its species are readable by
+-- anyone, a private one by its owner only; only the owner writes either.
+-- policy:public.species_lists.species_lists_public_read
+-- policy:public.species_lists.species_lists_owner_write
+-- policy:public.species_list_items.species_list_items_read
+-- policy:public.species_list_items.species_list_items_owner_write
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('ed000000-0000-0000-0000-0000000000a1', 'lists-owner@test.local'),
+  ('ed000000-0000-0000-0000-0000000000a2', 'lists-other@test.local');
+INSERT INTO public.users (id, username) VALUES
+  ('ed000000-0000-0000-0000-0000000000a1', 'lists_owner'),
+  ('ed000000-0000-0000-0000-0000000000a2', 'lists_other')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES
+  ('ed000000-0000-0000-0002-000000000001', 'Listus publicus', 'Plantae'),
+  ('ed000000-0000-0000-0002-000000000002', 'Listus privatus', 'Plantae'),
+  ('ed000000-0000-0000-0002-000000000003', 'Listus novus', 'Plantae');
+INSERT INTO public.species_lists (id, user_id, name_es, slug, visibility) VALUES
+  ('ed000000-0000-0000-0001-000000000001', 'ed000000-0000-0000-0000-0000000000a1', 'Pública', 'publica', 'public'),
+  ('ed000000-0000-0000-0001-000000000002', 'ed000000-0000-0000-0000-0000000000a1', 'Privada', 'privada', 'private');
+INSERT INTO public.species_list_items (list_id, taxon_id) VALUES
+  ('ed000000-0000-0000-0001-000000000001', 'ed000000-0000-0000-0002-000000000001'),
+  ('ed000000-0000-0000-0001-000000000002', 'ed000000-0000-0000-0002-000000000002');
+
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test species-lists-rls-1: a visitor without an account reads the public list and its species only.
+DO $$
+DECLARE n int; m int;
+BEGIN
+  SELECT count(*) INTO n FROM public.species_lists WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  SELECT count(*) INTO m FROM public.species_list_items WHERE list_id::text LIKE 'ed000000-%';
+  IF n <> 1 OR m <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-1]: anon reads % lists and % items, expected 1 and 1', n, m; END IF;
+  BEGIN
+    INSERT INTO public.species_lists (user_id, name_es, slug) VALUES ('ed000000-0000-0000-0000-0000000000a1', 'x', 'x');
+    RAISE EXCEPTION 'FAIL [species-lists-rls-1]: anon created a list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+SELECT set_config('request.jwt.claim.sub', 'ed000000-0000-0000-0000-0000000000a2', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test species-lists-rls-2: another signed-in person reads the same, and changes nothing of the owner's.
+DO $$
+DECLARE n int; m int;
+BEGIN
+  SELECT count(*) INTO n FROM public.species_lists WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  SELECT count(*) INTO m FROM public.species_list_items WHERE list_id::text LIKE 'ed000000-%';
+  IF n <> 1 OR m <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-2]: reads % lists and % items, expected 1 and 1', n, m; END IF;
+  UPDATE public.species_lists SET name_es = 'cambiada' WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-2]: renamed % of another person''s lists', n; END IF;
+  DELETE FROM public.species_list_items WHERE list_id = 'ed000000-0000-0000-0001-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-2]: removed a species from another person''s list'; END IF;
+  BEGIN
+    INSERT INTO public.species_list_items (list_id, taxon_id) VALUES ('ed000000-0000-0000-0001-000000000001', 'ed000000-0000-0000-0002-000000000003');
+    RAISE EXCEPTION 'FAIL [species-lists-rls-2]: added a species to another person''s list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.species_lists (user_id, name_es, slug) VALUES ('ed000000-0000-0000-0000-0000000000a1', 'ajena', 'ajena');
+    RAISE EXCEPTION 'FAIL [species-lists-rls-2]: created a list in another person''s name';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+SELECT set_config('request.jwt.claim.sub', 'ed000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test species-lists-rls-3: the owner reads both lists and writes to them.
+DO $$
+DECLARE n int; m int;
+BEGIN
+  SELECT count(*) INTO n FROM public.species_lists WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  SELECT count(*) INTO m FROM public.species_list_items WHERE list_id::text LIKE 'ed000000-%';
+  IF n <> 2 OR m <> 2 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-3]: the owner reads % lists and % items, expected 2 and 2', n, m; END IF;
+  UPDATE public.species_lists SET name_es = 'Privada 2' WHERE id = 'ed000000-0000-0000-0001-000000000002';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-3]: the owner could not rename their list'; END IF;
+  INSERT INTO public.species_list_items (list_id, taxon_id) VALUES ('ed000000-0000-0000-0001-000000000002', 'ed000000-0000-0000-0002-000000000003');
+  DELETE FROM public.species_list_items WHERE list_id = 'ed000000-0000-0000-0001-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-3]: the owner could not remove a species'; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- observations_material_edit_check(): an edit counts as material (and
+-- sets last_material_edit_at, behind the "Edited after IDs" badge) when
+-- the location moves more than 1 km, observed_at moves more than 24 h
+-- either way, or the primary taxon changes. Smaller edits leave it alone.
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  u CONSTANT uuid := 'ee000000-0000-0000-0000-0000000000a1';
+  obs CONSTANT uuid := 'ee000000-0000-0000-0001-000000000001';
+  base_loc CONSTANT geography := ST_SetSRID(ST_MakePoint(-101.6, 19.5), 4326)::geography;
+  base_at CONSTANT timestamptz := '2026-04-01T12:00:00Z';
+  t1 CONSTANT uuid := 'ee000000-0000-0000-0002-000000000001';
+  t2 CONSTANT uuid := 'ee000000-0000-0000-0002-000000000002';
+  r record; got boolean; bad text[] := '{}';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u, 'material@test.local');
+  INSERT INTO public.users (id, username) VALUES (u, 'material_edit') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES (t1, 'Materia prima', 'Plantae'), (t2, 'Materia secunda', 'Plantae');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id)
+  VALUES (obs, u, base_at, base_loc, 'synced', t1);
+  FOR r IN SELECT * FROM (VALUES
+    ('no change',                    base_loc, base_at, t1, false),
+    ('location ~500 m',              ST_SetSRID(ST_MakePoint(-101.6 + 0.0048, 19.5), 4326)::geography, base_at, t1, false),
+    ('location ~890 m',              ST_SetSRID(ST_MakePoint(-101.6, 19.508), 4326)::geography, base_at, t1, false),
+    ('location ~5 km',               ST_SetSRID(ST_MakePoint(-101.6, 19.545), 4326)::geography, base_at, t1, true),
+    ('observed_at +1 h',             base_loc, base_at + interval '1 hour', t1, false),
+    ('observed_at +24 h exactly',    base_loc, base_at + interval '24 hours', t1, false),
+    ('observed_at +36 h',            base_loc, base_at + interval '36 hours', t1, true),
+    ('observed_at -36 h',            base_loc, base_at - interval '36 hours', t1, true),
+    ('primary taxon changes',        base_loc, base_at, t2, true),
+    ('primary taxon cleared',        base_loc, base_at, NULL::uuid, true),
+    ('location and taxon together',  ST_SetSRID(ST_MakePoint(-101.6, 19.6), 4326)::geography, base_at, t2, true)
+  ) v(label, loc, at, taxon, want) LOOP
+    UPDATE public.observations SET location = base_loc, observed_at = base_at, primary_taxon_id = t1 WHERE id = obs;
+    UPDATE public.observations SET last_material_edit_at = NULL WHERE id = obs;
+    UPDATE public.observations SET location = r.loc, observed_at = r.at, primary_taxon_id = r.taxon WHERE id = obs;
+    SELECT last_material_edit_at IS NOT NULL INTO got FROM public.observations WHERE id = obs;
+    IF got IS DISTINCT FROM r.want THEN bad := bad || format('%s: flagged=%s, want %s', r.label, got, r.want); END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [material-edit-1]: %', bad; END IF;
+END $$;
+ROLLBACK;
