@@ -25,7 +25,7 @@ appears without a chosen level. A row without a position keeps
 | Reader | Reads | After the change |
 |---|---|---|
 | The observer | `get_own_observation_locations()` (owner only) | Exact point, always |
-| Anyone else (signed in or not, followers, credentialed researchers) | `location_public` (column grants deny `location`) | 1 km cell centre by default; exact only when chosen; coarser for protected species |
+| Anyone else (signed in or not, followers, credentialed researchers) | `location_public` (column grants deny `location` and what belongs to it: `altitude_m`, `country_code`, a photo's `gps_*`) | 1 km cell centre by default; exact only when chosen; coarser for protected species |
 | Explore map, recent, species, profile pins/heatmap, share page, atom feed, chat cards | `location_public` | Approximate by default |
 | Places (`observation_place_for`) | the public cell | No fine automatic cell for approximate rows; a place (protected area, state) is linked only if it covers the whole 1 km cell |
 | Projects (`observation_project_for/allowed`) | the public cell for public projects; the point for private ones (owner/members) | A public project smaller than the cell is not linked; a private project of the observer still is |
