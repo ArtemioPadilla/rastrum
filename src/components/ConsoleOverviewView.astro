@@ -94,13 +94,12 @@ const tr = t(lang);
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
-  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { escapeHtml as escHtml } from '../lib/escape';
+  import { logLoadFailure } from '../lib/load-error';
+  import { countOrNull, dash, runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
 
-  function escHtml(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
 
   const section = document.getElementById('admin-overview-section')!;
   const lang = (section.dataset.lang ?? 'en') as string;
@@ -159,13 +158,12 @@ const tr = t(lang);
   const noAlertsHtml = alertsEl.innerHTML;
 
   /** Every part loads on its own; one failed part shows the load error, the rest still show. */
-  async function loadAll() {
-    hideLoadError(loadErrEl);
-    const results = await Promise.allSettled([loadKpis(), loadRecentActivity()]);
-    const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (failed.length === 0) return;
-    for (const f of failed) logLoadFailure('console overview', f.reason);
-    showLoadError(loadErrEl, loadAll);
+  function loadAll() {
+    return runWithRetry(loadErrEl, 'console overview', async () => {
+      const results = await Promise.allSettled([loadKpis(), loadRecentActivity()]);
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    });
   }
 
   async function loadKpis() {
@@ -199,10 +197,7 @@ const tr = t(lang);
 
     // A count that failed to load is unknown ("—"), never 0, and raises no alert.
     let firstError: unknown = null;
-    const known = (r: { count: number | null; error: unknown }): number | null => {
-      if (r.error) { firstError ??= r.error; return null; }
-      return r.count ?? 0;
-    };
+    const known = (r: { count: number | null; error: unknown }) => countOrNull(r, (e) => { firstError ??= e; });
     const totalUsersCount = known(totalUsers);
     const newUsersCount = known(newUsers);
     const totalObsCount = known(totalObs);
@@ -212,7 +207,6 @@ const tr = t(lang);
     const openReportsCount = known(openReports);
     const pendingExpertsCount = known(pendingExperts);
     if (quotaRow.error) firstError ??= quotaRow.error;
-    const fmt = (n: number | null) => (n === null ? '—' : String(n));
 
     // Approximation: rgCount counts research-grade primary identifications,
     // not observations. An obs can have zero identifications, so the strict
@@ -222,13 +216,13 @@ const tr = t(lang);
     const rgPct = totalObsCount === null || rgCount === null ? null
       : totalObsCount > 0 ? Math.round((rgCount / totalObsCount) * 100) : 0;
 
-    setText('admin-kpi-total-users', fmt(totalUsersCount));
-    setText('admin-kpi-new-users', fmt(newUsersCount));
-    setText('admin-kpi-total-obs', fmt(totalObsCount));
-    setText('admin-kpi-sync-fail', fmt(syncFailCount));
-    setText('admin-kpi-active-bans', fmt(activeBansCount));
-    setText('admin-kpi-open-reports', fmt(openReportsCount));
-    setText('admin-kpi-pending-experts', fmt(pendingExpertsCount));
+    setText('admin-kpi-total-users', dash(totalUsersCount));
+    setText('admin-kpi-new-users', dash(newUsersCount));
+    setText('admin-kpi-total-obs', dash(totalObsCount));
+    setText('admin-kpi-sync-fail', dash(syncFailCount));
+    setText('admin-kpi-active-bans', dash(activeBansCount));
+    setText('admin-kpi-open-reports', dash(openReportsCount));
+    setText('admin-kpi-pending-experts', dash(pendingExpertsCount));
     setText('admin-kpi-rg-pct', rgPct === null ? '—' : `${rgPct}%`);
 
     const numBase = 'text-2xl font-semibold';
@@ -345,12 +339,5 @@ const tr = t(lang);
     }).join('');
   }
 
-  function start() {
-    hideLoadError(document.getElementById('admin-overview-init-error'));
-    init().catch((err) => {
-      logLoadFailure('console overview', err);
-      showLoadError(document.getElementById('admin-overview-init-error'), start);
-    });
-  }
-  start();
+  void runWithRetry(document.getElementById('admin-overview-init-error'), 'console overview', init);
 </script>
