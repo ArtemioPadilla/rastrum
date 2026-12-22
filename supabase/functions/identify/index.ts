@@ -30,8 +30,8 @@
  *   PLANTNET_API_KEY        PlantNet v2 API (optional — no-op if unset)
  *   SUPABASE_SERVICE_ROLE_KEY  Write-path for identifications rows + sponsorship lookups
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   resolveSponsorship,
   decryptCredential,
@@ -53,6 +53,7 @@ import {
 import { recordFunctionError, reportFunctionError } from '../_shared/error-reporter.ts';
 import { defaultClaudeModel } from '../_shared/model-config.ts';
 import { checkAnonRateLimit } from '../_shared/anon-rate-limit.ts';
+import { coarsePoint } from '../_shared/coarse-point.ts';
 import { fetchImageBytes, IMAGE_FETCH_HINT, ImageFetchError, imageHostPolicy } from './image-fetch.ts';
 import { GUEST_LIMIT_PER_HOUR, GUEST_LIMIT_WINDOW_SEC, needsAnonRateLimit } from './anon-limit-policy.ts';
 
@@ -264,8 +265,8 @@ async function callPlantNet(
 // ─────────────── runner: Claude Haiku vision ───────────────
 
 interface ClaudeContext {
-  lat?: number;
-  lng?: number;
+  /** Already coarse: the provider is a third party and never gets the precise point. */
+  place?: { lat: number; lng: number };
   /** When set, overrides the credential.kind → provider mapping. Used
    *  for sponsored / pool calls where the provider/model came from
    *  the sponsor_credentials row. */
@@ -335,8 +336,8 @@ async function callViaProvider(
 
   const userText = context.plantnet_candidates?.length
     ? `PlantNet suggests: ${context.plantnet_candidates.join(', ')}. Confirm or correct.`
-    : (context.lat && context.lng)
-      ? `Location: ${context.lat}, ${context.lng}. Identify this species.`
+    : context.place
+      ? `Approximate location: ${context.place.lat}, ${context.place.lng}. Identify this species.`
       : 'Identify this species.';
 
   let provider;
@@ -842,8 +843,9 @@ export async function handler(req: Request): Promise<Response> {
   let providerUsed: string | null = null;
 
   const claudeContext: Omit<ClaudeContext, 'credential' | 'resolvedCredential'> = {
-    lat: body.location?.lat,
-    lng: body.location?.lng,
+    place: Number.isFinite(body.location?.lat) && Number.isFinite(body.location?.lng)
+      ? coarsePoint(body.location!)
+      : undefined,
     crop_bbox: body.crop_bbox,
   };
 

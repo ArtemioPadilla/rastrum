@@ -61,7 +61,7 @@
  * GC_DRY_RUN, GC_MAX_DELETES (1..500), GC_ORPHAN_MIN_AGE_DAYS (>= 7).
  */
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import {

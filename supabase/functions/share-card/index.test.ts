@@ -14,7 +14,7 @@
  * The DB-backed rendering paths are skipped here; covered by the e2e
  * locale-neutral share-obs smoke test in tests/e2e/smoke.spec.ts.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 function withEnv(): void {
