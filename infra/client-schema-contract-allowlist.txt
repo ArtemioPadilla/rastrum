@@ -15,8 +15,6 @@ src/components/SuggestIdModal.astro | unknown-column | user_streaks.current_stre
 src/lib/pool-analytics.ts | unknown-rpc | pool_unique_users   # RPC not in the schema
 src/lib/share-obs/best-shot.ts | unknown-relation | reactions   # table is observation_reactions / identification_reactions
 supabase/functions/_shared/sponsorship.ts | unknown-column | users.email   # email lives in auth.users, not public.users
-supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license   # column is on users (observer_license), observations has license
-supabase/functions/admin/handlers/observation-license-override.ts | unknown-column | observations.observer_license (update)   # column is on users (observer_license), observations has license
 supabase/functions/generate-wrapped/index.ts | unknown-column | taxa.thumbnail_url   # column not in taxa
 supabase/functions/generate-wrapped/index.ts | unknown-embed | observations -> observation_photos   # no such relation (media_files)
 supabase/functions/generate-wrapped/index.ts | unknown-relation | export_jobs   # table not in the schema
