@@ -131,7 +131,7 @@ export async function handler(req: Request): Promise<Response> {
     // handler's Zod schema — the schema may reject unknown keys.
     const cleanPayload = stripViaProposal(payload);
     const parsed = handler.payloadSchema.safeParse(cleanPayload);
-    if (!parsed.success) return json({ error: 'invalid payload', issues: parsed.error.issues }, 400);
+    if (!parsed.success) return json({ error: 'invalid payload', issues: parsed.error.issues }, 400, req);
 
     const result = await handler.execute(admin, parsed.data, actor, reason);
 
