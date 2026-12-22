@@ -10,8 +10,16 @@ const MONDAY_14_MX = new Date('2026-12-21T20:00:00Z');
 const UID = '22222222-2222-4222-8222-222222222222';
 const LATE = '33333333-3333-4333-8333-333333333333';
 
-interface World { flag: boolean | null }
-interface Trace { rpc: number; sends: Array<{ to: string; html: string }>; marked: string[] }
+interface World {
+  flag: boolean | null;
+  /** Recipients whose claim another run already took. */
+  claimedElsewhere?: string[];
+  /** Resend answers with this status (default 200). */
+  resendStatus?: number;
+  /** Extra due recipients. */
+  more?: number;
+}
+interface Trace { rpc: number; sends: Array<{ to: string; html: string }>; marked: string[]; released: string[]; resendCalls: number }
 
 async function run(world: World, now = MONDAY_14_MX): Promise<{ status: number; body: Record<string, unknown>; t: Trace }> {
   for (const [k, v] of Object.entries({
@@ -19,7 +27,7 @@ async function run(world: World, now = MONDAY_14_MX): Promise<{ status: number; 
     SUPABASE_SERVICE_ROLE_KEY: 'svc', RESEND_API_KEY: 'resend-test-placeholder',
   })) Deno.env.set(k, v);
   const { runDigest } = await import('./index.ts');
-  const t: Trace = { rpc: 0, sends: [], marked: [] };
+  const t: Trace = { rpc: 0, sends: [], marked: [], released: [], resendCalls: 0 };
   const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'content-type': 'application/json' } });
   const original = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -27,7 +35,9 @@ async function run(world: World, now = MONDAY_14_MX): Promise<{ status: number; 
     const url = new URL(req.url);
     const p = url.pathname;
     if (url.host === 'api.resend.com') {
+      t.resendCalls++;
       const b = await req.json();
+      if ((world.resendStatus ?? 200) !== 200) return json({ message: 'limit' }, world.resendStatus);
       t.sends.push({ to: Array.isArray(b.to) ? b.to.join(',') : b.to, html: b.html });
       return json({ id: 'e1' });
     }
@@ -36,11 +46,26 @@ async function run(world: World, now = MONDAY_14_MX): Promise<{ status: number; 
       t.rpc++;
       return json([
         { id: UID, display_name: 'Ana', email: 'ana@example.test', preferred_language: 'es', country_code: 'MX', timezone: 'America/Mexico_City', last_digest_sent_at: null },
+        ...Array.from({ length: world.more ?? 0 }, (_, i) => ({
+          id: `44444444-4444-4444-8444-00000000000${i}`, display_name: 'X', email: `x${i}@example.test`, preferred_language: 'en',
+          country_code: null, timezone: 'America/Mexico_City', last_digest_sent_at: null,
+        })),
         // Same hour, but already sent today: not due.
         { id: LATE, display_name: 'Bo', email: 'bo@example.test', preferred_language: 'en', country_code: null, timezone: 'America/Mexico_City', last_digest_sent_at: '2026-12-21T19:00:00Z' },
       ]);
     }
-    if (p === '/rest/v1/users' && req.method === 'PATCH') { t.marked.push(url.searchParams.get('id') ?? ''); return new Response(null, { status: 204 }); }
+    if (p === '/rest/v1/users' && req.method === 'PATCH') {
+      const id = (url.searchParams.get('id') ?? '').replace(/^eq\./, '');
+      if (url.searchParams.has('select')) {
+        // The claim: conditional on last_digest_sent_at (or=...).
+        if (!url.searchParams.get('or')?.includes('last_digest_sent_at.is.null')) throw new Error('claim without condition');
+        if (world.claimedElsewhere?.includes(id)) return json([]);
+        t.marked.push(id);
+        return json([{ id }]);
+      }
+      t.released.push(id);
+      return new Response(null, { status: 204 });
+    }
     if (p === '/rest/v1/observations' && (req.method === 'HEAD' || url.searchParams.get('select')?.startsWith('id,') === false && req.headers.get('prefer')?.includes('count'))) {
       return new Response(null, { status: 200, headers: { 'content-range': '*/7' } });
     }
@@ -80,7 +105,23 @@ Deno.test({ name: 'weekly-digest: flag on sends one digest per due recipient, wi
   assert(t.sends[0].html.includes(`/es/cancelar-suscripcion/?uid=${UID}&amp;token=`));
   assert(!t.sends[0].html.includes('PLACEHOLDER'));
   assert(t.sends[0].html.includes('Quercus rugosa'));
-  assertEquals(t.marked, [`eq.${UID}`]);
+  assertEquals(t.marked, [UID]);
+  assertEquals(t.released, []);
+} });
+
+Deno.test({ name: 'weekly-digest: a recipient another run already claimed is not sent', ...opts, fn: async () => {
+  const { body, t } = await run({ flag: true, claimedElsewhere: [UID] });
+  assertEquals(body.sent, 0);
+  assertEquals(t.resendCalls, 0);
+} });
+
+Deno.test({ name: 'weekly-digest: a failed send releases the claim, and a 429 stops the run', ...opts, fn: async () => {
+  const failed = await run({ flag: true, resendStatus: 500 });
+  assertEquals(failed.body.sent, 0);
+  assertEquals(failed.t.released, [`eq.${UID}`].map((s) => s.replace(/^eq\./, '')));
+  const limited = await run({ flag: true, resendStatus: 429, more: 3 });
+  assertEquals(limited.t.resendCalls, 1); // stopped after the first 429
+  assertEquals(limited.body.failed, 1);
 } });
 
 Deno.test({ name: 'weekly-digest: outside Monday 14:00 local nobody is sent', ...opts, fn: async () => {

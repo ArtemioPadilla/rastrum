@@ -36,15 +36,3 @@ export async function verifyUnsubscribeToken(uid: string, token: string, secret:
 export function unsubscribeUrl(lang: 'en' | 'es', uid: string, token: string): string {
   return `https://rastrum.org${UNSUBSCRIBE_PATHS[lang]}?uid=${encodeURIComponent(uid)}&token=${encodeURIComponent(token)}`;
 }
-
-/** notification_prefs with the weekly-digest email toggle off and every
- *  other preference kept. */
-export function withDigestOff(prefs: unknown): Record<string, unknown> {
-  const base = prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? { ...(prefs as Record<string, unknown>) } : {};
-  const email = base.email && typeof base.email === 'object' && !Array.isArray(base.email)
-    ? { ...(base.email as Record<string, unknown>) }
-    : {};
-  email.weekly_digest = false;
-  base.email = email;
-  return base;
-}

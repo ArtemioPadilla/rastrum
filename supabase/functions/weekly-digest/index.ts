@@ -23,7 +23,7 @@ import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';
 import { signUnsubscribeToken } from '../_shared/unsubscribe-token.ts';
-import { isDigestDue, observationShareUrl } from './schedule.ts';
+import { isDigestDue, MIN_DAYS_BETWEEN_DIGESTS, observationShareUrl } from './schedule.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import { checkResendBudget, emailErrorCode, recordResendSends } from '../_shared/email-budget.ts';
 
@@ -219,6 +219,24 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
       const finalHtml = rendered.html.replace(/PLACEHOLDER/g, unsubToken);
       const finalText = rendered.text.replace(/PLACEHOLDER/g, unsubToken);
 
+      // Claim the send first: mark last_digest_sent_at only if it is still
+      // older than six days. A run that cannot claim (another run did, or
+      // the mark failed) sends nothing, so retries can never send twice.
+      const claimAt = new Date().toISOString();
+      const claimBefore = new Date(now.getTime() - MIN_DAYS_BETWEEN_DIGESTS * 24 * 60 * 60 * 1000).toISOString();
+      const { data: claimed, error: claimError } = await db
+        .from('users')
+        .update({ last_digest_sent_at: claimAt })
+        .eq('id', u.id)
+        .or(`last_digest_sent_at.is.null,last_digest_sent_at.lt."${claimBefore}"`)
+        .select('id');
+      if (claimError) {
+        failed++;
+        failureCodes.claim_failed = (failureCodes.claim_failed ?? 0) + 1;
+        continue;
+      }
+      if (!claimed || claimed.length === 0) continue;
+
       const result = await sendEmail({
         to: u.email,
         subject: rendered.subject,
@@ -228,15 +246,19 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
 
       if (result.ok) {
         sent++;
-        // Update last_digest_sent_at
-        await db
-          .from('users')
-          .update({ last_digest_sent_at: new Date().toISOString() })
-          .eq('id', u.id);
-      } else if (!result.skipped) {
-        failed++;
-        const code = emailErrorCode(result.error);
-        failureCodes[code] = (failureCodes[code] ?? 0) + 1;
+      } else {
+        // Not sent: release the claim so the next hour retries (only if it
+        // is still ours).
+        await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
+          .eq('id', u.id).eq('last_digest_sent_at', claimAt);
+        if (!result.skipped) {
+          failed++;
+          const code = emailErrorCode(result.error);
+          failureCodes[code] = (failureCodes[code] ?? 0) + 1;
+          // Over Resend's quota or rate limit: the rest of this run would
+          // fail the same way. Stop; the next hour retries.
+          if (code === 'resend_429') break;
+        }
       }
     } catch {
       // Counts and codes only: no recipient ids or addresses in logs.

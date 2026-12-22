@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import {
   signUnsubscribeToken,
   UNSUBSCRIBE_PATHS,
-  withDigestOff,
   unsubscribeUrl,
   verifyUnsubscribeToken,
 } from '../../supabase/functions/_shared/unsubscribe-token';
@@ -48,13 +47,6 @@ describe('unsubscribe token', () => {
     expect(unsubscribeUrl('es', UID, 'abc')).toBe(`https://rastrum.org/es/cancelar-suscripcion/?uid=${UID}&token=abc`);
   });
 
-  it('turns off only the weekly-digest toggle, keeping other preferences', () => {
-    expect(withDigestOff({ push: { a: true }, email: { badge_unlock: true, weekly_digest: true } }))
-      .toEqual({ push: { a: true }, email: { badge_unlock: true, weekly_digest: false } });
-    expect(withDigestOff(null)).toEqual({ email: { weekly_digest: false } });
-    expect(withDigestOff({ email: 'x' })).toEqual({ email: { weekly_digest: false } });
-  });
-
   it('the page accepts only a well-formed uid + token', async () => {
     const tok = await signUnsubscribeToken(UID, 'x');
     expect(parseUnsubscribeParams(`?uid=${UID}&token=${tok}`)).toEqual({ uid: UID, token: tok });
@@ -72,7 +64,7 @@ describe('wiring', () => {
     const fn = read('supabase/functions/email-unsubscribe/index.ts');
     const get = fn.indexOf("if (req.method === 'GET')");
     const post = fn.indexOf("if (req.method !== 'POST')");
-    const update = fn.indexOf(".update({ notification_prefs: prefs })");
+    const update = fn.indexOf("db.rpc('digest_unsubscribe', { p_uid: uid })");
     expect(get).toBeGreaterThan(-1);
     expect(post).toBeGreaterThan(get);
     expect(update).toBeGreaterThan(post);

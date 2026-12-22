@@ -455,6 +455,32 @@ BEGIN
   ASSERT n = 2, format('digest_recipients: weekly_digest=true should be included, got %s', n);
 END $$;
 
+-- digest_unsubscribe(): turns off only the weekly-digest email toggle,
+-- keeping every other preference; false for an unknown user.
+DO $$
+DECLARE
+  p jsonb;
+BEGIN
+  UPDATE public.users SET notification_prefs = '{"push":{"streak_reminder":false},"email":{"badge_unlock":true}}'::jsonb
+   WHERE id = 'dddddddd-0000-0000-0000-000000000001';
+  ASSERT public.digest_unsubscribe('dddddddd-0000-0000-0000-000000000001') = true, 'digest_unsubscribe should report the update';
+  SELECT notification_prefs INTO p FROM public.users WHERE id = 'dddddddd-0000-0000-0000-000000000001';
+  ASSERT p = '{"push":{"streak_reminder":false},"email":{"badge_unlock":true,"weekly_digest":false}}'::jsonb,
+    format('digest_unsubscribe changed more than the toggle: %s', p);
+  -- Then digest_recipients leaves them out.
+  ASSERT NOT EXISTS (SELECT 1 FROM public.digest_recipients() WHERE id = 'dddddddd-0000-0000-0000-000000000001'),
+    'an unsubscribed user must not be a digest recipient';
+  -- A non-object "email" value is replaced, not an error.
+  UPDATE public.users SET notification_prefs = '{"email":"x"}'::jsonb WHERE id = 'dddddddd-0000-0000-0000-000000000003';
+  PERFORM public.digest_unsubscribe('dddddddd-0000-0000-0000-000000000003');
+  SELECT notification_prefs INTO p FROM public.users WHERE id = 'dddddddd-0000-0000-0000-000000000003';
+  ASSERT p = '{"email":{"weekly_digest":false}}'::jsonb, format('unexpected prefs %s', p);
+  ASSERT public.digest_unsubscribe('dddddddd-0000-0000-0000-00000000ffff') = false, 'unknown user: false';
+  -- Not callable by signed-in users or anon.
+  ASSERT NOT has_function_privilege('authenticated', 'public.digest_unsubscribe(uuid)', 'EXECUTE'), 'authenticated must not execute digest_unsubscribe';
+  ASSERT NOT has_function_privilege('anon', 'public.digest_unsubscribe(uuid)', 'EXECUTE'), 'anon must not execute digest_unsubscribe';
+END $$;
+
 -- The weekly digest ships off.
 DO $$
 BEGIN

@@ -13396,6 +13396,33 @@ $$;
 REVOKE ALL    ON FUNCTION public.digest_recipients() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.digest_recipients() TO service_role;
 
+-- Unsubscribe link (email-unsubscribe, after the HMAC check): turn off only
+-- the "Weekly digest" email toggle that Profile → Notifications shows, in
+-- one statement, so a concurrent settings write cannot lose it half-way and
+-- no other preference changes. Returns false when the user does not exist.
+CREATE OR REPLACE FUNCTION public.digest_unsubscribe(p_uid uuid)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  WITH done AS (
+    UPDATE public.users
+       SET notification_prefs = jsonb_set(
+             CASE WHEN jsonb_typeof(notification_prefs -> 'email') = 'object'
+                  THEN notification_prefs
+                  ELSE jsonb_set(COALESCE(notification_prefs, '{}'::jsonb), '{email}', '{}'::jsonb, true)
+             END,
+             '{email,weekly_digest}', 'false'::jsonb, true)
+     WHERE id = p_uid
+    RETURNING 1
+  )
+  SELECT EXISTS (SELECT 1 FROM done)
+$$;
+
+REVOKE ALL    ON FUNCTION public.digest_unsubscribe(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.digest_unsubscribe(uuid) TO service_role;
+
 -- ============================================================
 -- #866 — Streak freeze / skip-day mechanic
 -- ============================================================
@@ -15085,6 +15112,7 @@ BEGIN
     'public.observation_project_for(uuid,text,geography)',
     'public.observation_project_allowed(uuid,uuid,text,geography)',
     'public.prune_orphan_auto_places(uuid)',
+    'public.digest_unsubscribe(uuid)',
     'public.add_karma_simple(uuid,numeric,text)',
     'public.award_pool_donation_karma()',
     'public.award_sponsor_karma()',
