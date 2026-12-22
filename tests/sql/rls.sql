@@ -4643,3 +4643,210 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Who reads comments and reactions.
+--   * Anyone, signed in or not, on an observation they can see (synced, not
+--     hidden, not fully obscured, observations facet open to them or they
+--     collaborate), except rows by someone either has blocked.
+--   * The observer: every comment on their own observation, and reactions
+--     except across a block.
+--   * Moderators and admins: every comment; a comment's author: their own.
+-- policy:public.observation_comments.comments_public_read
+-- policy:public.observation_comments.comments_mod_read
+-- policy:public.observation_reactions.obsreact_read
+-- policy:public.photo_reactions.photoreact_read
+-- policy:public.identification_reactions.idreact_read
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+DECLARE
+  o  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a1';  -- observer, observations public
+  v  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a2';  -- a signed-in reader
+  p  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a3';  -- observations private
+  bk CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a4';  -- blocked v
+  bd CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a5';  -- blocked by v
+  a  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a6';  -- writes everywhere
+  z  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a7';  -- blocked by the observer
+  k  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a8';  -- collaborator of p
+  m  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a9';  -- moderator
+  rs CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000b1';  -- credentialed researcher
+  d  uuid;
+BEGIN
+  INSERT INTO auth.users (id, email)
+  SELECT x, 'reads-' || x || '@example.test' FROM unnest(ARRAY[o, v, p, bk, bd, a, z, k, m, rs]) x
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username)
+  SELECT x, 'rd_' || substr(x::text, 35, 2) FROM unnest(ARRAY[o, v, p, bk, bd, a, z, k, m, rs]) x
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"observations":"public"}' WHERE id = o;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"observations":"private"}' WHERE id = p;
+  INSERT INTO public.user_roles (user_id, role, granted_at) VALUES (m, 'moderator', now()), (rs, 'researcher', now()) ON CONFLICT DO NOTHING;
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+  VALUES (k, p, 'collaborator', 'accepted', now());
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (bk, v), (v, bd), (o, z);
+
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level) VALUES
+    ('e9000000-0000-0000-0000-00000000d001', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d002', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d003', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'full'),
+    ('e9000000-0000-0000-0000-00000000d004', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'pending', 'none'),
+    ('e9000000-0000-0000-0000-00000000d005', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d006', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d007', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'pending', 'none'),
+    ('e9000000-0000-0000-0000-00000000d008', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'full');
+  UPDATE public.observations SET hidden = true, hidden_reason = 'test', hidden_at = now()
+   WHERE id IN ('e9000000-0000-0000-0000-00000000d002', 'e9000000-0000-0000-0000-00000000d006');
+  UPDATE public.observations SET obscure_level = 'full'
+   WHERE id IN ('e9000000-0000-0000-0000-00000000d003', 'e9000000-0000-0000-0000-00000000d008');
+  INSERT INTO public.media_files (id, observation_id, media_type, url) VALUES
+    ('e9000000-0000-0000-0000-00000000f001', 'e9000000-0000-0000-0000-00000000d001', 'photo', 'https://media.example/rd1.jpg'),
+    ('e9000000-0000-0000-0000-00000000f002', 'e9000000-0000-0000-0000-00000000d002', 'photo', 'https://media.example/rd2.jpg');
+  INSERT INTO public.identifications (id, observation_id, scientific_name, confidence, source, is_primary) VALUES
+    ('e9000000-0000-0000-0000-00000000b001', 'e9000000-0000-0000-0000-00000000d001', 'Legibilis visibilis', 0.9, 'human', true),
+    ('e9000000-0000-0000-0000-00000000b002', 'e9000000-0000-0000-0000-00000000d002', 'Legibilis occultus', 0.9, 'human', true);
+
+  -- a writes on every observation, photo and identification.
+  FOR d IN SELECT id FROM public.observations WHERE id::text LIKE 'e9000000-%' LOOP
+    INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (d, a, 'by a');
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind) VALUES (d, a, 'fave');
+  END LOOP;
+  INSERT INTO public.photo_reactions (media_file_id, user_id, kind) VALUES
+    ('e9000000-0000-0000-0000-00000000f001', a, 'fave'), ('e9000000-0000-0000-0000-00000000f002', a, 'fave');
+  INSERT INTO public.identification_reactions (identification_id, user_id, kind) VALUES
+    ('e9000000-0000-0000-0000-00000000b001', a, 'agree_id'), ('e9000000-0000-0000-0000-00000000b002', a, 'agree_id');
+  -- On the public observation, also bk, bd and z; and a removed comment.
+  INSERT INTO public.observation_comments (observation_id, author_id, body)
+  SELECT 'e9000000-0000-0000-0000-00000000d001', x, 'by ' || x FROM unnest(ARRAY[bk, bd, z]) x;
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  SELECT 'e9000000-0000-0000-0000-00000000d001', x, 'fave' FROM unnest(ARRAY[bk, bd, z]) x;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, deleted_at)
+  VALUES ('e9000000-0000-0000-0000-00000000d001', a, 'removed', now());
+END $$;
+
+-- What the current role reads: "<observation suffix>:<author suffix>" per
+-- table, sorted, so each case is one comparison.
+CREATE FUNCTION pg_temp.rd_seen(p_table text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r text;
+BEGIN
+  IF p_table = 'comments' THEN
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(observation_id::text, 1) || ':' || right(author_id::text, 1)
+             || CASE WHEN deleted_at IS NOT NULL THEN 'x' ELSE '' END AS x
+        FROM public.observation_comments WHERE observation_id::text LIKE 'e9000000-%') q;
+  ELSIF p_table = 'reactions' THEN
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(observation_id::text, 1) || ':' || right(user_id::text, 1) AS x
+        FROM public.observation_reactions WHERE observation_id::text LIKE 'e9000000-%') q;
+  ELSIF p_table = 'photo' THEN
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(media_file_id::text, 1) AS x
+        FROM public.photo_reactions WHERE media_file_id::text LIKE 'e9000000-%') q;
+  ELSE
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(identification_id::text, 1) AS x
+        FROM public.identification_reactions WHERE identification_id::text LIKE 'e9000000-%') q;
+  END IF;
+  RETURN coalesce(r, '');
+END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.rd_seen(text) TO anon, authenticated;
+
+CREATE FUNCTION pg_temp.rd_expect(p_case text, p_table text, p_want text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF pg_temp.rd_seen(p_table) IS DISTINCT FROM p_want THEN
+    RAISE EXCEPTION 'FAIL [%]: % read %, expected %', p_case, p_table, pg_temp.rd_seen(p_table), p_want;
+  END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.rd_expect(text, text, text) TO anon, authenticated;
+
+-- Test rd-1: a visitor reads everything on the public observation only.
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-1', 'comments', '1:4,1:5,1:6,1:7');
+SELECT pg_temp.rd_expect('rd-1', 'reactions', '1:4,1:5,1:6,1:7');
+SELECT pg_temp.rd_expect('rd-1', 'photo', '1');
+SELECT pg_temp.rd_expect('rd-1', 'ident', '1');
+RESET ROLE;
+
+-- Test rd-2: a signed-in reader, the same less anyone blocked either way;
+-- nothing on hidden, fully obscured, unsynced or private observations.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a2', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-2', 'comments', '1:6,1:7');
+SELECT pg_temp.rd_expect('rd-2', 'reactions', '1:6,1:7');
+SELECT pg_temp.rd_expect('rd-2', 'photo', '1');
+SELECT pg_temp.rd_expect('rd-2', 'ident', '1');
+RESET ROLE;
+
+-- Test rd-3: the observer reads every comment on their observations, and
+-- reactions except from someone they blocked.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-3', 'comments', '1:4,1:5,1:6,1:7,2:6,3:6,4:6');
+SELECT pg_temp.rd_expect('rd-3', 'reactions', '1:4,1:5,1:6,2:6,3:6,4:6');
+SELECT pg_temp.rd_expect('rd-3', 'photo', '1,2');
+SELECT pg_temp.rd_expect('rd-3', 'ident', '1,2');
+RESET ROLE;
+
+-- Test rd-4: a collaborator also reads an observation whose observations
+-- facet is private, but not that member's hidden, unsynced or fully
+-- obscured ones; and writes only where they read.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a8', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-4', 'comments', '1:4,1:5,1:6,1:7,5:6');
+SELECT pg_temp.rd_expect('rd-4', 'reactions', '1:4,1:5,1:6,1:7,5:6');
+DO $$
+BEGIN
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('e9000000-0000-0000-0000-00000000d005', 'e9000000-0000-0000-0000-0000000000a8', 'helpful');
+  BEGIN
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+    VALUES ('e9000000-0000-0000-0000-00000000d008', 'e9000000-0000-0000-0000-0000000000a8', 'helpful');
+    RAISE EXCEPTION 'FAIL [rd-4]: a collaborator reacted to a fully obscured observation they cannot read';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Test rd-5: a moderator reads every comment, removed ones included;
+-- reactions as anyone else.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a9', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-5', 'comments', '1:4,1:5,1:6,1:6x,1:7,2:6,3:6,4:6,5:6,6:6,7:6,8:6');
+SELECT pg_temp.rd_expect('rd-5', 'reactions', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+-- Test rd-5b: a credentialed researcher also reads comments on synced,
+-- visible observations whatever their obscuring or facet, but not on hidden
+-- or unsynced ones, nor removed ones; reactions as anyone else.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000b1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-5b', 'comments', '1:4,1:5,1:6,1:7,3:6,5:6,8:6');
+SELECT pg_temp.rd_expect('rd-5b', 'reactions', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+-- Test rd-6: an author reads their own comments wherever they are, and
+-- reactions as anyone else.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a6', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-6', 'comments', '1:4,1:5,1:6,1:6x,1:7,2:6,3:6,4:6,5:6,6:6,7:6,8:6');
+SELECT pg_temp.rd_expect('rd-6', 'reactions', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+-- Test rd-7: someone blocked by a commenter does not read them, and the
+-- commenter does not read the one they blocked.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a4', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-7', 'comments', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+ROLLBACK;
