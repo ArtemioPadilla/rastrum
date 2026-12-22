@@ -1,21 +1,26 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import type { CascadeAttemptEvent, CascadeOptions } from '../../src/lib/identifiers/cascade';
+import type { IdentifyInput } from '../../src/lib/identifiers/types';
 
-// Verifies the state-mapping function used by startCascadeWithGraph (#592).
-// We reach into pipeline-engine via a structural duplicate; the real
-// function is unexported. The mapping is small and stable enough that
-// keeping the test pure-functional avoids importing onnxruntime/dexie.
+// Each identifier reports one attempt state; startCascadeWithGraph (#592)
+// turns each into a graph node.
+const attempts: CascadeAttemptEvent[] = [
+  { id: 'starting-id', state: 'starting' },
+  { id: 'accepted-id', state: 'accepted' },
+  { id: 'rejected-id', state: 'rejected' },
+  { id: 'failed-id', state: 'failed', error: 'boom' },
+  { id: 'skipped-id', state: 'skipped' },
+  { id: 'filtered-id', state: 'filtered', reason: 'not a bird' },
+];
 
-function attemptStateToNodeState(state: string): string {
-  switch (state) {
-    case 'starting':  return 'running';
-    case 'accepted':  return 'done';
-    case 'rejected':  return 'rejected';
-    case 'failed':    return 'failed';
-    case 'skipped':   return 'skipped';
-    case 'filtered':  return 'aborted';
-  }
-  return 'pending';
-}
+vi.mock('../../src/lib/identifiers', () => ({
+  runCascade: async (_input: IdentifyInput, options: CascadeOptions) => {
+    for (const ev of attempts) options.onAttempt?.(ev);
+    return { best: null, attempts: [] };
+  },
+}));
+
+const { startCascadeWithGraph } = await import('../../src/lib/pipeline-engine');
 
 describe('pipeline-engine: attempt → node state map (#592)', () => {
   it.each([
@@ -25,7 +30,14 @@ describe('pipeline-engine: attempt → node state map (#592)', () => {
     ['failed',   'failed'],
     ['skipped',  'skipped'],
     ['filtered', 'aborted'],
-  ])('%s → %s', (a, b) => {
-    expect(attemptStateToNodeState(a)).toBe(b);
+  ])('%s → %s', async (attempt, nodeState) => {
+    const { nodes } = await startCascadeWithGraph({
+      fileId: 'f1',
+      input: {} as IdentifyInput,
+      options: { media: 'photo' },
+      baseNodes: [],
+    });
+    const node = nodes.find((n) => n.id === `identify-f1-${attempt}-id`);
+    expect(node?.state).toBe(nodeState);
   });
 });

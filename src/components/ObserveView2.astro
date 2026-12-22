@@ -365,6 +365,7 @@ const weathers = WEATHERS;
 import type { PipelineFile, PipelineNode, PipelineState } from '../lib/pipeline-engine';
 import {
   triageFile, buildGraph, savePipelineState, loadPipelineState,
+  pipelineCanResume, skipPipeline,
 } from '../lib/pipeline-engine';
 import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
@@ -811,7 +812,7 @@ const idCard          = document.getElementById('obs2-id-card');
 (async () => {
   try {
     const db = await loadPipelineState('__latest__');
-    if (db && db.status !== 'done' && db.status !== 'failed') {
+    if (db && pipelineCanResume(db.status)) {
       resumeBanner?.classList.remove('hidden');
       document.getElementById('obs2-resume-btn')?.addEventListener('click', () => {
         resumePipeline(db);
@@ -1333,8 +1334,7 @@ window.addEventListener('rastrum:why-this-species-report', () => {
 // ── Identify mode: skip save ──────────────────────────────────────────────
 // Pipeline escape hatch: "Skip identification and continue"
 pipelineSkipBtn?.addEventListener('click', () => {
-  if (pipelineState.status === 'processing') {
-    pipelineState.status = 'failed';
+  if (skipPipeline(pipelineState)) {
     void savePipelineState(pipelineState).catch(() => {});
   }
   pipelineEscape?.classList.add('hidden');
@@ -1602,7 +1602,7 @@ async function resumePipeline(state: PipelineState) {
   updatePipelineUI();
   startGPS();
 
-  if (state.status !== 'done' && state.status !== 'failed') {
+  if (pipelineCanResume(state.status)) {
     // #783: same try/catch as files-dropped handler — always show post-form
     // on pipeline error so the user can still save manually.
     // #786: don't retry when prior status is 'failed' — a persistent

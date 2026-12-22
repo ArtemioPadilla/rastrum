@@ -4,10 +4,11 @@
  * award-badges, recompute-user-stats, plantnet-monitor, and streak-push
  * from unauthenticated POST requests.
  *
- * Note: requireCronSecret uses Deno.env — we mock it via vi.stubGlobal.
+ * requireCronSecret reads Deno.env at call time; it is stubbed below.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { requireCronSecret } from '../../supabase/functions/_shared/cron-auth';
 
 // ── Mock Deno.env since this runs in Node/Vitest ──────────────────────────────
 
@@ -18,18 +19,6 @@ vi.stubGlobal('Deno', {
     get: (key: string) => mockEnv[key],
   },
 });
-
-// ── Import after stub is set up ───────────────────────────────────────────────
-
-// We inline the function here since it's Deno-only source and can't be
-// directly imported in Node. The logic is simple enough to test as-is.
-function requireCronSecret(req: Request): Response | null {
-  const expected = mockEnv['CRON_SECRET'];
-  const got = req.headers.get('x-cron-secret');
-  if (!expected) return new Response('CRON_SECRET unset on EF', { status: 500 });
-  if (got !== expected) return new Response('forbidden', { status: 403 });
-  return null;
-}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
