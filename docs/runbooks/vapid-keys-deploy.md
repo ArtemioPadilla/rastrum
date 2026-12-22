@@ -181,7 +181,7 @@ self.addEventListener('push', (event) => {
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set Supabase Vault secrets and redeploy `kairos-fire` |
+| HTTP 503 `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set Supabase Vault secrets and redeploy `kairos-fire` |
 | Push 401 from FCM/Mozilla | `VAPID_SUBJECT` not a valid `mailto:` or `https://` URI, or public/private keys are mismatched | Verify `VAPID_SUBJECT` format; regenerate the pair with `npx web-push generate-vapid-keys --json` |
 | Push 410 Gone (subscription dead) | Browser uninstalled the SW or user revoked permission | EF auto-deletes 404/410 endpoints; no action needed |
 | No `push_subscriptions` row after opt-in | `PUBLIC_VAPID_PUBLIC_KEY` missing or doesn't match `VAPID_PUBLIC_KEY` | Re-set the GitHub secret to the same value and redeploy `deploy.yml` |
