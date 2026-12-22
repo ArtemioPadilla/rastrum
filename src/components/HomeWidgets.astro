@@ -139,6 +139,7 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
   import { getMyProfile } from '../lib/my-profile';
   import { buildGreeting } from '../lib/home-greeting';
   import { loadStreak } from '../lib/home-loaders';
+  import { logLoadFailure } from '../lib/load-error';
   import { startOfLocalDayUTC } from '../lib/home-hero';
   import { fetchSuggestions, type SpeciesSuggestion } from '../lib/suggestions';
 
@@ -432,14 +433,17 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
 
     try {
       const badgeCols = 'key, name_en, name_es, description_en, description_es, tier';
-      const [visible, { data: userBadges }] = await Promise.all([
+      const [visible, { data: userBadges, error: mineErr }] = await Promise.all([
         supabase.from('badges').select(badgeCols).eq('hidden', false).limit(100),
         supabase.from('user_badges').select('badge_key, awarded_at').eq('user_id', userId),
       ]);
-      let allBadges = visible.data;
+      let { data: allBadges, error: badgesErr } = visible;
       // The hidden column arrives with the same database apply that seeds the
       // hidden badges, so a database without it has none to hide.
-      if (visible.error) allBadges = (await supabase.from('badges').select(badgeCols).limit(100)).data;
+      if (badgesErr) ({ data: allBadges, error: badgesErr } = await supabase.from('badges').select(badgeCols).limit(100));
+      // Without both lists the "next badge" could be one already earned:
+      // the card stays hidden.
+      if (badgesErr || mineErr) { logLoadFailure('badges', badgesErr ?? mineErr); return; }
 
       if (!allBadges) return;
       const visibleKeys = new Set((allBadges as BadgeRow[]).map(b => b.key));
@@ -556,13 +560,15 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
       const tzRow = await getMyProfile();
       const todayStart = startOfLocalDayUTC(new Date(), tzRow?.timezone ?? 'UTC');
 
-      const { data: doneRows } = await supabase
+      const { data: doneRows, error: doneErr } = await supabase
         .from('observations')
         .select('id')
         .eq('observer_id', userId)
         .eq('sync_status', 'synced')
         .gte('observed_at', todayStart.toISOString())
         .limit(1);
+      // Unknown means the invitation stays; it is never shown as done.
+      if (doneErr) logLoadFailure('today\'s challenge', doneErr);
 
       const completed = !!doneRows && doneRows.length > 0;
 
@@ -612,11 +618,13 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
       return;
     }
 
-    const { data: profile } = await supabase
+    const { data: profile, error: profileErr } = await supabase
       .from('users')
       .select('display_name, username')
       .eq('id', user.id)
       .maybeSingle<{ display_name: string | null; username: string | null }>();
+    // The greeting just goes without a name.
+    if (profileErr) logLoadFailure('greeting name', profileErr);
 
     const displayName = profile?.display_name ?? profile?.username ?? null;
 

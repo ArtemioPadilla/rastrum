@@ -263,7 +263,7 @@ jobs:
           : > "$RUNNER_TEMP/deployed"
           failed=""
           # The CLI bundles in Docker, which applies supabase/functions/
-          # deno.json and checks deno.lock. Without Docker it falls back to
+          # deno.json (and its local _vendor files). Without Docker it falls back to
           # bundling on the server, so stop instead.
           if ! docker info >/dev/null 2>&1; then
             echo "::error::Docker is not running; not deploying without the local bundler"

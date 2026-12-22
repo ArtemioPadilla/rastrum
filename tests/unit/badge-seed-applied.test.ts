@@ -103,6 +103,6 @@ describe('hidden badges stay out of the catalogue', () => {
     const call = home.match(/from\('badges'\)[^\n]*/)?.[0] ?? '';
     expect(call).toContain(".eq('hidden', false)");
     // a database without the column yet still gets the card
-    expect(home).toMatch(/if \(visible\.error\) allBadges = \(await supabase\.from\('badges'\)/);
+    expect(home).toMatch(/if \(badgesErr\) \(\{ data: allBadges, error: badgesErr \} = await supabase\.from\('badges'\)\.select\(badgeCols\)\.limit/);
   });
 });

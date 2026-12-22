@@ -85,21 +85,27 @@ jobs:
 
       - name: Setup Deno 2 (Edge Function lock)
         # The deploy bundler (edge-runtime, Deno 2) reads
-        # supabase/functions/deno.json and checks module hashes against
-        # deno.lock. Pinned so the lock format cannot change under us.
+        # supabase/functions/deno.json. Pinned so the lock format cannot
+        # change under us.
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v2.9.9
 
+      - name: Edge Function vendored packages match a fresh build
+        # supabase/functions/_vendor/*.js|ts are built from the npm versions in
+        # its package-lock.json; nobody edits them by hand.
+        run: node scripts/build-functions-vendor.mjs --check
+
       - name: Edge Function lock is current (frozen)
         # Fails when deno.json or an import changed without
-        # `scripts/functions-deps.sh lock`, or a locked module changed upstream.
+        # `scripts/functions-deps.sh lock`, or a locked module changed upstream
+        # (deno.land std, and the npm packages deno check reads types from).
         run: scripts/functions-deps.sh check
 
-      - name: Every Edge Function loads (frozen)
+      - name: Every Edge Function loads
         # Imports each function's index.ts with the server calls stubbed and
-        # no network permission: the module graph resolves from the lock and
-        # top-level code runs without throwing.
+        # no network permission: every import resolves and top-level code
+        # runs without throwing.
         run: scripts/functions-deps.sh boot
 
       - name: CLI build + tests (cli/, M30)
@@ -245,7 +251,7 @@ jobs:
         # checking is the report-only step below.
         env:
           NO_COLOR: '1'
-        run: deno test --no-check --config supabase/functions/deno.json --frozen --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
+        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
 
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2
@@ -257,10 +263,12 @@ jobs:
         run: |
           set +e
           failed=()
+          # deno.json with the types lock (npm packages deno check reads types from).
+          cfg=$(scripts/functions-deps.sh types-config)
           for f in supabase/functions/*/index.ts; do
             fn=$(basename "$(dirname "$f")")
             case "$fn" in _*) continue ;; esac
-            if deno check --quiet --config supabase/functions/deno.json --frozen "$f" > "check-$fn.log" 2>&1; then
+            if deno check --quiet --config "$cfg" "$f" > "check-$fn.log" 2>&1; then
               echo "ok   $fn"
             else
               failed+=("$fn")
