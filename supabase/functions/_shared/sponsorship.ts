@@ -128,7 +128,10 @@ export function pickThreshold(pctUsed: number): 80 | 100 | null {
 /** The address on the user's account (auth.users); public.users has none. Needs the service-role client. */
 export async function accountEmail(supabase: SupabaseClient, userId: string): Promise<string | null> {
   const { data, error } = await supabase.auth.admin.getUserById(userId);
-  if (error) return null;
+  if (error) {
+    console.warn('[sponsorship] account email lookup failed');
+    return null;
+  }
   return data.user?.email ?? null;
 }
 
@@ -142,14 +145,6 @@ export async function maybeNotifyThreshold(
   const yearMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
     .toISOString().slice(0, 10);
 
-  const { error: insErr } = await supabase
-    .from('notifications_sent')
-    .insert({ sponsorship_id: sponsorshipId, threshold, year_month: yearMonth });
-  if (insErr) {
-    if ((insErr as { code?: string }).code === '23505') return; // already notified this month
-    throw new Error(`notification idempotency insert failed: ${insErr.message}`);
-  }
-
   const { data: ctx } = await supabase
     .from('sponsorships')
     .select('sponsor_id, beneficiary_id, monthly_call_cap')
@@ -162,8 +157,17 @@ export async function maybeNotifyThreshold(
   const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', sCtx.beneficiary_id).single();
   if (!sponsor || !beneficiary) return;
 
+  // Before the once-a-month marker, so a failed lookup is tried again on the next call.
   const sponsorEmail = await accountEmail(supabase, sCtx.sponsor_id);
   if (!sponsorEmail) return;
+
+  const { error: insErr } = await supabase
+    .from('notifications_sent')
+    .insert({ sponsorship_id: sponsorshipId, threshold, year_month: yearMonth });
+  if (insErr) {
+    if ((insErr as { code?: string }).code === '23505') return; // already notified this month
+    throw new Error(`notification idempotency insert failed: ${insErr.message}`);
+  }
 
   const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name
                           ?? (sponsor as { username: string }).username;
