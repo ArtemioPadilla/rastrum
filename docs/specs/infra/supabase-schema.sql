@@ -969,6 +969,8 @@ DECLARE
     'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
     'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
+  v_expert_applications_insert CONSTANT text[] := ARRAY[
+    'user_id', 'taxa', 'credentials', 'institution', 'orcid'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
   -- percentile pair.
   v_no_client_select CONSTANT text[] := ARRAY[
@@ -986,7 +988,8 @@ BEGIN
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
       ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
       ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
-      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
+      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert),
+      ('expert_applications', 'INSERT', 'authenticated', v_expert_applications_insert)
     ) AS t(tbl, priv, roles, cols)
   LOOP
     CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
@@ -2182,7 +2185,13 @@ CREATE POLICY "expert_apps_read_own" ON public.expert_applications
 -- regular users by design. The admin read policy lives in the admin-console
 -- foundation block at the bottom of this file (after has_role() is defined).
 
-GRANT SELECT, INSERT ON public.expert_applications TO authenticated;
+GRANT SELECT ON public.expert_applications TO authenticated;
+-- An application is written by its applicant with what the form asks for;
+-- status, reviewer and dates are the review's, set by the admin function.
+-- Revoking the table-wide INSERT also drops column grants, so re-grant.
+REVOKE INSERT ON public.expert_applications FROM anon, authenticated;
+GRANT INSERT (user_id, taxa, credentials, institution, orcid)
+  ON public.expert_applications TO authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────
 -- API usage log (v1.0.x — `plantnet-quota-monitor`)
@@ -14090,7 +14099,7 @@ INSERT INTO public.karma_thresholds (privilege, min_karma, description_en, descr
 VALUES
   ('validation_suggest', 0,    'Suggest species IDs on others'' observations',
                                 'Sugerir identificaciones de especie en observaciones ajenas'),
-  ('expert_application', 1000, 'Apply for expert status in a taxon group',
+  ('expert_application', 0,    'Apply for expert status in a taxon group',
                                 'Solicitar estatus de experto en un grupo taxonómico')
 ON CONFLICT (privilege) DO NOTHING;
 
@@ -14098,11 +14107,18 @@ ON CONFLICT (privilege) DO NOTHING;
 -- Only the old seed value moves; any other value an operator sets stays.
 UPDATE public.karma_thresholds SET min_karma = 0
  WHERE privilege = 'validation_suggest' AND min_karma = 100;
+-- Applying to be an expert needs no karma: the owner reviews every
+-- application. As above, only the old seed value moves.
+UPDATE public.karma_thresholds SET min_karma = 0
+ WHERE privilege = 'expert_application' AND min_karma = 1000;
 -- Reporting is a safety feature and is never gated on karma (see
 -- reports_owner_write below), so it has no threshold.
 DELETE FROM public.karma_thresholds WHERE privilege = 'observation_flag';
 
 -- Helper function: check if a user has a privilege by karma.
+-- A threshold of 0 means no karma gate at all: karma can go below zero
+-- (identifications the community overturns take it back), and that must
+-- not lock anyone out of a privilege that has no minimum.
 CREATE OR REPLACE FUNCTION public.has_karma_privilege(
   p_uid       uuid,
   p_privilege text
@@ -14110,7 +14126,7 @@ CREATE OR REPLACE FUNCTION public.has_karma_privilege(
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp AS $$
   SELECT COALESCE((
-    SELECT u.karma_total >= kt.min_karma
+    SELECT kt.min_karma <= 0 OR u.karma_total >= kt.min_karma
       FROM public.users u
       JOIN public.karma_thresholds kt ON kt.privilege = p_privilege
      WHERE u.id = p_uid
@@ -14158,6 +14174,31 @@ CREATE POLICY "expert_apps_insert_own" ON public.expert_applications
     user_id = auth.uid()
     AND public.has_karma_privilege(auth.uid(), 'expert_application')
   );
+
+-- With no karma minimum, one account could file applications without end.
+-- One pending at a time and at most 3 in 30 days; the advisory lock makes
+-- two inserts at once count each other.
+CREATE OR REPLACE FUNCTION public.expert_application_limit()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('expert_application:' || NEW.user_id::text, 0));
+  IF EXISTS (SELECT 1 FROM public.expert_applications
+              WHERE user_id = NEW.user_id AND status = 'pending') THEN
+    RAISE EXCEPTION 'an expert application is already pending' USING ERRCODE = 'unique_violation';
+  END IF;
+  IF (SELECT count(*) FROM public.expert_applications
+       WHERE user_id = NEW.user_id AND created_at > now() - interval '30 days') >= 3 THEN
+    RAISE EXCEPTION 'too many expert applications in 30 days' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS expert_application_limit_trigger ON public.expert_applications;
+CREATE TRIGGER expert_application_limit_trigger
+  BEFORE INSERT ON public.expert_applications
+  FOR EACH ROW EXECUTE FUNCTION public.expert_application_limit();
 
 
 -- #932: one-time backfill of rarity_tier from observation counts
