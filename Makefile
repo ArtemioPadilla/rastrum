@@ -152,14 +152,9 @@ test: ## Run unit tests (vitest)
 test-coverage: ## Run unit tests with coverage report
 	npm run test:coverage
 
-coverage-update: ## Suggest new coverage floor (raise after refactors)
+coverage-update: ## Check coverage against its ratchet (tests/ratchets.json)
 	@npm run test:coverage > /dev/null 2>&1
-	@CURRENT=$$(jq -r '.total.lines.pct' coverage/coverage-summary.json); \
-	 FLOOR=$$(grep -v '^#' tests/coverage-floor.txt | tail -n1); \
-	 NEW=$$(awk -v c=$$CURRENT 'BEGIN{printf "%d", c-5}'); \
-	 echo "Current: $$CURRENT% — Current floor: $$FLOOR%"; \
-	 echo "Suggested new floor (current - 5): $$NEW%"; \
-	 echo "If raising the floor, edit tests/coverage-floor.txt and refresh the captured-on header."
+	@node scripts/ratchet.mjs value coverage-lines "$$(jq -r '.total.lines.pct' coverage/coverage-summary.json)"
 
 docs-check: ## Verify module index lists every module spec present on disk
 	@echo "Specs on disk:"
