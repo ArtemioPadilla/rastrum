@@ -82,13 +82,11 @@ describe('entity-browser: applyFilters', () => {
   const filters: FilterSpec[] = [
     {
       key: 'source',
-      label: 'Source',
       kind: 'select',
       apply: (q, v) => filterPredicates.eq('source')(q, v),
     },
     {
       key: 'q',
-      label: 'Search',
       kind: 'text',
       apply: (q, v) => filterPredicates.ilike('body')(q, v),
     },
@@ -114,7 +112,6 @@ describe('entity-browser: applyFilters', () => {
     const shortFilter: FilterSpec[] = [
       {
         key: 'identifier',
-        label: 'Identifier',
         kind: 'text',
         apply: () => null,
       },
@@ -159,7 +156,7 @@ describe('entity-browser: applyFilters', () => {
       }) as unknown as SupabaseQuery;
 
       const syncFilter: FilterSpec[] = [
-        { key: 'k', label: 'k', kind: 'select', apply: filterPredicates.eq('col') },
+        { key: 'k', kind: 'select', apply: filterPredicates.eq('col') },
       ];
       const result = await applyFilters(q, syncFilter, { k: 'v' });
 
@@ -190,7 +187,6 @@ describe('entity-browser: applyFilters', () => {
       const asyncFilter: FilterSpec[] = [
         {
           key: 'actor',
-          label: 'actor',
           kind: 'autocomplete',
           apply: async (qq, v) => {
             await Promise.resolve();
@@ -220,7 +216,6 @@ describe('entity-browser: applyFilters', () => {
       const filterList: FilterSpec[] = [
         {
           key: 'actor',
-          label: 'actor',
           kind: 'autocomplete',
           apply: async () => ({ q: null }),
         },

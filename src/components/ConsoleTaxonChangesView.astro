@@ -113,7 +113,6 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'taxon',
-      label: 'Taxon',
       kind: 'text',
       apply: (q: SupabaseQuery, v: string): SupabaseQuery | null => {
         return isUuid(v) ? q.eq('target_id', v) : null;
@@ -121,20 +120,18 @@ const labels = {
     },
     {
       key: 'action',
-      label: 'Action',
       kind: 'select',
       apply: filterPredicates.eq('op'),
     },
     {
       key: 'actor',
-      label: 'Actor',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
         return { q: id ? q.eq('actor_id', id) : null };
       },
     },
-    { key: 'from', label: 'From', kind: 'date', apply: filterPredicates.gteDate('created_at') },
+    { key: 'from', kind: 'date', apply: filterPredicates.gteDate('created_at') },
   ];
 
   const ACTION_PILL_COLOURS: Record<string, string> = {
@@ -144,19 +141,16 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'taxon',
-      label: 'Taxon',
       render: (r, ctx: RenderContext) =>
         r.target_id && isUuid(r.target_id) ? renderTaxonPill(r.target_id, null, ctx) : '<span class="text-zinc-600 dark:text-zinc-400">—</span>',
     },
     {
       key: 'op',
-      label: 'Action',
       render: r => {
         const cls = ACTION_PILL_COLOURS[r.op] ?? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
         return `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}">${escapeHtml(r.op)}</span>`;
@@ -164,12 +158,10 @@ const labels = {
     },
     {
       key: 'actor',
-      label: 'Actor',
       render: (r, ctx: RenderContext) => renderUserPill(r.actor_id, ctx),
     },
     {
       key: 'diff',
-      label: 'Diff',
       cellClass: 'max-w-[260px]',
       render: r => {
         const before = r.before ? JSON.stringify(r.before) : '—';

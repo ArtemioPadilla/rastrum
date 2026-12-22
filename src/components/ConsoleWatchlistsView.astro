@@ -104,7 +104,6 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'user',
-      label: 'User',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
@@ -113,7 +112,6 @@ const labels = {
     },
     {
       key: 'taxon',
-      label: 'Taxon',
       kind: 'text',
       apply: (q: SupabaseQuery, v: string): SupabaseQuery | null => {
         return isUuid(v) ? q.eq('taxon_id', v) : null;
@@ -121,7 +119,6 @@ const labels = {
     },
     {
       key: 'name',
-      label: 'Scientific name',
       kind: 'text',
       apply: filterPredicates.ilike('scientific_name'),
     },
@@ -130,30 +127,25 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'user',
-      label: 'User',
       render: (r, ctx: RenderContext) => renderUserPill(r.user_id, ctx),
     },
     {
       key: 'taxon',
-      label: 'Taxon / name',
       render: (r, ctx: RenderContext) => renderTaxonPill(r.taxon_id, r.scientific_name, ctx),
     },
     {
       key: 'radius_km',
-      label: 'Radius (km)',
       align: 'right',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-700 dark:text-zinc-300',
       render: r => (r.radius_km !== null ? String(r.radius_km) : '<span class="text-zinc-600 dark:text-zinc-400">—</span>'),
     },
     {
       key: 'digest_only',
-      label: 'Digest only',
       render: r =>
         r.digest_only
           ? `<span class="inline-flex items-center rounded-full bg-sky-100 dark:bg-sky-900/30 text-sky-800 dark:text-sky-300 px-2 py-0.5 text-[11px]">${escapeHtml(labelYes)}</span>`

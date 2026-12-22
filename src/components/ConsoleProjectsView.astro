@@ -121,15 +121,14 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'owner',
-      label: 'Owner',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
         return { q: id ? q.eq('owner_user_id', id) : null };
       },
     },
-    { key: 'visibility', label: 'Visibility', kind: 'select', apply: filterPredicates.eq('visibility') },
-    { key: 'name',       label: 'Name',       kind: 'text',   apply: filterPredicates.ilike('name') },
+    { key: 'visibility', kind: 'select', apply: filterPredicates.eq('visibility') },
+    { key: 'name',       kind: 'text',   apply: filterPredicates.ilike('name') },
   ];
 
   function projectHref(slug: string, lang: 'en' | 'es'): string {
@@ -140,18 +139,15 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'slug',
-      label: 'Slug',
       render: r => `<code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.slug)}</code>`,
     },
     {
       key: 'name',
-      label: 'Name',
       render: r => {
         const localised = langAttr === 'es' && r.name_es ? r.name_es : r.name;
         return `<span class="text-zinc-700 dark:text-zinc-300">${escapeHtml(localised)}</span>`;
@@ -159,12 +155,10 @@ const labels = {
     },
     {
       key: 'owner',
-      label: 'Owner',
       render: (r, ctx: RenderContext) => renderUserPill(r.owner_user_id, ctx),
     },
     {
       key: 'visibility',
-      label: 'Visibility',
       render: r => {
         const cls =
           r.visibility === 'public'
@@ -175,7 +169,6 @@ const labels = {
     },
     {
       key: 'area_km2',
-      label: 'Area',
       align: 'right',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-700 dark:text-zinc-300',
       render: r => {

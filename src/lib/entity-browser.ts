@@ -22,10 +22,8 @@ import { readFilterState, writeFilterState } from './console-filter-state';
 export type FilterKind = 'text' | 'select' | 'date' | 'autocomplete' | 'segmented';
 
 export interface FilterSpec {
-  /** URL parameter key + form element id suffix */
+  /** URL parameter key + form element id suffix. Its label is in the page (ConsoleEntityBrowser). */
   key: string;
-  /** Human label (already-translated) */
-  label: string;
   kind: FilterKind;
   /** For 'select' kind: static options; auto-populated dropdowns leave undefined and set autoPopulate */
   options?: Array<{ value: string; label: string }>;
@@ -62,8 +60,8 @@ export interface FilterSpec {
 
 /** Render-side type for one column. `render` returns a trusted HTML fragment (escape your inputs). */
 export interface ColumnSpec<Row> {
+  /** Its heading is in the page (ConsoleEntityBrowser). */
   key: string;
-  label: string;
   /** Right-align numeric columns */
   align?: 'left' | 'right';
   /** CSS class name applied to the <th> + <td> for width control */

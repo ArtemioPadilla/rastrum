@@ -122,7 +122,6 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'follower',
-      label: 'Follower',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
@@ -131,37 +130,32 @@ const labels = {
     },
     {
       key: 'followee',
-      label: 'Followee',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
         return { q: id ? q.eq('followee_id', id) : null };
       },
     },
-    { key: 'status', label: 'Status', kind: 'select', apply: filterPredicates.eq('status') },
-    { key: 'tier',   label: 'Tier',   kind: 'select', apply: filterPredicates.eq('tier') },
+    { key: 'status', kind: 'select', apply: filterPredicates.eq('status') },
+    { key: 'tier',   kind: 'select', apply: filterPredicates.eq('tier') },
   ];
 
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'follower',
-      label: 'Follower',
       render: (r, ctx: RenderContext) => renderUserPill(r.follower_id, ctx),
     },
     {
       key: 'followee',
-      label: 'Followee',
       render: (r, ctx: RenderContext) => renderUserPill(r.followee_id, ctx),
     },
     {
       key: 'status',
-      label: 'Status',
       render: r => {
         const cls =
           r.status === 'accepted'
@@ -172,7 +166,6 @@ const labels = {
     },
     {
       key: 'tier',
-      label: 'Tier',
       render: r => {
         const cls =
           r.tier === 'collaborator'
