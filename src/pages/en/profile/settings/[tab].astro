@@ -2,7 +2,6 @@
 import BaseLayout from '../../../../layouts/BaseLayout.astro';
 import SettingsShell from '../../../../components/SettingsShell.astro';
 import ProfileEditForm from '../../../../components/ProfileEditForm.astro';
-import StreakRemindersSection from '../../../../components/StreakRemindersSection.astro';
 import SurprisesPrefsSection from '../../../../components/SurprisesPrefsSection.astro';
 import SensitiveMediaPrefsSection from '../../../../components/SensitiveMediaPrefsSection.astro';
 import PrivacyMatrix from '../../../../components/PrivacyMatrix.astro';
@@ -141,15 +140,13 @@ const mcpUrl = 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/mcp';
           </label>
         </section>
 
-        <!-- Notifications -->
-        <section>
-          <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-3">{settings.preferences.notifications_title}</h2>
-          <StreakRemindersSection lang={lang} />
-          <p class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">
-            <a href="/en/profile/notifications/" class="text-emerald-700 dark:text-emerald-400 hover:underline">
-              Field-time prompts (kairos) →
-            </a>
-          </p>
+        <!-- Notifications: every switch lives on one page -->
+        <section class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-5">
+          <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-1">{settings.preferences.notifications_title}</h2>
+          <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-3">{tr.notifications.prefs.settings_link_hint}</p>
+          <a href="/en/profile/notifications/" class="text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline">
+            {tr.notifications.prefs.settings_link} →
+          </a>
         </section>
 
         <!-- Field surprises (variable rewards, opt-in, capped at 1/day) -->

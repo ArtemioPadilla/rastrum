@@ -4,12 +4,13 @@
  * Gate: moderator OR admin. The /console/ root picks this view when the active
  * role pill is 'moderator'.
  */
-import { t } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
 import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+const flagQueueHref = getLocalizedPath(lang, routes.consoleModFlagQueue[lang] + '/');
 ---
 
 <section
@@ -18,6 +19,8 @@ const tr = t(lang);
   data-lang={lang}
   data-alert-reports={tr.console.admin_overview_alert_reports}
   data-alert-view={tr.console.admin_overview_alert_view}
+  data-resolved={tr.console.mod_overview_resolved}
+  data-href-flag-queue={flagQueueHref}
 >
   <div id="mod-overview-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
@@ -73,7 +76,6 @@ const tr = t(lang);
 
 
   const section = document.getElementById('mod-overview-section')!;
-  const lang = section.dataset.lang === 'es' ? 'es' : 'en';
   const supabase = getSupabase();
   const loadErrEl = document.getElementById('mod-overview-load-error');
   const itemsEl = document.getElementById('mod-overview-items');
@@ -128,18 +130,18 @@ const tr = t(lang);
       kpiEl('mod-kpi-response-time', '—');
     } else if ((resolvedAudit.data ?? []).length > 0) {
       // Mean time between created_at pairs (not meaningful but shows activity)
-      kpiEl('mod-kpi-response-time', `${(resolvedAudit.data ?? []).length} resolved`);
+      kpiEl('mod-kpi-response-time', (section.dataset.resolved ?? '{n}').replace('{n}', String((resolvedAudit.data ?? []).length)));
     }
 
     // Action items: the open reports, if any. "Nothing to do" only when the count loaded.
     if (itemsEl) {
       if (openCount !== null && openCount > 0) {
         const text = (section.dataset.alertReports ?? '{n} open report(s) need attention').replace('{n}', String(openCount));
-        const href = lang === 'es' ? '/es/consola/cola-banderas/' : '/en/console/flag-queue/';
+        const href = section.dataset.hrefFlagQueue ?? '';
         itemsEl.innerHTML = `
           <div class="flex items-center justify-between rounded-md border border-amber-200 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm">
             <span class="text-amber-900 dark:text-amber-100">${escHtml(text)}</span>
-            <a href="${href}" class="text-amber-700 dark:text-amber-300 underline text-xs">${escHtml(section.dataset.alertView ?? 'View →')}</a>
+            <a href="${escHtml(href)}" class="text-amber-700 dark:text-amber-300 underline text-xs">${escHtml(section.dataset.alertView ?? 'View →')}</a>
           </div>
         `;
       } else {

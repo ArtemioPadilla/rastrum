@@ -62,6 +62,9 @@ jobs:
           PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_fvnpAoHKBhQc-hYMzUTXjA_qQIewXpZ' }}
           PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL || 'https://media.rastrum.org' }}
           PUBLIC_R2_TILES_URL:       ${{ secrets.PUBLIC_R2_TILES_URL }}
+          # Not a key: lets the build offer alerts, which the specs drive with a
+          # fake push service (tests/e2e/notification-settings.spec.ts).
+          PUBLIC_VAPID_PUBLIC_KEY:   ZTJlLWR1bW15
           PUBLIC_POSTHOG_PROJECT_TOKEN: phc_e2e_dummy
           PUBLIC_POSTHOG_HOST:          https://posthog.e2e.invalid
 

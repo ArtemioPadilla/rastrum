@@ -187,7 +187,7 @@ List own observations (paginated).
 ```
 
 ### GET /functions/v1/api/export?format=darwin_core
-Export observations as Darwin Core CSV.
+Export observations as Darwin Core CSV. The coordinates are the token owner's own, exact, also for sensitive species: the file is for the owner, not for publishing (the GBIF archive is `export-dwca`, see `docs/gbif-ipt.md`).
 
 ---
 

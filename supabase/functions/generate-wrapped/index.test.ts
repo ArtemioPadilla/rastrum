@@ -16,9 +16,9 @@
 import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
-// The parameter checks run after the configuration check, so give the
-// function a configuration. No test here reaches the database.
-Deno.env.set('SUPABASE_URL', 'http://127.0.0.1:9');
+// The handler answers 500 before it validates anything when its env is
+// missing; set it here rather than rely on a test file that ran earlier.
+Deno.env.set('SUPABASE_URL', 'http://localhost:54321');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role');
 
 Deno.test('generate-wrapped: no Authorization → 401', async () => {

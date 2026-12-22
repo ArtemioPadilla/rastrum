@@ -150,13 +150,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
           <p class="text-xs text-zinc-600 dark:text-zinc-300">{tr.profile.gamification_hint}</p>
         </div>
       </label>
-      <label class="flex items-start gap-3 cursor-pointer">
-        <input type="checkbox" name="streak_digest_opt_in" class="mt-1" />
-        <div>
-          <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">{tr.profile.streak_digest}</p>
-          <p class="text-xs text-zinc-600 dark:text-zinc-300">{tr.profile.streak_digest_hint}</p>
-        </div>
-      </label>
       <label class="flex items-start gap-3 cursor-pointer" id="community-visible-row">
         <input type="checkbox" name="community_visible" class="mt-1" />
         <div>
@@ -440,7 +433,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   type EditableKey =
     | 'username' | 'display_name' | 'bio' | 'region_primary' | 'avatar_url'
     | 'preferred_lang' | 'observer_license' | 'country_code' | 'timezone'
-    | 'gamification_opt_in' | 'streak_digest_opt_in' | 'birthday';
+    | 'gamification_opt_in' | 'birthday';
 
   type IsoCountry = { code: string; name_en: string; name_es: string };
 
@@ -508,7 +501,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     const tzSelect = form.elements.namedItem('timezone') as HTMLSelectElement | null;
     if (tzSelect) tzSelect.value = profile.timezone ?? '';
     (form.elements.namedItem('gamification_opt_in') as HTMLInputElement).checked = profile.gamification_opt_in;
-    (form.elements.namedItem('streak_digest_opt_in') as HTMLInputElement).checked = profile.streak_digest_opt_in;
     (form.elements.namedItem('community_visible') as HTMLInputElement).checked = !profile.hide_from_leaderboards;
     // #869: birthday (optional) — show only YYYY-MM-DD from the stored date
     const bdayInput = form.elements.namedItem('birthday') as HTMLInputElement | null;
@@ -560,7 +552,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       observer_license:     (data.get('observer_license') ?? 'CC BY 4.0').toString(),
       timezone:             nullableText('timezone'),
       gamification_opt_in:  data.get('gamification_opt_in') === 'on',
-      streak_digest_opt_in: data.get('streak_digest_opt_in') === 'on',
       // #869: birthday — stored as a date string (YYYY-MM-DD) or null
       birthday:             nullableText('birthday'),
       ...buildCommunityDiscoveryPayload({

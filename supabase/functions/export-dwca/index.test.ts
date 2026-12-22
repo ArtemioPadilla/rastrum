@@ -69,16 +69,23 @@ function stubSupabase(observations: { status: number; body: unknown }) {
 // supabase-js starts timers of its own; same as the api / enrich-taxon tests.
 const loose = { sanitizeOps: false, sanitizeResources: false };
 
-Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with the record license and its public point', ...loose, fn: async () => {
+Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with the record license and its public point; a private profile is left out', ...loose, fn: async () => {
   withEnv();
   const stub = stubSupabase({ status: 200, body: [{
     id: 'o-1', observed_at: '2026-05-01T12:00:00Z', accuracy_m: 10, obscure_level: '5km',
     state_province: 'CDMX', habitat: null, establishment_means: null,
     location_public: '0101000020E610000093405CA839C958C0A1E62410176A3340',
     license: 'CC BY-NC 4.0', primary_taxon_id: 't-1', observer_id: 'u-1',
-    taxa: { kingdom: 'Plantae', family: null, scientific_name: 'Quercus rugosa' },
+    taxa: { kingdom: 'Plantae', scientific_name: 'Quercus rugosa', taxon_rank: 'species' },
     identifications: [{ scientific_name: 'Quercus rugosa', confidence: 0.9, source: 'human', is_primary: true, is_research_grade: true }],
-    users: { display_name: 'Obs', username: 'obs', observer_license: 'CC0' },
+    users: { username: 'obs', profile_public: true, profile_privacy: { profile: 'public' }, observer_license: 'CC0' },
+  }, {
+    id: 'o-private', observed_at: '2026-05-02T12:00:00Z', accuracy_m: 10, obscure_level: 'none',
+    state_province: 'CDMX', habitat: null, establishment_means: null,
+    location_public: '0101000020E61000006666666666C658C06666666666663340',
+    license: 'CC0', observer_id: 'u-2', taxa: null,
+    identifications: [{ scientific_name: 'Quercus rugosa', confidence: 0.9, source: 'human', is_primary: true, is_research_grade: true }],
+    users: { username: 'hidden', profile_public: false, profile_privacy: {}, observer_license: 'CC0' },
   }] });
   try {
     const res = await handler(new Request('http://localhost/?quality=all', { headers: { authorization: 'Bearer user-jwt' } }));
@@ -88,7 +95,12 @@ Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with t
     const tsv = await zip.file('occurrence.txt')!.async('string');
     const [header, row] = tsv.trim().split('\n');
     const rec = Object.fromEntries(header.split('\t').map((k, i) => [k, row.split('\t')[i]]));
-    assertEquals(rec.license, 'https://creativecommons.org/licenses/by-nc/4.0/');
+    assertEquals(rec.license, 'http://creativecommons.org/licenses/by-nc/4.0/legalcode');
+    assertEquals(rec.recordedBy, 'obs');
+    assertEquals(res.headers.get('x-rastrum-license'), 'CC BY-NC 4.0');
+    assertEquals(res.headers.get('access-control-expose-headers')?.includes('X-Rastrum-Records'), true);
+    const eml = await zip.file('eml.xml')!.async('string');
+    assertEquals(eml.includes('http://creativecommons.org/licenses/by-nc/4.0/legalcode'), true);
     assertEquals(Number(rec.decimalLatitude).toFixed(6), '19.414414');
     assertEquals(rec.informationWithheld !== '', true);
     assertEquals(Number(rec.coordinateUncertaintyInMeters) > 3000, true);
@@ -96,6 +108,18 @@ Deno.test({ name: 'export-dwca: a geography read as EWKB hex is exported, with t
     stub.restore();
   }
 } });
+
+Deno.test('export-dwca: an unknown license is a 400', async () => {
+  withEnv();
+  const stub = stubSupabase({ status: 200, body: [] });
+  try {
+    const res = await handler(new Request('http://localhost/?license=GPL', { headers: { authorization: 'Bearer test-service-role-key' } }));
+    assertEquals(res.status, 400);
+    await res.body?.cancel();
+  } finally {
+    stub.restore();
+  }
+});
 
 Deno.test({ name: 'export-dwca: a failed query is an error, not an empty archive', ...loose, fn: async () => {
   withEnv();

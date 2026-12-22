@@ -234,13 +234,31 @@ export async function getCurrentUser() {
   return user;
 }
 
+const STOP_ALERTS_TIMEOUT_MS = 3_000;
+
+/**
+ * Alerts belong to the account, so a device that signs out stops getting
+ * them (it may be shared). Best effort: it never holds up signing out.
+ */
+async function stopAlerts(everywhere: boolean): Promise<void> {
+  try {
+    const { unsubscribeDevice } = await import('./push');
+    await Promise.race([
+      unsubscribeDevice({ everywhere }),
+      new Promise((resolve) => { setTimeout(resolve, STOP_ALERTS_TIMEOUT_MS); }),
+    ]);
+  } catch { /* offline, or no service worker: signing out goes on */ }
+}
+
 /** Sign out of this device only (supabase-js defaults to every device). */
 export async function signOut() {
+  await stopAlerts(false);
   return getSupabase().auth.signOut({ scope: 'local' });
 }
 
 /** Sign out from every device the user is currently signed in on. */
 export async function signOutEverywhere() {
+  await stopAlerts(true);
   return getSupabase().auth.signOut({ scope: 'global' });
 }
 
