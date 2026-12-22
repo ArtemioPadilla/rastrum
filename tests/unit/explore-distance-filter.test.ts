@@ -4,7 +4,7 @@
  * the point the reader may see; the reader's own location stays in
  * sessionStorage.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   withinKm, publicPoint, distanceLabel, DISTANCE_RADII, haversineKm,
   getCachedUserLocation, setCachedUserLocation, USER_LOCATION_KEY,
@@ -101,6 +101,17 @@ describe('reader location cache', () => {
     expect(getCachedUserLocation(s, now)).toBeNull();
     s.setItem(USER_LOCATION_KEY, '{bad json}');
     expect(getCachedUserLocation(s, now)).toBeNull();
+  });
+});
+
+describe('blocked site storage', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('reading or writing the location never throws', () => {
+    vi.stubGlobal('sessionStorage', undefined);
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get() { throw new DOMException('blocked', 'SecurityError'); } });
+    expect(getCachedUserLocation()).toBeNull();
+    expect(() => setCachedUserLocation(1, 2)).not.toThrow();
   });
 });
 

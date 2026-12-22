@@ -23,9 +23,11 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-export function getCachedUserLocation(store: Store = sessionStorage, now = Date.now()): LatLng | null {
+// `store` defaults inside the try: reading sessionStorage itself throws
+// when the browser blocks site storage.
+export function getCachedUserLocation(store?: Store, now = Date.now()): LatLng | null {
   try {
-    const raw = store.getItem(USER_LOCATION_KEY);
+    const raw = (store ?? sessionStorage).getItem(USER_LOCATION_KEY);
     if (!raw) return null;
     const loc = JSON.parse(raw) as { lat: number; lng: number; ts: number };
     if (now - loc.ts > USER_LOCATION_TTL_MS) return null;
@@ -35,9 +37,9 @@ export function getCachedUserLocation(store: Store = sessionStorage, now = Date.
   }
 }
 
-export function setCachedUserLocation(lat: number, lng: number, store: Store = sessionStorage, now = Date.now()): void {
+export function setCachedUserLocation(lat: number, lng: number, store?: Store, now = Date.now()): void {
   try {
-    store.setItem(USER_LOCATION_KEY, JSON.stringify({ lat, lng, ts: now }));
+    (store ?? sessionStorage).setItem(USER_LOCATION_KEY, JSON.stringify({ lat, lng, ts: now }));
   } catch { /* quota exceeded or storage blocked */ }
 }
 

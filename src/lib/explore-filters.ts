@@ -40,7 +40,7 @@ export function countActiveFilters(f: ExploreFilters): number {
 
 export interface MapPointProps {
   species?: string;
-  /** The UTC day the observation was made, YYYY-MM-DD. */
+  /** The reader's local day of the observation, YYYY-MM-DD (as the popup shows it). */
   observed_on?: string | null;
   observed_month?: number | null;
   observer_handle?: string | null;
@@ -68,4 +68,9 @@ export function matchesExploreFilters(
   if (observer && !(props.observer_handle ?? '').toLowerCase().includes(observer)) return false;
 
   return true;
+}
+
+/** `d`'s day in the reader's time zone, YYYY-MM-DD: the day the date inputs mean. */
+export function localDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

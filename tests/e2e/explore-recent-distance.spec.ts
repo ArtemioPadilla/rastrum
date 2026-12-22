@@ -15,7 +15,7 @@ const row = (id: string, location_public: unknown) => ({
 });
 const ROWS = [row('near-3km', north(3)), row('far-40km', north(40)), row('no-public-point', null)];
 
-async function backend(page: Page) {
+async function backend(page: Page, rows: unknown[] = ROWS) {
   const requested: string[] = [];
   await page.route(
     (url) => !['localhost', '127.0.0.1'].includes(url.hostname),
@@ -27,7 +27,7 @@ async function backend(page: Page) {
         return route.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"no session"}' });
       }
       if (url.pathname === '/rest/v1/observations') {
-        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(ROWS) });
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(rows) });
       }
       return route.fulfill({ contentType: 'application/json', body: '[]' });
     },
@@ -65,4 +65,16 @@ test('distance filter keeps only observations whose public point is within the r
     expect(u).not.toContain(String(CDMX.lat));
     expect(u).not.toContain(String(CDMX.lng));
   }
+});
+
+test('a radius with nothing in it says so instead of showing a blank list', async ({ page }) => {
+  await backend(page, [row('far-40km', north(40))]);
+  await page.goto('/en/explore/recent/');
+  await expect(card(page, 'far-40km')).toHaveCount(1);
+  await expect(page.locator('.er-empty')).toBeHidden();
+  await page.locator('.er-dist-btn[data-km="5"]').click();
+  await expect(card(page, 'far-40km')).toHaveCount(0);
+  await expect(page.locator('.er-empty')).toBeVisible();
+  await page.locator('.er-dist-btn[data-km=""]').click();
+  await expect(page.locator('.er-empty')).toBeHidden();
 });

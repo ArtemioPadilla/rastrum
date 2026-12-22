@@ -63,7 +63,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
   import {
-    matchesExploreFilters, EMPTY_EXPLORE_FILTERS, type ExploreFilters, type MapPointProps,
+    matchesExploreFilters, localDay, EMPTY_EXPLORE_FILTERS, type ExploreFilters, type MapPointProps,
   } from '../lib/explore-filters';
   import { escapeHtml } from '../lib/escape';
   import {
@@ -295,7 +295,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           audioUrl,
           videoUrl,
           date: dateStr,
-          observed_on: observedAt ? new Date(observedAt).toISOString().slice(0, 10) : null,
+          observed_on: observedAt ? localDay(new Date(observedAt)) : null,
           observed_month: observedMonth,
           pending: false,
         },

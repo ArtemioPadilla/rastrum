@@ -6,11 +6,11 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  matchesExploreFilters as matchesFilters, filtersFromParams, writeFiltersToUrl,
+  matchesExploreFilters as matchesFilters, filtersFromParams, writeFiltersToUrl, localDay,
   countActiveFilters as countActive, type ExploreFilters, type MapPointProps as FeatureProperties,
 } from '../../src/lib/explore-filters';
 
-// Fixtures: observed_on is the UTC day ExploreMap.astro stores on each point.
+// Fixtures: observed_on is the reader's local day ExploreMap.astro stores on each point.
 const OBS_QUERCUS: FeatureProperties = {
   species:         'Quercus robur',
   observed_on:     '2026-03-15',
@@ -166,7 +166,21 @@ describe('ExploreMap.astro wiring', () => {
   it('filters on the ISO day, not the localized display date', () => {
     // "15 ene 2026" (es-MX) does not parse, so a date range could not apply in Spanish.
     expect(Number.isNaN(Date.parse('15 ene 2026'))).toBe(true);
-    expect(src).toMatch(/observed_on: observedAt \? new Date\(observedAt\)\.toISOString\(\)\.slice\(0, 10\) : null/);
+    expect(src).toContain('observed_on: observedAt ? localDay(new Date(observedAt)) : null');
     expect(src).toContain('matchesExploreFilters(f.properties as MapPointProps, activeFilters, activeMonth)');
+  });
+});
+
+describe('localDay', () => {
+  it('is the day in the reader\'s time zone, as the popup shows it', () => {
+    const tz = process.env.TZ;
+    try {
+      process.env.TZ = 'America/Mexico_City';
+      expect(localDay(new Date('2026-12-20T03:00:00Z'))).toBe('2026-12-19');
+      process.env.TZ = 'UTC';
+      expect(localDay(new Date('2026-12-20T03:00:00Z'))).toBe('2026-12-20');
+    } finally {
+      process.env.TZ = tz;
+    }
   });
 });
