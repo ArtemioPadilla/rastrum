@@ -68,6 +68,19 @@ has no row yet when the seed runs. So:
 - the check for this seed also fails if a curated entry has a `taxa` row but
   no `taxon_traits` row.
 
+**Sources.** Every row links its species' Naturalista page
+(`https://www.naturalista.mx/taxa/<id>`, the same ids as iNaturalist). Before
+merging a change to the rows or links, check that each id names the row's
+species (needs the network, so not in CI):
+
+```bash
+node scripts/check-traits-sources.mjs
+```
+
+It exits 1 on any id whose taxon name differs from the row's
+`scientific_name`, and lists links of any other kind for a check by hand.
+Each mark should be supported by that page, Wikipedia or EncicloVida.
+
 The panel (`WhyThisSpecies.astro`) finds the taxon by scientific name. With
 marks it lists them and links the source; without them, or when the taxon
 or the read is missing, it says "No curated field marks for this species
