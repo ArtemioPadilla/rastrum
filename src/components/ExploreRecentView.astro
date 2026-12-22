@@ -219,6 +219,7 @@ const distancePage = page as unknown as Record<string, string>;
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { canShowObserver } from '../lib/observer-handle';
   import {
     getCachedUserLocation, setCachedUserLocation, publicPoint, withinKm, USER_LOCATION_TTL_MS,
     DISTANCE_RADII, distanceLabel,
@@ -317,15 +318,8 @@ const distancePage = page as unknown as Record<string, string>;
     return r.users;
   }
 
-  function canShowRealName(observer: Observer | null, viewerAuthed: boolean): boolean {
-    if (!observer) return false;
-    const level = observer.profile_privacy?.real_name;
-    if (level === 'public') return true;
-    if (level === 'signed_in') return viewerAuthed;
-    if (level === 'private') return false;
-    // Forward-compat: missing level falls through to legacy boolean.
-    return !!observer.profile_public;
-  }
+  // Same rule as the map's observer filter (src/lib/observer-handle.ts).
+  const canShowRealName = canShowObserver;
 
   // The link covers the card instead of wrapping it, so the observer's own
   // link and the media controls can sit above it (a link inside a link
