@@ -21,7 +21,6 @@
   "src/components/ConsoleWatchlistsView.astro": 1,
   "src/components/DisambiguationView.astro": 1,
   "src/components/DiscoverFeedView.astro": 7,
-  "src/components/ExpertApplyView.astro": 4,
   "src/components/ExportView.astro": 1,
   "src/components/FollowButton.astro": 1,
   "src/components/Header.astro": 1,
@@ -33,7 +32,6 @@
   "src/components/PrivacyMatrix.astro": 2,
   "src/components/SponsoredByView.astro": 1,
   "src/components/SponsoringView.astro": 5,
-  "src/components/StreakCard.astro": 5,
   "src/components/StreakRemindersSection.astro": 1,
   "src/components/TrailsView.astro": 2,
   "src/components/UserListDetailView.astro": 1,
@@ -45,7 +43,6 @@
   "src/lib/entity-browser.ts": 3,
   "src/lib/karma-toast.ts": 1,
   "src/lib/outlier-alert.ts": 1,
-  "src/lib/pool-analytics.ts": 4,
   "src/lib/social.ts": 1,
   "src/lib/surprise-trigger.ts": 3
 }
