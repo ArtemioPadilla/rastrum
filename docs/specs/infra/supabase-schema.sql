@@ -12114,8 +12114,10 @@ ALTER TABLE public.kairos_subscriptions
   ADD CONSTRAINT kairos_subscriptions_kind_check
   CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event', 'day3_nudge'));
 
--- weather_snapshots: one row per (geohash5, hour-bucket).
--- Populated by enrich-environment; consumed by kairos-fire (after_rain).
+-- weather_snapshots: kairos-fire's 1-hour cache of Open-Meteo rainfall. One
+-- row per fetch: the geohash5 column holds the coarse cell key
+-- (rainCellKey in _shared/weather.ts) and precipitation_mm the 12-hour total
+-- at recorded_at. kairos-fire deletes rows older than 48 hours.
 CREATE TABLE IF NOT EXISTS public.weather_snapshots (
   id               bigserial PRIMARY KEY,
   geohash5         text        NOT NULL,
@@ -12132,21 +12134,40 @@ ALTER TABLE public.weather_snapshots ENABLE ROW LEVEL SECURITY;
 -- Only service_role can write snapshots; no direct user access.
 GRANT SELECT ON public.weather_snapshots TO service_role;
 GRANT INSERT ON public.weather_snapshots TO service_role;
+GRANT DELETE ON public.weather_snapshots TO service_role;
 
--- recent_rainfall_12h: total precipitation in the last 12 h per geohash5.
+-- recent_rainfall_12h: the latest 12-hour total per cell (each row is already
+-- a 12-hour total, so rows are not summed). For operators; nothing reads it.
 -- SECURITY INVOKER so RLS on weather_snapshots applies to the caller.
 DROP VIEW IF EXISTS public.recent_rainfall_12h;
 CREATE VIEW public.recent_rainfall_12h
   WITH (security_invoker = true) AS
-SELECT
+SELECT DISTINCT ON (geohash5)
   geohash5,
-  SUM(precipitation_mm) AS total_mm,
-  MAX(recorded_at)      AS latest_at
+  precipitation_mm AS total_mm,
+  recorded_at      AS latest_at
 FROM public.weather_snapshots
 WHERE recorded_at >= (now() - INTERVAL '12 hours')
-GROUP BY geohash5;
+ORDER BY geohash5, recorded_at DESC;
 
 GRANT SELECT ON public.recent_rainfall_12h TO service_role;
+
+-- kairos-fire: each subscriber's latest located observation, one row per
+-- user however many observations there are (idx_obs_observer). The precise
+-- point stays server-side: kairos-fire only sends the coarse cell out.
+CREATE OR REPLACE FUNCTION public.kairos_last_points(p_user_ids uuid[])
+RETURNS TABLE (observer_id uuid, location geography)
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT ON (o.observer_id) o.observer_id, o.location
+    FROM public.observations o
+   WHERE o.observer_id = ANY(p_user_ids)
+     AND o.location IS NOT NULL
+   ORDER BY o.observer_id, o.observed_at DESC, o.id DESC;
+$$;
+REVOKE EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) TO service_role;
 
 
 -- migration_windows: catalog of seasonal windows when notable taxa migrate.
