@@ -175,7 +175,7 @@ const c = tr.console as unknown as Record<string, string>;
           ${statusPill(a.status)}
         </div>
         <p class="text-xs text-zinc-700 dark:text-zinc-300 truncate mt-0.5">${escapeText(a.message.slice(0, 60))}…</p>
-        <p class="text-[10px] text-zinc-400 mt-0.5">${escapeText(new Date(a.created_at).toLocaleDateString())}</p>
+        <p class="text-[10px] text-zinc-600 dark:text-zinc-400 mt-0.5">${escapeText(new Date(a.created_at).toLocaleDateString())}</p>
       </li>
     `).join('');
     list.querySelectorAll<HTMLElement>('[data-appeal-id]').forEach(el => {

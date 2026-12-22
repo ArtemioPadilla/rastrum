@@ -48,7 +48,7 @@ const tr = t(lang);
       <button
         disabled
         title={tr.console.bioblitz_create_coming}
-        class="opacity-40 cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 text-white text-sm font-medium"
+        class="opacity-40 cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-700 text-white text-sm font-medium"
       >
         {tr.console.bioblitz_create_btn}
       </button>
@@ -60,7 +60,7 @@ const tr = t(lang);
         <div id="bioblitz-list-loading" class="p-3 text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.loading}</div>
         <div id="bioblitz-list-empty" class="hidden p-4 text-sm text-zinc-600 dark:text-zinc-300">
           <p>{tr.console.bioblitz_no_events}</p>
-          <p class="mt-2 text-xs text-zinc-400">{tr.console.bioblitz_create_hint}</p>
+          <p class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{tr.console.bioblitz_create_hint}</p>
         </div>
         <ul id="bioblitz-list" class="hidden flex-1 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800"></ul>
       </aside>
@@ -103,7 +103,7 @@ const tr = t(lang);
           >
             {tr.console.bioblitz_edit_btn}
           </button>
-          <span class="ml-2 text-xs text-zinc-400">{tr.console.bioblitz_edit_coming}</span>
+          <span class="ml-2 text-xs text-zinc-600 dark:text-zinc-400">{tr.console.bioblitz_edit_coming}</span>
         </div>
       </div>
     </div>

@@ -57,7 +57,7 @@ const labels = {
       <h1 id="ld-title" class="mt-2 text-2xl md:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">—</h1>
       <p id="ld-desc" class="mt-1 text-sm text-zinc-600 dark:text-zinc-400 hidden"></p>
       <div class="mt-2 flex items-center gap-3">
-        <span id="ld-count" class="text-xs text-zinc-400 dark:text-zinc-300"></span>
+        <span id="ld-count" class="text-xs text-zinc-600 dark:text-zinc-300"></span>
         <span id="ld-private-badge" class="hidden rounded-full bg-zinc-200 dark:bg-zinc-700 px-2 py-0.5 text-xs text-zinc-600 dark:text-zinc-300">{labels.private_badge}</span>
       </div>
     </header>
@@ -206,7 +206,7 @@ const labels = {
     suggestions.innerHTML = rows.map(r => {
       const n = escAttr(r.scientific_name);
       const c = escAttr((isEs ? r.name_es : r.name_en) || '');
-      return `<button type="button" class="ld-sug-item w-full text-left px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm" data-id="${escAttr(r.id)}" data-sci="${n}" data-name-en="${escAttr(r.name_en ?? '')}" data-name-es="${escAttr(r.name_es ?? '')}"><span class="italic">${n}</span>${c ? ` <span class="text-zinc-400">${c}</span>` : ''}</button>`;
+      return `<button type="button" class="ld-sug-item w-full text-left px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-sm" data-id="${escAttr(r.id)}" data-sci="${n}" data-name-en="${escAttr(r.name_en ?? '')}" data-name-es="${escAttr(r.name_es ?? '')}"><span class="italic">${n}</span>${c ? ` <span class="text-zinc-600 dark:text-zinc-400">${c}</span>` : ''}</button>`;
     }).join('');
     suggestions.classList.remove('hidden');
 

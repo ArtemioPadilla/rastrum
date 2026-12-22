@@ -78,7 +78,7 @@ const tr = t(lang);
         <div>
           <div id="obs-detail-taxon" class="text-base font-semibold italic text-zinc-900 dark:text-zinc-100"></div>
           <div id="obs-detail-observer" class="text-sm text-zinc-600 dark:text-zinc-300 mt-0.5"></div>
-          <div id="obs-detail-created" class="text-xs text-zinc-400 mt-0.5"></div>
+          <div id="obs-detail-created" class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5"></div>
         </div>
 
         <dl class="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
@@ -341,7 +341,7 @@ const tr = t(lang);
       }
     } else {
       hiddenEl.textContent = 'Visible to public';
-      hiddenEl.className = 'font-medium text-emerald-600 dark:text-emerald-400';
+      hiddenEl.className = 'font-medium text-emerald-700 dark:text-emerald-400';
       hideBtn.classList.remove('hidden');
       unhideBtn.classList.add('hidden');
       hiddenReasonRow.classList.add('hidden');

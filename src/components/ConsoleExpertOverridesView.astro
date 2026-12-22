@@ -145,7 +145,7 @@ const isEs = lang === 'es';
               <span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300">${escapeHtml(String(row.source ?? 'human'))}</span>
             </div>
             <p class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5 truncate">${isEs ? 'Observación' : 'Observation'}: ${escapeHtml(String(row.observation_id ?? '—').slice(0, 8))}…</p>
-            <p class="text-xs text-zinc-400 mt-0.5">${escapeHtml(date)}</p>
+            <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">${escapeHtml(date)}</p>
           </div>
         `;
         listEl.appendChild(el);

@@ -84,7 +84,7 @@ const labels = {
   .ct-row.ct-failed   .ct-icon { @apply bg-red-100     text-red-700     dark:bg-red-900/40     dark:text-red-300; }
   .ct-row.ct-skipped  .ct-icon { @apply bg-zinc-100    text-zinc-600    dark:bg-zinc-800       dark:text-zinc-400; }
   .ct-row.ct-aborted  .ct-icon { @apply bg-indigo-100  text-indigo-700  dark:bg-indigo-900/40  dark:text-indigo-300; }
-  .ct-row.ct-not_run  .ct-icon { @apply bg-zinc-100    text-zinc-400    dark:bg-zinc-800       dark:text-zinc-300; }
+  .ct-row.ct-not_run  .ct-icon { @apply bg-zinc-100    text-zinc-600    dark:bg-zinc-800       dark:text-zinc-300; }
   .ct-bar { @apply flex-1 h-1.5 rounded bg-zinc-100 dark:bg-zinc-800 overflow-hidden; }
   .ct-bar > span { @apply block h-full; }
   .ct-row.ct-accepted .ct-bar > span { @apply bg-emerald-500; }
@@ -169,7 +169,7 @@ function render(el: HTMLElement, data: CascadeTraceData): void {
   }
 
   const rows = data.attempts.map(a => rowHtml(a, el.dataset)).join('');
-  const thresholdHint = `<p class="text-[10px] text-zinc-400 dark:text-zinc-300 mt-2">${el.dataset.labelThreshold ?? 'accept threshold'}: ${Math.round(data.threshold * 100)}%</p>`;
+  const thresholdHint = `<p class="text-[10px] text-zinc-600 dark:text-zinc-300 mt-2">${el.dataset.labelThreshold ?? 'accept threshold'}: ${Math.round(data.threshold * 100)}%</p>`;
   body.innerHTML = rows + thresholdHint;
   el.classList.remove('hidden');
 }

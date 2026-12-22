@@ -30,7 +30,7 @@ const emptyMsg = lang === 'es'
     data-lang={lang}
     data-empty={emptyMsg}
   >
-    <p class="col-span-full text-xs text-zinc-400">{lang === 'es' ? 'Cargando…' : 'Loading…'}</p>
+    <p class="col-span-full text-xs text-zinc-600 dark:text-zinc-400">{lang === 'es' ? 'Cargando…' : 'Loading…'}</p>
   </div>
 </section>
 
@@ -51,11 +51,11 @@ const emptyMsg = lang === 'es'
       const _authUser = await getCachedUser();
       userId = _authUser?.id ?? '';
     }
-    if (!userId) { grid.innerHTML = `<p class="col-span-full text-xs text-zinc-400">${emptyMsg}</p>`; return; }
+    if (!userId) { grid.innerHTML = `<p class="col-span-full text-xs text-zinc-600 dark:text-zinc-400">${emptyMsg}</p>`; return; }
 
     const rows = await getExpertiseCoverage(userId);
     if (rows.length === 0) {
-      grid.innerHTML = `<p class="col-span-full text-xs text-zinc-400">${emptyMsg}</p>`;
+      grid.innerHTML = `<p class="col-span-full text-xs text-zinc-600 dark:text-zinc-400">${emptyMsg}</p>`;
       return;
     }
 

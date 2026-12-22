@@ -68,7 +68,7 @@ const td = tr.trail_detail;
 
   <!-- Error state -->
   <div id="trail-detail-error" class="hidden">
-    <p class="text-sm text-red-500 dark:text-red-400">{td.not_found}</p>
+    <p class="text-sm text-red-600 dark:text-red-400">{td.not_found}</p>
   </div>
 
 </div>
@@ -166,7 +166,7 @@ const td = tr.trail_detail;
           <h1 class="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
             ${escapeHtml(displayName)}
           </h1>
-          <p class="text-xs text-zinc-400">
+          <p class="text-xs text-zinc-600 dark:text-zinc-400">
             ${L.created} ${new Date(trail.created_at).toLocaleDateString(isEs ? 'es-MX' : 'en-US')}
             · ${trail.visibility === 'public' ? L.public : L.private}
           </p>
@@ -175,7 +175,7 @@ const td = tr.trail_detail;
         <!-- Stats row -->
         <div class="flex flex-wrap gap-4">
           <div class="rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 text-center min-w-[80px]">
-            <p class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">${trail.total_species}</p>
+            <p class="text-2xl font-bold text-emerald-700 dark:text-emerald-400">${trail.total_species}</p>
             <p class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${L.species}</p>
           </div>
           <div class="rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 text-center min-w-[80px]">
@@ -210,7 +210,7 @@ const td = tr.trail_detail;
               ${waypointRows}
             </tbody>
           </table>
-        </div>` : `<p class="text-sm text-zinc-400">${L.noWaypoints}</p>`}
+        </div>` : `<p class="text-sm text-zinc-600 dark:text-zinc-400">${L.noWaypoints}</p>`}
 
         <!-- Actions -->
         <div class="flex flex-wrap gap-3">

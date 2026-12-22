@@ -20,8 +20,8 @@ const matrix = [
 ];
 
 function cellDisplay(v: boolean | string) {
-  if (v === true)      return { text: '✓', cls: 'text-emerald-600 dark:text-emerald-400 font-bold' };
-  if (v === 'partial') return { text: '~', cls: 'text-yellow-600 dark:text-yellow-400' };
+  if (v === true)      return { text: '✓', cls: 'text-emerald-700 dark:text-emerald-400 font-bold' };
+  if (v === 'partial') return { text: '~', cls: 'text-yellow-700 dark:text-yellow-400' };
   return                       { text: '✗', cls: 'text-zinc-600 dark:text-zinc-400' };
 }
 ---
@@ -43,7 +43,7 @@ function cellDisplay(v: boolean | string) {
           <thead>
             <tr class="border-b border-zinc-200 dark:border-zinc-800">
               <th class="text-left py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">Funcionalidad</th>
-              <th class="py-2 px-3 text-emerald-600 dark:text-emerald-400 font-semibold">Rastrum</th>
+              <th class="py-2 px-3 text-emerald-700 dark:text-emerald-400 font-semibold">Rastrum</th>
               <th class="py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">iNaturalist</th>
               <th class="py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">Merlin</th>
               <th class="py-2 px-3 text-zinc-600 dark:text-zinc-400 font-medium">PlantNet</th>
@@ -64,10 +64,10 @@ function cellDisplay(v: boolean | string) {
           </tbody>
         </table>
         <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-2">
-          <span class="text-emerald-600 dark:text-emerald-400 font-bold">{'✓'}</span> soporte completo
-          <span class="mx-2 text-zinc-400">|</span>
-          <span class="text-yellow-600 dark:text-yellow-400">~</span> parcial
-          <span class="mx-2 text-zinc-400">|</span>
+          <span class="text-emerald-700 dark:text-emerald-400 font-bold">{'✓'}</span> soporte completo
+          <span class="mx-2 text-zinc-600 dark:text-zinc-400">|</span>
+          <span class="text-yellow-700 dark:text-yellow-400">~</span> parcial
+          <span class="mx-2 text-zinc-600 dark:text-zinc-400">|</span>
           <span class="text-zinc-600 dark:text-zinc-300">{'✗'}</span> no soportado
         </p>
       </div>
@@ -137,7 +137,7 @@ function cellDisplay(v: boolean | string) {
       </h2>
       <div class="p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-zinc-700 dark:text-zinc-300">
         <p class="mb-3">
-          Las anclas QR/NFC de "Puntos de Información Territorial" (PITs) tienen <span class="font-semibold text-emerald-600 dark:text-emerald-400">cero competencia</span>. Quien instale más nodos físicos en parques y senderos mexicanos crea la versión biológica de Foursquare: un efecto de red en el que cada etiqueta QR instalada hace que la plataforma sea más valiosa.
+          Las anclas QR/NFC de "Puntos de Información Territorial" (PITs) tienen <span class="font-semibold text-emerald-700 dark:text-emerald-400">cero competencia</span>. Quien instale más nodos físicos en parques y senderos mexicanos crea la versión biológica de Foursquare: un efecto de red en el que cada etiqueta QR instalada hace que la plataforma sea más valiosa.
         </p>
         <p>
           La ventaja de primer movimiento es física (un sticker QR en un árbol), no sólo digital. Cada PIT instalado vincula una ubicación geográfica a una página viva y creciente de observaciones de especies — infraestructura permanente que los competidores no pueden replicar sólo con código.

@@ -175,7 +175,7 @@ const labels = {
       align: 'right',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-700 dark:text-zinc-300',
       render: r => {
-        if (r.area_km2 === null || r.area_km2 === undefined) return '<span class="text-zinc-400">—</span>';
+        if (r.area_km2 === null || r.area_km2 === undefined) return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
         const v = r.area_km2;
         const fmt = v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
         return `${escapeHtml(fmt)}`;

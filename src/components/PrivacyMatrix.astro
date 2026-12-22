@@ -152,7 +152,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
                   {levels.map(level => (
                     <li class="flex items-center gap-1.5" data-key={level.key}>
                       <span class="text-zinc-600 dark:text-zinc-400">{level.label}</span>
-                      <span data-peer-norm-bar class="text-zinc-400 dark:text-zinc-300 italic">…</span>
+                      <span data-peer-norm-bar class="text-zinc-600 dark:text-zinc-300 italic">…</span>
                     </li>
                   ))}
                 </ul>
@@ -172,7 +172,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
     >
       {pm.nuclear_button}
     </button>
-    <span data-toast class="hidden text-sm text-emerald-600 dark:text-emerald-400">{pm.saved_toast}</span>
+    <span data-toast class="hidden text-sm text-emerald-700 dark:text-emerald-400">{pm.saved_toast}</span>
     <span data-toast-error class="hidden text-sm text-red-600 dark:text-red-400">{pm.save_failed_toast}</span>
   </div>
 
@@ -333,10 +333,10 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
       const isActive = matrix[facet] === level;
       btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
       if (isActive) {
-        btn.classList.add('bg-emerald-600', 'text-white', 'dark:bg-emerald-700');
+        btn.classList.add('bg-emerald-700', 'text-white');
         btn.classList.remove('text-zinc-600', 'dark:text-zinc-300');
       } else {
-        btn.classList.remove('bg-emerald-600', 'text-white', 'dark:bg-emerald-700');
+        btn.classList.remove('bg-emerald-700', 'text-white');
         btn.classList.add('text-zinc-600', 'dark:text-zinc-300');
       }
     });
@@ -372,8 +372,8 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
           || (level === 'signed_in' && viewerKind === 'signed_in');
         span.textContent = seen ? visible : hidden;
         span.className = seen
-          ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-          : 'text-zinc-400 dark:text-zinc-300';
+          ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+          : 'text-zinc-600 dark:text-zinc-300';
       });
     });
   }

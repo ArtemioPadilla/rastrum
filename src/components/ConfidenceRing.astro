@@ -28,9 +28,9 @@ const circumference = 2 * Math.PI * radius;
 const dash = circumference * c;
 const gap = circumference - dash;
 const colorClass =
-  c >= 0.85 ? 'text-emerald-500'
-  : c >= 0.5 ? 'text-amber-500'
-  : 'text-red-500 dark:text-red-400';
+  c >= 0.85 ? 'text-emerald-700 dark:text-emerald-400'
+  : c >= 0.5 ? 'text-amber-700 dark:text-amber-400'
+  : 'text-red-600 dark:text-red-400';
 const pct = Math.round(c * 100);
 ---
 

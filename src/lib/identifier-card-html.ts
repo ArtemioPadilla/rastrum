@@ -122,7 +122,7 @@ function pillFor(state: CardState, t: Strings): string {
   const baseClass = 'text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded';
   switch (state.kind) {
     case 'active':
-      return `<span class="${baseClass} bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">${t.active}</span>`;
+      return `<span class="${baseClass} bg-emerald-500/15 text-emerald-800 dark:text-emerald-400">${t.active}</span>`;
     case 'disabled':
       return `<span class="${baseClass} bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">${t.disabled}</span>`;
     case 'no-key':
@@ -227,7 +227,7 @@ function keyForm(p: PluginCardProps, t: Strings, hasKey: boolean): string {
       : '';
     const setupLink = p.plugin.setupSteps?.find((s) => s.link)?.link ?? '';
     const linkHtml = setupLink
-      ? `<a href="${escape(setupLink)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-emerald-600 dark:text-emerald-400 underline hover:no-underline">Get key ↗</a>`
+      ? `<a href="${escape(setupLink)}" target="_blank" rel="noopener noreferrer" class="text-[10px] text-emerald-700 dark:text-emerald-400 underline hover:no-underline">Get key ↗</a>`
       : '';
     return `
       <div class="flex flex-col gap-1">
@@ -324,7 +324,7 @@ export function renderPluginCard(p: PluginCardProps): string {
             ${plantnetQuotaChip(p, t)}
           </div>
           <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">${escape(p.plugin.description)}</p>
-          <p class="text-[10px] text-zinc-400 dark:text-zinc-300 mt-1 font-mono">${escape(metaLine(p))}</p>
+          <p class="text-[10px] text-zinc-600 dark:text-zinc-300 mt-1 font-mono">${escape(metaLine(p))}</p>
           ${message}
           ${form}
         </div>
@@ -382,7 +382,7 @@ export function renderLocalDataCard(p: LocalDataCardProps): string {
             <p class="text-sm font-medium text-zinc-900 dark:text-zinc-100">${escape(p.name)}</p>
           </div>
           <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">${escape(p.description)}</p>
-          <p class="text-[10px] text-zinc-400 dark:text-zinc-300 mt-1 font-mono">${escape(status)}</p>
+          <p class="text-[10px] text-zinc-600 dark:text-zinc-300 mt-1 font-mono">${escape(status)}</p>
         </div>
         <div class="flex flex-wrap gap-2 flex-none">
           ${downloadBtn}

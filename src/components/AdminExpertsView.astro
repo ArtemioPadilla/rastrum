@@ -288,7 +288,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
       showError(err instanceof Error ? err.message : labels.error);
       return;
     }
-    settle(rowId, labels.approved, 'ml-2 text-xs text-emerald-600 dark:text-emerald-400');
+    settle(rowId, labels.approved, 'ml-2 text-xs text-emerald-700 dark:text-emerald-400');
   }
 
   async function rejectRow(btn: HTMLButtonElement) {

@@ -60,7 +60,6 @@ const sizeClasses = size === 'md'
       type="button"
       class={`reaction-btn group inline-flex items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 hover:border-emerald-300 dark:hover:border-emerald-800 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/30 transition-colors disabled:opacity-50 ${sizeClasses}`}
       data-kind={kind}
-      aria-label={labels[kind]}
       aria-pressed="false"
       title={labels[kind]}
     >
@@ -86,6 +85,7 @@ const sizeClasses = size === 'md'
           </svg>
         )}
       </span>
+      <span class="sr-only">{labels[kind]}</span>
       <span class="reaction-count tabular-nums font-medium">0</span>
     </button>
   ))}
@@ -112,7 +112,7 @@ const sizeClasses = size === 'md'
   const IDLE_CLASSES = [
     'bg-white', 'dark:bg-zinc-900',
     'border-zinc-200', 'dark:border-zinc-800',
-    'text-zinc-600', 'dark:text-zinc-400',
+    'text-zinc-600 dark:text-zinc-400', 'dark:text-zinc-400',
   ];
 
   function paint(btn: HTMLButtonElement, pressed: boolean) {

@@ -295,17 +295,17 @@ const tr = t(lang);
       const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString() : '—';
       const emailRow = `
         <dt class="text-zinc-600 dark:text-zinc-300 text-xs">Email</dt>
-        <dd class="text-xs font-mono">${escHtml(result.email ?? '—')}${result.email_confirmed_at ? ` <span class="text-zinc-400">(confirmed ${fmtDate(result.email_confirmed_at)})</span>` : ''}</dd>
+        <dd class="text-xs font-mono">${escHtml(result.email ?? '—')}${result.email_confirmed_at ? ` <span class="text-zinc-600 dark:text-zinc-400">(confirmed ${fmtDate(result.email_confirmed_at)})</span>` : ''}</dd>
       `;
       const idRows = (result.identities ?? []).map(i => `
         <dt class="text-zinc-600 dark:text-zinc-300 text-xs pl-2 border-l-2 border-zinc-200 dark:border-zinc-700">${escHtml(i.provider)}</dt>
-        <dd class="text-xs">${escHtml(i.email ?? '—')} · <span class="text-zinc-400">added ${fmtDate(i.created_at)} · last sign-in ${fmtDate(i.last_sign_in_at)}</span></dd>
+        <dd class="text-xs">${escHtml(i.email ?? '—')} · <span class="text-zinc-600 dark:text-zinc-400">added ${fmtDate(i.created_at)} · last sign-in ${fmtDate(i.last_sign_in_at)}</span></dd>
       `).join('');
       dl.innerHTML = emailRow + idRows;
     } catch (err) {
       console.warn('console: loadIdentityDetail failed', err);
       section.classList.remove('hidden');
-      dl.innerHTML = '<dt class="text-zinc-400 text-xs col-span-2 italic">Identity info unavailable</dt>';
+      dl.innerHTML = '<dt class="text-zinc-600 dark:text-zinc-400 text-xs col-span-2 italic">Identity info unavailable</dt>';
     }
   }
 

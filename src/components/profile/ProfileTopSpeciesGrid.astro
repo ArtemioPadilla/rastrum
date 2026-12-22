@@ -69,7 +69,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
         const href = `/explore/species/?taxon=${encodeURIComponent(r.taxon_id)}`;
         const imgPart = r.thumbnail_url
           ? `<img src="${escAttr(r.thumbnail_url)}" alt="${escAttr(r.scientific_name)}" loading="lazy" class="w-full aspect-square object-cover" />`
-          : `<div class="w-full aspect-square bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-400 text-2xl">${escAttr(r.scientific_name.charAt(0))}</div>`;
+          : `<div class="w-full aspect-square bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-2xl">${escAttr(r.scientific_name.charAt(0))}</div>`;
         return `<li class="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden hover:border-emerald-400 transition-colors">
           <a href="${escAttr(href)}" class="block">
             ${imgPart}

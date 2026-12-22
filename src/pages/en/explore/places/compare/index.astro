@@ -12,25 +12,25 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
     <div class="relative flex-1">
       <input id="slug-a" type="text" autocomplete="off" placeholder="Search place A..."
         class="w-full rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
-      <span class="absolute left-2.5 top-2 text-emerald-500 font-bold text-xs pointer-events-none">A</span>
+      <span class="absolute left-2.5 top-2 text-emerald-700 dark:text-emerald-400 font-bold text-xs pointer-events-none">A</span>
       <ul id="ac-a" class="hidden absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg overflow-hidden max-h-48 overflow-y-auto" role="listbox"></ul>
     </div>
     <div class="relative flex-1">
       <input id="slug-b" type="text" autocomplete="off" placeholder="Search place B..."
         class="w-full rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
-      <span class="absolute left-2.5 top-2 text-amber-500 font-bold text-xs pointer-events-none">B</span>
+      <span class="absolute left-2.5 top-2 text-amber-700 dark:text-amber-400 font-bold text-xs pointer-events-none">B</span>
       <ul id="ac-b" class="hidden absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg overflow-hidden max-h-48 overflow-y-auto" role="listbox"></ul>
     </div>
     <button id="compare-btn"
-      class="px-5 py-2 text-sm font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50"
+      class="px-5 py-2 text-sm font-medium rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-50"
       disabled>
       Compare
     </button>
   </div>
 
   <!-- Results -->
-  <div id="compare-loading" class="hidden text-zinc-400 text-sm py-4">Loading...</div>
-  <div id="compare-error" class="hidden text-red-500 dark:text-red-400 text-sm py-4"></div>
+  <div id="compare-loading" class="hidden text-zinc-600 dark:text-zinc-400 text-sm py-4">Loading...</div>
+  <div id="compare-error" class="hidden text-red-600 dark:text-red-400 text-sm py-4"></div>
 
   <div id="compare-results" class="hidden">
     <!-- Map -->
@@ -102,7 +102,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
           `<li data-slug="${escapeHtml(p.slug)}" data-name="${escapeHtml(p.name)}"
             class="px-3 py-2 text-sm cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800 border-b border-zinc-100 dark:border-zinc-800 last:border-0 flex justify-between">
             <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
-            <span class="text-xs text-zinc-400">${p.obs_count} obs</span>
+            <span class="text-xs text-zinc-600 dark:text-zinc-400">${p.obs_count} obs</span>
           </li>`
         ).join('');
         ac.classList.remove('hidden');
@@ -196,9 +196,9 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
 
     const renderSpecies = (list: {scientific_name: string; obs_count: number}[], elId: string) => {
       const el = document.getElementById(elId)!;
-      if (!list?.length) { el.innerHTML = '<li class="text-xs text-zinc-400">No species yet</li>'; return; }
+      if (!list?.length) { el.innerHTML = '<li class="text-xs text-zinc-600 dark:text-zinc-400">No species yet</li>'; return; }
       el.innerHTML = list.map((s, i) =>
-        `<li class="text-xs flex justify-between gap-2"><span><span class="text-zinc-400">${i+1}.</span> <em>${escapeHtml(s.scientific_name ?? '')}</em></span><span class="text-zinc-400">${s.obs_count}</span></li>`
+        `<li class="text-xs flex justify-between gap-2"><span><span class="text-zinc-600 dark:text-zinc-400">${i+1}.</span> <em>${escapeHtml(s.scientific_name ?? '')}</em></span><span class="text-zinc-600 dark:text-zinc-400">${s.obs_count}</span></li>`
       ).join('');
     };
     renderSpecies(spA ?? [], 'species-a');

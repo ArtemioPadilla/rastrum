@@ -50,7 +50,7 @@ const v = tr.pit_landing;
         <p class="text-sm text-red-600 dark:text-red-400">{v.not_found}</p>
         <a
           href={lang === 'es' ? '/es/explorar/' : '/en/explore/'}
-          class="mt-2 inline-block text-xs text-emerald-600 dark:text-emerald-400 hover:underline"
+          class="mt-2 inline-block text-xs text-emerald-700 dark:text-emerald-400 hover:underline"
         >
           ← {v.back_to_explore}
         </a>
@@ -67,7 +67,7 @@ const v = tr.pit_landing;
     </p>
     <a
       href={lang === 'es' ? '/es/explorar/' : '/en/explore/'}
-      class="inline-block text-sm text-emerald-600 dark:text-emerald-400 hover:underline"
+      class="inline-block text-sm text-emerald-700 dark:text-emerald-400 hover:underline"
     >
       ← {v.back_to_explore}
     </a>
@@ -152,7 +152,7 @@ const v = tr.pit_landing;
           <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 pt-2">
             ${escapeHtml(displayName)}
           </h1>
-          <p class="text-sm font-mono text-zinc-400">/${escapeHtml(pit.slug)}</p>
+          <p class="text-sm font-mono text-zinc-600 dark:text-zinc-400">/${escapeHtml(pit.slug)}</p>
           <p class="text-xs text-zinc-600 dark:text-zinc-300">
             📍 ${Number(pit.lat).toFixed(5)}, ${Number(pit.lng).toFixed(5)}
           </p>
@@ -170,7 +170,7 @@ const v = tr.pit_landing;
           <a
             href="${escapeHtml(qr)}"
             download="qr-${escapeHtml(pit.slug)}.png"
-            class="text-xs text-emerald-600 dark:text-emerald-400 hover:underline"
+            class="text-xs text-emerald-700 dark:text-emerald-400 hover:underline"
           >
             ${isEs ? '⬇ Descargar QR' : '⬇ Download QR'}
           </a>
@@ -183,7 +183,7 @@ const v = tr.pit_landing;
           </p>
           <a
             href="${escapeHtml(observeUrl)}"
-            class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-colors shadow-sm"
+            class="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm transition-colors shadow-sm"
           >
             <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
@@ -197,7 +197,7 @@ const v = tr.pit_landing;
         <div class="text-center">
           <a
             href="${trailUrl}"
-            class="inline-flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+            class="inline-flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors"
           >
             🗺️ ${isEs ? 'Ver el sendero completo →' : 'View full trail →'}
           </a>
@@ -207,7 +207,7 @@ const v = tr.pit_landing;
         <div class="text-center pt-2">
           <a
             href="/${lang}/${isEs ? 'explorar' : 'explore'}/"
-            class="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+            class="text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
           >
             ← ${isEs ? 'Explorar Rastrum' : 'Explore Rastrum'}
           </a>

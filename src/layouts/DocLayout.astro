@@ -38,7 +38,7 @@ const crumbs: { name: string; url?: string }[] = sectionLabel
   <StructuredData type="breadcrumb" items={crumbs} />
   <!-- Breadcrumb -->
   <nav class="text-sm text-zinc-600 dark:text-zinc-400 mb-6 flex items-center gap-2 -mt-2">
-    <a href={getDocPath(lang)} class="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Docs</a>
+    <a href={getDocPath(lang)} class="hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors">Docs</a>
     {section && (
       <>
         <span class="text-zinc-600 dark:text-zinc-400">/</span>
@@ -63,7 +63,7 @@ const crumbs: { name: string; url?: string }[] = sectionLabel
               class:list={[
                 "block px-2 py-1.5 rounded-md text-sm transition-colors",
                 isActive
-                  ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
+                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-medium"
                   : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800"
               ]}
             >
@@ -101,7 +101,7 @@ const crumbs: { name: string; url?: string }[] = sectionLabel
                 class:list={[
                   "px-3 py-1.5 rounded-full text-xs font-medium transition-colors",
                   isActive
-                    ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+                    ? "bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30"
                     : "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200"
                 ]}>
                 {label}
@@ -121,7 +121,7 @@ const crumbs: { name: string; url?: string }[] = sectionLabel
         <div class="mt-12 pt-6 border-t border-zinc-200 dark:border-zinc-800">
           <a
             href={`${githubBase}${editPath}`}
-            class="text-sm text-zinc-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors inline-flex items-center gap-1.5"
+            class="text-sm text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors inline-flex items-center gap-1.5"
             target="_blank"
             rel="noopener"
           >

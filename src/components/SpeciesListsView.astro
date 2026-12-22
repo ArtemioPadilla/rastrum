@@ -226,11 +226,11 @@ const labels = {
             ${isPrivate ? `<span class="shrink-0 rounded-full bg-zinc-200 dark:bg-zinc-700 px-2 py-0.5 text-xs text-zinc-600 dark:text-zinc-300">${escAttr(labels.private_badge)}</span>` : ''}
           </div>
           ${desc ? `<p class="text-xs text-zinc-600 dark:text-zinc-400 line-clamp-2">${desc}</p>` : ''}
-          <p class="text-xs text-zinc-400 dark:text-zinc-300">${count} ${escAttr(labels.items)}</p>
+          <p class="text-xs text-zinc-600 dark:text-zinc-300">${count} ${escAttr(labels.items)}</p>
           <div class="flex gap-2 mt-auto pt-1">
             <a href="${href}" class="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline">${escAttr(labels.view)} →</a>
             <button type="button" class="sl-edit-btn text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:underline" data-id="${escAttr(l.id)}">${escAttr(labels.edit)}</button>
-            <button type="button" class="sl-delete-btn text-xs font-medium text-red-500 dark:text-red-400 hover:underline ml-auto" data-id="${escAttr(l.id)}">${escAttr(labels.delete)}</button>
+            <button type="button" class="sl-delete-btn text-xs font-medium text-red-600 dark:text-red-400 hover:underline ml-auto" data-id="${escAttr(l.id)}">${escAttr(labels.delete)}</button>
           </div>
         </div>`;
     }).join('');

@@ -66,8 +66,8 @@ const tr = t(lang);
         </dl>
 
         <div id="bans-detail-revoked-row" class="hidden space-y-1 text-sm">
-          <p><span class="text-zinc-600">{tr.console.bans_revoked_label}:</span> <span id="bans-detail-revoked-at" class="font-medium text-zinc-800 dark:text-zinc-200"></span></p>
-          <p id="bans-detail-revoke-reason-row" class="hidden"><span class="text-zinc-600">{tr.console.bans_revoke_reason_label}:</span> <span id="bans-detail-revoke-reason" class="text-zinc-700 dark:text-zinc-300 italic"></span></p>
+          <p><span class="text-zinc-600 dark:text-zinc-400">{tr.console.bans_revoked_label}:</span> <span id="bans-detail-revoked-at" class="font-medium text-zinc-800 dark:text-zinc-200"></span></p>
+          <p id="bans-detail-revoke-reason-row" class="hidden"><span class="text-zinc-600 dark:text-zinc-400">{tr.console.bans_revoke_reason_label}:</span> <span id="bans-detail-revoke-reason" class="text-zinc-700 dark:text-zinc-300 italic"></span></p>
         </div>
 
         <!-- Action chip: unban -->
@@ -218,7 +218,7 @@ const tr = t(lang);
         <div class="flex items-center gap-1 mb-0.5">${activeChip}</div>
         <div class="text-sm text-zinc-800 dark:text-zinc-200 truncate">${escHtml(b.user_id.slice(0, 8))}…</div>
         <div class="text-xs text-zinc-600 dark:text-zinc-300 truncate">${escHtml(b.reason.slice(0, 60))}</div>
-        <div class="text-xs text-zinc-400">${escHtml(fmtDate(b.created_at))}</div>
+        <div class="text-xs text-zinc-600 dark:text-zinc-400">${escHtml(fmtDate(b.created_at))}</div>
       </li>`;
     }).join('');
   }

@@ -221,9 +221,9 @@ const tr = t(lang);
     setClass('admin-kpi-total-obs', `${numBase} text-zinc-900 dark:text-zinc-100`);
     setClass('admin-kpi-active-bans', `${numBase} text-zinc-900 dark:text-zinc-100`);
     setClass('admin-kpi-sync-fail', `${numBase} ${syncFailCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-900 dark:text-zinc-100'}`);
-    setClass('admin-kpi-open-reports', `${numBase} ${openReportsCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
-    setClass('admin-kpi-pending-experts', `${numBase} ${pendingExpertsCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
-    setClass('admin-kpi-rg-pct', `${numBase} ${rgPct >= 60 ? 'text-emerald-600 dark:text-emerald-400' : rgPct >= 40 ? 'text-amber-600 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`);
+    setClass('admin-kpi-open-reports', `${numBase} ${openReportsCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
+    setClass('admin-kpi-pending-experts', `${numBase} ${pendingExpertsCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
+    setClass('admin-kpi-rg-pct', `${numBase} ${rgPct >= 60 ? 'text-emerald-700 dark:text-emerald-400' : rgPct >= 40 ? 'text-amber-700 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`);
 
     // Build "Needs your attention" alerts
     const alertReportsTpl = section.dataset.alertReports ?? '{n} open report(s) need attention';
@@ -301,13 +301,13 @@ const tr = t(lang);
       const actor = usernameMap.get(r.actor_id) ?? (r.actor_id ? r.actor_id.slice(0, 8) + '…' : '—');
       const opCls = opBadgeCls(r.op ?? '');
       const targetLink = r.target_type && r.target_id
-        ? `<span class="text-zinc-400 font-mono text-[10px] ml-1">${escHtml(r.target_type)}:${escHtml(r.target_id.slice(0, 8))}…</span>`
+        ? `<span class="text-zinc-600 dark:text-zinc-400 font-mono text-[10px] ml-1">${escHtml(r.target_type)}:${escHtml(r.target_id.slice(0, 8))}…</span>`
         : '';
       const reasonSnip = r.reason
-        ? `<span class="text-zinc-400 text-[10px] ml-1 truncate max-w-xs inline-block" title="${escHtml(r.reason)}">"${escHtml(r.reason.slice(0, 40))}${r.reason.length > 40 ? '…' : ''}"</span>`
+        ? `<span class="text-zinc-600 dark:text-zinc-400 text-[10px] ml-1 truncate max-w-xs inline-block" title="${escHtml(r.reason)}">"${escHtml(r.reason.slice(0, 40))}${r.reason.length > 40 ? '…' : ''}"</span>`
         : '';
       return `<div class="flex items-start gap-2 py-1.5 border-b border-zinc-100 dark:border-zinc-800/60 last:border-0">
-        <span class="text-[10px] text-zinc-400 whitespace-nowrap mt-0.5 min-w-[56px]">${escHtml(ago)}</span>
+        <span class="text-[10px] text-zinc-600 dark:text-zinc-400 whitespace-nowrap mt-0.5 min-w-[56px]">${escHtml(ago)}</span>
         <span class="text-xs text-zinc-700 dark:text-zinc-300 font-medium">${escHtml(actor)}</span>
         <span class="${opCls}">${escHtml(r.op ?? '—')}</span>
         ${targetLink}

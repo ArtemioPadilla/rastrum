@@ -27,7 +27,7 @@ const tr = t(lang);
         class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-sm text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64"
       />
       <label class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 cursor-pointer">
-        <input id="exp-skill-verified-only" type="checkbox" class="rounded border-zinc-300 text-emerald-600 focus:ring-emerald-500" />
+        <input id="exp-skill-verified-only" type="checkbox" class="rounded border-zinc-300 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
         {tr.console.exp_skill_filter_verified}
       </label>
     </div>
@@ -148,7 +148,7 @@ const tr = t(lang);
       const name = r.taxa?.scientific_name ?? r.taxon_id;
       const kingdom = r.taxa?.kingdom ?? '—';
       const score = Math.round(r.score);
-      const verified = r.verified_at ? `<span class="text-emerald-600 dark:text-emerald-400">✓</span>` : `<span class="text-zinc-400">—</span>`;
+      const verified = r.verified_at ? `<span class="text-emerald-700 dark:text-emerald-400">✓</span>` : `<span class="text-zinc-600 dark:text-zinc-400">—</span>`;
       const updated = r.updated_at ? new Date(r.updated_at).toLocaleDateString() : '—';
       return `<tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors">
         <td class="py-2 pr-3 font-medium italic text-zinc-800 dark:text-zinc-200">${escapeHtml(name)}</td>

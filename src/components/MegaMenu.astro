@@ -68,8 +68,8 @@ const id = `megamenu-${safeTriggerId || 'menu'}`;
       'relative flex items-center gap-1 pb-1 transition-colors',
       'after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded after:transition-transform after:origin-left',
       active
-        ? `text-${accent}-600 dark:text-${accent}-400 font-semibold after:bg-${accent}-500 after:scale-x-100`
-        : 'text-zinc-700 dark:text-zinc-300 hover:text-emerald-600 dark:hover:text-emerald-400 after:scale-x-0',
+        ? `text-${accent}-700 dark:text-${accent}-400 font-semibold after:bg-${accent}-500 after:scale-x-100`
+        : 'text-zinc-700 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 after:scale-x-0',
     ]}
     aria-haspopup="true"
     aria-expanded="false"
@@ -94,7 +94,7 @@ const id = `megamenu-${safeTriggerId || 'menu'}`;
   >
     {columns.map(col => (
       <div>
-        <p class="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider mb-2">
+        <p class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider mb-2">
           {col.heading}
         </p>
         <ul class="space-y-1">

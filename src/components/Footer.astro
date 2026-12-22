@@ -48,7 +48,7 @@ const faqHref     = getLocalizedPath(lang, routes.faq[locale] + '/');
 const ftLinks = tr.footer.links as Record<string, string>;
 const ftCols  = tr.footer.columns as Record<string, string>;
 
-const linkClass = 'text-zinc-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors';
+const linkClass = 'text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors';
 const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
 ---
 
@@ -61,12 +61,12 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
       <!-- Brand: spans 2 cols on lg -->
       <div class="sm:col-span-2 lg:col-span-2 space-y-3">
         <a href={getLocalizedPath(lang, '/')}
-           class="inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-lg">
+           class="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold text-lg">
           <RastrumLogo class="w-6 h-6" width={24} height={24} />
           Rastrum
         </a>
         <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.footer.tagline}</p>
-        <p class="text-xs text-zinc-400 dark:text-zinc-300 max-w-xs">{tr.footer.description_short}</p>
+        <p class="text-xs text-zinc-600 dark:text-zinc-300 max-w-xs">{tr.footer.description_short}</p>
         <div class="flex items-center gap-4 pt-1 text-xs">
           <a href="https://github.com/ArtemioPadilla/rastrum" target="_blank" rel="noopener"
              class={linkClass} aria-label="GitHub">
@@ -140,11 +140,11 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
     <div class="sm:hidden space-y-4">
       <div class="space-y-2">
         <a href={getLocalizedPath(lang, '/')}
-           class="inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold">
+           class="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-bold">
           <RastrumLogo class="w-5 h-5" width={20} height={20} />
           Rastrum
         </a>
-        <p class="text-xs text-zinc-400 dark:text-zinc-300">{tr.footer.tagline}</p>
+        <p class="text-xs text-zinc-600 dark:text-zinc-300">{tr.footer.tagline}</p>
         <div class="flex items-center gap-3 text-xs">
           <a href="https://github.com/ArtemioPadilla/rastrum" target="_blank" rel="noopener"
              class={mLinkClass} aria-label="GitHub">GitHub</a>
@@ -197,7 +197,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
 
     <!-- ── Bottom strip ── -->
     <div class="mt-8 pt-5 border-t border-zinc-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-3 pb-[env(safe-area-inset-bottom,0px)]">
-      <p class="text-xs text-zinc-400 dark:text-zinc-300 text-center sm:text-left">
+      <p class="text-xs text-zinc-600 dark:text-zinc-300 text-center sm:text-left">
         &copy; {year} Rastrum &middot; {ftLinks.license_summary}
       </p>
       <div class="flex items-center gap-2">
@@ -229,7 +229,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
           href="https://github.com/ArtemioPadilla/rastrum/releases"
           target="_blank"
           rel="noopener"
-          class="text-xs text-zinc-400 dark:text-zinc-300 hover:text-zinc-600 dark:hover:text-zinc-400 transition-colors font-mono"
+          class="text-xs text-zinc-600 dark:text-zinc-300 hover:text-zinc-600 dark:hover:text-zinc-400 transition-colors font-mono"
         >v{appVersion}</a>
       </div>
     </div>

@@ -409,21 +409,21 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
       ? `<div class="flex gap-3 items-center w-full">
            ${rare.thumbnail_url
              ? `<img src="${escAttr(rare.thumbnail_url)}" alt="${escAttr(rare.scientific_name)}" loading="eager" class="flex-none w-24 h-24 rounded-lg object-cover" style="box-shadow: 0 0 0 3px #fbbf24, 0 4px 12px rgba(180,83,9,0.25);">`
-             : `<div class="flex-none w-24 h-24 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600 text-2xl">★</div>`}
+             : `<div class="flex-none w-24 h-24 rounded-lg bg-amber-100 flex items-center justify-center text-amber-700 dark:text-amber-400 text-2xl">★</div>`}
            <div class="min-w-0">
              <div class="text-[10px] uppercase tracking-widest text-amber-700 font-bold">${escAttr(r.dataset.labelHeroRare ?? '')}</div>
              <div class="text-base font-bold italic text-zinc-900 dark:text-zinc-100 truncate">${escAttr(rare.scientific_name)}</div>
              ${commonNameOf(rare) ? `<div class="text-sm text-zinc-600 dark:text-zinc-300 truncate">${escAttr(commonNameOf(rare)!)}${rare.kingdom ? ` · ${escAttr(rare.kingdom)}` : ''}</div>` : ''}
-             <div class="text-amber-600 mt-1 tracking-widest text-sm">${'★'.repeat(rare.rarity_bucket ?? 1)}${'☆'.repeat(5 - (rare.rarity_bucket ?? 1))}</div>
+             <div class="text-amber-700 dark:text-amber-400 mt-1 tracking-widest text-sm">${'★'.repeat(rare.rarity_bucket ?? 1)}${'☆'.repeat(5 - (rare.rarity_bucket ?? 1))}</div>
            </div>
          </div>`
-      : `<div class="text-sm text-zinc-400 italic">—</div>`;
+      : `<div class="text-sm text-zinc-600 dark:text-zinc-400 italic">—</div>`;
 
     const tile3 = !isVisitor && suggestion
       ? `<div class="flex gap-3 items-center">
            ${suggestion.thumbnail_url
              ? `<img src="${escAttr(suggestion.thumbnail_url)}" alt="${escAttr(suggestion.scientific_name)}" loading="lazy" class="flex-none rounded-lg object-cover" style="width:60px;height:60px;filter: grayscale(1) contrast(.5) brightness(.85); opacity:.55; border: 2px dashed #94a3b8;">`
-             : `<div class="flex-none rounded-lg border-2 border-dashed border-zinc-400 bg-zinc-100 flex items-center justify-center text-zinc-400 text-2xl" style="width:60px;height:60px;">?</div>`}
+             : `<div class="flex-none rounded-lg border-2 border-dashed border-zinc-400 bg-zinc-100 flex items-center justify-center text-zinc-600 dark:text-zinc-400 text-2xl" style="width:60px;height:60px;">?</div>`}
            <div class="min-w-0">
              <div class="text-[10px] uppercase tracking-widest text-zinc-600 dark:text-zinc-300 font-bold">${escAttr(r.dataset.labelHeroCatch ?? '')}</div>
              <div class="text-sm font-semibold italic text-zinc-900 dark:text-zinc-100 truncate">${escAttr(suggestion.scientific_name)}</div>
@@ -521,7 +521,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
       })();
       const thumb = m.thumbnail_url
         ? `<img src="${escAttr(m.thumbnail_url)}" alt="${escAttr(m.scientific_name)}" loading="lazy" class="absolute inset-0 w-full h-full object-cover" style="filter: grayscale(1) contrast(.55) brightness(.9); opacity:.5;">`
-        : `<span class="absolute inset-0 flex items-center justify-center text-3xl text-zinc-400">?</span>`;
+        : `<span class="absolute inset-0 flex items-center justify-center text-3xl text-zinc-600 dark:text-zinc-400">?</span>`;
       return `<li><a href="${escAttr(href)}" class="block group rounded-xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/40 overflow-hidden hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors" data-taxon-id="${escAttr(m.taxon_id)}" data-kingdom="${escAttr(k)}" data-missing="1" aria-label="${escAttr(m.scientific_name)} — ${escAttr(cardTag)}">
         <div class="relative aspect-[16/10] bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-800 dark:to-zinc-900">
           ${thumb}
@@ -531,7 +531,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
         <div class="p-3">
           <p class="text-sm italic font-bold text-zinc-700 dark:text-zinc-200 truncate">${escAttr(m.scientific_name)}</p>
           ${common ? `<p class="text-sm text-zinc-600 dark:text-zinc-400 truncate">${escAttr(common)}</p>` : ''}
-          <p class="text-amber-600 mt-1 tracking-widest text-xs">${meta}</p>
+          <p class="text-amber-700 dark:text-amber-400 mt-1 tracking-widest text-xs">${meta}</p>
           <p class="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold mt-1.5 group-hover:underline">${escAttr(cta)} →</p>
         </div>
       </a></li>`;
@@ -770,7 +770,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 
     return `<details class="group" open=${depth < 1 ? 'true' : 'false'}>
       <summary class="flex items-center py-1.5 px-3 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 list-none text-sm select-none" style="padding-left:${8 + indent}px">
-        <span class="mr-1 text-zinc-400 group-open:rotate-90 transition-transform duration-150" aria-hidden="true">▶</span>
+        <span class="mr-1 text-zinc-600 dark:text-zinc-400 group-open:rotate-90 transition-transform duration-150" aria-hidden="true">▶</span>
         ${dot}<span class="${labelColor} truncate">${escAttr(node.name)}</span>
         <span class="ml-1.5 text-[11px] rounded-full bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-zinc-600 dark:text-zinc-400 shrink-0">${node.children.length}</span>
         ${obsLabel}
@@ -786,11 +786,11 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
     const tree = buildObservedTree(rows);
     const childrenSorted = [...tree.children].sort((a, b) => b.observed - a.observed);
     const html = childrenSorted.map((c, i) => renderTreeHtml(c, 0, i === childrenSorted.length - 1)).join('');
-    treeEl.innerHTML = `<div class="py-2">${html || '<p class="text-sm text-zinc-400 text-center py-8">—</p>'}</div>`;
+    treeEl.innerHTML = `<div class="py-2">${html || '<p class="text-sm text-zinc-600 dark:text-zinc-400 text-center py-8">—</p>'}</div>`;
   }
 
   const activePdxTab   = ['px-3','py-1.5','text-xs','font-medium','rounded-full','border','border-emerald-700','bg-emerald-700','text-white'];
-  const inactivePdxTab = ['px-3','py-1.5','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600','dark:text-zinc-300'];
+  const inactivePdxTab = ['px-3','py-1.5','text-xs','font-medium','rounded-full','border','border-zinc-300','dark:border-zinc-600','text-zinc-600 dark:text-zinc-400','dark:text-zinc-300'];
 
   function switchPokedexView(view: string) {
     viewTabsEl?.querySelectorAll<HTMLButtonElement>('[data-pdx-view]').forEach(btn => {
