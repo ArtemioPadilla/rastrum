@@ -10,7 +10,7 @@ const lang = 'es';
   description="Revive tu año de biodiversidad — especies observadas, hábitats visitados y más."
   lang={lang}
 >
-  <main class="min-h-screen bg-zinc-950 text-white" data-lang={lang} data-title-template="Tu {year} en Rastrum · Wrapped" id="wrapped-root">
+  <div class="min-h-screen bg-zinc-950 text-white" data-lang={lang} data-title-template="Tu {year} en Rastrum · Wrapped" id="wrapped-root">
     <!-- Cargando -->
     <div id="wrapped-loading" class="flex flex-col items-center justify-center min-h-screen gap-4">
       <div class="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
@@ -104,7 +104,7 @@ const lang = 'es';
       <p class="text-zinc-400 text-sm">Asegúrate de estar autenticado y de tener observaciones en <span data-wrapped-year></span>.</p>
       <a href="/es/perfil/" class="text-emerald-400 hover:underline text-sm">← Volver al perfil</a>
     </div>
-  </main>
+  </div>
 </BaseLayout>
 
 <script>

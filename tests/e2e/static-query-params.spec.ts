@@ -100,6 +100,8 @@ test.describe('wrapped', () => {
     await expect(page.locator('h1')).toHaveText('Your 2024');
     await expect.poll(() => b.asked).toContain('wrapped year=2024');
     await expect(page).toHaveTitle('Your 2024 in Rastrum · Wrapped');
+    // The layout owns the page's <main>; Wrapped must not nest a second one.
+    await expect(page.locator('main')).toHaveCount(1);
   });
 
   test('without one it is this year', async ({ page }) => {
