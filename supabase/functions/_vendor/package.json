@@ -1,0 +1,12 @@
+{
+  "name": "rastrum-functions-vendor",
+  "private": true,
+  "description": "Packages the Edge Functions use, built into the ESM files next to this one by scripts/build-functions-vendor.mjs. Exact versions: change one, rebuild, commit the result.",
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.658.1",
+    "@aws-sdk/s3-request-presigner": "3.658.1",
+    "@supabase/supabase-js": "2.39.7",
+    "jszip": "3.10.1",
+    "zod": "3.23.8"
+  }
+}
