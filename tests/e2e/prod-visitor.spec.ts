@@ -84,7 +84,8 @@ function failedRequests(page: Page): string[] {
 test('a visitor opens a species page', async ({ page }) => {
   const { refused } = await guard(page);
   await page.goto('/en/species/');
-  const first = page.locator('a[href^="/en/species/"][href$="/"]').first();
+  // Inside <main>: the header menu links to the index too, and hidden.
+  const first = page.locator('main a[href^="/en/species/"]:not([href="/en/species/"])').first();
   await expect(first).toBeVisible();
   const href = await first.getAttribute('href');
   await page.goto(href!);
