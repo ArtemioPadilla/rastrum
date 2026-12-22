@@ -8322,9 +8322,11 @@ AS $$
   JOIN public.users u ON u.id = o.observer_id
   -- Public rows only. place_id is already assigned at public precision
   -- (observation_place_for), so every row linked here is public at the
-  -- place's size.
+  -- place's size. Members who hide from leaderboards are left out, as in
+  -- community_observers.
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
     AND NOT o.hidden AND o.obscure_level <> 'full'
+    AND NOT u.hide_from_leaderboards
   GROUP BY u.id, u.username, u.avatar_url
   ORDER BY obs_count DESC
   LIMIT p_limit;
