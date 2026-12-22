@@ -4758,7 +4758,7 @@ AS $$
   WITH relevant_jobs AS (
     SELECT j.jobid, j.jobname, j.schedule
     FROM cron.job j
-    WHERE j.jobname ~ '^(streak-|badges-|enrich-|plantnet-|recompute-|refresh-|nightly-)'
+    WHERE j.jobname ~ '^(streaks?-|badges-|enrich-|plantnet-|recompute-|refresh-|nightly-)'
   ),
   last_runs AS (
     SELECT DISTINCT ON (r.jobid)
