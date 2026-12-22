@@ -72,7 +72,7 @@ unblock, but keep it visible.
 |---|---|---|
 | Playwright | `*.flaky.spec.ts` | `testMatch` exclude in `playwright.config.ts` |
 | Vitest     | `*.flaky.test.ts` | `exclude` in `vitest.config.ts` |
-| Deno EF    | `*.flaky.test.ts` | runner glob in `verify` job |
+| Deno EF    | `*.flaky.test.ts` | `--ignore` in the `deno-check` job's `deno test supabase/functions` step |
 
 Both runners already glob with `*.spec.ts` / `*.test.ts`; adding `.flaky.`
 in the middle changes the file's group but keeps it discoverable. The CI
@@ -108,7 +108,7 @@ Snapshot as of 2026-05-13 (`main` branch protection):
 | `audit`   | `pr-audit.yml`           | Karma audit (module 23) — schema invariants, link rot, etc. |
 | `test`    | `ci.yml` → `test` job    | Vitest unit suite. |
 | `validate`| `db-validate.yml`        | Idempotent SQL apply twice against Postgres 17 + PostGIS 3.4. Includes the RLS regression suite, schema security invariants, **and the RLS policy-coverage check** (`scripts/check-rls-coverage.sh`) that fails the PR when a new `CREATE POLICY` ships without a paired assertion in `tests/sql/rls.sql` and no entry in `tests/sql/rls-coverage-allowlist.txt` — see issue #1172. |
-| `verify`  | `ci.yml` → `verify` job  | Typecheck, build, search-index drift, `define:vars` check, per-route JS bundle budgets (`bundle-budgets` step — see below). Deno EF contract tests join once Tier 1a lands. |
+| `verify`  | `ci.yml` → `verify` job  | Typecheck, build, search-index drift, `define:vars` check, per-route JS bundle budgets (`bundle-budgets` step — see below). |
 | `coverage` | `ci.yml` → `verify` job step "Coverage floor (#1174)" | `npm run test:coverage`; line coverage against the `coverage-lines` ratchet in `tests/ratchets.json`. |
 | `bundle-budgets` | `ci.yml` → `verify` → "Bundle budgets (size-limit)" step | Per-route brotli-compressed JS budgets enforced by `size-limit` (budgets: `tests/ratchets.json`, read by `.size-limit.cjs`; rationale: `.size-limit.md`). Five routes covered v1: home, observe, console, species, chat. Exits non-zero when any route's chunks exceed budget; emits a markdown table to `$GITHUB_STEP_SUMMARY`. |
 | `CodeQL`                       | GitHub default | Security scan parent. |
@@ -163,8 +163,10 @@ Every required check is a tax on every PR. New gates must clear all four:
 If a check is slow OR flaky, run it as informational with an alert on
 failure (issue auto-open, email, Slack — pick one). Do not gate PRs on it.
 
-The Deno EF contract suite is on track to clear all four once Tier 1a
-finishes wiring it into the `verify` job.
+The Deno EF contract suite runs in `ci.yml` → `deno-check` (step
+`deno test supabase/functions`): every `*.test.ts` under
+`supabase/functions`, with network limited to local listeners so no test
+reaches a real host. That job is not a required check yet.
 
 ### Ratchets: coverage, bundle sizes, accessibility
 

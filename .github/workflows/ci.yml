@@ -246,20 +246,17 @@ jobs:
         with:
           deno-version: v2.9.9
 
-      - name: deno test kairos-fire
-        # Runs the function's own tests against a fake PostgREST (the fake
-        # rejects kinds the schema's CHECK does not allow). --no-check: type
-        # checking is the report-only step below.
+      - name: deno test supabase/functions
+        # Every *.test.ts under supabase/functions (each function, _shared,
+        # _vendor), so a new test file runs without touching this file.
+        # The functions' tests stand in for Supabase and the providers with
+        # fake fetches; --allow-net is limited to the local listeners some
+        # entry points open on import, so a test that would reach a real host
+        # fails instead. *.flaky.test.ts is quarantined (docs/qa-policy.md).
+        # --no-check: type checking is the report-only step below.
         env:
           NO_COLOR: '1'
-        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
-
-      - name: deno test enrich-environment
-        # The nightly batch against a fake PostgREST and Open-Meteo: one
-        # request per (cell, date), attempts, 502 on outage.
-        env:
-          NO_COLOR: '1'
-        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/enrich-environment/index.test.ts
+        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-read --allow-net=localhost,127.0.0.1,0.0.0.0 --ignore='supabase/functions/**/*.flaky.test.ts' supabase/functions/
 
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2
