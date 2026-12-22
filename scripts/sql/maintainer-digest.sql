@@ -17,11 +17,11 @@
 --   ids_by_source_kingdom  identifications created in the digest week
 --   ai_accuracy            ai_accuracy_public rows of its latest week
 --                          (n >= 50 by the table's own CHECK)
---   reports                user reports waiting for a moderator, as of now:
---                          open ones by target type, triaged ones, the age
---                          in days of the oldest waiting one, and how many
---                          were filed and closed (resolved or dismissed,
---                          from admin_audit) in the digest week
+--   reports                user reports waiting for a moderator (open or
+--                          triaged), as of now: how many, and the age in
+--                          days of the oldest. Nothing finer: the digest is
+--                          public and the community small, so a type or a
+--                          weekly count could point at the reported person.
 WITH bounds AS (
   SELECT (:'week_start')::date AS w0
 ),
@@ -79,21 +79,14 @@ acc AS (
     FROM public.ai_accuracy_public a JOIN acc_week aw ON a.iso_week = aw.iso_week
 ),
 waiting AS (
-  SELECT r.target_type, r.status, r.created_at
+  SELECT r.created_at
     FROM public.reports r
    WHERE r.status IN ('open', 'triaged')
 ),
 rep AS (
   SELECT json_build_object(
-    'open_by_type', coalesce((SELECT json_agg(json_build_object('target_type', target_type, 'n', n) ORDER BY target_type)
-                                FROM (SELECT target_type, count(*) AS n FROM waiting WHERE status = 'open' GROUP BY 1) t), '[]'::json),
-    'triaged', (SELECT count(*) FROM waiting WHERE status = 'triaged'),
-    'oldest_waiting_days', (SELECT floor(extract(epoch FROM (now() - min(created_at))) / 86400)::int FROM waiting),
-    'filed_in_week', (SELECT count(*) FROM public.reports r JOIN weeks w ON w.k = 0
-                       WHERE r.created_at >= w.t0 AND r.created_at < w.t1),
-    'closed_in_week', (SELECT count(*) FROM public.admin_audit a JOIN weeks w ON w.k = 0
-                        WHERE a.op::text IN ('report_resolved', 'report_dismissed')
-                          AND a.created_at >= w.t0 AND a.created_at < w.t1)
+    'waiting', (SELECT count(*) FROM waiting),
+    'oldest_waiting_days', (SELECT floor(extract(epoch FROM (now() - min(created_at))) / 86400)::int FROM waiting)
   ) AS doc
 )
 SELECT json_build_object(

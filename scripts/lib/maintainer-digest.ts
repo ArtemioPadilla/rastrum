@@ -92,16 +92,16 @@ export interface PrRef {
   age_days: number;
 }
 
-export const REPORT_TARGETS = ['observation', 'photo', 'identification', 'comment', 'user'] as const;
-
-/** User reports waiting for a moderator (counts only). */
+/**
+ * User reports waiting for a moderator (open or triaged). Only the total and
+ * the age of the oldest: the digest is a public issue and the community is
+ * small, so a target type or a weekly count could point at the reported
+ * person.
+ */
 export interface ReportsSummary {
-  open_by_type: Array<{ target_type: string; n: number }>;
-  triaged: number;
-  /** Age in days of the oldest open or triaged report; null when none waits. */
+  waiting: number;
+  /** Age in days of the oldest waiting report; null when none waits. */
   oldest_waiting_days: number | null;
-  filed_in_week: number;
-  closed_in_week: number;
 }
 
 /** Where moderators work through reports (the moderator flag queue). */
@@ -157,30 +157,14 @@ export interface DbSection {
 
 export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null };
 
-/** The reports document; a target type outside the schema's list counts as 'other'. */
+/** The reports document (total waiting and oldest age), or null when malformed. */
 export function parseReports(raw: unknown): ReportsSummary | null {
-  if (!isObj(raw) || !Array.isArray(raw.open_by_type)) return null;
-  const byType = new Map<string, number>();
-  for (const r of raw.open_by_type) {
-    const n = isObj(r) ? cleanCount(r.n) : null;
-    if (!isObj(r) || n === null) return null;
-    const t = (REPORT_TARGETS as readonly unknown[]).includes(r.target_type) ? (r.target_type as string) : 'other';
-    byType.set(t, (byType.get(t) ?? 0) + n);
-  }
-  const triaged = cleanCount(raw.triaged);
-  const filed = cleanCount(raw.filed_in_week);
-  const closed = cleanCount(raw.closed_in_week);
-  if (triaged === null || filed === null || closed === null) return null;
+  if (!isObj(raw)) return null;
+  const waiting = cleanCount(raw.waiting);
+  if (waiting === null) return null;
   const oldest = raw.oldest_waiting_days === null ? null : cleanCount(raw.oldest_waiting_days);
   if (oldest === null && raw.oldest_waiting_days !== null) return null;
-  return {
-    open_by_type: [...byType.entries()].map(([target_type, n]) => ({ target_type, n }))
-      .sort((a, b) => b.n - a.n || a.target_type.localeCompare(b.target_type)),
-    triaged,
-    oldest_waiting_days: oldest,
-    filed_in_week: filed,
-    closed_in_week: closed,
-  };
+  return { waiting, oldest_waiting_days: oldest };
 }
 
 /** Parses the activity/AI JSON document. Anything malformed becomes null. */
@@ -471,13 +455,9 @@ function accuracyLines(week: string | null, rows: AiAccuracyRow[] | null): strin
 
 function reportLines(r: ReportsSummary | null): string[] {
   if (r === null) return [`- User reports: ${NO_DATA}`];
-  const open = r.open_by_type.reduce((t, x) => t + x.n, 0);
-  const waiting = open + r.triaged;
-  const week = `${fmtInt(r.filed_in_week)} filed, ${fmtInt(r.closed_in_week)} closed this week`;
-  if (waiting === 0) return [`- User reports: none waiting (${week})`];
-  const types = r.open_by_type.map((x) => `${x.target_type} ${fmtInt(x.n)}`).join(', ');
+  if (r.waiting === 0) return ['- User reports: none waiting'];
   return [
-    `- User reports waiting: ${fmtInt(open)} open${open > 0 ? ` (${types})` : ''}, ${fmtInt(r.triaged)} triaged; oldest ${fmtInt(r.oldest_waiting_days)} d (${week}). Review them in the console: ${REPORTS_CONSOLE_URL}`,
+    `- User reports waiting: ${fmtInt(r.waiting)}, oldest ${fmtInt(r.oldest_waiting_days)} d. Review them in the console: ${REPORTS_CONSOLE_URL}`,
   ];
 }
 

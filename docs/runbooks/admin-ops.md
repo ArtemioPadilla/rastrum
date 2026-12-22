@@ -102,10 +102,10 @@ person) lands in `public.reports` as `open`. Moderators and admins work
 through them in **Console → Flag queue** (`/en/console/flag-queue/`,
 `/es/consola/cola-banderas/`): the list, a preview of the target with a
 link to it, and the triage / resolve / dismiss actions below. The weekly
-maintainer digest issue (`maintainer-digest.yml`) lists how many are open by
-target type, how many are triaged, the age of the oldest, and how many were
-filed and closed that week, with a link to the queue: counts only, never
-names, notes or ids.
+maintainer digest issue (`maintainer-digest.yml`) gives how many are waiting
+(open or triaged) and the age of the oldest, with a link to the queue. Nothing
+finer: the issue is public and the community small, so a target type or a
+weekly count could point at the reported person.
 
 ## report.triage
 

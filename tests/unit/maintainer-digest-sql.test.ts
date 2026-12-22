@@ -176,10 +176,8 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
 
   it('counts the reports that wait for a moderator', () => {
     const r = run().reports;
-    expect(r.open_by_type).toEqual([{ target_type: 'comment', n: 2 }]);
-    expect(r.triaged).toBe(1);
-    expect(r.filed_in_week).toBe(2);
-    expect(r.closed_in_week).toBe(1);
+    expect(Object.keys(r).sort()).toEqual(['oldest_waiting_days', 'waiting']);
+    expect(r.waiting).toBe(3);
     // Age of the oldest waiting report (2026-12-02T10:00Z), computed by the server at run time.
     const expected = Math.floor((Date.now() - Date.parse('2026-12-02T10:00Z')) / 86_400_000);
     expect(Math.abs(r.oldest_waiting_days - expected)).toBeLessThanOrEqual(1);
