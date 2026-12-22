@@ -1433,6 +1433,9 @@ postForm?.addEventListener('submit', async (e) => {
       vitalStatus: (vitalStatusVal || null) as import('../lib/observe').ObservationDraft['vitalStatus'],
       reviewRequested,
     });
+    // Funnel count only: no location, species or ids. PostHog exists only
+    // after analytics consent.
+    try { window.posthog?.capture('observation_saved', { draft: savedAsDraft }); } catch { /* analytics never blocks a save */ }
 
     // Fire sync without blocking success UX. Try immediately; if the
     // exclusive sync lock is held by a concurrent tab, retry once after
