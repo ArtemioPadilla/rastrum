@@ -78,11 +78,12 @@ less than it should; the fix belongs in the job, not in a monitor:
   and `kairos-fire` (VAPID), `plantnet-monitor` (PlantNet key),
   `weekly-digest` (unsubscribe secret, mail key).
 
-Jobs that do nothing at all, for the owner to switch off or repair:
-`vertex_token_expiry_monitor` (every 10 minutes; reads a column nothing
-writes), `ai_errors_log_cleanup` (deletes from a table nothing writes),
-`recompute-taxa-rarity` (already run inside `recompute_user_stats()`), and
-`weekly-digest` while its flag stays off (an hourly no-op).
+Jobs that did nothing at all, now unscheduled by name on every cron apply
+(`cron-schedules.sql`, `tests/unit/cron-retired-jobs.test.ts`):
+`vertex_token_expiry_monitor` (every 10 minutes; read a column nothing
+writes), `ai_errors_log_cleanup` (deleted from a table nothing writes) and
+`recompute-taxa-rarity` (already run inside `recompute_user_stats()`).
+Still for the owner: `weekly-digest` while its flag stays off (an hourly no-op).
 
 ## What catches these
 
