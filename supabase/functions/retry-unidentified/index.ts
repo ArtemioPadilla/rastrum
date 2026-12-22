@@ -14,6 +14,11 @@
  *     'abandoned' so /console/identifications/ can flag them for human ID.
  *   - Pass user_hint derived from evidence_type to bias PlantNet vs Claude.
  *   - Fire-and-forget the identify EF (no await on each call).
+ *   - Every row picked is marked identify_retried_at before anything is
+ *     sent; picks go never-tried / longest-ago first and skip rows tried in
+ *     the last RETRY_AFTER_HOURS, so skipped or failing rows cannot fill
+ *     every batch or be re-sent to identify every run.
+ *   - Answers 500 when a read or write it depends on failed.
  */
 
 import { serve } from '@std/http/server';
@@ -26,6 +31,8 @@ const BATCH_SIZE = 20;
 const MIN_AGE_MINUTES = 10;
 const SKIP_ACTIVE_USER_DAYS = 7;
 const MAX_AGE_DAYS = 30;
+/** A row is not picked again for this long after a try (see identify_retried_at). */
+const RETRY_AFTER_HOURS = 24;
 
 export async function handler(req: Request): Promise<Response> {
   if (req.method !== 'POST') {
@@ -42,12 +49,13 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   const db = createClient(supabaseUrl, serviceRole, {
-    auth: { persistSession: false },
+    auth: { persistSession: false, autoRefreshToken: false },
   });
 
   const cutoffMin = new Date(Date.now() - MIN_AGE_MINUTES * 60 * 1000).toISOString();
   const cutoffMax = new Date(Date.now() - MAX_AGE_DAYS * 86_400_000).toISOString();
   const activeCutoff = new Date(Date.now() - SKIP_ACTIVE_USER_DAYS * 86_400_000).toISOString();
+  const retryBefore = new Date(Date.now() - RETRY_AFTER_HOURS * 3_600_000).toISOString();
 
   const { data: obs, error } = await db
     .from('observations')
@@ -56,6 +64,9 @@ export async function handler(req: Request): Promise<Response> {
     .is('primary_taxon_id', null)
     .neq('identification_status', 'abandoned')
     .lt('observed_at', cutoffMin)
+    .or(`identify_retried_at.is.null,identify_retried_at.lt.${retryBefore}`)
+    .order('identify_retried_at', { ascending: true, nullsFirst: true })
+    .order('observed_at', { ascending: false })
     .limit(BATCH_SIZE);
 
   if (error) {
@@ -69,33 +80,45 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
+  // Mark the whole batch first: if the mark cannot be written, send nothing,
+  // or the same rows would be sent again on every run.
+  const { error: markError } = await db.from('observations')
+    .update({ identify_retried_at: new Date().toISOString() })
+    .in('id', obs.map((o) => o.id));
+  if (markError) {
+    console.error('[retry-unidentified] could not mark the batch');
+    return new Response(JSON.stringify({ error: 'mark_failed' }), { status: 500 });
+  }
+
   const identifyUrl = `${supabaseUrl}/functions/v1/identify`;
   let queued = 0;
   let abandoned = 0;
   let skippedActive = 0;
+  let failed = 0;
 
   for (const o of obs) {
     if (o.observed_at < cutoffMax) {
-      await db.from('observations')
+      const { error: abandonError } = await db.from('observations')
         .update({ identification_status: 'abandoned' })
         .eq('id', o.id);
-      abandoned++;
+      if (abandonError) failed++; else abandoned++;
       continue;
     }
 
     if (o.observer_id) {
-      const { data: ownerRow } = await db
+      const { data: ownerRow, error: ownerError } = await db
         .from('users')
         .select('last_active_at')
         .eq('id', o.observer_id)
         .maybeSingle();
+      if (ownerError) { failed++; continue; }
       if (ownerRow?.last_active_at && ownerRow.last_active_at > activeCutoff) {
         skippedActive++;
         continue;
       }
     }
 
-    const { data: media } = await db
+    const { data: media, error: mediaError } = await db
       .from('media_files')
       .select('url, media_type')
       .eq('observation_id', o.id)
@@ -104,6 +127,7 @@ export async function handler(req: Request): Promise<Response> {
       .limit(1)
       .maybeSingle();
 
+    if (mediaError) { failed++; continue; }
     if (!media?.url) continue;
 
     const hint = deriveHint(o.evidence_type as string | null);
@@ -127,8 +151,9 @@ export async function handler(req: Request): Promise<Response> {
     queued++;
   }
 
-  console.log(`[retry-unidentified] queued=${queued} abandoned=${abandoned} skipped_active=${skippedActive}/${obs.length}`);
-  return new Response(JSON.stringify({ queued, abandoned, skipped_active: skippedActive, total_found: obs.length }), {
+  console.log(`[retry-unidentified] queued=${queued} abandoned=${abandoned} skipped_active=${skippedActive} failed=${failed}/${obs.length}`);
+  return new Response(JSON.stringify({ queued, abandoned, skipped_active: skippedActive, failed, total_found: obs.length }), {
+    status: failed > 0 ? 500 : 200,
     headers: { 'content-type': 'application/json' },
   });
 }

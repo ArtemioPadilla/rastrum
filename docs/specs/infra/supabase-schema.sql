@@ -9310,6 +9310,17 @@ ALTER TABLE public.observations
   CHECK (identification_status IN ('pending', 'abandoned'))
   DEFAULT 'pending';
 
+-- When retry-unidentified last picked the observation. The cron takes the
+-- never-tried and longest-ago rows first and leaves a row alone for a day
+-- after trying it, so rows it skips (owner active, no photo) or cannot
+-- identify do not fill every batch, and a failing row is not re-sent to
+-- identify every run. Written by the service role only.
+ALTER TABLE public.observations
+  ADD COLUMN IF NOT EXISTS identify_retried_at timestamptz;
+CREATE INDEX IF NOT EXISTS observations_identify_retry_idx
+  ON public.observations (identify_retried_at NULLS FIRST)
+  WHERE primary_taxon_id IS NULL AND sync_status = 'synced';
+
 CREATE OR REPLACE FUNCTION public.touch_user_activity()
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
