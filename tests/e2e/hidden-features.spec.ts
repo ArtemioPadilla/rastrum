@@ -67,7 +67,7 @@ test('a beneficiary cannot ask for a new sponsorship', async ({ authedPage: page
 test('the Bioblitz console page opens by URL but is not in the sidebar', async ({ page }) => {
   const res = await page.goto('/en/console/bioblitz/');
   expect(res?.status()).toBe(200);
-  await expect(page.locator('a[href="/en/console/bioblitz/"]')).toHaveCount(0);
+  await expect(page.locator('[data-console-sidebar] a[href="/en/console/bioblitz/"], [data-console-mobile-sidebar] a[href="/en/console/bioblitz/"]')).toHaveCount(0);
 });
 
 test('an existing pool can be lowered or paused, not raised', async ({ authedPage: page }) => {
