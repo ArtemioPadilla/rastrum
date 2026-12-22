@@ -6,3 +6,88 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/*
+ * Long-form text (docs, Privacy, Terms, FAQ): headings, lists, tables and
+ * code inside `.prose`. Written here instead of adding the typography plugin.
+ * Every rule weighs as much as one class and sits before the utilities, so a
+ * utility on the element wins. `.not-prose` opts a block out.
+ */
+@layer components {
+  .prose {
+    @apply leading-7 text-zinc-700 dark:text-zinc-300;
+    overflow-wrap: break-word;
+  }
+  .prose :where(h1, h2, h3, h4, strong, dt, th, summary):not(:where(.not-prose, .not-prose *)) {
+    @apply text-zinc-900 dark:text-zinc-100;
+  }
+  .prose :where(h1):not(:where(.not-prose, .not-prose *)) {
+    @apply mb-6 text-3xl font-bold leading-tight tracking-tight;
+    text-wrap: balance;
+  }
+  .prose :where(h2):not(:where(.not-prose, .not-prose *)) {
+    @apply mb-3 mt-10 text-xl font-semibold leading-snug;
+    scroll-margin-top: 5rem;
+  }
+  .prose :where(h3):not(:where(.not-prose, .not-prose *)) {
+    @apply mb-2 mt-7 text-lg font-semibold leading-snug;
+    scroll-margin-top: 5rem;
+  }
+  .prose :where(h4):not(:where(.not-prose, .not-prose *)) {
+    @apply mb-1 mt-5 font-semibold;
+  }
+  .prose :where(p, ul, ol, dl, blockquote, table, pre):not(:where(.not-prose, .not-prose *)) {
+    @apply my-4;
+  }
+  .prose :where(ul):not(:where(.not-prose, .not-prose *)) {
+    @apply list-disc pl-6;
+  }
+  .prose :where(ol):not(:where(.not-prose, .not-prose *)) {
+    @apply list-decimal pl-6;
+  }
+  .prose :where(li):not(:where(.not-prose, .not-prose *)) {
+    @apply my-1.5 pl-1;
+  }
+  .prose :where(li)::marker {
+    @apply text-zinc-600 dark:text-zinc-400;
+  }
+  .prose :where(li > ul, li > ol, li > p):not(:where(.not-prose, .not-prose *)) {
+    @apply my-1;
+  }
+  .prose :where(strong):not(:where(.not-prose, .not-prose *)) {
+    @apply font-semibold;
+  }
+  .prose :where(a):not(:where(.not-prose, .not-prose *)) {
+    @apply font-medium text-emerald-700 underline underline-offset-2 dark:text-emerald-400;
+  }
+  .prose :where(a:hover):not(:where(.not-prose, .not-prose *)) {
+    @apply decoration-2;
+  }
+  .prose :where(blockquote):not(:where(.not-prose, .not-prose *)) {
+    @apply border-l-4 border-zinc-300 pl-4 dark:border-zinc-700;
+  }
+  .prose :where(code):not(:where(.not-prose, .not-prose *)) {
+    @apply rounded bg-zinc-100 px-1 py-0.5 font-mono text-sm text-zinc-800 dark:bg-zinc-800 dark:text-zinc-200;
+  }
+  .prose :where(pre):not(:where(.not-prose, .not-prose *)) {
+    @apply overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm leading-6 dark:border-zinc-800 dark:bg-zinc-900;
+  }
+  .prose :where(pre code):not(:where(.not-prose, .not-prose *)) {
+    @apply bg-transparent p-0;
+  }
+  .prose :where(table):not(:where(.not-prose, .not-prose *)) {
+    @apply w-full text-sm leading-6;
+  }
+  .prose :where(th):not(:where(.not-prose, .not-prose *)) {
+    @apply border-b border-zinc-300 py-2 pr-4 text-left align-bottom font-semibold dark:border-zinc-700;
+  }
+  .prose :where(td):not(:where(.not-prose, .not-prose *)) {
+    @apply border-b border-zinc-200 py-2 pr-4 align-top dark:border-zinc-800;
+  }
+  .prose :where(hr):not(:where(.not-prose, .not-prose *)) {
+    @apply my-8 border-zinc-200 dark:border-zinc-800;
+  }
+  .prose > :where(:first-child) {
+    margin-top: 0;
+  }
+}
