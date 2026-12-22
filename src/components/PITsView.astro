@@ -194,6 +194,7 @@ const copy = {
 <script>
   import { errorMessage } from '../lib/error-message';
   import {getCachedUser, getSupabase} from '../lib/supabase';
+  import { pitLink, qrImageUrl, slugifyPitName } from '../lib/pits';
 
   const root = document.getElementById('pits-view-root')!;
   const lang = root.dataset.lang ?? 'en';
@@ -201,16 +202,8 @@ const copy = {
 
   const SITE_ORIGIN = window.location.origin;
 
-  /** Build QR code URL using qrserver.com (no npm dep). */
-  function qrUrl(data: string, size = 200): string {
-    return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}`;
-  }
-
-  /** Build the deep-link URL for a PIT slug. */
-  function pitDeepLink(slug: string): string {
-    const pitBase = isEs ? `/${lang}/explorar/pits/?slug=` : `/${lang}/explore/pits/?slug=`;
-    return `${SITE_ORIGIN}${pitBase}${encodeURIComponent(slug)}`;
-  }
+  const qrUrl = qrImageUrl;
+  const pitDeepLink = (slug: string) => pitLink(slug, isEs ? 'es' : 'en', SITE_ORIGIN);
 
   function escapeHtml(str: string): string {
     return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -227,7 +220,6 @@ const copy = {
   }): string {
     const deepLink = pitDeepLink(pit.slug);
     const qr = qrUrl(pit.qr_payload || deepLink, 120);
-    const pitBase = isEs ? `/${lang}/explorar/pits/?slug=` : `/${lang}/explore/pits/?slug=`;
 
     return `
       <article
@@ -255,7 +247,7 @@ const copy = {
             📍 ${Number(pit.lat).toFixed(5)}, ${Number(pit.lng).toFixed(5)}
           </p>
           <a
-            href="${pitBase}${encodeURIComponent(pit.slug)}"
+            href="${pitLink(pit.slug, isEs ? 'es' : 'en')}"
             class="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
           >
             ${isEs ? 'Ver PIT' : 'View PIT'} →
@@ -290,15 +282,7 @@ const copy = {
   }
 
   // ---- Slug auto-generation ----
-  function slugify(str: string): string {
-    return str
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 80);
-  }
+  const slugify = slugifyPitName;
 
   const nameInput = document.getElementById('pit-name-input') as HTMLInputElement;
   const slugInput = document.getElementById('pit-slug-input') as HTMLInputElement;
