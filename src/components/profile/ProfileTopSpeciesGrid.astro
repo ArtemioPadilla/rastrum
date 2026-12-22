@@ -1,6 +1,7 @@
 ---
 import type { Locale } from '../../i18n/utils';
 import { t } from '../../i18n/utils';
+import LoadError from '../LoadError.astro';
 
 interface Props {
   lang: Locale;
@@ -32,12 +33,14 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
   <p data-state="empty" class="hidden text-xs text-zinc-600 dark:text-zinc-300 italic py-4">
     {lang === 'es' ? 'Aún sin especies destacadas.' : 'No species yet.'}
   </p>
+  <LoadError id="profile-top-species-load-error" lang={lang} />
 
   <ul data-grid class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2"></ul>
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../../lib/load-error';
   import { capTopSpecies, type TopSpeciesRow } from '../../lib/profile-widgets';
   import { escAttr } from '../../lib/karma';
 
@@ -54,10 +57,18 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
       if (!user) return;
       userId = user.id;
     }
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('profile_top_species')
       .select('taxon_id, scientific_name, obs_count, thumbnail_url')
       .eq('user_id', userId);
+    const loadErrEl = el.querySelector<HTMLElement>('[data-load-error]');
+    if (error) {
+      // Not the empty state: the read failed. "Try again" re-runs this widget.
+      logLoadFailure('top species', error);
+      showLoadError(loadErrEl, () => hydrate(el));
+      return;
+    }
+    hideLoadError(loadErrEl);
     const rows = capTopSpecies((data ?? []) as TopSpeciesRow[]);
     if (!rows.length) {
       empty?.classList.remove('hidden');
