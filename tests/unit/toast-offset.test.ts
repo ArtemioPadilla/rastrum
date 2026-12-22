@@ -15,15 +15,15 @@ const rem = (n: string) => Number(n) * 0.25;
 
 describe('.toast-offset clears the camera button', () => {
   it('sits above the bar, the button and its ring', () => {
-    const bar = read('src/components/MobileBottomBar.astro');
-    const barHeight = rem(bar.match(/id="mbb-authed"[^>]*\bh-(\d+)\b/)![1]);
-    const fab = bar.match(/id="mbb-fab"[\s\S]*?class="([^"]+)"/)![1];
-    const rise = rem(fab.match(/-top-(\d+)\b/)![1]);
-    const ring = Number(fab.match(/\bring-(\d+)\b/)![1]) / 16; // px -> rem
-    const fabTop = barHeight + rise + ring;
 
     const offset = Number(toastRule().match(/bottom:[^;]*?calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom\)\)/)![1]);
-    expect(offset).toBeGreaterThan(fabTop);
+    expect(offset).toBeGreaterThan(fabTop());
+  });
+
+  it('the micro-survey card on a phone also sits above the button', () => {
+    const cls = read('src/components/MicroSurvey.astro').match(/id="micro-survey"[\s\S]*?class="([^"]+)"/)![1];
+    const bottom = Number(cls.match(/(?:^|\s)bottom-\[calc\(([\d.]+)rem\+env\(safe-area-inset-bottom\)\)\]/)![1]);
+    expect(bottom).toBeGreaterThan(fabTop());
   });
 
   it('is narrow enough to clear the round buttons on the right', () => {
@@ -37,6 +37,16 @@ describe('.toast-offset clears the camera button', () => {
     }
   });
 });
+
+/** How far above the screen's bottom the camera button reaches (rem), from MobileBottomBar's classes. */
+function fabTop(): number {
+  const bar = read('src/components/MobileBottomBar.astro');
+  const barHeight = rem(bar.match(/id="mbb-authed"[^>]*\bh-(\d+)\b/)![1]);
+  const fab = bar.match(/id="mbb-fab"[\s\S]*?class="([^"]+)"/)![1];
+  const rise = rem(fab.match(/-top-(\d+)\b/)![1]);
+  const ring = Number(fab.match(/\bring-(\d+)\b/)![1]) / 16; // px -> rem
+  return barHeight + rise + ring;
+}
 
 /** The phone rule for .toast-offset (the first one, outside the sm media query). */
 function toastRule(): string {

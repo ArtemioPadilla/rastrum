@@ -30,15 +30,19 @@ const tr = t(lang);
 </div>
 
 <!--
-  While a bottom panel marked data-toast-floor is open (the consent banner,
-  a micro-survey), toasts start above it: its real height, in any language
-  and text size, sets --toast-floor, which .toast-offset reads. Inline and
-  import-free: it is on every page.
+  While a toast is showing and a bottom panel marked data-toast-floor is open
+  (the consent banner, a micro-survey), the stack starts above the panel: its
+  real height, in any language and text size, sets --toast-floor, which
+  .toast-offset reads. Nothing is watched while the stack is empty. Inline
+  and import-free: it is on every page.
 -->
 <script is:inline>
   (function () {
     var root = document.documentElement;
+    var stack = document.getElementById('rastrum-toast-container');
+    if (!stack) return;
     var GAP = 8;
+
     function update() {
       var floor = 0;
       document.querySelectorAll('[data-toast-floor]').forEach(function (el) {
@@ -48,31 +52,59 @@ const tr = t(lang);
       if (floor > 0) root.style.setProperty('--toast-floor', Math.ceil(floor) + 'px');
       else root.style.removeProperty('--toast-floor');
     }
+
     var queued = false;
     function schedule() {
       if (queued) return;
       queued = true;
-      requestAnimationFrame(function () { queued = false; update(); });
+      requestAnimationFrame(function () { queued = false; if (watching) update(); });
     }
-    function start() {
-      // A panel moves with the page as well as with its own size and
-      // classes (the signed-in bottom bar raises the consent banner), so
-      // any class or state change in the page measures again, once a frame.
-      // Inline styles only on the panels themselves: maps restyle their
-      // markers on every frame of a pan.
-      var resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
-      var own = new MutationObserver(schedule);
+
+    // While a toast shows, a panel can move with the page as well as with
+    // its own size (the signed-in bottom bar raises the consent banner).
+    // Inline styles only on the panels: maps restyle markers on every frame.
+    var page = new MutationObserver(schedule);
+    var own = new MutationObserver(schedule);
+    var resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    var watching = false;
+    function watch() {
+      watching = true;
+      page.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class', 'data-collapsed', 'hidden'] });
       document.querySelectorAll('[data-toast-floor]').forEach(function (el) {
         if (resize) resize.observe(el);
         own.observe(el, { attributes: true, attributeFilter: ['style'] });
       });
-      new MutationObserver(schedule).observe(document.body, {
-        subtree: true, attributes: true, attributeFilter: ['class', 'data-collapsed', 'hidden'],
-      });
       window.addEventListener('resize', schedule);
-      update();
     }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    function unwatch() {
+      watching = false;
+      page.disconnect();
+      own.disconnect();
+      if (resize) resize.disconnect();
+      window.removeEventListener('resize', schedule);
+      root.style.removeProperty('--toast-floor');
+    }
+
+    // A toast is a child of the stack with text that is not hidden (the
+    // update notice stays in the stack while hidden; an emptied karma list
+    // has no text).
+    function showing() {
+      for (var i = 0; i < stack.children.length; i++) {
+        var c = stack.children[i];
+        if (!c.classList.contains('hidden') && (c.textContent || '').trim() !== '') return true;
+      }
+      return false;
+    }
+    // Runs before the frame is painted, so a new toast is placed at once.
+    function onStack() {
+      if (showing()) {
+        if (!watching) watch();
+        update();
+      } else if (watching) {
+        unwatch();
+      }
+    }
+    new MutationObserver(onStack).observe(stack, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+    onStack();
   })();
 </script>

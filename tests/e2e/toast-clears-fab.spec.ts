@@ -40,11 +40,35 @@ test('a long toast stays clear of the round buttons on the right at 390 px', asy
   expect(box.width).toBeGreaterThanOrEqual(390 - 10 * 16 - 1);
 });
 
+/** --toast-floor as set on <html>: '' while nothing is lifted. */
+const floorOf = (page: import('@playwright/test').Page) => () =>
+  page.evaluate(() => document.documentElement.style.getPropertyValue('--toast-floor'));
+
+test('with the consent banner open and no toast, nothing is measured or lifted', async ({ authedPage: page }) => {
+  const floor = floorOf(page);
+  await page.goto('/es/');
+  await expect(page.locator('#rastrum-consent-banner')).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(await floor()).toBe('');
+  // A toast lifts the stack; once it is gone, the lift is gone too.
+  await page.evaluate(() => {
+    const toast = document.createElement('div');
+    toast.id = 'e2e-toast';
+    toast.textContent = 'Guardado';
+    document.getElementById('rastrum-toast-container')!.appendChild(toast);
+  });
+  await expect.poll(floor).not.toBe('');
+  await page.evaluate(() => document.getElementById('e2e-toast')!.remove());
+  await expect.poll(floor).toBe('');
+});
+
 for (const lang of ['es', 'en'] as const) {
   test(`(${lang}) while the consent banner is open, toasts start above it, and come back down when it closes`, async ({ authedPage: page }) => {
+    const floor = floorOf(page);
     await page.goto(`/${lang}/`);
     const banner = page.locator('#rastrum-consent-banner');
     await expect(banner).toBeVisible();
+    await expect.poll(floor).toBe('');
     await page.evaluate(() => {
       const toast = document.createElement('div');
       toast.id = 'e2e-toast';
