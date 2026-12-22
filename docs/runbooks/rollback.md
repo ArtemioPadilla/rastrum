@@ -47,6 +47,7 @@ compare page lists. This takes about a minute per build:
 
 ```bash
 git worktree add --detach /tmp/site-old <good-sha>
+cp .env.local /tmp/site-old/                   # a new worktree has none
 (cd /tmp/site-old && npm ci && npm run build)
 npm run build                                  # current main, in your checkout
 comm -3 <(cd /tmp/site-old/dist && find . -name index.html | sort) \
@@ -55,8 +56,8 @@ comm -3 <(cd /tmp/site-old/dist && find . -name index.html | sort) \
 git worktree remove --force /tmp/site-old
 ```
 
-The build needs the `PUBLIC_*` variables from `.env.local`. Any non-empty
-value builds; the real ones are only needed to try the pages.
+Without `.env.local` the build fails on missing `PUBLIC_*` variables. Any
+non-empty values build; the real ones are only needed to try the pages.
 
 Re-run the last good Pages deploy. It rebuilds that run's commit and
 publishes it:
@@ -96,7 +97,11 @@ git revert --no-edit <bad-sha>
 git push -u origin rollback/<function>
 gh workflow run deploy-functions.yml --ref rollback/<function> \
   -f function=<function> -f sync_secrets=false
-gh run watch "$(gh run list --workflow deploy-functions.yml --limit 1 --json databaseId -q '.[0].databaseId')"
+# The new run takes a few seconds to appear; watch that one, not the last
+# push deploy on main:
+gh run list --workflow deploy-functions.yml --branch rollback/<function> \
+  --event workflow_dispatch --limit 1
+gh run watch <run-id from that list>
 ```
 
 The workflow's own "Verify runtime serves every deployed function" step
@@ -129,7 +134,7 @@ file, so reverting the file restores only what the file re-creates:
 | Change being undone | Does a plain revert undo it? | Forward-fix |
 |---|---|---|
 | `CREATE OR REPLACE FUNCTION` / `VIEW`, `DROP POLICY IF EXISTS … CREATE POLICY` | Yes: the old definition is applied again | Revert is enough |
-| A function whose return columns or argument defaults changed | **No:** `CREATE OR REPLACE` refuses ("cannot change return type", "cannot remove parameter defaults") and the apply stops | Add `DROP FUNCTION IF EXISTS public.<name>(<arg types>);` right before the old definition. Check its callers (views, other functions, cron) first. |
+| A function whose return columns or argument defaults changed | **No:** `CREATE OR REPLACE` refuses ("cannot change return type", "cannot remove parameter defaults") and the apply stops | Drop it before the old definition, *only when the stored one is the new shape*, and keep drop, create and revoke in one transaction: see below. Check its callers (views, other functions, cron) first. |
 | New column, table, index or enum value | **No:** `IF NOT EXISTS` leaves it in place | Add `ALTER TABLE … DROP COLUMN IF EXISTS …` (or `DROP TABLE / INDEX IF EXISTS`) to the file, if nothing needs its data |
 | A CHECK that now rejects rows the app writes | Only if the file drops and re-adds the constraint | Add `DROP CONSTRAINT IF EXISTS` plus the old definition |
 | Changed or deleted data (a backfill, an UPDATE) | No | Restore from a backup; see below |
@@ -141,16 +146,42 @@ production half old and half new. In the rehearsal below, the file from a
 day earlier stopped at line 12,534 of 15,232 on a changed function.
 Applying the current file again repaired it.
 
-To get the old definition of a function or view:
+To get the old definition of a function, use `scripts/schema-function-def.sh`.
+Many functions are defined more than once in the file
+(`recompute_consensus` four times), and only the **last** definition is
+live. The script prints that one, through its closing `;`:
 
 ```bash
-# Commits that touched it:
+F=docs/specs/infra/supabase-schema.sql
+# Commits that changed the live definition:
 git log --format='%h %ad %s' --date=short \
-  -L '/^CREATE OR REPLACE FUNCTION public.<name>(/,/^\$\$;/:docs/specs/infra/supabase-schema.sql' \
+  -L "$(scripts/schema-function-def.sh --lines <name> < "$F"):$F" \
   | grep -E '^[0-9a-f]{7,} 20'
 # Its text at a good commit:
-git show <good-sha>:docs/specs/infra/supabase-schema.sql \
-  | sed -n '/^CREATE OR REPLACE FUNCTION public.<name>(/,/^\$\$;/p'
+git show <good-sha>:"$F" | scripts/schema-function-def.sh <name>
+```
+
+Also bring back the `REVOKE` / `GRANT` lines that follow it in the old file.
+For a `SECURITY DEFINER` function, a plain `DROP FUNCTION` before its
+`CREATE` re-opens the default EXECUTE grants (anon included) on every apply
+until the `REVOKE` runs, and `tests/unit/schema-definer-drop-guard.test.ts`
+rejects it. Copy the pattern the file uses for `digest_recipients()`:
+
+```sql
+BEGIN;
+DO $drop_old_<name>$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_proc
+              WHERE oid = to_regprocedure('public.<name>(<arg types>)')
+                AND <a test that is true only for the shape you are undoing>) THEN
+    DROP FUNCTION public.<name>(<arg types>);
+  END IF;
+END
+$drop_old_<name>$;
+CREATE OR REPLACE FUNCTION public.<name>(…) … ;   -- the old definition
+REVOKE ALL    ON FUNCTION public.<name>(<arg types>) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.<name>(<arg types>) TO <the roles it had>;
+COMMIT;
 ```
 
 Put the fix in `supabase-schema.sql` as an idempotent statement and open a
@@ -161,7 +192,11 @@ tests. On merge, `db-apply` applies it to production.
 schema file on a branch:
 
 ```bash
-psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -c '<the one idempotent statement>'
+# fix.sql: the statement(s) exactly as on the branch, after this first line
+# (the schema file sets it at its top; SQL functions using pg_trgm such as
+# normalize_country_code() fail to create without it):
+#   SET search_path TO public, extensions, pg_temp;
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f fix.sql
 psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f scripts/db-sentinel.sql
 ```
 
@@ -215,14 +250,20 @@ Separately, on the same kind of database:
   it;
 - a broken function body was restored by re-applying the file;
 - `ALTER TABLE … DROP COLUMN IF EXISTS` removed the column and applied
-  cleanly twice.
+  cleanly twice;
+- for each of the 180 functions in the schema,
+  `scripts/schema-function-def.sh` gave a definition that, run in a
+  rolled-back transaction, left the stored body unchanged. So it prints
+  exactly the live definition. `normalize_country_code` needed the
+  `search_path` line above, and `award_karma` needed reading past its
+  closing `$$` to the `SET search_path` that ends it.
 
 ## What was checked, and what was not
 
 | Step | Checked | How |
 |---|---|---|
 | §0 site `build-sha` probe | Yes | Read-only request to production, 2026-12-22 |
-| §0 / §2 `gh run list` / `rerun` / `watch` | No | Not run: `gh run rerun` would redeploy production. The run list was read through the REST API (`actions/workflows/deploy.yml/runs?branch=main&status=success`). |
+| §0 / §2 / §3 `gh run list` / `rerun` / `watch` | No | Not run: `gh run rerun` would redeploy production. The run list was read through the REST API (`actions/workflows/deploy.yml/runs?branch=main&status=success`). |
 | §1 `git revert` on a fresh branch | Yes | In a scratch worktree of `main` |
 | §2 build an older commit and compare pages | Yes | See Rehearsals |
 | §2 `github-pages` environment branch rules | No | Not readable with the access used |
@@ -231,6 +272,7 @@ Separately, on the same kind of database:
 | §4 replaying an older file stops partway; applying the current file repairs it | Yes | See Rehearsals |
 | §4 revert keeps added columns, restores replaced functions; `DROP COLUMN IF EXISTS` forward-fix applies twice; sentinel passes | Yes | Local Postgres 17 + PostGIS with the CI stub and the current schema |
 | §4 `DROP FUNCTION IF EXISTS` before an old definition | No | Standard Postgres; the refusal it works around was reproduced |
-| §4 `git log -L` / `git show` for an old function body | Yes | `peer_norm_pct` |
+| §4 `schema-function-def.sh` with `git log -L` / `git show` | Yes | All 180 functions (see Rehearsals); history for `recompute_consensus` |
+| §4 conditional drop inside `BEGIN … COMMIT` | No | Pattern copied from `digest_recipients()`, which runs on every `db-validate` |
 | §4 `psql "$SUPABASE_DB_URL"` emergency path, `cron.unschedule` | No | Production database; standard `psql` and pg_cron usage |
 | §4 Supabase backups and PITR | No | Plan-dependent; check the dashboard |

@@ -32,6 +32,13 @@ describe('rollback runbook stays true', () => {
     expect(wf).toContain('- name: Verify runtime serves every deployed function');
   });
 
+  it('the schema steps use the helper, and the search_path the schema file sets', () => {
+    expect(doc).toContain('scripts/schema-function-def.sh --lines <name>');
+    expect(doc).toContain('SET search_path TO public, extensions, pg_temp;');
+    expect(read('docs/specs/infra/supabase-schema.sql')).toMatch(/^SET search_path TO public, extensions, pg_temp;$/m);
+    expect(read('docs/specs/infra/supabase-schema.sql')).toContain('DO $drop_old_digest_recipients$');
+  });
+
   it('the weekly site rebuild time is the one deploy.yml schedules', () => {
     expect(doc).toContain('Wednesday 09:41 UTC');
     expect(read('.github/workflows/deploy.yml')).toMatch(/cron: '41 9 \* \* 3'/);
