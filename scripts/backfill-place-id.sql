@@ -7,7 +7,7 @@
 -- not created here; the assign_observation_place trigger handles those for
 -- new/updated rows. Historical observations without a named place match will
 -- remain NULL until the trigger fires on their next location UPDATE, or until
--- a WDPA import adds a matching polygon.
+-- the protected-areas import adds a matching polygon.
 --
 -- Safe to run multiple times (idempotent WHERE clause: place_id IS NULL).
 -- Run with: psql "$SUPABASE_DB_URL" -f scripts/backfill-place-id.sql

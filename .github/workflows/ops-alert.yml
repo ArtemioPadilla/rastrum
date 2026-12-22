@@ -30,7 +30,7 @@ on:
       - Deploy to GitHub Pages
       - Deploy Supabase Edge Functions
       - db-apply
-      - WDPA Import
+      - Protected Areas Import
       - Keepalive (re-enable scheduled workflows)
       - Ops heartbeat
       - Triage issue
