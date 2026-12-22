@@ -1,0 +1,85 @@
+/**
+ * Observe records a sound in the page: the drop zone's "Record audio" button
+ * starts the microphone, a second tap stops it, and the recording goes down
+ * the same path as a dropped audio file. The microphone is an oscillator,
+ * so nothing real is captured. Hermetic: no identifier runs (no BirdNET
+ * model is cached), as in load-error-observe.spec.ts.
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { dismissConsent } from './fixtures/journey-helpers';
+
+/** A fake microphone, and a log of every file Observe receives. */
+async function fakeMic(page: Page, mode: 'ok' | 'denied' | 'none'): Promise<void> {
+  await page.addInitScript((m) => {
+    const w = window as unknown as { __dropped: { name: string; type: string; size: number }[] };
+    w.__dropped = [];
+    document.addEventListener('rastrum:files-dropped', (e) => {
+      for (const f of (e as CustomEvent<{ files: File[] }>).detail.files) w.__dropped.push({ name: f.name, type: f.type, size: f.size });
+    });
+    if (m === 'none') {
+      delete (window as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+      return;
+    }
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (m === 'denied') throw new DOMException('Permission denied', 'NotAllowedError');
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const dest = ctx.createMediaStreamDestination();
+      osc.connect(dest);
+      osc.start();
+      return dest.stream;
+    };
+  }, mode);
+}
+
+const dropped = (page: Page) => page.evaluate(() => (window as unknown as { __dropped: { name: string; type: string; size: number }[] }).__dropped);
+
+for (const { path, stop, record } of [
+  { path: '/en/observe/', stop: 'Stop', record: 'Record audio' },
+  { path: '/es/observar/', stop: 'Detener', record: 'Grabar audio' },
+]) {
+  test(`${path}: a recording made in the page is saved like a dropped sound`, async ({ page }) => {
+    await dismissConsent(page);
+    await fakeMic(page, 'ok');
+    await page.goto(path, { waitUntil: 'domcontentloaded' });
+    const btn = page.locator('#dz-audio-btn');
+
+    await btn.click();
+    await expect(btn).toHaveAttribute('aria-pressed', 'true');
+    await expect(btn).toContainText(stop);
+    await expect(page.locator('#dz-audio-status')).toContainText('/ 30 s');
+    await page.waitForTimeout(1_500);
+    await btn.click();
+
+    await expect.poll(() => dropped(page)).toHaveLength(1);
+    const [file] = await dropped(page);
+    expect(file.type).toMatch(/^audio\//);
+    expect(file.size).toBeGreaterThan(0);
+    expect(file.name).toMatch(/^recording-.*\.(webm|ogg|m4a)$/);
+    await expect(btn).toHaveAttribute('aria-pressed', 'false');
+    await expect(btn).toContainText(record);
+
+    await page.locator('#obs2-audio-skip-continue').click({ timeout: 15_000 });
+    await page.locator('#obs2-save-btn').click();
+    await expect(page.locator('#obs2-success')).toBeVisible();
+  });
+}
+
+test('a refused microphone says so and receives nothing', async ({ page }) => {
+  await dismissConsent(page);
+  await fakeMic(page, 'denied');
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  await page.locator('#dz-audio-btn').click();
+  await expect(page.locator('#dz-audio-status')).toHaveText('Microphone access denied. Allow it in your browser settings to record.');
+  await expect(page.locator('#dz-audio-btn')).toHaveAttribute('aria-pressed', 'false');
+  expect(await dropped(page)).toEqual([]);
+});
+
+test('without MediaRecorder the button opens the audio file picker', async ({ page }) => {
+  await dismissConsent(page);
+  await fakeMic(page, 'none');
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  const chooser = page.waitForEvent('filechooser');
+  await page.locator('#dz-audio-btn').click();
+  expect((await chooser).element()).toBeTruthy();
+});
