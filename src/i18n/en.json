@@ -1903,6 +1903,8 @@
     "apply_taxa_required": "Select at least one area of expertise.",
     "apply_credentials_required": "Tell us a bit about your background.",
     "apply_orcid_invalid": "ORCID should look like 0000-0000-0000-0000.",
+    "apply_karma_required": "Applying needs {{min}} karma; you have {{have}}. Karma comes from your observations and from identifications the community confirms.",
+    "apply_failed": "Your application could not be sent. Please try again.",
     "apply_taxa": {
       "Aves": "Birds (Aves)",
       "Mammalia": "Mammals (Mammalia)",
@@ -1922,7 +1924,7 @@
   "admin": {
     "experts": {
       "title": "Expert applications",
-      "subtitle": "Review pending applications. Approving flips users.is_expert and sets expert_taxa.",
+      "subtitle": "Review pending applications. Approving marks the applicant as an expert.",
       "not_authorized": "You don't have access to this admin page.",
       "loading": "Loading applications…",
       "empty": "No pending applications.",
@@ -1940,7 +1942,9 @@
       "approved": "Approved",
       "rejected": "Rejected",
       "error_generic": "Something went wrong — try again.",
-      "back_to_profile": "Back to profile"
+      "back_to_profile": "Back to profile",
+      "reviewer_note_label": "Reason for rejecting",
+      "reviewer_note_required": "Write a reason before rejecting."
     }
   },
   "profile_streak_push": {
