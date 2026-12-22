@@ -126,7 +126,9 @@ visitor:
    `onboarding-events.md`) through `/en/identify/`, and expects a name or
    PlantNet's own "no result" message;
 3. opens the first observation on `/en/explore/recent/`;
-4. checks its own guard: a database write, a paid-AI request and any
+4. checks that `/es/no-existe/` answers 404 with the Spanish message, and
+   that `/es/privacidad/` has the account deletion section (`#delete`);
+5. checks its own guard: a database write, a paid-AI request and any
    identify call past the first are refused, at no cost.
 
 **What it may not do, enforced in the test.** The page's network is routed.

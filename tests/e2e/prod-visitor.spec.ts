@@ -175,3 +175,20 @@ test('the guard refuses writes, paid AI and any identify call past the first', a
   ]);
   expect(identify.calls).toBe(0);
 });
+
+test('a missing Spanish page answers 404, in Spanish', async ({ page }) => {
+  const { refused } = await guard(page);
+  const res = await page.goto('/es/no-existe/');
+  expect(res?.status()).toBe(404);
+  await expect(page.getByRole('heading', { name: 'Esta página no está aquí' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: "This page isn't here" })).toBeHidden();
+  expect(refused).toEqual([]);
+});
+
+test('the Spanish privacy page has the account deletion section', async ({ page }) => {
+  const { refused } = await guard(page);
+  const res = await page.goto('/es/privacidad/');
+  expect(res?.status()).toBe(200);
+  await expect(page.locator('#delete')).toBeVisible();
+  expect(refused).toEqual([]);
+});
