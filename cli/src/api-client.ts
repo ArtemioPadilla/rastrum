@@ -51,8 +51,9 @@ export class ApiClient {
     return res.json() as Promise<T>;
   }
 
-  uploadUrl(ext: string, contentType?: string): Promise<UploadUrlResponse> {
-    return this.post<UploadUrlResponse>('upload-url', { ext, content_type: contentType });
+  /** `size` (bytes) is signed into the URL, so the PUT must send exactly that many bytes. */
+  uploadUrl(ext: string, contentType?: string, size?: number): Promise<UploadUrlResponse> {
+    return this.post<UploadUrlResponse>('upload-url', { ext, content_type: contentType, size });
   }
 
   observe(input: {
@@ -105,6 +106,39 @@ export async function putBytes(
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`PUT ${url} → ${res.status}: ${text.slice(0, 200)}`);
+    throw new PutError(res.status, `PUT ${url} → ${res.status}: ${text.slice(0, 200)}`);
   }
+}
+
+/** A non-2xx answer to the presigned PUT. */
+export class PutError extends Error {
+  constructor(public readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/**
+ * Ask for an upload URL with the size signed and PUT; if R2 refuses that
+ * PUT with 403, ask once for a URL without a signed size and PUT again. The
+ * size check is new and has not been seen working against the real bucket
+ * yet, so a mismatch there must not stop imports. Any other failure, or a
+ * second failure, is thrown.
+ */
+export async function uploadWithSizeFallback(
+  getUrl: (size: number | undefined) => Promise<UploadUrlResponse>,
+  put: (uploadUrl: string) => Promise<void>,
+  size: number,
+  warn: (msg: string) => void = (m) => console.warn(m),
+): Promise<UploadUrlResponse> {
+  const first = await getUrl(size);
+  try {
+    await put(first.upload_url);
+    return first;
+  } catch (err) {
+    if (!(err instanceof PutError) || err.status !== 403) throw err;
+    warn('upload with a signed size was refused (HTTP 403); retrying once without it');
+  }
+  const second = await getUrl(undefined);
+  await put(second.upload_url);
+  return second;
 }

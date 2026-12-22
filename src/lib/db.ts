@@ -33,6 +33,8 @@ export interface MediaBlobRecord {
   size_bytes: number;
   uploaded: boolean;
   upload_url?: string;                   // R2 URL once uploaded
+  /** The server refused this file for good; the observation syncs without it. */
+  upload_rejected?: 'unsupported_type' | 'too_large';
 }
 
 export interface IDQueueRecord {
