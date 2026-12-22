@@ -7,6 +7,9 @@ import { logLoadFailure } from './load-error';
 
 const BATCH = 500;
 
+/** Console searches need this many characters (find_members() agrees). */
+export const MIN_SEARCH = 3;
+
 /** id → name for the members whose name this reader may see (their own,
  *  the ones their owners' setting allows, all of them for console staff).
  *  Absent ids: show the username. Empty for a visitor. */
@@ -47,7 +50,7 @@ export async function withMemberNames<T>(
 
 /** Console search by username or name (find_members(), staff only): the ids
  *  of up to `limit` (at most 25) members, for a `.in('id', …)` filter.
- *  Shorter than 2 characters (after trimming), the answer is empty. */
+ *  Shorter than MIN_SEARCH characters (after trimming), the answer is empty. */
 export async function findMemberIds(query: string, limit = 25): Promise<string[]> {
   const { data, error } = await getSupabase().rpc('find_members', { p_query: query, p_limit: limit });
   if (error) throw error;

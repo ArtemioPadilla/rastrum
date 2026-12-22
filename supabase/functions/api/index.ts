@@ -97,20 +97,24 @@ export async function handler(req: Request): Promise<Response> {
     // station, we silently drop the assignment instead of leaking the
     // existence of a private station.
     let resolvedStationId: string | null = null;
-    if (typeof camera_station_id === 'string' && camera_station_id.length > 0) {
-      const { data: stationRow } = await supabase
+    // A station id that is not a uuid matches no station (as before).
+    if (typeof camera_station_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(camera_station_id)) {
+      const { data: stationRow, error: stationErr } = await supabase
         .from('camera_stations')
         .select('id')
         .eq('id', camera_station_id)
         .maybeSingle();
+      // A failed lookup is not "no such station": the observation would lose it.
+      if (stationErr) return json({ error: 'station_lookup_failed' }, 500);
       resolvedStationId = (stationRow as { id?: string } | null)?.id ?? null;
     } else if (typeof project_slug === 'string' && typeof body.station_key === 'string') {
-      const { data: stationRow } = await supabase
+      const { data: stationRow, error: stationErr } = await supabase
         .from('camera_stations')
         .select('id, project_id, projects!inner(slug)')
         .eq('station_key', body.station_key)
         .eq('projects.slug', project_slug)
         .maybeSingle();
+      if (stationErr) return json({ error: 'station_lookup_failed' }, 500);
       resolvedStationId = (stationRow as { id?: string } | null)?.id ?? null;
     }
 

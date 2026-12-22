@@ -57,6 +57,7 @@ const tr = t(lang);
         placeholder={tr.console.obs_filter_owner}
         class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
       />
+      <p id="obs-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-[320px_1fr] gap-4 h-[calc(100vh-220px)]">
@@ -120,8 +121,7 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="obs-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
-  <LoadError id="obs-find-error" lang={lang} class="mt-3" />
+  <p id="obs-error" data-load-error={tr.common.load_error} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
 </section>
 
 <ConsoleSlideOver
@@ -164,9 +164,9 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
-  import { findMemberIds, memberNames } from '../lib/member-name';
-  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { findMemberIds, memberNames, MIN_SEARCH } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState, applyFilterStateToForm } from '../lib/console-filter-state';
@@ -236,8 +236,17 @@ const tr = t(lang);
     return { status, obscure, license, hiddenVal, owner };
   }
 
+  /** "Couldn't load" in plain words; the cause goes to the log. */
+  function showObsError(what: string, err: unknown) {
+    logLoadFailure(what, err);
+    const e = document.getElementById('obs-error')!;
+    e.textContent = e.dataset.loadError ?? '';
+    show('obs-error');
+  }
+
   async function loadObs() {
-    hideLoadError(document.getElementById('obs-find-error'));
+    hide('obs-error');
+    hide('obs-search-hint');
     hide('obs-list-empty');
     hide('obs-list');
     show('obs-list-loading');
@@ -259,29 +268,31 @@ const tr = t(lang);
     if (hiddenVal === 'false') query = query.eq('hidden', false);
     if (owner) {
       // By username or name (find_members(): names follow each person's
-      // setting; console staff see them all).
-      let ids: string[] = [];
-      try { ids = await findMemberIds(owner, 20); } catch (e) {
-        hide('obs-list-loading');
-        logLoadFailure('console owner search', e);
-        showLoadError(document.getElementById('obs-find-error'), () => loadObs());
-        return;
+      // setting; console staff see them all). Too short a text does not
+      // filter: the hint says so.
+      let ids: string[] | null = null;
+      if (owner.trim().length >= MIN_SEARCH) {
+        try { ids = await findMemberIds(owner.trim(), 20); } catch (e) {
+          hide('obs-list-loading');
+          showObsError('observations owner search', e);
+          return;
+        }
+      } else {
+        show('obs-search-hint');
       }
-      if (ids.length === 0) {
+      if (ids && ids.length === 0) {
         hide('obs-list-loading');
         show('obs-list-empty');
         return;
       }
-      query = query.in('observer_id', ids);
+      if (ids) query = query.in('observer_id', ids);
     }
 
     const { data, error } = await query;
     hide('obs-list-loading');
 
     if (error) {
-      const e = document.getElementById('obs-error')!;
-      e.textContent = error.message;
-      show('obs-error');
+      showObsError('console observations', error);
       return;
     }
 
@@ -501,9 +512,5 @@ const tr = t(lang);
   });
   document.getElementById('obs-filter-owner')?.addEventListener('input', onFilterChange);
 
-  init().catch(err => {
-    const e = document.getElementById('obs-error')!;
-    e.textContent = (err as Error).message;
-    show('obs-error');
-  });
+  init().catch((err) => showObsError('console observations page', err));
 </script>

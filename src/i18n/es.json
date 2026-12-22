@@ -2940,6 +2940,7 @@
     "users_search_placeholder": "Buscar por usuario o nombre…",
     "users_loading": "Cargando usuarios…",
     "users_empty": "No hay usuarios que coincidan.",
+    "search_min_chars": "Escribe al menos 3 letras para buscar.",
     "users_select_prompt": "Selecciona un usuario para ver sus roles y actividad reciente.",
     "users_roles_heading": "Roles",
     "users_activity_heading": "Actividad reciente",

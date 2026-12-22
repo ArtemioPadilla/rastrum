@@ -950,11 +950,12 @@ export async function handler(req: Request): Promise<Response> {
         console.warn(`[identify] pool sponsor lookup failed: ${poolLookupErr.message}`);
       } else if (poolRow) {
         const sponsorId = (poolRow as { sponsor_id: string }).sponsor_id;
-        await db().rpc('add_karma_simple', {
+        const { error: dripErr } = await db().rpc('add_karma_simple', {
           p_user_id: sponsorId,
           p_delta: 0.5,
           p_reason: 'pool_call_sponsor_drip',
         });
+        if (dripErr) console.warn(`[identify] pool sponsor karma drip failed (${dripErr.code ?? 'no code'})`);
       }
     } catch (err) {
       console.warn(`[identify] pool sponsor karma drip failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -989,7 +990,10 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
+  // Whether the identification row was actually written: the answer says so.
+  let persistFailure: string | null = null;
   if (writeDecision.kind === 'persist') {
+    if (!serviceRole || !supabaseUrl) persistFailure = 'not_configured';
     if (serviceRole && supabaseUrl) {
       // Upsert the taxon so observations.primary_taxon_id can be resolved.
       // The identify cascade returns enough metadata (scientific_name, kingdom,
@@ -1025,7 +1029,7 @@ export async function handler(req: Request): Promise<Response> {
       }
 
       // #589: UNIQUE-safe insert via upsert RPC.
-      await db().rpc('upsert_primary_identification', {
+      const { error: writeErr } = await db().rpc('upsert_primary_identification', {
         p_observation_id: body.observation_id,
         p_scientific_name: result.scientific_name,
         p_taxon_id: taxonId,
@@ -1033,6 +1037,10 @@ export async function handler(req: Request): Promise<Response> {
         p_source: result.source,
         p_raw_response: result.raw as object,
       });
+      if (writeErr) {
+        persistFailure = 'write_failed';
+        await recordFunctionError('identify', 'identification_write_failed', { severity: 'error', context: { pg_code: writeErr.code ?? null } });
+      }
 
       // Fire-and-forget GBIF lineage enrichment for the upserted taxon.
       // The identify cascade only writes kingdom + family at insert; this
@@ -1067,7 +1075,10 @@ export async function handler(req: Request): Promise<Response> {
   // Callers that named a real observation learn whether the result was
   // saved (it is not when the row does not exist yet or the owner lookup
   // failed). cascade-only responses are unchanged.
-  if (writeDecision.kind === 'persist') {
+  if (writeDecision.kind === 'persist' && persistFailure) {
+    responsePayload.persisted = false;
+    responsePayload.persist_skipped_reason = persistFailure;
+  } else if (writeDecision.kind === 'persist') {
     responsePayload.persisted = true;
   } else if (writeDecision.kind === 'skip') {
     responsePayload.persisted = false;

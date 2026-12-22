@@ -50,11 +50,13 @@ export async function handler(req: Request): Promise<Response> {
   if (!REASONS.includes(reason as typeof REASONS[number])) return json({ error: 'bad_reason' }, 400);
   if (!targetId) return json({ error: 'bad_target_id' }, 400);
 
-  const { count: dayCount } = await supabase
+  const { count: dayCount, error: dayErr } = await supabase
     .from('reports')
     .select('*', { count: 'exact', head: true })
     .eq('reporter_id', userId)
     .gte('created_at', new Date(Date.now() - 86400_000).toISOString());
+  // An unknown count is not zero: the limit fails closed.
+  if (dayErr) return json({ error: 'rate_check_failed' }, 503);
   if ((dayCount ?? 0) >= REPORT_RATE_PER_DAY) {
     return json({ error: 'rate_limited', retry_after_s: 86400 }, 429);
   }

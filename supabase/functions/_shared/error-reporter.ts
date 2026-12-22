@@ -34,13 +34,15 @@ export async function reportFunctionError(
   try {
     const errorMessage =
       err instanceof Error ? err.message : err ? String(err) : null;
-    await admin.from('function_errors').insert({
+    const { error } = await admin.from('function_errors').insert({
       function_name: functionName,
       code,
       actor_id: actorId,
       context,
       error_message: errorMessage,
     });
+    // Same as recordFunctionError: a broken sink is itself visible in the logs.
+    if (error) console.warn(`[${functionName}] function_errors insert failed for code=${code}`);
   } catch (_) {
     // Never throw from the reporter.
   }
