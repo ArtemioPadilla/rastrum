@@ -21,6 +21,8 @@ export interface ObservationRecord {
   sync_status: 'pending' | 'synced' | 'error' | 'draft';
   sync_error?: string;
   sync_attempts: number;
+  /** Failed writes of the identification the person saved (not indexed). */
+  client_id_attempts?: number;
   created_at: string;
   updated_at: string;
 }
@@ -35,6 +37,8 @@ export interface MediaBlobRecord {
   upload_url?: string;                   // R2 URL once uploaded
   /** The server refused this file for good; the observation syncs without it. */
   upload_rejected?: 'unsupported_type' | 'too_large';
+  /** The person has been told this file did not upload. */
+  rejection_notified?: boolean;
 }
 
 export interface IDQueueRecord {
