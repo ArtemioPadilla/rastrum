@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects } from '@std/assert';
-import { bedrockModelId, buildProvider, parseModelJson, parseBedrockSecret, toVisionResult, CredentialUnauthorizedError } from './vision-provider.ts';
+import { bedrockModelId, buildProvider, classifyAccountError, parseModelJson, parseBedrockSecret, toVisionResult, CredentialUnauthorizedError } from './vision-provider.ts';
 import type { ResolvedCredential, VisionInput } from './vision-provider.ts';
 import { defaultModelFor, detectKind } from './vision-validate.ts';
 
@@ -238,4 +238,69 @@ Deno.test('all credentials 401 — fallthrough loop returns null', async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// A credential that cannot be used as stored says so before any call.
+for (const [kind, secret, endpoint] of [
+  ['bedrock', 'not-json', null],
+  ['azure_openai', 'k', null],
+  ['vertex_ai', '   ', null],
+] as const) {
+  Deno.test(`${kind}: an unusable credential calls onConfigError and nothing else`, async () => {
+    const originalFetch = globalThis.fetch;
+    let fetched = 0;
+    globalThis.fetch = () => { fetched++; return Promise.resolve(new Response('{}')); };
+    let config = 0;
+    const http: number[] = [];
+    try {
+      const out = await buildProvider({ kind, secret, model: 'm', endpoint }).identify({
+        imageBase64: 'AA==', mimeType: 'image/jpeg', systemPrompt: 's', userText: 'u',
+        onConfigError: () => { config++; },
+        onHttpError: (s) => { http.push(s); },
+      });
+      assertEquals(out, null);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assertEquals([config, fetched, http.length], [1, 0, 0]);
+  });
+}
+
+Deno.test('anthropic: a non-OK answer calls onHttpError with the status only', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response('overloaded', { status: 529 }));
+  const http: unknown[] = [];
+  try {
+    const out = await buildProvider({ kind: 'api_key', secret: 'sk-ant-api03-x', model: 'claude-haiku-4-5', endpoint: null }).identify({
+      imageBase64: 'AA==', mimeType: 'image/jpeg', systemPrompt: 's', userText: 'u',
+      onHttpError: (...args) => { http.push(args); },
+    });
+    assertEquals(out, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assertEquals(http, [[529, null]]);
+});
+
+Deno.test('classifyAccountError: billing and invalid keys, nothing else', () => {
+  assertEquals(classifyAccountError('{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'), 'billing');
+  assertEquals(classifyAccountError('{"error":{"code":"insufficient_quota"}}'), 'billing');
+  assertEquals(classifyAccountError('{"error":{"status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}'), 'key_invalid');
+  assertEquals(classifyAccountError('{"error":{"message":"Could not process image"}}'), null);
+  assertEquals(classifyAccountError(''), null);
+});
+
+Deno.test('anthropic: a 400 for a spent account reaches onHttpError as billing', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response('{"error":{"message":"Your credit balance is too low"}}', { status: 400 }));
+  const http: unknown[] = [];
+  try {
+    await buildProvider({ kind: 'api_key', secret: 'sk-ant-api03-x', model: 'claude-haiku-4-5', endpoint: null }).identify({
+      imageBase64: 'AA==', mimeType: 'image/jpeg', systemPrompt: 's', userText: 'u',
+      onHttpError: (...args) => { http.push(args); },
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assertEquals(http, [[400, 'billing']]);
 });

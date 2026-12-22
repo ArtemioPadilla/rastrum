@@ -145,3 +145,54 @@ for (const patchStatus of [204, 500]) {
     },
   });
 }
+
+// ── every route is gated by a scope a user can choose ──
+const ROUTE_SCOPES: Array<[method: string, path: string, scope: string]> = [
+  ['POST', 'observe', 'observe'],
+  ['POST', 'identify', 'identify'],
+  ['POST', 'upload-url', 'observe'],
+  ['GET', 'observations', 'observe'],
+  ['GET', 'export', 'export'],
+];
+
+Deno.test('api: every route is in the scope table, every scope can be chosen', async () => {
+  const { TOKEN_SCOPES } = await import('../_shared/token-scopes.ts');
+  const src = await Deno.readTextFile(new globalThis.URL('./index.ts', import.meta.url));
+  const routes = [...src.matchAll(/req\.method === '(\w+)' && path === '([\w-]+)'/g)].map((m) => `${m[1]} ${m[2]}`);
+  assertEquals(routes.sort(), ROUTE_SCOPES.map(([m, p]) => `${m} ${p}`).sort());
+  for (const [, , scope] of ROUTE_SCOPES) assertEquals((TOKEN_SCOPES as readonly string[]).includes(scope), true, scope);
+});
+
+for (const [method, path, scope] of ROUTE_SCOPES) {
+  Deno.test({
+    name: `api: ${method} /api/${path} is refused without scope '${scope}'`,
+    sanitizeOps: false,
+    sanitizeResources: false,
+    async fn() {
+      const { TOKEN_SCOPES, RETIRED_SCOPES } = await import('../_shared/token-scopes.ts');
+      const others = [...TOKEN_SCOPES, ...RETIRED_SCOPES].filter((s) => s !== scope);
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = input instanceof Request ? input : new Request(String(input), init);
+        const u = new globalThis.URL(req.url);
+        if (u.pathname === '/rest/v1/user_api_tokens' && req.method === 'GET') {
+          return new Response(JSON.stringify([{ id: 'tok-s', user_id: 'token-user', scopes: others, expires_at: null }]),
+            { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (u.pathname === '/rest/v1/user_api_tokens') return new Response(null, { status: 204 });
+        throw new Error(`route code reached: ${req.method} ${u.pathname}`);
+      };
+      try {
+        const res = await handler(new Request(`http://localhost/functions/v1/api/${path}`, {
+          method,
+          headers: { 'content-type': 'application/json', authorization: 'Bearer rst_testtoken' },
+          body: method === 'POST' ? JSON.stringify({ image_url: 'https://media.rastrum.org/x.jpg' }) : undefined,
+        }));
+        assertEquals(res.status, 401);
+        await res.body?.cancel();
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    },
+  });
+}

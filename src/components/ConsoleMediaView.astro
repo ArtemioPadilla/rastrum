@@ -52,7 +52,7 @@ const labels = {
       { value: 'active',  label: labels.stateActive },
       { value: 'deleted', label: labels.stateDeleted },
     ] },
-    { key: 'obs',   kind: 'text',   label: labels.filterObservation, placeholder: 'uuid' },
+    { key: 'obs',   kind: 'text',   label: labels.filterObservation, placeholder: 'id' },
   ]}
   columns={[
     { key: 'created_at',  label: labels.colCreated },
@@ -71,6 +71,7 @@ const labels = {
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     fmtBytes,
@@ -100,20 +101,17 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'type',
-      label: 'Type',
       kind: 'select',
       apply: filterPredicates.eq('media_type'),
     },
     {
       key: 'state',
-      label: 'State',
       kind: 'select',
       apply: (q: SupabaseQuery, v: string) =>
         v === 'active' ? q.is('deleted_at', null) : q.not('deleted_at', 'is', null),
     },
     {
       key: 'obs',
-      label: 'Observation',
       kind: 'text',
       apply: filterPredicates.eq('observation_id'),
     },
@@ -122,13 +120,11 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'thumb',
-      label: 'Thumb',
       render: r => {
         if (r.media_type === 'audio') {
           return `<div class="w-12 h-12 rounded overflow-hidden media-player-mount" data-media-url="${escapeHtml(r.url)}" data-media-kind="audio"></div>`;
@@ -142,13 +138,11 @@ const labels = {
     },
     {
       key: 'observation',
-      label: 'Observation',
       render: r =>
         `<a href="/share/obs/?id=${encodeURIComponent(r.observation_id)}" class="text-emerald-700 dark:text-emerald-400 hover:underline font-mono text-[10px]" target="_blank" rel="noopener">${escapeHtml(r.observation_id.slice(0, 8))}…</a>`,
     },
     {
       key: 'mime',
-      label: 'MIME',
       render: r =>
         r.mime_type
           ? `<code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.mime_type)}</code>`
@@ -156,14 +150,12 @@ const labels = {
     },
     {
       key: 'size',
-      label: 'Size',
       align: 'right',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-700 dark:text-zinc-300',
       render: r => escapeHtml(fmtBytes(r.file_size_bytes)),
     },
     {
       key: 'state',
-      label: 'State',
       render: r =>
         r.deleted_at
           ? '<span class="inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-2 py-0.5 text-[11px]">deleted</span>'
@@ -216,12 +208,5 @@ const labels = {
     await browser.init();
   }
 
-  init().catch(err => {
-    document.getElementById('med-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('med-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('med', err));
 </script>

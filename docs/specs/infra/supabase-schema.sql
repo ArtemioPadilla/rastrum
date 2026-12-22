@@ -2989,6 +2989,39 @@ CREATE POLICY admin_audit_no_client_write ON public.admin_audit
   FOR ALL TO authenticated
   USING (false) WITH CHECK (false);
 
+-- Console audit-log search. PostgREST refuses casts inside or=(), so the
+-- search over reason, target, op and the before/after JSON runs here.
+-- SECURITY INVOKER: admin_audit's RLS decides who gets rows (admins).
+-- At least 3 characters after trimming (MIN_SEARCH in src/lib/member-name.ts);
+-- % and _ in the text are matched as themselves. Newest first, at most 500.
+-- The search text is not stored or logged.
+CREATE OR REPLACE FUNCTION public.search_admin_audit(
+  p_query text,
+  p_since timestamptz DEFAULT NULL,
+  p_limit int DEFAULT 500
+)
+RETURNS SETOF public.admin_audit
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH q AS (
+    SELECT '%' || replace(replace(replace(btrim(coalesce(p_query, '')), '\', '\\'), '%', '\%'), '_', '\_') || '%' AS pat
+  )
+  SELECT a.*
+    FROM public.admin_audit a, q
+   WHERE length(btrim(coalesce(p_query, ''))) >= 3
+     AND (p_since IS NULL OR a.created_at >= p_since)
+     AND (a.reason ILIKE q.pat
+          OR a.target_id ILIKE q.pat
+          OR a.op::text ILIKE q.pat
+          OR a.before::text ILIKE q.pat
+          OR a.after::text ILIKE q.pat)
+   ORDER BY a.created_at DESC, a.id DESC
+   LIMIT greatest(1, least(coalesce(p_limit, 500), 500));
+$$;
+REVOKE EXECUTE ON FUNCTION public.search_admin_audit(text, timestamptz, int) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.search_admin_audit(text, timestamptz, int) TO authenticated, service_role;
+
 -- 8. Refactor existing api_usage / sync_failures predicates from is_expert → admin role
 --    Note: the original policies were named with a different convention; we drop
 --    both the historical and the new name for idempotency.

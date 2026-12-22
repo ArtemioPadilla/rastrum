@@ -41,7 +41,7 @@ const labels = {
   title={labels.title}
   description={labels.description}
   filters={[
-    { key: 'recipient', kind: 'text',   label: labels.filterRecipient, placeholder: 'uuid or @username' },
+    { key: 'recipient', kind: 'text',   label: labels.filterRecipient, placeholder: 'user' },
     { key: 'kind',      kind: 'select', label: labels.filterKind },
     { key: 'read',      kind: 'select', label: labels.filterRead, options: [
       { value: 'read',   label: labels.stateRead },
@@ -65,6 +65,7 @@ const labels = {
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     renderUserPill,
@@ -116,7 +117,6 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'recipient',
-      label: 'Recipient',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
@@ -125,21 +125,18 @@ const labels = {
     },
     {
       key: 'kind',
-      label: 'Kind',
       kind: 'select',
       autoPopulateColumn: 'kind',
       apply: filterPredicates.eq('kind'),
     },
     {
       key: 'read',
-      label: 'Read state',
       kind: 'select',
       apply: (q: SupabaseQuery, v: string) =>
         v === 'read' ? q.not('read_at', 'is', null) : q.is('read_at', null),
     },
     {
       key: 'from',
-      label: 'From',
       kind: 'date',
       apply: filterPredicates.gteDate('created_at'),
     },
@@ -148,18 +145,15 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'recipient',
-      label: 'Recipient',
       render: (r, ctx: RenderContext) => renderUserPill(r.user_id, ctx),
     },
     {
       key: 'kind',
-      label: 'Kind',
       render: r => {
         const cls = KIND_PILL_COLOURS[r.kind] ?? KIND_PILL_COLOURS.digest;
         return `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}">${escapeHtml(r.kind)}</span>`;
@@ -167,7 +161,6 @@ const labels = {
     },
     {
       key: 'payload',
-      label: 'Payload',
       cellClass: 'max-w-[260px]',
       render: r => {
         if (!r.payload) return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
@@ -178,7 +171,6 @@ const labels = {
     },
     {
       key: 'read',
-      label: 'Read',
       render: r =>
         r.read_at
           ? '<span class="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[11px]">✓</span>'
@@ -223,12 +215,5 @@ const labels = {
     await browser.init();
   }
 
-  init().catch(err => {
-    document.getElementById('ntf-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('ntf-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('ntf', err));
 </script>
