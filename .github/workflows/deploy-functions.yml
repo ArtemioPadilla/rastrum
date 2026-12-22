@@ -173,7 +173,6 @@ jobs:
           R2_ENDPOINT_URL:      ${{ secrets.R2_ENDPOINT_URL }}
           PUBLIC_R2_MEDIA_URL:  ${{ secrets.PUBLIC_R2_MEDIA_URL }}
           CF_ACCOUNT_ID:        ${{ secrets.CF_ACCOUNT_ID }}
-          PUBLIC_PLANTNET_KEY:  ${{ secrets.PUBLIC_PLANTNET_KEY }}
           PLANTNET_API_KEY:     ${{ secrets.PLANTNET_API_KEY }}
           # ANTHROPIC_API_KEY removed: identify Edge Function only accepts BYO
           # keys or sponsorship-resolved credentials (module 27, PR #78).
@@ -214,8 +213,8 @@ jobs:
           push_secret R2_PUBLIC_URL         "${PUBLIC_R2_MEDIA_URL:-}"
           push_secret CF_ACCOUNT_ID         "${CF_ACCOUNT_ID:-}"
 
-          PLANTNET="${PLANTNET_API_KEY:-${PUBLIC_PLANTNET_KEY:-}}"
-          push_secret PLANTNET_API_KEY      "$PLANTNET"
+          # Only the server-side secret. Empty leaves the stored value alone.
+          push_secret PLANTNET_API_KEY      "${PLANTNET_API_KEY:-}"
           # ANTHROPIC_API_KEY no longer synced — module 27 removed the
           # operator-key fallback in identify; only BYO + sponsorship
           # credentials reach Claude now.
