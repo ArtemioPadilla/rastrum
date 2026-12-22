@@ -28,7 +28,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
-import { mediaHosts, observationDeleteKeys } from '../_shared/r2-media-keys.ts';
+import { KeyCheckError, mediaHosts, observationDeleteKeys } from '../_shared/r2-media-keys.ts';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -99,16 +99,44 @@ export async function handler(req: Request): Promise<Response> {
     .eq('observation_id', obsId);
   if (mediaErr) return textResponse('Media list failed: ' + mediaErr.message, 500);
   const supaAdmin = createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
-  const { keys: r2Keys, skipped: r2Skipped } = await observationDeleteKeys(
-    (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
-    { observation_id: obsId, observer_id: user.id },
-    mediaHosts(env('R2_PUBLIC_URL')),
-    async (id) => {
-      const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
-      if (error) throw new Error('users lookup failed');
-      return !!data;
-    },
-  );
+  let planned: Awaited<ReturnType<typeof observationDeleteKeys>>;
+  try {
+    planned = await observationDeleteKeys(
+      (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
+      { observation_id: obsId, observer_id: user.id },
+      mediaHosts(env('R2_PUBLIC_URL')),
+      {
+        isUserId: async (id) => {
+          const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
+          if (error) throw new Error('users lookup failed');
+          return !!data;
+        },
+        urlsUsedElsewhere: async (urls) => {
+          const used = new Set<string>();
+          for (const col of ['url', 'thumbnail_url'] as const) {
+            const { data, error } = await supaAdmin
+              .from('media_files')
+              .select(`${col}, observations!inner(observer_id)`)
+              .eq('observations.observer_id', user.id)
+              .neq('observation_id', obsId)
+              .in(col, urls);
+            if (error) throw new Error('media reference lookup failed');
+            for (const r of (data ?? []) as Array<Record<string, unknown>>) {
+              const v = r[col];
+              if (typeof v === 'string') used.add(v);
+            }
+          }
+          return used;
+        },
+      },
+    );
+  } catch (err) {
+    // Nothing has been deleted yet: the caller can retry.
+    if (err instanceof KeyCheckError) return textResponse('Media check failed; try again', 503);
+    throw err;
+  }
+  const r2Keys = planned.keys;
+  const r2Skipped = planned.skipped;
   if (r2Skipped > 0) console.warn(`[delete-observation] skipped ${r2Skipped} media key(s) not owned by the observation`);
   // OG card lives at og/<obs-id>.png — always attempt to remove it.
   r2Keys.push(`og/${obsId}.png`);
@@ -174,6 +202,7 @@ export async function handler(req: Request): Promise<Response> {
       error: delErr.message,
       r2_deleted: r2Deleted,
       r2_skipped: r2Skipped,
+      r2_kept_shared: planned.kept_shared,
       r2_errors: r2Errors,
     }, 500);
   }
@@ -183,6 +212,7 @@ export async function handler(req: Request): Promise<Response> {
     observation_id: obsId,
     r2_deleted: r2Deleted,
     r2_skipped: r2Skipped,
+    r2_kept_shared: planned.kept_shared,
     r2_errors: r2Errors,
     r2_cleanup: r2Deferred ? 'deferred' : 'done',
   });

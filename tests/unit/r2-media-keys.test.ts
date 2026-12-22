@@ -6,10 +6,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  KeyCheckError,
   mediaHosts,
   observationDeleteKeys,
   ownedKey,
   planObservationKeys,
+  type DeleteKeyChecks,
 } from '../../supabase/functions/_shared/r2-media-keys';
 
 const OBS = '11111111-1111-4111-8111-111111111111';
@@ -19,7 +21,12 @@ const OTHER_USER = '44444444-4444-4444-8444-444444444444';
 const owner = { observation_id: OBS, observer_id: ME };
 const at = (key: string, host = 'media.rastrum.org') => `https://${host}/${key}`;
 const hosts = mediaHosts('https://media.rastrum.org');
-const noUser = async () => false;
+const checks = (over: Partial<DeleteKeyChecks> = {}): DeleteKeyChecks => ({
+  isUserId: async () => false,
+  urlsUsedElsewhere: async () => new Set<string>(),
+  ...over,
+});
+const noUser = checks();
 
 describe('observationDeleteKeys', () => {
   it('keeps own keys: this observation folder and this observer folder', async () => {
@@ -33,6 +40,7 @@ describe('observationDeleteKeys', () => {
       `observations/${ME}/b.jpg`, `observations/${OBS}/c.jpg`,
     ]);
     expect(out.skipped).toBe(0);
+    expect(out.kept_shared).toBe(0);
   });
 
   it('skips a key on another host (and a lookalike host)', async () => {
@@ -60,25 +68,38 @@ describe('observationDeleteKeys', () => {
   it("skips another user's folder, even when the observation id is that user's id", async () => {
     const clash = { observation_id: OTHER_USER, observer_id: ME };
     const plain = await observationDeleteKeys([{ url: at(`observations/${OTHER_USER}/a.jpg`) }], owner, hosts, noUser);
-    expect(plain).toEqual({ keys: [], skipped: 1 });
-    const isUser = async (id: string) => id === OTHER_USER;
+    expect(plain).toEqual({ keys: [], skipped: 1, kept_shared: 0 });
+    const isUser = checks({ isUserId: async (id: string) => id === OTHER_USER });
     const out = await observationDeleteKeys([
       { url: at(`observations/${OTHER_USER}/a.jpg`) },
       { url: at(`observations/${ME}/mine.jpg`) },
     ], clash, hosts, isUser);
-    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1 });
+    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0 });
   });
 
-  it('fails closed when the user-id check errors', async () => {
-    const out = await observationDeleteKeys([{ url: at(`observations/${OBS}/a.jpg`) }], owner, hosts,
-      async () => { throw new Error('down'); });
-    expect(out).toEqual({ keys: [], skipped: 1 });
+  it('keeps a key another observation of the same observer still uses', async () => {
+    const shared = at(`observations/${ME}/shared.jpg`);
+    let asked: string[] = [];
+    const out = await observationDeleteKeys([
+      { url: shared },
+      { url: at(`observations/${ME}/only-here.jpg`) },
+    ], owner, hosts, checks({ urlsUsedElsewhere: async (u) => { asked = u; return new Set([shared]); } }));
+    expect(asked).toContain(shared);
+    expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1 });
+  });
+
+  it('throws (so nothing is deleted) when a check fails', async () => {
+    const media = [{ url: at(`observations/${OBS}/a.jpg`) }];
+    await expect(observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } })))
+      .rejects.toBeInstanceOf(KeyCheckError);
+    await expect(observationDeleteKeys(media, owner, hosts, checks({ urlsUsedElsewhere: async () => { throw new Error('down'); } })))
+      .rejects.toBeInstanceOf(KeyCheckError);
   });
 
   it('does not run the user-id check when only observer-folder keys are present', async () => {
     let called = false;
     await observationDeleteKeys([{ url: at(`observations/${ME}/a.jpg`) }], owner, hosts,
-      async () => { called = true; return true; });
+      checks({ isUserId: async () => { called = true; return true; } }));
     expect(called).toBe(false);
   });
 
@@ -99,6 +120,13 @@ describe('delete-observation wiring', () => {
   const src = readFileSync(join(__dirname, '../../supabase/functions/delete-observation/index.ts'), 'utf8');
   it('builds its R2 key list only from observationDeleteKeys() (plus its own og card)', () => {
     expect(src).toContain('observationDeleteKeys(');
+    expect(src).toContain('const r2Keys = planned.keys;');
+    // A failed check answers before any delete.
+    expect(src.indexOf('KeyCheckError) return textResponse')).toBeGreaterThan(-1);
+    expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf('DeleteObjectsCommand({'));
+    expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf(".from('observations')\n    .delete()"));
+    // Other observations' references are limited to the same observer.
+    expect(src).toContain(".eq('observations.observer_id', user.id)");
     expect(src).not.toMatch(/urlToKey|pathname/);
     expect([...src.matchAll(/r2Keys\.push\([^;]*;/g)].map((m) => m[0]))
       .toEqual(['r2Keys.push(`og/${obsId}.png`);']);

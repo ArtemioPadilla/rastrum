@@ -73,6 +73,11 @@ export function mediaHosts(publicBase: string | null | undefined): Set<string> {
   return out;
 }
 
+/** A key a row owns, with the stored URLs that point at it. */
+export interface PlannedKey extends OwnedKey {
+  urls: string[];
+}
+
 /**
  * The R2 keys delete-observation may remove for one observation: each
  * media URL (and thumbnail) that ownedKey() accepts for that observation and
@@ -82,41 +87,67 @@ export function planObservationKeys(
   media: ReadonlyArray<{ url?: string | null; thumbnail_url?: string | null }>,
   owner: { observation_id: string; observer_id: string },
   hosts: ReadonlySet<string> = R2_PUBLIC_HOSTS,
-): { keys: OwnedKey[]; skipped: number } {
-  const keys = new Map<string, OwnedKey>();
+): { keys: PlannedKey[]; skipped: number } {
+  const keys = new Map<string, PlannedKey>();
   let skipped = 0;
   for (const m of media) {
     for (const u of [m.url, m.thumbnail_url]) {
       if (!u) continue;
       const k = ownedKey(u, owner, hosts);
-      if (k) keys.set(k.key, k); else skipped++;
+      if (!k) { skipped++; continue; }
+      const prev = keys.get(k.key);
+      if (prev) { if (!prev.urls.includes(u)) prev.urls.push(u); } else keys.set(k.key, { ...k, urls: [u] });
     }
   }
   return { keys: [...keys.values()], skipped };
 }
 
+/** A check delete-observation needs before it deletes anything failed. */
+export class KeyCheckError extends Error {}
+
+export interface DeleteKeyChecks {
+  /** Is this id some user's id? */
+  isUserId(id: string): Promise<boolean>;
+  /** Of these stored URLs, the ones another observation of the same
+   *  observer still uses. Rows of other users are not asked: they cannot
+   *  keep someone's objects from being deleted. */
+  urlsUsedElsewhere(urls: string[]): Promise<Set<string>>;
+}
+
 /**
- * planObservationKeys() plus the check an 'observation' folder needs: the
- * observation id is client-generated, so observations/<observation id>/ is
- * that observation's folder only when no user has that id. When the check
- * says yes, or fails, those keys are skipped (fail closed).
+ * planObservationKeys() plus two checks, run before anything is deleted:
+ *  - observations/<observation id>/ is that observation's folder only when no
+ *    user has that id (observation ids are client-generated); otherwise those
+ *    keys are skipped;
+ *  - a key another observation of the same observer still points at is kept.
+ * A failed check throws KeyCheckError: the caller deletes nothing.
  */
 export async function observationDeleteKeys(
   media: ReadonlyArray<{ url?: string | null; thumbnail_url?: string | null }>,
   owner: { observation_id: string; observer_id: string },
   hosts: ReadonlySet<string>,
-  isUserId: (id: string) => Promise<boolean>,
-): Promise<{ keys: string[]; skipped: number }> {
+  checks: DeleteKeyChecks,
+): Promise<{ keys: string[]; skipped: number; kept_shared: number }> {
   const plan = planObservationKeys(media, owner, hosts);
   let skipped = plan.skipped;
   let obsFolderOk = true;
   if (plan.keys.some((k) => k.via === 'observation')) {
-    try { obsFolderOk = !(await isUserId(owner.observation_id)); } catch { obsFolderOk = false; }
+    try { obsFolderOk = !(await checks.isUserId(owner.observation_id)); } catch { throw new KeyCheckError('user id check failed'); }
+  }
+  const candidates = plan.keys.filter((k) => {
+    if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
+    return true;
+  });
+  let shared = new Set<string>();
+  const urls = candidates.flatMap((k) => k.urls);
+  if (urls.length > 0) {
+    try { shared = await checks.urlsUsedElsewhere(urls); } catch { throw new KeyCheckError('reference check failed'); }
   }
   const keys: string[] = [];
-  for (const k of plan.keys) {
-    if (k.via === 'observation' && !obsFolderOk) { skipped++; continue; }
+  let keptShared = 0;
+  for (const k of candidates) {
+    if (k.urls.some((u) => shared.has(u))) { keptShared++; continue; }
     keys.push(k.key);
   }
-  return { keys, skipped };
+  return { keys, skipped, kept_shared: keptShared };
 }
