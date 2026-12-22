@@ -185,7 +185,8 @@ export interface DeleteKeyChecks {
  *    keys are skipped. If this check fails or times out, they are skipped too.
  *  - a key something else still points at (see isKeyUsedElsewhere) is kept.
  *    This check only protects the observer's own other uses of a key, so if
- *    it fails or runs past `referenceBudgetMs`, the owned keys are deleted
+ *    it fails or the shared `referenceBudgetMs` (both checks together) runs
+ *    out, the owned keys are deleted
  *    anyway (reference_check: 'skipped'): the user asked for the delete.
  */
 export async function observationDeleteKeys(
@@ -196,10 +197,13 @@ export async function observationDeleteKeys(
   referenceBudgetMs = 4000,
 ): Promise<{ keys: string[]; skipped: number; kept_shared: number; reference_check: 'done' | 'skipped' }> {
   const plan = planObservationKeys(media, owner, hosts);
+  // One budget for both checks together.
+  const deadline = Date.now() + referenceBudgetMs;
+  const left = () => Math.max(0, deadline - Date.now());
   let skipped = plan.skipped;
   let obsFolderOk = true;
   if (plan.keys.some((k) => k.via === 'observation')) {
-    try { obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), referenceBudgetMs)); } catch { obsFolderOk = false; }
+    try { obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), left())); } catch { obsFolderOk = false; }
   }
   const candidates = plan.keys.filter((k) => {
     if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
@@ -217,7 +221,7 @@ export async function observationDeleteKeys(
   };
   let used: boolean[] | null = null;
   if (candidates.length > 0) {
-    try { used = await withinTime(lookUp(), referenceBudgetMs); } catch { used = null; }
+    try { used = await withinTime(lookUp(), left()); } catch { used = null; }
   }
   const keys: string[] = [];
   let keptShared = 0;

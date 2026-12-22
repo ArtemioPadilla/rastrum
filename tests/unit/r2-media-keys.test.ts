@@ -2,7 +2,7 @@
  * delete-observation removes only R2 keys the observation owns
  * (supabase/functions/_shared/r2-media-keys.ts, shared with gc-orphan-media).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -108,6 +108,24 @@ describe('observationDeleteKeys', () => {
     const slow = await observationDeleteKeys(media, owner, hosts,
       checks({ isUserId: () => new Promise((r) => setTimeout(() => r(false), 200)) }), 20);
     expect(slow).toMatchObject({ keys: [`observations/${ME}/b.jpg`], skipped: 1 });
+  });
+
+  it('both checks share one time budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const media = [{ url: at(`observations/${OBS}/a.jpg`) }];
+      let lookupRan = false;
+      const pending = observationDeleteKeys(media, owner, hosts, checks({
+        isUserId: () => new Promise((r) => setTimeout(() => r(false), 400)), // most of the budget
+        isKeyUsedElsewhere: () => { lookupRan = true; return new Promise((r) => setTimeout(() => r(true), 400)); },
+      }), 600);
+      await vi.advanceTimersByTimeAsync(1000);
+      // 400 ms + 400 ms > 600 ms: the lookup runs out, so it does not keep the key.
+      expect(lookupRan).toBe(true);
+      expect(await pending).toEqual({ keys: [`observations/${OBS}/a.jpg`], skipped: 0, kept_shared: 0, reference_check: 'skipped' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a failed or slow reference check still deletes the owned keys (the user asked for it)', async () => {
