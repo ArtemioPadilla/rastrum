@@ -92,7 +92,8 @@ export async function initShareObsPage(): Promise<void> {
   // read that finishes after a newer one has painted does not paint.
   let latest = 0;
   let painted = 0;
-  void addNames(row, viewer).then((changed) => {
+  // If the names cannot be read, the suggestions still show, with usernames.
+  void addNames(row, viewer).catch(() => false).then((changed) => {
     if (painted !== 0) return;
     if (changed) paintIdentity(row, viewer);
     if (viewer.signedIn) paintSuggestions(row, viewer);
@@ -114,7 +115,7 @@ export async function initShareObsPage(): Promise<void> {
     try {
       const fresh = await readRow(id, viewer.signedIn);
       if (!fresh) return;
-      await addNames(fresh, viewer);
+      await addNames(fresh, viewer).catch(() => false);
       if (mine !== latest) return;
       painted = mine;
       paintIdentity(fresh, viewer);
