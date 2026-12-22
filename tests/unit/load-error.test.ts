@@ -99,6 +99,7 @@ describe('pages show no raw error text', () => {
     'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
     'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
     'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
+    'src/components/home/HomeRecent.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
@@ -127,6 +128,7 @@ describe('<LoadError> is used where loads can fail', () => {
     'src/components/InboxView.astro', 'src/components/PublicProfileViewV2.astro',
     'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
     'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
+    'src/components/home/HomeRecent.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);
