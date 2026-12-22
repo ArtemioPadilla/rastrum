@@ -283,7 +283,7 @@ const labels = {
       .eq('content_sensitive', false)
       .or('vital_status.is.null,vital_status.neq.dead')
       .not('media_files', 'is', null)
-      .order('quality_grade', { ascending: false })
+      .order('observed_at', { ascending: false })
       .limit(3);
 
     if (loading) loading.classList.add('hidden');

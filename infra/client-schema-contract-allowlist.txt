@@ -9,7 +9,6 @@
 
 src/components/ConsoleExpertTaxonNotesView.astro | unknown-relation | taxon_notes   # console stub for a table that was never created (deferred stub)
 src/components/ConsoleModDisputesView.astro | unknown-relation | license_disputes   # console stub for a table that was never created (deferred stub)
-src/components/DisambiguationView.astro | unknown-column | observations.quality_grade (order)   # no such column; ordering fails, reference photos never load
 src/components/PlacesNearby.astro | unknown-rpc | places_near_point   # RPC not in the schema
 src/lib/pool-analytics.ts | unknown-rpc | pool_unique_users   # RPC not in the schema
 src/lib/share-obs/best-shot.ts | unknown-relation | reactions   # table is observation_reactions / identification_reactions
