@@ -124,7 +124,9 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
          ('react', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
          ('react', 'rate_limited', '{"severity":"warn"}', 'x', now() - interval '1 hour', NULL),
          ('follow', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
-         ('identify', 'unhandled_exception', '{"severity":"error"}', 'x', now() - interval '1 hour', NULL);`,
+         ('identify', 'unhandled_exception', '{"severity":"error"}', 'x', now() - interval '1 hour', NULL),
+         ('plantnet-monitor', 'plantnet_usage_unparsed', '{"severity":"error","reason":"wrong_day"}', 'x', now() - interval '2 hours', NULL),
+         ('plantnet-monitor', 'plantnet_usage_unparsed', '{"severity":"error","reason":"Leaked Body: 5000 left"}', 'x', now() - interval '3 hours', NULL);`,
     ]));
     // A stand-in for pg_cron's two tables (only the columns the query reads),
     // replaying 2026-12-20: every job recreated with a new jobid, and #1239
@@ -173,9 +175,18 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
   it('single-row rule: one unacknowledged error or monitored code in 24 h is enough (late runs leave no gap)', () => {
     expect(lines(psql(['-f', SINGLE]))).toEqual([
       'identify/unhandled_exception x2',
+      // no reason + a reason that is not an enum token: grouped, reason not shown
+      'plantnet-monitor/plantnet_usage_unparsed x2',
       'plantnet-monitor/plantnet_quota_low x1',
-      'plantnet-monitor/plantnet_usage_unparsed x1',
+      'plantnet-monitor/plantnet_usage_unparsed(reason=wrong_day) x1',
     ]);
+  });
+
+  it('shows a reason only when it is a fixed enum token, never free text', () => {
+    const out = psql(['-f', SINGLE]);
+    expect(out).toContain('(reason=wrong_day)');
+    expect(out).not.toMatch(/Leaked|Body|5000/);
+    expect(out.match(/\(reason=/g)).toHaveLength(1);
   });
 
   it('ignores acknowledged rows and rows older than 24 h', () => {

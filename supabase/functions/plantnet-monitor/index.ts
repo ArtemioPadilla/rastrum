@@ -39,7 +39,9 @@
  *                                   the key, nor any error message.
  *   plantnet_usage_unparsed  error  a 2xx whose body has no usable numbers
  *                                   or names another day; context holds
- *                                   only { reason }. Nothing is stored, no
+ *                                   { reason, shape } (shape: key names and
+ *                                   JSON types, never values; see
+ *                                   describeQuotaShape). No api_usage row, no
  *                                   value is read as 0, no "low" is guessed.
  *   api_usage_upsert_failed  error  the api_usage write failed
  */
@@ -137,6 +139,89 @@ export function parseQuota(daily: unknown, limits?: unknown, today?: string): Qu
   return { ok: true, used, quota: total, remaining };
 }
 
+/** JSON type of a value: null, array, object, string, boolean, integer or number. */
+function jsonType(v: unknown): string {
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return 'array';
+  if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'number';
+  return typeof v;
+}
+
+const SHAPE_MAX_KEYS = 20;
+const SHAPE_KEY_RE = /^[A-Za-z0-9_.-]{1,40}$/;
+/**
+ * Names that look like data rather than a field name (a date, a number, a
+ * key or token) are dropped too: a map keyed by data would otherwise put
+ * that data in function_errors.
+ */
+const DATA_LIKE_KEY_RE = /\d{4}-\d{2}-\d{2}|^\d+$|^[A-Za-z0-9_-]{24,}$/;
+const safeKey = (k: string) => SHAPE_KEY_RE.test(k) && !DATA_LIKE_KEY_RE.test(k);
+
+/** Key name -> JSON type, at most SHAPE_MAX_KEYS keys of a safe shape. */
+function keyTypes(o: unknown): { keys: Record<string, string>; dropped: number } | null {
+  if (!isObj(o)) return null;
+  const keys: Record<string, string> = {};
+  let dropped = 0;
+  for (const [k, v] of Object.entries(o)) {
+    if (Object.keys(keys).length < SHAPE_MAX_KEYS && safeKey(k)) keys[k] = jsonType(v);
+    else dropped++;
+  }
+  return { keys, dropped };
+}
+
+export interface QuotaShape {
+  top_type: string;
+  top_keys?: Record<string, string>;
+  quota_type?: string;
+  quota_keys?: Record<string, string>;
+  identify_type?: string;
+  identify_keys?: Record<string, string>;
+  keys_dropped: number;
+  day_present: boolean;
+  day_is_iso_date: boolean;
+  day_offset_days?: number;
+}
+
+/**
+ * Pure: the shape of a quota answer, for diagnosing an unparsed one without
+ * storing anything PlantNet sent. Key names (a bounded set of safe names,
+ * none that looks like data) and JSON types only, plus booleans and a day offset for `day`: never a
+ * value from the body.
+ */
+export function describeQuotaShape(body: unknown, today: string): QuotaShape {
+  const shape: QuotaShape = { top_type: jsonType(body), keys_dropped: 0, day_present: false, day_is_iso_date: false };
+  const top = keyTypes(body);
+  if (!top || !isObj(body)) return shape;
+  shape.top_keys = top.keys;
+  shape.keys_dropped += top.dropped;
+  if ('quota' in body) {
+    shape.quota_type = jsonType(body.quota);
+    const q = keyTypes(body.quota);
+    if (q && isObj(body.quota)) {
+      shape.quota_keys = q.keys;
+      shape.keys_dropped += q.dropped;
+      if ('identify' in body.quota) {
+        shape.identify_type = jsonType(body.quota.identify);
+        const id = keyTypes(body.quota.identify);
+        if (id) {
+          shape.identify_keys = id.keys;
+          shape.keys_dropped += id.dropped;
+        }
+      }
+    }
+  }
+  shape.day_present = 'day' in body;
+  const day = typeof body.day === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(body.day) : null;
+  if (day) {
+    const t = Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
+    const real = new Date(t).toISOString().slice(0, 10) === body.day;
+    const ref = Date.parse(`${today}T00:00:00Z`);
+    shape.day_is_iso_date = real;
+    if (real && Number.isFinite(ref)) shape.day_offset_days = Math.round((t - ref) / 86_400_000);
+  }
+  return shape;
+}
+
 type Fetched = { ok: true; body: unknown } | { ok: false; status: number | null };
 
 /**
@@ -210,7 +295,11 @@ export async function handler(req: Request): Promise<Response> {
   }
   if (!parsed.ok) {
     // Nothing is written to api_usage: a row of zeros would read as "no use".
-    await recordFunctionError(FN, 'plantnet_usage_unparsed', { severity: 'error', context: { reason: parsed.reason } });
+    // The shape (key names, types, day offset) says why without keeping
+    // anything PlantNet sent; parseQuota's verdict is unchanged.
+    const context: Record<string, unknown> = { reason: parsed.reason, shape: describeQuotaShape(daily.body, today) };
+    if (limits !== undefined) context.limits_shape = describeQuotaShape(limits, today);
+    await recordFunctionError(FN, 'plantnet_usage_unparsed', { severity: 'error', context });
     return json({ error: 'plantnet_usage_unparsed', reason: parsed.reason });
   }
 
