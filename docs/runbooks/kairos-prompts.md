@@ -228,7 +228,7 @@ DELETE FROM public.push_subscriptions;
 | HTTP 503 `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set the Supabase secrets and re-deploy `kairos-fire`. |
 | Push 401 from FCM/APNS endpoint (visible in `errored`) | `VAPID_SUBJECT` not a `mailto:` URL or an https origin, or the public/private keys are mismatched halves | Verify `VAPID_SUBJECT` per RFC 8292; regenerate the pair if half is missing. |
 | No `push_subscriptions` rows after opt-in | `PUBLIC_VAPID_PUBLIC_KEY` is missing or doesn't match `VAPID_PUBLIC_KEY` on the EF | Re-set the GitHub secret to the SAME value as the Supabase secret and re-deploy `deploy.yml`. |
-| Cron fires `"sent": 1` but no notification arrives | SW push handler not wired, or `_shared/web-push.ts` import path stale | Check `supabase/functions/kairos-fire/index.ts` imports `sendPushNoPayload` from `../_shared/web-push.ts`, and that the SW (`public/sw.js`) has a `push` event listener rendering the kairos copy. |
+| Cron fires `"sent": 1` but no notification arrives | The push service accepted a body the browser cannot decrypt (it then drops the message silently), or the SW push handler is not wired | Run `npx vitest run tests/unit/web-push-encrypt.test.ts` (RFC 8291 test vector + browser-side decrypt), and check that the SW (`public/sw.js`) has a `push` event listener. |
 | `errored` > 0 with 5xx statuses | Transient FCM/APNS outage | Retry on the next 15-min tick. The EF doesn't queue. |
 | `errored` > 0 with 410 statuses | Browser uninstalled the SW or the user revoked permission | The EF auto-deletes 404/410 endpoints. No action needed. |
 
@@ -237,7 +237,7 @@ DELETE FROM public.push_subscriptions;
 - After-rain trigger.
 - Migration window trigger.
 - Lunar event trigger.
-- Encrypted payloads (RFC 8291) so the SW can render per-place copy.
+- Per-place copy in the encrypted payload.
 
 ## After-rain trigger — operator notes
 
