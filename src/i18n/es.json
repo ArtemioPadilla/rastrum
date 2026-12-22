@@ -3656,7 +3656,10 @@
       "prev": "Anterior",
       "next": "Siguiente",
       "expand": "Expandir fila",
-      "anyOption": "— cualquiera —"
+      "anyOption": "— cualquiera —",
+      "pageOnly": "Página {page}",
+      "noResults": "0 resultados",
+      "range": "{start}–{end} de {total} (página {page} de {pages})"
     },
     "identificationsView": {
       "title": "Identificaciones",

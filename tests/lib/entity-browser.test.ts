@@ -10,6 +10,7 @@ import {
   type FilterSpec,
   type SupabaseQuery,
   type RenderContext,
+  paginationSummary,
 } from '../../src/lib/entity-browser';
 
 /**
@@ -304,5 +305,19 @@ describe('entity-browser: render helpers', () => {
     const html = renderTaxonPill('t1', null, ctx);
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
+  });
+});
+
+describe('entity-browser: paginationSummary', () => {
+  const es = { page: 'Página {page}', none: '0 resultados', range: '{start}–{end} de {total} (página {page} de {pages})' };
+  it('fills the page language templates', () => {
+    expect(paginationSummary(es, { page: 1, start: 51, end: 100, totalCount: 120, totalPages: 3 }))
+      .toBe('51–100 de 120 (página 2 de 3)');
+    expect(paginationSummary(es, { page: 0, start: 1, end: 0, totalCount: 0, totalPages: 1 })).toBe('0 resultados');
+    expect(paginationSummary(es, { page: 2, start: 101, end: 150, totalCount: null, totalPages: 3 })).toBe('Página 3');
+  });
+  it('leaves an unknown placeholder as written and needs no English fallback', () => {
+    expect(paginationSummary({ range: '{start} {x}' }, { page: 0, start: 1, end: 5, totalCount: 5, totalPages: 1 })).toBe('1 {x}');
+    expect(paginationSummary({}, { page: 0, start: 1, end: 5, totalCount: 5, totalPages: 1 })).toBe('');
   });
 });

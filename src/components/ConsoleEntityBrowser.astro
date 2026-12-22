@@ -86,7 +86,7 @@ const labelAny = (eb?.anyOption as string) ?? '— any —';
       <div class="sm:col-span-2 lg:col-span-4 flex items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
         <button id={`${prefix}-clear`} type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{labelClear}</button>
         <div class="flex items-center gap-2">
-          <span id={`${prefix}-pagination-summary`} class="text-xs text-zinc-600 dark:text-zinc-400" aria-live="polite"></span>
+          <span id={`${prefix}-pagination-summary`} class="text-xs text-zinc-600 dark:text-zinc-400" aria-live="polite" data-page={eb?.pageOnly} data-none={eb?.noResults} data-range={eb?.range}></span>
           <button id={`${prefix}-prev`} type="button" class="px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelPrev}</button>
           <button id={`${prefix}-next`} type="button" class="px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelNext}</button>
         </div>
@@ -117,7 +117,7 @@ const labelAny = (eb?.anyOption as string) ?? '— any —';
             {hasDrilldown && <th class="px-3 py-2 text-right" aria-label={labelDrill}>·</th>}
           </tr>
         </thead>
-        <tbody id={`${prefix}-tbody`} class="divide-y divide-zinc-100 dark:divide-zinc-800"></tbody>
+        <tbody id={`${prefix}-tbody`} data-label-expand={labelDrill} class="divide-y divide-zinc-100 dark:divide-zinc-800"></tbody>
       </table>
     </div>
   </div>

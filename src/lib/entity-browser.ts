@@ -594,7 +594,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       html.push(
         `<tr data-row-id="${escapeHtml(rowId)}" class="hover:bg-zinc-50 dark:hover:bg-zinc-900/40 align-top">${cells}${
           this.cfg.renderDrilldown
-            ? `<td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-toggle-row="${escapeHtml(rowId)}" aria-expanded="${isExpanded}" class="text-emerald-700 dark:text-emerald-400 text-xs hover:underline">${isExpanded ? '−' : '+'}</button></td>`
+            ? `<td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-toggle-row="${escapeHtml(rowId)}" aria-expanded="${isExpanded}" aria-label="${escapeHtml(tbody.dataset.labelExpand ?? '')}" class="text-emerald-700 dark:text-emerald-400 text-xs hover:underline">${isExpanded ? '−' : '+'}</button></td>`
             : ''
         }</tr>`,
       );
@@ -615,7 +615,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       const kind = (el.dataset.mediaKind === 'video' ? 'video' : 'audio') as 'audio' | 'video';
       if (url) {
         import('./media-player').then(({ mountMediaPlayer }) => {
-          mountMediaPlayer(el, url, { kind, size: 'xs', lang: 'en' });
+          mountMediaPlayer(el, url, { kind, size: 'xs', lang: this.cfg.lang });
         });
       }
     });
@@ -636,15 +636,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
     const end = Math.min(start + this.st.rows.length - 1, totalCount ?? start + this.st.rows.length - 1);
     const totalPages = totalCount !== null ? Math.max(1, Math.ceil(totalCount / pageSize)) : page + 1;
     const summary = this.$('pagination-summary');
-    if (summary) {
-      if (totalCount === null) {
-        summary.textContent = `Page ${page + 1}`;
-      } else if (totalCount === 0) {
-        summary.textContent = `0 results`;
-      } else {
-        summary.textContent = `${start}–${end} of ${totalCount} (page ${page + 1} of ${totalPages})`;
-      }
-    }
+    if (summary) summary.textContent = paginationSummary(summary.dataset, { page, start, end, totalCount, totalPages });
     const prev = this.$('prev') as HTMLButtonElement | null;
     const next = this.$('next') as HTMLButtonElement | null;
     if (prev) prev.disabled = page === 0;
@@ -664,4 +656,19 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
     el.append(' ', retry);
     el.classList.remove('hidden');
   }
+}
+
+/** Templates (from ConsoleEntityBrowser's data-* attributes) for the pagination line. */
+export interface PaginationLabels { page?: string; none?: string; range?: string }
+
+/** The pagination line in the page's language: {page}, {start}, {end}, {total}, {pages}. */
+export function paginationSummary(
+  labels: PaginationLabels,
+  p: { page: number; start: number; end: number; totalCount: number | null; totalPages: number },
+): string {
+  const fill = (tpl: string | undefined, vals: Record<string, number>): string =>
+    (tpl ?? '').replace(/\{(\w+)\}/g, (m, k: string) => (k in vals ? String(vals[k]) : m));
+  if (p.totalCount === null) return fill(labels.page, { page: p.page + 1 });
+  if (p.totalCount === 0) return labels.none ?? '';
+  return fill(labels.range, { start: p.start, end: p.end, total: p.totalCount, page: p.page + 1, pages: p.totalPages });
 }
