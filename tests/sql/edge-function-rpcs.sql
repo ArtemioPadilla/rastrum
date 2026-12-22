@@ -70,20 +70,21 @@ BEGIN
   INSERT INTO public.places (slug, name, place_type, geometry, source, country_code, created_by) VALUES
     ('efr-forged', 'Forged GT', 'protected_area', ST_GeogFromText('POLYGON((-100.002 20.998,-99.998 20.998,-99.998 21.002,-100.002 21.002,-100.002 20.998))'), 'wdpa', 'GT', u_forger);
 
-  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
-    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced'),
-    (u_local,     now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_local,     now(), ST_SetSRID(ST_MakePoint(-101.0, 21.0), 4326), 'synced'),
-    (u_nowhere,   now(), ST_SetSRID(ST_MakePoint(-80.0, 10.0), 4326), 'synced'),
-    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'pending'),
-    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'pending'),
-    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326), 'synced'),
-    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced'),
-    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326), 'synced'),
-    (u_forger,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_border,    now(), ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326), 'synced');
+  -- Exact by choice: these fixtures are about which place a point falls in.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced', 'none'),
+    (u_local,     now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_local,     now(), ST_SetSRID(ST_MakePoint(-101.0, 21.0), 4326), 'synced', 'none'),
+    (u_nowhere,   now(), ST_SetSRID(ST_MakePoint(-80.0, 10.0), 4326), 'synced', 'none'),
+    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'pending', 'none'),
+    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'pending', 'none'),
+    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326), 'synced', 'none'),
+    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced', 'none'),
+    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326), 'synced', 'none'),
+    (u_forger,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_border,    now(), ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326), 'synced', 'none');
 
   ASSERT (SELECT p.slug FROM public.observations o JOIN public.places p ON p.id = o.place_id
            WHERE o.observer_id = u_nested AND p.slug LIKE 'efr-n%') = 'efr-nested',
