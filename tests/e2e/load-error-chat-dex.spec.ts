@@ -38,3 +38,11 @@ test('chat picker: a failed search is not "no matches"', async ({ authedPage: pa
   await expect(block).toBeHidden();
   await expect(page.locator('#chat-entity-picker-list')).toContainText('No matches');
 });
+
+test('dex: a failed read is not an empty dex', async ({ authedPage: page }) => {
+  await backend(page, { re: /^(profile_pokedex|observations)$/ });
+  await page.goto('/en/profile/dex/');
+  await expect(page.locator('#pokedex-load-error')).toBeVisible();
+  await expect(page.locator('#pokedex-empty')).toBeHidden();
+  await expect(page.locator('body')).not.toContainText(LEAK);
+});
