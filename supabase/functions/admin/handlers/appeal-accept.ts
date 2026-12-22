@@ -32,8 +32,8 @@ export const appealAcceptHandler: ActionHandler<Payload> = {
       .is('revoked_at', null);
     if (banErr) throw new Error(`appeal.accept: revoke ban failed: ${banErr.message}`);
 
-    try {
-      await admin.from('notifications').insert({
+    // The action is done; a missing notification is logged, not fatal.
+    const { error: notifErr } = await admin.from('notifications').insert({
         user_id: appeal.appellant_id,
         kind: 'ban_lifted',
         payload: {
@@ -42,9 +42,7 @@ export const appealAcceptHandler: ActionHandler<Payload> = {
           revoke_reason: 'appeal accepted',
         },
       });
-    } catch (notifErr) {
-      console.warn('[appeal.accept] notification insert failed:', notifErr);
-    }
+    if (notifErr) console.warn(`[appeal.accept] notification insert failed (${notifErr.code ?? 'no code'})`);
 
     return {
       before: { status: 'pending' },

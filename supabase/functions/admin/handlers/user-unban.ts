@@ -37,8 +37,8 @@ export const userUnbanHandler: ActionHandler<Payload> = {
 
     const { data: after } = await admin.from('user_bans').select('*').eq('id', payload.ban_id).single();
 
-    try {
-      await admin.from('notifications').insert({
+    // The action is done; a missing notification is logged, not fatal.
+    const { error: notifErr } = await admin.from('notifications').insert({
         user_id: payload.target_user_id,
         kind: 'ban_lifted',
         payload: {
@@ -46,9 +46,7 @@ export const userUnbanHandler: ActionHandler<Payload> = {
           revoke_reason: reason,
         },
       });
-    } catch (notifErr) {
-      console.warn('[user.unban] notification insert failed:', notifErr);
-    }
+    if (notifErr) console.warn(`[user.unban] notification insert failed (${notifErr.code ?? 'no code'})`);
 
     return { before, after, target: { type: 'user', id: payload.target_user_id } };
   },

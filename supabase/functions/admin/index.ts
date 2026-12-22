@@ -116,11 +116,13 @@ export async function handler(req: Request): Promise<Response> {
     // PR14: irreversible-op enforcement gate. Off by default; flip via
     // the enforce_two_person_irreversible feature flag once operators
     // trust the proposals queue is being used.
-    const { data: flagRow } = await admin
+    const { data: flagRow, error: flagErr } = await admin
       .from('app_feature_flags')
       .select('value')
       .eq('key', 'enforce_two_person_irreversible')
       .maybeSingle();
+    // An unknown flag is not an off flag: the gate fails closed.
+    if (flagErr) return json({ error: 'could not read enforce_two_person_irreversible' }, 503, req);
     const flagEnabled = Boolean((flagRow as { value?: boolean } | null)?.value);
     // A request from the console is never the second leg of a proposal
     // (proposal.approve runs the inner handler itself), so a client-sent
