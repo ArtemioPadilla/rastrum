@@ -136,6 +136,7 @@ const tr = t(lang);
 
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient } from '../lib/admin-client';
   import { openConfirmDialog } from '../lib/confirm-dialog';
@@ -224,10 +225,12 @@ const tr = t(lang);
 
     if (allTaxa.length > 0) {
       const ids = allTaxa.map(t => t.id);
-      const { data: rarityData } = await supabase
+      const { data: rarityData, error: rarityError } = await supabase
         .from('taxon_rarity')
         .select('taxon_id, obs_count, percentile, bucket, multiplier, refreshed_at')
         .in('taxon_id', ids);
+      // The taxa still list; their rarity columns stay empty.
+      if (rarityError) logLoadFailure('taxon rarity', rarityError);
       rarityMap = new Map((rarityData ?? []).map((r: RarityRow) => [r.taxon_id, r]));
     }
 

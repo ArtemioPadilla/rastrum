@@ -105,6 +105,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
 
@@ -271,10 +272,12 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
 
     const ids = [...new Set(allRows.map(r => r.proposer_id))];
     if (ids.length > 0) {
-      const { data: users } = await supabase
+      const { data: users, error: usersError } = await supabase
         .from('users')
         .select('id, username, display_name')
         .in('id', ids);
+      // Without names the rows show the proposer id.
+      if (usersError) logLoadFailure('proposal authors', usersError);
       for (const u of (users ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
         actors[u.id] = { username: u.username, display_name: u.display_name };
       }
@@ -331,11 +334,13 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
       }
       // Reload the affected row.
       const supabase = getSupabase();
-      const { data: refreshed } = await supabase
+      const { data: refreshed, error: refreshError } = await supabase
         .from('admin_action_proposals')
         .select('*')
         .eq('id', detail.payload.proposalId)
         .maybeSingle();
+      // The action went through; if the re-read fails, keep the row shown.
+      if (refreshError) logLoadFailure('proposal re-read', refreshError);
       if (refreshed) {
         const idx = allRows.findIndex(r => r.id === detail.payload.proposalId);
         if (idx >= 0) allRows[idx] = refreshed as ProposalRow;
