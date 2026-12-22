@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure } from '../../src/lib/load-error';
+import { showLoadError, hideLoadError, waitForRetry, errorCode, logLoadFailure, downloadFailureKind } from '../../src/lib/load-error';
 
 function block(): HTMLElement {
   document.body.innerHTML = `
@@ -89,7 +89,7 @@ describe('<LoadError> strings', () => {
 
 // Visitors never see a database message: these pages used to put
 // `error.message` (or a "{error}" template filled with it) on screen.
-const RAW_MESSAGE = /(?:textContent\s*=|setError\(|\.replace\(\s*'\{error\}')[^;\n]*(?:\b(?:e|err|error|\w+Err|result\.error)\??\.message\b|\)\??\.message\b|errorMessage\(|res\.last_error)/;
+const RAW_MESSAGE = /(?:textContent\s*=|innerHTML\s*=|set\w*Error\(|setNodeState\(|showToast\(|\.replace\(\s*'\{error\}')[^;\n]*(?:\b(?:e|err|error|\w+Err|result\.error)\??\.message\b|\)\??\.message\b|errorMessage\(|res\.last_error)/;
 
 describe('pages show no raw error text', () => {
   it.each([
@@ -108,6 +108,11 @@ describe('pages show no raw error text', () => {
     'src/components/profile/ProfileTaxonomicDonut.astro',
     'src/components/profile/ProfileTopSpeciesGrid.astro',
     'src/components/ProfileBasicForm.astro',
+    'src/components/ProfileEditForm.astro',
+    'src/components/ObserveView2.astro', 'src/components/ObservationForm.astro', 'src/components/QuickObserveSheet.astro',
+    'src/components/ProfileSecurityForm.astro', 'src/components/profile/ProfileKarmaSection.astro',
+    'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
+    'src/components/SpeciesListsView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     const src = readFileSync(f, 'utf8');
@@ -123,6 +128,10 @@ describe('pages show no raw error text', () => {
       "setError(error.message);",
       "showToast(tpl.replace('{error}', res.last_error), 'err');",
       "errEl.textContent = errorMessage(err);",
+      "setAiError(errorMessage(err));",
+      "setNodeState(state, node.id, 'failed', undefined, (err as Error).message);",
+      "showToast({ message: (err as Error).message, variant: 'error' });",
+      "list.innerHTML = `<li>${escapeHtml(errorMessage(e))}</li>`;",
     ]) {
       expect(RAW_MESSAGE.test(line), line).toBe(true);
     }
@@ -144,6 +153,8 @@ describe('<LoadError> is used where loads can fail', () => {
     'src/components/profile/ProfileObservationMap.astro',
     'src/components/profile/ProfileTaxonomicDonut.astro',
     'src/components/profile/ProfileTopSpeciesGrid.astro',
+    'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
+    'src/components/SpeciesListsView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
     expect(readFileSync(f, 'utf8')).toMatch(/<LoadError /);
@@ -170,5 +181,21 @@ describe('the place comparison is one page in two languages', () => {
     const src = readFileSync(f, 'utf8');
     expect(src).toMatch(/<PlaceCompareView lang="(en|es)" \/>/);
     expect(src).not.toMatch(/<script/);
+  });
+});
+
+describe('downloadFailureKind', () => {
+  it.each([
+    [new Error('Download cancelled'), 'cancelled'],
+    [Object.assign(new Error('The user aborted a request.'), { name: 'AbortError' }), 'cancelled'],
+    [new Error('WebGPU not available — local AI unavailable on this browser.'), 'no_webgpu'],
+    [new Error('Cache API is not available in this browser.'), 'no_storage'],
+    [new Error('Offline map URL is not configured. Set PUBLIC_PMTILES_MX_URL to …'), 'unavailable'],
+    [new Error('BirdNET weights URL is not configured. Set …'), 'unavailable'],
+    [new Error('Failed to fetch https://example.test/x.onnx: HTTP 503'), 'other'],
+    [new TypeError('Failed to fetch'), 'other'],
+    [null, 'other'],
+  ])('%s → %s', (err, kind) => {
+    expect(downloadFailureKind(err)).toBe(kind);
   });
 });

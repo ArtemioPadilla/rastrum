@@ -686,11 +686,11 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
 </style>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
   import { parse as parseExif } from 'exifr';
   import { selfHealChunk } from '../lib/chunk-reload';
   import { syncOutbox, registerSyncTriggers } from '../lib/sync';
   import { resolveObserverRef, saveObservationToOutbox } from '../lib/observe';
+  import { identifyFailedMessage, localStepFailedMessage, saveFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
   import { checkOutlier, formatDistanceKm } from '../lib/outlier-alert';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import type { Observation } from '../lib/types';
@@ -1312,7 +1312,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       }
     } catch (err) {
       if (selfHealChunk(err)) return;
-      if (status) status.textContent = errorMessage(err);
+      if (status) status.textContent = identifyFailedMessage(err);
     } finally {
       btn.disabled = false;
     }
@@ -1581,7 +1581,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (selfHealChunk(err)) return;
       phiProgress?.classList.add('hidden');
       if (idAllFailed) {
-        idAllFailed.textContent = errorMessage(err);
+        idAllFailed.textContent = identifyFailedMessage(err);
         idAllFailed.classList.remove('hidden');
       }
     } finally {
@@ -1649,7 +1649,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (selfHealChunk(err)) return;
       gemmaProgress?.classList.add('hidden');
       if (idAllFailed) {
-        idAllFailed.textContent = errorMessage(err);
+        idAllFailed.textContent = identifyFailedMessage(err);
         idAllFailed.classList.remove('hidden');
       }
     } finally {
@@ -2817,7 +2817,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (successMsg) successMsg.textContent = observeStringsRT.draft_saved_offline;
     } catch (err) {
       if (errBox) {
-        errBox.textContent = errorMessage(err);
+        errBox.textContent = saveFailedMessage(err);
         errBox.classList.remove('hidden');
       }
     } finally {
@@ -2916,7 +2916,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
     // Attempt immediate sync if online; otherwise it'll flush on next online event.
     // Use a timeout to prevent hanging indefinitely if Edge Functions are unavailable.
     let syncedNow = false;
-    let syncErrMsg: string | null = null;
+    let syncErr: unknown = null;
     let syncFailedReason: string | null = null;
     if (ref.kind === 'user' && navigator.onLine) {
       try {
@@ -2930,8 +2930,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
           syncFailedReason = res.last_error;
         }
       } catch (err) {
-        syncErrMsg = errorMessage(err);
-        console.warn('[rastrum] sync failed or timed out:', err);
+        syncErr = err ?? new Error('sync failed');
         /* row stays pending — will retry on next online event */
       }
     }
@@ -2947,14 +2946,10 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       // Three states: hard exception (timeout, etc.), per-row failure
       // (sync attempted but a runner threw; last_error is set), and clean
       // success (synced > 0).
-      if (syncErrMsg) {
-        successMsg.textContent = isEsSubmit
-          ? `Guardada en este dispositivo. La sincronización falló: ${syncErrMsg}. Reintentaremos automáticamente.`
-          : `Saved on this device. Sync failed: ${syncErrMsg}. We'll retry automatically.`;
-      } else if (syncFailedReason) {
-        successMsg.textContent = isEsSubmit
-          ? `Guardada en este dispositivo. La subida no se completó: ${syncFailedReason}. Reintentaremos al recargar.`
-          : `Saved on this device. Upload didn't complete: ${syncFailedReason}. We'll retry on reload.`;
+      // The observation is in this device's outbox either way; the reason
+      // for a failed upload goes to the console, not on screen.
+      if (syncErr || syncFailedReason) {
+        successMsg.textContent = savedNotUploadedMessage(syncErr ?? syncFailedReason);
       } else if (syncedNow) {
         successMsg.textContent = isEsSubmit ? 'Guardada y sincronizada.' : 'Saved and synced.';
       } else if (ref.kind === 'guest') {
@@ -2968,12 +2963,8 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       }
     }
     } catch (err) {
-      const msg = errorMessage(err);
-      console.error('[rastrum] submit failed:', err);
       if (errBox) {
-        errBox.textContent = isEsSubmit
-          ? `No se pudo guardar la observación: ${msg}`
-          : `Could not save observation: ${msg}`;
+        errBox.textContent = saveFailedMessage(err);
         errBox.classList.remove('hidden');
       }
       // Leave the form visible so the user can retry without losing input.
@@ -3210,7 +3201,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
         originalBeforeTranslate = null;
       }, 10_000);
     } catch (err) {
-      setAiError(errorMessage(err));
+      setAiError(localStepFailedMessage(err, 'action'));
     } finally {
       setAiProgress(null);
       trLabel.textContent = TRANSLATE_DEFAULT;
@@ -3278,7 +3269,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (mode === 'replace') notesEl.value = out;
       else notesEl.value = (notesEl.value.trim() + '\n\n' + out).trim();
     } catch (err) {
-      setAiError(errorMessage(err));
+      setAiError(localStepFailedMessage(err, 'action'));
     } finally {
       setAiProgress(null);
       narrativeBtn.disabled = false;
