@@ -53,11 +53,17 @@ commits.
    deleted or renamed.
 3. If the workflow is legitimately retired, delete its name from the
    `workflows:` list in `ops-alert.yml` and close the issue manually.
-4. An issue that says "Opened by the 6-hourly reconcile" means the
+4. For `Deploy Supabase Edge Functions` and `db-apply` the issue has a
+   **Not deployed:** line naming the functions or SQL files the run left
+   behind. The next push ships them anyway: both workflows diff against
+   the last run that succeeded, not against the previous push. To ship
+   them now: `gh workflow run deploy-functions.yml -f function=<name>`
+   (or `all`), or `gh workflow run db-apply.yml`.
+5. An issue that says "Opened by the 6-hourly reconcile" means the
    event-driven path missed that run. The first reconcile after this lands
    also opens issues for every watched workflow whose last run on `main`
    failed, even long ago; close the ones you accept by hand.
-5. Found a new way for a job to look green and do nothing? Add a row to
+6. Found a new way for a job to look green and do nothing? Add a row to
    [`../silent-failure-patterns.md`](../silent-failure-patterns.md).
 
 ## Adding a new unattended workflow
