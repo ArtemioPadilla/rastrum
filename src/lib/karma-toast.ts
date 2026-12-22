@@ -55,7 +55,7 @@ export function showKarmaToast(toast: KarmaToast): void {
   if (!toastContainer) {
     toastContainer = document.createElement('div');
     toastContainer.id = 'karma-toast-container';
-    toastContainer.className = 'fixed bottom-20 right-4 z-50 flex flex-col gap-2 pointer-events-none';
+    toastContainer.className = 'fixed toast-offset right-4 z-50 flex flex-col gap-2 pointer-events-none';
     document.body.appendChild(toastContainer);
   }
 
@@ -91,7 +91,7 @@ export function showMilestoneToast(toast: MilestoneToast): void {
   if (!toastContainer) {
     toastContainer = document.createElement('div');
     toastContainer.id = 'karma-toast-container';
-    toastContainer.className = 'fixed bottom-20 right-4 z-50 flex flex-col gap-2 pointer-events-none';
+    toastContainer.className = 'fixed toast-offset right-4 z-50 flex flex-col gap-2 pointer-events-none';
     document.body.appendChild(toastContainer);
   }
 

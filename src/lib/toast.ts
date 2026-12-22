@@ -47,7 +47,7 @@ function resolveContainer(): HTMLElement {
     container = document.createElement('div');
     container.id = TOAST_CONTAINER_ID;
     container.className =
-      'fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-4 z-50 flex flex-col items-center gap-2 pointer-events-none';
+      'fixed left-1/2 -translate-x-1/2 toast-offset z-50 flex flex-col items-center gap-2 pointer-events-none';
     container.setAttribute('role', 'status');
     container.setAttribute('aria-live', 'polite');
     document.body.appendChild(container);

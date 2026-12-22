@@ -59,7 +59,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
     </div>
   </article>
 
-  <div id="local-obs-toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
+  <div id="local-obs-toast" class="hidden fixed toast-offset left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
 </div>
 
 <script>
@@ -79,7 +79,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
     const el = document.getElementById('local-obs-toast');
     if (!el) return;
     el.textContent = msg;
-    el.className = `fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg ${kind === 'ok' ? 'bg-emerald-700' : 'bg-red-700'} text-white`;
+    el.className = `fixed toast-offset left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg ${kind === 'ok' ? 'bg-emerald-700' : 'bg-red-700'} text-white`;
     el.classList.remove('hidden');
     setTimeout(() => el.classList.add('hidden'), 4000);
   }

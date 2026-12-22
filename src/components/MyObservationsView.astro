@@ -151,7 +151,7 @@ const tabs = [
     </div>
   </div>
   <p id="mo-other-account" class="hidden mb-4 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 p-3 text-xs text-zinc-700 dark:text-zinc-300" role="status"></p>
-  <div id="mo-toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
+  <div id="mo-toast" class="hidden fixed toast-offset left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
 
   <div id="mo-signin" class="hidden rounded-lg border border-zinc-300 dark:border-zinc-700 p-4 text-sm space-y-2">
     <p id="mo-signin-msg">{tr.profile.not_signed_in}</p>
@@ -569,7 +569,7 @@ const tabs = [
     const el = document.getElementById('mo-toast');
     if (!el) return;
     el.textContent = msg;
-    el.className = `fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg ${
+    el.className = `fixed toast-offset left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg ${
       kind === 'ok'
         ? 'bg-emerald-700 text-white'
         : 'bg-red-700 text-white'
