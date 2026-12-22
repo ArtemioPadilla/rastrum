@@ -66,13 +66,11 @@ const tr = t(lang);
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
-  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { escapeHtml as escHtml } from '../lib/escape';
+  import { countOrNull, dash, runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
 
-  function escHtml(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
 
   const section = document.getElementById('mod-overview-section')!;
   const lang = section.dataset.lang === 'es' ? 'es' : 'en';
@@ -93,14 +91,8 @@ const tr = t(lang);
     await loadAll();
   }
 
-  async function loadAll() {
-    hideLoadError(loadErrEl);
-    try {
-      await loadKpis();
-    } catch (err) {
-      logLoadFailure('moderator overview', err);
-      showLoadError(loadErrEl, loadAll);
-    }
+  function loadAll() {
+    return runWithRetry(loadErrEl, 'moderator overview', loadKpis);
   }
 
   async function loadKpis() {
@@ -122,18 +114,14 @@ const tr = t(lang);
 
     // A count that failed to load is unknown ("—"), never 0, and raises no item.
     let firstError: unknown = null;
-    const known = (r: { count: number | null; error: unknown }): number | null => {
-      if (r.error) { firstError ??= r.error; return null; }
-      return r.count ?? 0;
-    };
+    const known = (r: { count: number | null; error: unknown }) => countOrNull(r, (e) => { firstError ??= e; });
     const openCount = known(openReports);
     const hiddenCount = known(hidden24h);
     const bansCount = known(activeBans);
-    const fmt = (n: number | null) => (n === null ? '—' : String(n));
 
-    kpiEl('mod-kpi-open-reports', fmt(openCount));
-    kpiEl('mod-kpi-hidden-24h', fmt(hiddenCount));
-    kpiEl('mod-kpi-active-bans', fmt(bansCount));
+    kpiEl('mod-kpi-open-reports', dash(openCount));
+    kpiEl('mod-kpi-hidden-24h', dash(hiddenCount));
+    kpiEl('mod-kpi-active-bans', dash(bansCount));
 
     if (resolvedAudit.error) {
       firstError ??= resolvedAudit.error;
@@ -161,12 +149,5 @@ const tr = t(lang);
     if (firstError) throw firstError;
   }
 
-  function start() {
-    hideLoadError(document.getElementById('mod-overview-init-error'));
-    init().catch((err) => {
-      logLoadFailure('moderator overview', err);
-      showLoadError(document.getElementById('mod-overview-init-error'), start);
-    });
-  }
-  start();
+  void runWithRetry(document.getElementById('mod-overview-init-error'), 'moderator overview', init);
 </script>
