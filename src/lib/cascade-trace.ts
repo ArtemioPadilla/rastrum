@@ -169,6 +169,7 @@ const ACCEPT_THRESHOLD = 0.7;
 const DISPLAY: Record<string, { name: string; brand: string }> = {
   plantnet:                  { name: 'PlantNet',          brand: '🪴' },
   claude_haiku:              { name: 'Claude Haiku',      brand: '✨' },
+  claude_sonnet:             { name: 'Claude Sonnet',     brand: '✨' },
   webllm_phi35_vision:       { name: 'Phi-3.5-vision',    brand: '📱' },
   onnx_gemma4_vision:        { name: 'Gemma 4 E2B',       brand: '✨' },
   birdnet_lite:              { name: 'BirdNET-Lite',      brand: '🐦' },
@@ -182,7 +183,8 @@ const DISPLAY: Record<string, { name: string; brand: string }> = {
   gemini:                    { name: 'Gemini',            brand: '☁️' },
 };
 
-function display(id: string): { name: string; brand: string } {
+/** Reader-facing name of an identifier ("PlantNet", not "plantnet"). */
+export function display(id: string): { name: string; brand: string } {
   return DISPLAY[id] ?? { name: id, brand: '🧪' };
 }
 

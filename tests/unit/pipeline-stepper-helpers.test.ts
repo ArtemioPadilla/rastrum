@@ -148,10 +148,14 @@ describe('deriveSteps', () => {
       node('save', 'pending', 'save-1'),
     ];
     const out = deriveSteps(nodes);
-    // partial done in the save+location stage → 'running' per the
-    // collapse rule; the IDs prove the location node is included.
-    expect(out.save.state).toBe<StepState>('running');
+    // The person has not saved yet: a resolved location must not spin the step.
+    expect(out.save.state).toBe<StepState>('pending');
     expect(out.save.nodes.map((n) => n.id)).toEqual(['save-1', 'loc-1']);
+  });
+
+  it('a slow GPS fix does not make the save step spin', () => {
+    const out = deriveSteps([node('input', 'done'), node('identify', 'done'), node('merge', 'done'), node('location', 'running'), node('save', 'pending')]);
+    expect(out.save.state).toBe<StepState>('pending');
   });
 
   it('all-done graph → every stage done', () => {
@@ -178,7 +182,6 @@ describe('deriveSteps', () => {
     ];
     const out = deriveSteps(nodes);
     expect(out.identify.state).toBe<StepState>('skipped');
-    // save+location: location done, save pending → partial done → running
-    expect(out.save.state).toBe<StepState>('running');
+    expect(out.save.state).toBe<StepState>('pending');
   });
 });

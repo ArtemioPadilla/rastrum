@@ -100,6 +100,7 @@ export interface IdentifyAttempt {
   /** Runner/plugin id. */
   source: string;
   scientific_name: string | null;
+  common_name?: string | null;
   confidence: number;
   /** Set only when this runner threw / errored. */
   error?: string;
@@ -180,10 +181,10 @@ export async function runParallelIdentify(
     const out: IdentifyAttempt[] = [];
     if (winner) {
       const w = winner as { id: string; result: UnifiedIdResult };
-      out.push({ source: w.id, scientific_name: w.result.scientific_name, confidence: w.result.confidence });
+      out.push({ source: w.id, scientific_name: w.result.scientific_name, common_name: w.result.common_name, confidence: w.result.confidence });
     }
     for (const { id, result } of results) {
-      out.push({ source: id, scientific_name: result.scientific_name, confidence: result.confidence });
+      out.push({ source: id, scientific_name: result.scientific_name, common_name: result.common_name, confidence: result.confidence });
     }
     for (const [id, message] of Object.entries(errors)) {
       out.push({ source: id, scientific_name: null, confidence: 0, error: message });

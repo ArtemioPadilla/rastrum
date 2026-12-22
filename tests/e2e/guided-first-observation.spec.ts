@@ -53,7 +53,9 @@ for (const path of ['/en/observe/?onb=demo', '/es/observar/?onb=demo']) {
     const names = await page.evaluate(
       () => (window as unknown as { __droppedFiles: string[] }).__droppedFiles,
     );
-    expect(names[0]).toContain('rastrum-demo');
+    // A real plant photo: the lesson is pointless if identification must fail.
+    expect(names[0]).toBe('rastrum-demo-dahlia.jpg');
+    await expect(page.locator('#obs2-card-v2')).toContainText('Dahlia coccinea');
 
     // 3. Synthetically reveal the post-form to drive the showPostForm seam
     //    (mocking the cascade is cheaper than waiting for real PlantNet).

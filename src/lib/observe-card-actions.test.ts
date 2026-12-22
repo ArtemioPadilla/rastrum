@@ -17,7 +17,7 @@ describe('cardActions', () => {
   it('S0 exposes nothing', () => {
     expect(cardActions('S0')).toEqual([]);
   });
-  it('S1a exposes nothing', () => {
-    expect(cardActions('S1a')).toEqual([]);
+  it('S1a lets the observer correct a confident result', () => {
+    expect(cardActions('S1a')).toEqual(['other']);
   });
 });

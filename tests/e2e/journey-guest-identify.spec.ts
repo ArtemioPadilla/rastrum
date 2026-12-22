@@ -20,11 +20,11 @@ async function photo(page: Page): Promise<Buffer> {
 }
 
 const CASES = [
-  { path: '/en/observe/', signIn: '/en/sign-in/?next=%2Fen%2Fprofile%2Fobservations%2F' },
-  { path: '/es/observar/', signIn: '/es/ingresar/?next=%2Fes%2Fperfil%2Fobservaciones%2F' },
+  { path: '/en/observe/', common: 'Red dahlia', signIn: '/en/sign-in/?next=%2Fen%2Fprofile%2Fobservations%2F' },
+  { path: '/es/observar/', common: 'Dalia roja', signIn: '/es/ingresar/?next=%2Fes%2Fperfil%2Fobservaciones%2F' },
 ];
 
-for (const { path, signIn } of CASES) {
+for (const { path, common, signIn } of CASES) {
   test(`guest photo is identified, saved on the phone and offered an account on ${path}`, async ({ page, context }) => {
     await context.grantPermissions(['geolocation']);
     await context.setGeolocation({ latitude: 19.4, longitude: -99.1 });
@@ -38,7 +38,15 @@ for (const { path, signIn } of CASES) {
 
     await expect.poll(() => calls.length, { timeout: 15_000 }).toBeGreaterThan(0);
     expect(calls[0].force_provider).toBe('plantnet');
-    await expect(page.locator('#obs2-card-v2')).toContainText('Dahlia coccinea');
+    const card = page.locator('#obs2-card-v2');
+    await expect(card).toContainText('Dahlia coccinea');
+    await expect(card).toContainText(common);
+    // Nothing is saved yet: the card must not say so, and the save step waits.
+    await expect(card).not.toContainText(/guardad|saved/i);
+    await expect(page.locator('[data-step-btn="save"]')).not.toHaveClass(/ps-running/);
+    // Even a confident result can be corrected.
+    await card.locator('[data-card-action="other"]').click();
+    await expect(page.locator('#obs2-taxon-input')).toBeVisible();
     await expect(page.locator('#obs2-no-runners')).toBeHidden();
 
     await page.locator('#obs2-save-btn').click();
@@ -49,3 +57,37 @@ for (const { path, signIn } of CASES) {
     expect(errors.filter((e) => !e.includes('supabaseUrl is required'))).toEqual([]);
   });
 }
+
+test('when PlantNet has no answer, a Spanish reader is told in Spanish and can go on', async ({ page }) => {
+  await dismissConsent(page);
+  await mockIdentify(page, { error: 'plantnet_no_result', hint: 'PlantNet could not identify this photo.' });
+  await page.goto('/es/observar/');
+  await page.setInputFiles('#dz-gallery-input', { name: 'ave.jpg', mimeType: 'image/jpeg', buffer: await photo(page) });
+  await expect(page.locator('#obs2-identify-error-msg')).toContainText('PlantNet solo reconoce plantas');
+  await page.locator('#obs2-identify-error-continue').click();
+  await expect(page.locator('#obs2-save-btn')).toBeVisible();
+});
+
+/** What a finger would touch at the centre of an element. */
+async function onTop(page: Page, selector: string): Promise<boolean> {
+  const el = page.locator(selector);
+  return el.evaluate((node) => {
+    node.scrollIntoView({ block: 'center' });
+    const r = node.getBoundingClientRect();
+    return [0.1, 0.5, 0.9].every((fx) => {
+      const hit = document.elementFromPoint(r.left + r.width * fx, r.top + r.height / 2);
+      return !!hit && node.contains(hit);
+    });
+  });
+}
+
+test('on a first visit from a phone nothing covers the form or the result', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 851 });
+  await dismissConsent(page);
+  await mockIdentify(page);
+  await page.goto('/es/observar/?onb=demo');
+  // The lesson shows the photo it talks about.
+  await expect(page.locator('#dz-previews img')).toBeVisible();
+  await expect(page.locator('#obs2-card-v2')).toContainText('Dalia roja');
+  for (const s of ['#obs2-card-v2', '#obs2-notes', '#obs2-save-btn']) expect(await onTop(page, s), s).toBe(true);
+});

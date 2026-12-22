@@ -105,6 +105,13 @@ It posts a `max_tokens: 1` request to `/v1/messages` with
 nothing per call. Re-use it for any second BYO-key UI you build (e.g.
 the per-plugin BYO API keys settings panel in Profile → Edit).
 
+## Lesson 1 photo
+
+`/observe/?onb=demo` loads `public/demo/dahlia-coccinea.jpg`, a real photo that
+PlantNet identifies. It is public domain (CC0): iNaturalist photo 426249650, GBIF
+occurrence 4936077711. Replace it only with a CC0 photo of a common plant, and check
+that the live page identifies it.
+
 ## See also
 
 - `src/components/OnboardingTour.astro` — implementation
