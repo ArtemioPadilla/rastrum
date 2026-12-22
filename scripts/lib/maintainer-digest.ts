@@ -104,6 +104,27 @@ export interface ReportsSummary {
   oldest_waiting_days: number | null;
 }
 
+/** How many accounts reached each step, as of the end of the digest week. */
+export interface FunnelCounts {
+  joined: number;
+  /** Recorded at least one observation. */
+  observed: number;
+  /** Recorded another at least 24 hours after the first. */
+  came_back: number;
+}
+
+export interface Funnel {
+  all: FunnelCounts;
+  /** Accounts created in the four weeks up to the end of the digest week. */
+  recent: FunnelCounts;
+}
+
+/**
+ * The digest is a public issue: with fewer new accounts than this, what they
+ * did next could point at one person, so only how many joined is printed.
+ */
+export const FUNNEL_MIN_COHORT = 5;
+
 /** Where moderators work through reports (the moderator flag queue). */
 export const REPORTS_CONSOLE_URL = 'https://rastrum.org/en/console/flag-queue/';
 
@@ -115,6 +136,7 @@ export interface DigestInput {
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
   reports: ReportsSummary | null;
+  funnel: Funnel | null;
   ops_alerts: { opened: number; closed: number; open_now: number } | null;
   failed_runs: Array<{ workflow: string; n: number }> | null;
   heartbeat: RunCounts | null;
@@ -153,9 +175,10 @@ export interface DbSection {
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
   reports: ReportsSummary | null;
+  funnel: Funnel | null;
 }
 
-export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null };
+export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null, funnel: null };
 
 /** The reports document (total waiting and oldest age), or null when malformed. */
 export function parseReports(raw: unknown): ReportsSummary | null {
@@ -167,10 +190,29 @@ export function parseReports(raw: unknown): ReportsSummary | null {
   return { waiting, oldest_waiting_days: oldest };
 }
 
+function parseFunnelCounts(raw: unknown): FunnelCounts | null {
+  if (!isObj(raw)) return null;
+  const joined = cleanCount(raw.joined);
+  const observed = cleanCount(raw.observed);
+  const cameBack = cleanCount(raw.came_back);
+  if (joined === null || observed === null || cameBack === null) return null;
+  // Each step is part of the one before it.
+  return observed <= joined && cameBack <= observed ? { joined, observed, came_back: cameBack } : null;
+}
+
+/** The funnel document, or null when malformed. */
+export function parseFunnel(raw: unknown): Funnel | null {
+  if (!isObj(raw)) return null;
+  const all = parseFunnelCounts(raw.all);
+  const recent = parseFunnelCounts(raw.recent);
+  return all !== null && recent !== null && recent.joined <= all.joined ? { all, recent } : null;
+}
+
 /** Parses the activity/AI JSON document. Anything malformed becomes null. */
 export function parseDbSection(raw: unknown): DbSection {
   if (!isObj(raw)) return EMPTY_DB;
   const reports = parseReports(raw.reports);
+  const funnel = parseFunnel(raw.funnel);
 
   let weeks: WeekActivity[] | null = null;
   if (Array.isArray(raw.weeks) && raw.weeks.length === 5) {
@@ -221,7 +263,7 @@ export function parseDbSection(raw: unknown): DbSection {
     acc = publishableAccuracy(rows);
   }
 
-  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc, reports };
+  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc, reports, funnel };
 }
 
 /** Parses the gc-orphan-media JSON document (latest log row), or null. */
@@ -453,6 +495,25 @@ function accuracyLines(week: string | null, rows: AiAccuracyRow[] | null): strin
   ];
 }
 
+function funnelTable(f: Funnel | null): string[] {
+  const share = (n: number, of: number) => (of === 0 ? fmtInt(n) : `${fmtInt(n)} (${fmtPct(n / of)})`);
+  const everyone = (key: 'observed' | 'came_back') => (f === null ? NO_DATA : share(f.all[key], f.all.joined));
+  const recent = (key: 'observed' | 'came_back') => {
+    if (f === null) return NO_DATA;
+    if (f.recent.joined === 0) return '–';
+    return f.recent.joined < FUNNEL_MIN_COHORT ? 'too few to show' : share(f.recent[key], f.recent.joined);
+  };
+  return [
+    '| Metric | Everyone so far | Joined in the last 4 weeks |',
+    '|---|---:|---:|',
+    `| Created an account | ${fmtInt(f?.all.joined)} | ${fmtInt(f?.recent.joined)} |`,
+    `| Recorded a first observation | ${everyone('observed')} | ${recent('observed')} |`,
+    `| Came back and recorded another (a day or more later) | ${everyone('came_back')} | ${recent('came_back')} |`,
+    '',
+    'Visits are not here: analytics run only for visitors who accept them, so any count is partial.',
+  ];
+}
+
 function reportLines(r: ReportsSummary | null): string[] {
   if (r === null) return [`- User reports: ${NO_DATA}`];
   if (r.waiting === 0) return ['- User reports: none waiting'];
@@ -491,6 +552,10 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
     '## Activity',
     '',
     ...activityTable(input.weeks),
+    '',
+    '## From sign-up to coming back',
+    '',
+    ...funnelTable(input.funnel),
     '',
     '## AI',
     '',
