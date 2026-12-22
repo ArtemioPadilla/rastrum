@@ -9,9 +9,13 @@
  * vitest can import it.
  */
 
-/** Hosts whose URL paths are keys in our bucket. media.rastrum.app is the
- *  retired name of the same bucket: rows written before the move still use it. */
-export const R2_PUBLIC_HOSTS: ReadonlySet<string> = new Set(['media.rastrum.org', 'media.rastrum.app']);
+/** Hosts whose URL paths are keys in our bucket. */
+export const R2_PUBLIC_HOSTS: ReadonlySet<string> = new Set(['media.rastrum.org']);
+
+/** The retired name of the media host. Rows written before the move still
+ *  use it; only a delete the owner asks for (delete-observation) accepts it,
+ *  never the unattended sweep. */
+export const RETIRED_MEDIA_HOSTS: ReadonlySet<string> = new Set(['media.rastrum.app']);
 
 /**
  * Extract the R2 object key from a media_files.url value.
@@ -100,9 +104,11 @@ export function ownedKey(url: string, row: KeyOwner, hosts: ReadonlySet<string> 
   return null;
 }
 
-/** R2_PUBLIC_HOSTS plus the host of a configured public base URL. */
-export function mediaHosts(publicBase: string | null | undefined): Set<string> {
+/** R2_PUBLIC_HOSTS plus the host of a configured public base URL (and, with
+ *  includeRetired, RETIRED_MEDIA_HOSTS). */
+export function mediaHosts(publicBase: string | null | undefined, includeRetired = false): Set<string> {
   const out = new Set(R2_PUBLIC_HOSTS);
+  if (includeRetired) for (const h of RETIRED_MEDIA_HOSTS) out.add(h);
   if (publicBase) {
     try { out.add(new URL(publicBase).host.toLowerCase()); } catch { /* ignore a malformed base */ }
   }
@@ -130,6 +136,9 @@ export function planObservationKeys(
   }
   return { keys: [...keys.values()], skipped };
 }
+
+/** Keys checked in parallel by observationDeleteKeys(). */
+export const KEY_CHECK_BATCH = 4;
 
 /** A check delete-observation needs before it deletes anything failed. */
 export class KeyCheckError extends Error {}
@@ -184,9 +193,14 @@ export async function observationDeleteKeys(
     if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
     return true;
   });
-  let used: boolean[];
+  // A few keys at a time, so a large observation does not fire every
+  // lookup at once.
+  const used: boolean[] = [];
   try {
-    used = await Promise.all(candidates.map((k) => checks.isKeyUsedElsewhere(keySpellings(k.key))));
+    for (let i = 0; i < candidates.length; i += KEY_CHECK_BATCH) {
+      const batch = candidates.slice(i, i + KEY_CHECK_BATCH);
+      used.push(...await Promise.all(batch.map((k) => checks.isKeyUsedElsewhere(keySpellings(k.key)))));
+    }
   } catch { throw new KeyCheckError('reference check failed'); }
   const keys: string[] = [];
   let keptShared = 0;

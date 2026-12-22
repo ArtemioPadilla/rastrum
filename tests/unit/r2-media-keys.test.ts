@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  KEY_CHECK_BATCH,
   KeyCheckError,
   keySpellings,
   likeContains,
@@ -114,8 +115,26 @@ describe('observationDeleteKeys', () => {
     expect(called).toBe(false);
   });
 
-  it('accepts the retired media host of the same bucket', () => {
-    expect(ownedKey(at(`observations/${OBS}/a.jpg`, 'media.rastrum.app'), owner)?.key).toBe(`observations/${OBS}/a.jpg`);
+  it('accepts the retired media host only when asked (delete-observation), never by default (gc)', () => {
+    const u = at(`observations/${OBS}/a.jpg`, 'media.rastrum.app');
+    expect(ownedKey(u, owner, mediaHosts(null, true))?.key).toBe(`observations/${OBS}/a.jpg`);
+    expect(ownedKey(u, owner)).toBeNull();
+    expect(ownedKey(u, owner, mediaHosts(null))).toBeNull();
+  });
+
+  it('checks keys a few at a time', async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const media = Array.from({ length: 10 }, (_, i) => ({ url: at(`observations/${ME}/${i}.jpg`) }));
+    await observationDeleteKeys(media, owner, hosts, checks({
+      isKeyUsedElsewhere: async () => {
+        inFlight++; peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlight--;
+        return false;
+      },
+    }));
+    expect(peak).toBeLessThanOrEqual(KEY_CHECK_BATCH);
   });
 
   it('accepts the configured R2_PUBLIC_URL host as well', () => {
@@ -136,6 +155,7 @@ describe('delete-observation wiring', () => {
   it('builds its R2 key list only from observationDeleteKeys() (plus its own og card)', () => {
     expect(src).toContain('observationDeleteKeys(');
     expect(src).toContain('const r2Keys = planned.keys;');
+    expect(src).toContain("mediaHosts(env('R2_PUBLIC_URL'), true)");
     // A failed check answers before any delete.
     expect(src.indexOf('KeyCheckError) return textResponse')).toBeGreaterThan(-1);
     expect(src.indexOf('KeyCheckError) return textResponse')).toBeLessThan(src.indexOf('DeleteObjectsCommand({'));

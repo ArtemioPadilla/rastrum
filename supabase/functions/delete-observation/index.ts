@@ -106,7 +106,7 @@ export async function handler(req: Request): Promise<Response> {
     planned = await observationDeleteKeys(
       (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
       { observation_id: obsId, observer_id: user.id },
-      mediaHosts(env('R2_PUBLIC_URL')),
+      mediaHosts(env('R2_PUBLIC_URL'), true),
       {
         isUserId: async (id) => {
           const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
@@ -123,6 +123,10 @@ export async function handler(req: Request): Promise<Response> {
                 .neq('observation_id', obsId)
                 .like(column, pattern);
             } else {
+              // Admin-set columns (featured photos, logos, badge art) and the
+              // observer's own avatar keep an object. Rows other users control
+              // (their media rows, their avatars) do not: they cannot stop
+              // someone's delete.
               q = supaAdmin.from(table).select(column, { count: 'exact', head: true }).like(column, pattern);
               // users rows are user-controlled: only the observer's own avatar counts.
               if (table === 'users') q = q.eq('id', user.id);
@@ -131,13 +135,16 @@ export async function handler(req: Request): Promise<Response> {
             if (error || typeof n !== 'number') throw new Error('reference lookup failed');
             return n;
           };
-          const lookups: Array<Promise<number>> = [];
+          // One spelling at a time; stop at the first reference found.
           for (const sp of spellings) {
             const pattern = likeContains(sp);
-            lookups.push(count('media_files', 'url', pattern), count('media_files', 'thumbnail_url', pattern));
+            const lookups: Array<Promise<number>> = [
+              count('media_files', 'url', pattern), count('media_files', 'thumbnail_url', pattern),
+            ];
             for (const { table, column } of OTHER_REFERENCES) lookups.push(count(table, column, pattern));
+            if ((await Promise.all(lookups)).some((n) => n > 0)) return true;
           }
-          return (await Promise.all(lookups)).some((n) => n > 0);
+          return false;
         },
       },
     );
