@@ -1228,6 +1228,95 @@ CREATE TRIGGER enforce_rg_quality_trigger
   FOR EACH ROW
   EXECUTE FUNCTION public.enforce_research_grade_quality();
 
+-- Who decides a vote. A signed-in client (the observer through id_owner, a
+-- validator through id_validator_*) may record only its own vote:
+--   * validated_by is the caller or nothing; validated_at is the server's
+--     clock;
+--   * research grade is never set or cleared by a client, and the taxon of
+--     a research-grade row is not changed under it;
+--   * another user's vote is neither changed nor deleted (id_owner is FOR
+--     ALL over the observer's observation), and a validator's own vote is
+--     not moved to another observation or made primary.
+-- The validation path itself (recompute_consensus, upsert_primary_
+-- identification and delete_photo_atomic are SECURITY DEFINER; the Edge
+-- Functions run as service_role; FK cascades run as the table owner) does
+-- not run as a client role and is left alone, so consensus and the
+-- research-grade floor are unchanged. Not SECURITY DEFINER on purpose:
+-- current_user is what tells the two apart.
+CREATE OR REPLACE FUNCTION public.identifications_validation_guard()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+BEGIN
+  IF current_user NOT IN ('authenticated', 'anon') THEN
+    RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.validated_by IS NOT NULL AND OLD.validated_by IS DISTINCT FROM v_uid THEN
+      RAISE EXCEPTION 'identifications: another user''s vote cannot be removed'
+        USING ERRCODE = '42501';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.validated_by IS NOT NULL AND NEW.validated_by IS DISTINCT FROM v_uid THEN
+      RAISE EXCEPTION 'identifications: validated_by must be the caller'
+        USING ERRCODE = '42501';
+    END IF;
+    IF coalesce(NEW.is_research_grade, false) THEN
+      RAISE EXCEPTION 'identifications: research grade is set by consensus only'
+        USING ERRCODE = '42501';
+    END IF;
+    IF NEW.validated_at IS NOT NULL THEN
+      NEW.validated_at := now();
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF OLD.validated_by IS NOT NULL AND OLD.validated_by IS DISTINCT FROM v_uid THEN
+    RAISE EXCEPTION 'identifications: another user''s vote cannot be changed'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.validated_by IS DISTINCT FROM OLD.validated_by
+     AND NOT (NEW.validated_by = v_uid
+              OR (NEW.validated_by IS NULL AND OLD.validated_by = v_uid)) THEN
+    RAISE EXCEPTION 'identifications: validated_by must be the caller'
+      USING ERRCODE = '42501';
+  END IF;
+  IF OLD.validated_by IS NOT NULL
+     AND (NEW.observation_id IS DISTINCT FROM OLD.observation_id
+          OR NEW.is_primary IS DISTINCT FROM OLD.is_primary) THEN
+    RAISE EXCEPTION 'identifications: a vote stays on its observation and is never primary'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.is_research_grade IS DISTINCT FROM OLD.is_research_grade THEN
+    RAISE EXCEPTION 'identifications: research grade is set by consensus only'
+      USING ERRCODE = '42501';
+  END IF;
+  IF coalesce(OLD.is_research_grade, false)
+     AND (NEW.taxon_id IS DISTINCT FROM OLD.taxon_id
+          OR NEW.scientific_name IS DISTINCT FROM OLD.scientific_name
+          OR NEW.observation_id IS DISTINCT FROM OLD.observation_id) THEN
+    RAISE EXCEPTION 'identifications: a research-grade identification keeps its taxon'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.validated_at IS DISTINCT FROM OLD.validated_at THEN
+    NEW.validated_at := CASE WHEN NEW.validated_at IS NULL THEN NULL ELSE now() END;
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS identifications_validation_guard ON public.identifications;
+CREATE TRIGGER identifications_validation_guard
+  BEFORE INSERT OR UPDATE OR DELETE ON public.identifications
+  FOR EACH ROW
+  EXECUTE FUNCTION public.identifications_validation_guard();
+
 -- ============================================================
 -- STREAKS (v1.0 — module 08)
 -- ============================================================
