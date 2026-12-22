@@ -7,21 +7,12 @@ inserts `user_badges` rows for everyone who qualifies. It never revokes.
 
 ## How the seed reaches production
 
-- **On merge.** `db-apply.yml` applies the seed after the schema whenever
-  `seed-badges.sql` or `supabase-schema.sql` changed since the last
-  successful apply, and on every manual dispatch. An error fails the job.
-- **Then it checks.** `scripts/check-badge-seed.sh` reads the keys from the
-  seed file and fails if any is missing from the database. It prints counts
-  and badge keys only. Badges in the database that the file does not list
-  are reported, not failed.
-- **Before merge.** `db-validate.yml` applies the seed twice on the
-  throwaway database and runs the same check with `--exact`.
-- **By hand.** `make db-seed-badges` still works; run it after the schema.
-
+Like every seed, through `db-apply.yml` and a key check after it; see
+[`seeds.md`](seeds.md). By hand: `make db-seed-badges`, after the schema.
 To check production without applying anything:
 
 ```bash
-bash scripts/check-badge-seed.sh "$SUPABASE_DB_URL"
+bash scripts/check-seed.sh badges "$SUPABASE_DB_URL"
 ```
 
 ## Adding a badge

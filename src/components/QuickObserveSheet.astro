@@ -132,6 +132,7 @@ import { selfHealChunk } from '../lib/chunk-reload';
 import { syncOutbox } from '../lib/sync';
 import { PENDING_OBSERVATION_KEY } from '../lib/chat-attachment-helpers';
 import { showToast } from '../lib/toast';
+import { saveFailedMessage } from '../lib/sync-notices';
 
 const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
 const isEs = lang === 'es';
@@ -329,7 +330,7 @@ saveBtn?.addEventListener('click', async () => {
   } catch (err) {
     if (selfHealChunk(err)) return;
     if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Confirmar y guardar' : 'Confirm & save'; }
-    showToast({ message: (err as Error).message, variant: 'error' });
+    showToast({ message: saveFailedMessage(err), variant: 'error' });
   }
 });
 

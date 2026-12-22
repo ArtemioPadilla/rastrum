@@ -6,14 +6,14 @@
  * introduced by #1047 (query-string routing migration).
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
-  username: string;
-  slug: string;
 }
 
-const { lang, username, slug } = Astro.props;
+// ?username= and ?slug= are read in the browser: the page is static.
+const { lang } = Astro.props;
 const tr = t(lang);
 const d = tr.user_list_detail;
 
@@ -36,12 +36,12 @@ const labels = {
   id="list-detail-root"
   class="max-w-3xl mx-auto pb-28 sm:pb-6"
   data-lang={lang}
-  data-username={username}
-  data-slug={slug}
   data-labels={JSON.stringify(labels)}
 >
   <!-- Loading state -->
   <div id="ld-loading" class="py-16 text-center text-sm text-zinc-600 dark:text-zinc-400">{labels.loading}</div>
+
+  <LoadError id="ld-load-error" lang={lang} class="my-8" />
 
   <!-- Not found -->
   <div id="ld-not-found" class="hidden py-16 text-center">
@@ -89,6 +89,8 @@ const labels = {
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { pageParam } from '../lib/page-params';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('list-detail-root') as HTMLDivElement | null;
   if (!root) throw new Error('list-detail-root not found');
@@ -96,8 +98,9 @@ const labels = {
   const lang = root.dataset.lang as 'en' | 'es';
   const isEs = lang === 'es';
   const labels = JSON.parse(root.dataset.labels ?? '{}') as Record<string, string>;
-  const username = root.dataset.username ?? '';
-  const slug = root.dataset.slug ?? '';
+  const username = pageParam('username');
+  const slug = pageParam('slug');
+  const loadErr = document.getElementById('ld-load-error');
 
   const loadingEl  = document.getElementById('ld-loading') as HTMLElement;
   const notFound   = document.getElementById('ld-not-found') as HTMLElement;
@@ -246,16 +249,18 @@ const labels = {
     taxonInput.value = '';
     addBtn.classList.add('hidden');
     selectedTaxon = null;
-    await loadItems();
+    // The species was added; if re-reading the list fails, say so in place.
+    await loadItems().catch((err) => { logLoadFailure('species list', err); showLoadError(loadErr, load); });
   });
 
   async function loadItems() {
     const supabase = getSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('species_list_items')
       .select('taxon_id, added_at, note, taxa:taxon_id(id, scientific_name, name_en:common_name_en, name_es:common_name_es, slug, hero_media_id)')
       .eq('list_id', listId)
       .order('added_at', { ascending: false });
+    if (error) throw error;
     items = (data ?? []) as TaxonRow[];
     countEl.textContent = `${items.length} ${labels.species_word}`;
     renderTaxa();
@@ -271,11 +276,12 @@ const labels = {
     const supabase = getSupabase();
     const user = await getCachedUser();
 
-    const { data: ownerRow } = await supabase
+    const { data: ownerRow, error: ownerErr } = await supabase
       .from('users')
       .select('id')
       .eq('username', username)
       .maybeSingle();
+    if (ownerErr) throw ownerErr;
 
     if (!ownerRow) {
       loadingEl.classList.add('hidden');
@@ -286,12 +292,13 @@ const labels = {
     const ownerId = (ownerRow as { id: string }).id;
     isOwner = user?.id === ownerId;
 
-    const { data: listRow } = await supabase
+    const { data: listRow, error: listErr } = await supabase
       .from('species_lists')
       .select('id, name_en, name_es, description_en, description_es, visibility, slug')
       .eq('user_id', ownerId)
       .eq('slug', slug)
       .maybeSingle();
+    if (listErr) throw listErr;
 
     loadingEl.classList.add('hidden');
 
@@ -327,5 +334,19 @@ const labels = {
     await loadItems();
   }
 
-  run().catch(console.error);
+  // A failed read is not "this list does not exist".
+  async function load(): Promise<void> {
+    hideLoadError(loadErr);
+    content.classList.add('hidden');
+    loadingEl.classList.remove('hidden');
+    try {
+      await run();
+    } catch (err) {
+      logLoadFailure('species list', err);
+      loadingEl.classList.add('hidden');
+      content.classList.add('hidden');
+      showLoadError(loadErr, load);
+    }
+  }
+  void load();
 </script>

@@ -442,7 +442,11 @@
     "load_error": "We couldn't load this. Check your connection and try again.",
     "retry": "Try again",
     "save_error": "We couldn't save that. Nothing you typed was lost; try again.",
-    "action_error": "That didn't go through. Try again."
+    "action_error": "That didn't go through. Try again.",
+    "download_cancelled": "Download cancelled.",
+    "download_no_webgpu": "This browser can't run on-device AI (it needs WebGPU).",
+    "download_no_storage": "This browser can't keep downloads for offline use.",
+    "download_unavailable": "This download isn't available yet."
   },
   "offline": {
     "banner": {
@@ -962,6 +966,12 @@
     "submitting": "Saving…",
     "saved_offline": "Saved on this device. Will sync when you're online.",
     "saved_online": "Saved and synced.",
+    "save_failed": "We couldn't save this observation on your device. Nothing you entered was lost; try again.",
+    "save_failed_storage_full": "This device is out of storage space, so the observation wasn't saved. Free some space and try again; nothing you entered was lost.",
+    "saved_not_uploaded": "Saved on this device. It hasn't uploaded yet; we'll keep trying.",
+    "media_rejected_too_large": "One file wasn't uploaded because it is too large. The rest of the observation was saved and synced; the file stays on this device.",
+    "media_rejected_unsupported": "One file wasn't uploaded because its type isn't supported. The rest of the observation was saved and synced; the file stays on this device.",
+    "identify_failed": "We couldn't identify this photo right now. You can try again or name it yourself.",
     "another": "Record another",
     "error_no_photo": "At least one photo is required.",
     "error_no_location": "Location is required.",

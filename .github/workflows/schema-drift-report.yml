@@ -29,7 +29,7 @@ on:
       - scripts/schema-drift.ts
       - scripts/lib/schema-drift.ts
       - scripts/sql/schema-fingerprint.sql
-      - scripts/sql/schema-drift-bootstrap.sql
+      - scripts/sql/ci-supabase-stub.sql
       - scripts/sql/schema-default-acl.sql
       - scripts/sql/schema-drift-explain.sql
       - scripts/sql/schema-usage-check.sql
@@ -100,7 +100,7 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
           set -euo pipefail
-          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f scripts/sql/schema-drift-bootstrap.sql
+          psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f scripts/sql/ci-supabase-stub.sql
           psql "$FRESH_URL" -q -v ON_ERROR_STOP=1 -f "$RUNNER_TEMP/default-acl.sql"
           # Twice: production is the fixed point of many applies. Statements
           # that act on "ALL TABLES" (e.g. the anon REVOKE near the top of the

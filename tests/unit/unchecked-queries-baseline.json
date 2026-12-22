@@ -1,7 +1,6 @@
 {
   "src/components/AdminExpertsView.astro": 2,
   "src/components/AppealView.astro": 1,
-  "src/components/ChatEntityPicker.astro": 5,
   "src/components/console/ExpertApplicationsBrowser.astro": 1,
   "src/components/ConsoleAnomaliesView.astro": 1,
   "src/components/ConsoleAppealsView.astro": 1,
@@ -34,16 +33,14 @@
   "src/components/OnboardingTour.astro": 2,
   "src/components/PITsView.astro": 1,
   "src/components/PlacesNearby.astro": 2,
-  "src/components/PokedexView.astro": 6,
   "src/components/PrivacyIntroBanner.astro": 2,
   "src/components/PrivacyMatrix.astro": 2,
-  "src/components/SpeciesListsView.astro": 2,
   "src/components/SponsoredByView.astro": 1,
   "src/components/SponsoringView.astro": 5,
   "src/components/StreakCard.astro": 5,
   "src/components/StreakRemindersSection.astro": 1,
   "src/components/TrailsView.astro": 2,
-  "src/components/UserListDetailView.astro": 4,
+  "src/components/UserListDetailView.astro": 1,
   "src/components/ValidationDashboardView.astro": 3,
   "src/components/ValidationQueueView.astro": 3,
   "src/components/WatchlistView.astro": 3,
@@ -52,11 +49,9 @@
   "src/lib/entity-browser.ts": 3,
   "src/lib/kairos.ts": 2,
   "src/lib/karma-toast.ts": 1,
-  "src/lib/observation-defaults.ts": 1,
   "src/lib/outlier-alert.ts": 1,
   "src/lib/pool-analytics.ts": 4,
   "src/lib/push.ts": 1,
   "src/lib/social.ts": 1,
-  "src/lib/surprise-trigger.ts": 3,
-  "src/lib/sync.ts": 1
+  "src/lib/surprise-trigger.ts": 3
 }

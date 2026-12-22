@@ -14,16 +14,16 @@ import TrailsView from '../../../../components/TrailsView.astro';
 import TrailDetailView from '../../../../components/TrailDetailView.astro';
 
 const lang = 'en';
-const slug = Astro.url.searchParams.get('slug') ?? '';
-const isDetail = !!slug;
-
-const title = isDetail ? 'Trail — Rastrum' : 'Biodiversity Trails — Rastrum';
-const description = isDetail
-  ? 'Biodiversity trail details with waypoints, observations, and diversity metrics.'
-  : 'Create and explore biodiversity trails with GPS waypoints and species observations.';
+// Static page: both views ship and ?slug= picks one in the browser
+// (TrailDetailView's script, src/lib/page-params.ts).
+const title = 'Biodiversity Trails — Rastrum';
+const description = 'Create and explore biodiversity trails with GPS waypoints and species observations.';
 ---
 <BaseLayout title={title} description={description} lang={lang}>
-  {isDetail
-    ? <TrailDetailView lang={lang} slug={slug} />
-    : <TrailsView lang={lang} />}
+  <div data-param-loading="slug" class="animate-pulse space-y-4 py-8" aria-busy="true">
+    <div class="h-8 bg-zinc-200 dark:bg-zinc-700 rounded w-1/2"></div>
+    <div class="h-32 bg-zinc-200 dark:bg-zinc-700 rounded"></div>
+  </div>
+  <div data-param-absent="slug" class="hidden"><TrailsView lang={lang} /></div>
+  <div data-param-present="slug" class="hidden"><TrailDetailView lang={lang} /></div>
 </BaseLayout>

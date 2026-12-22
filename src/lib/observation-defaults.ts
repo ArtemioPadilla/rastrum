@@ -110,11 +110,13 @@ export async function setObservationDefaults(
       }
     }
 
-    await supabase
+    const { error } = await supabase
       .from('users')
       .update({ last_observation_defaults: merged })
       .eq('id', user.id);
-    invalidateMyProfile();
+    // A convenience: the next form simply starts without these defaults.
+    if (error) console.warn(`[rastrum] observation defaults not saved (${error.code ?? 'unknown'})`);
+    else invalidateMyProfile();
   } catch {
     // Non-fatal — defaults are a convenience feature, not a correctness
     // requirement. Silently swallow errors.

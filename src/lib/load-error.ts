@@ -53,3 +53,20 @@ export function waitForRetry(el: HTMLElement | null): Promise<void> {
     showLoadError(el, () => resolve());
   });
 }
+
+export type DownloadFailure = 'cancelled' | 'no_webgpu' | 'no_storage' | 'unavailable' | 'other';
+
+/**
+ * Why a model or map download failed, from the loaders' own errors: a
+ * cancel, a browser that can't do it (retrying won't help), a download the
+ * operator hasn't set up, or anything else (worth retrying).
+ */
+export function downloadFailureKind(err: unknown): DownloadFailure {
+  const name = err && typeof err === 'object' ? (err as { name?: unknown }).name : undefined;
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  if (name === 'AbortError' || /\bcancel+ed\b/i.test(msg)) return 'cancelled';
+  if (/WebGPU not available/i.test(msg)) return 'no_webgpu';
+  if (/Cache API is not available/i.test(msg)) return 'no_storage';
+  if (/URL is not configured|model_not_bundled/i.test(msg)) return 'unavailable';
+  return 'other';
+}
