@@ -30,9 +30,30 @@ Navigate to `/{en,es}/profile/sponsoring/`, scroll to the
 credential, set total cap + preferred model + per-user daily cap,
 optionally tick **Reset `used` on the 1st of every month**.
 
-The pool appears in the inline list with a progress bar. Use the
+The pool appears in the inline list with a progress bar, marked
+**Awaiting approval**: a new pool starts as `pending` and serves nobody
+until an admin approves it (next section). Once it is active, use the
 inline **Pause** / **Resume** buttons to toggle its status without
 revoking the credential.
+
+## Approve a pool (admin)
+
+A pool sends other users' photos and coordinates to its sponsor's
+credential, so it is reviewed first. Check the credential's provider
+and endpoint, then run the `pool.approve` action through the admin
+dispatcher (`supabase/functions/admin/`, admin role, audited as
+`pool_approve`) with `{ "pool_id": "<uuid>" }`. It moves the pool from
+`pending` to `active`; anything else is refused.
+
+The database enforces the rest: a client can name only `sponsor_id`,
+`credential_id`, `total_cap`, `preferred_model`, `daily_user_cap` and
+`monthly_reset` on insert (status, usage and timestamps are the
+server's), cannot move a pool out of `pending`, and a credential's
+`endpoint` must be on the provider's own hosts (an `*.openai.azure.com`
+or `*.cognitiveservices.azure.com` URL for Azure, `api.openai.com` for
+OpenAI, a bare region name for Bedrock and Vertex, empty otherwise):
+`public.ai_endpoint_allowed()` in the schema and `ENDPOINT_PATTERNS` in
+`_shared/vision-provider.ts`.
 
 ## Create a pool via SQL (alternative)
 
@@ -51,6 +72,10 @@ SELECT auth.uid(),
        10,                         -- daily_user_cap per beneficiary
        'active';
 ```
+
+Run as an operator (service_role / `make db-psql`), this is the
+approval too. The same statement from a signed-in client is refused,
+because `status` is not a client column.
 
 `monthly_reset = true` is now honoured by the
 `sponsor_pools_monthly_reset` cron (00:05 UTC on the 1st of each

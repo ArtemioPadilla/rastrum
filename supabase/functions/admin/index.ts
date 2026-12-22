@@ -60,6 +60,7 @@ const WRITE_ACTIONS = new Set([
   'health.recompute',
   'error.acknowledge', 'error.acknowledge_bulk',
   'expert_app.approve', 'expert_app.reject',
+  'pool.approve',
 ]);
 
 function json(body: unknown, status = 200, req: Request): Response {
