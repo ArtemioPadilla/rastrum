@@ -18,6 +18,7 @@ export function isRefusal(err: unknown): boolean {
 export async function toggleAudioRecording(fallback: () => void): Promise<void> {
   const btn = document.getElementById('dz-audio-btn');
   const status = document.getElementById('dz-audio-status');
+  const timer = document.getElementById('dz-audio-timer');
   if (!btn) return;
   if (current) {
     current.stop();
@@ -26,21 +27,37 @@ export async function toggleAudioRecording(fallback: () => void): Promise<void> 
   if (starting) return;
   const label = btn.querySelector<HTMLElement>('[data-dz-audio-label]');
   const idle = label?.textContent ?? '';
-  const show = (text: string): void => {
-    if (!status) return;
-    status.textContent = text;
-    status.classList.toggle('hidden', !text);
+  // The timer is aria-hidden; the button's "Stop" label carries the state.
+  // Only the refusal goes to the live region.
+  const show = (el: HTMLElement | null, text: string): void => {
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
   };
 
   starting = true;
   let rec: Recording;
   try {
-    rec = await startAudioRecording({ onTick: (s) => show(`${s.toFixed(1)} s / ${AUDIO_MAX_SECS} s`) });
+    show(status, '');
+    rec = await startAudioRecording({ onTick: (s) => show(timer, `${s.toFixed(1)} s / ${AUDIO_MAX_SECS} s`) });
   } catch (err) {
     // A refusal is the person's answer; anything else (no microphone, one
     // in use, a recorder that won't start) still lets them pick a file.
-    if (isRefusal(err)) show(btn.dataset.denied ?? '');
-    else fallback();
+    // The picker is offered as a button: opened after an await, some
+    // browsers block it.
+    if (isRefusal(err)) {
+      show(status, btn.dataset.denied ?? '');
+    } else if (status) {
+      show(status, btn.dataset.noMic ?? '');
+      const pick = document.createElement('button');
+      pick.type = 'button';
+      pick.className = 'ml-2 underline min-h-[44px]';
+      pick.textContent = btn.dataset.pickFile ?? '';
+      pick.addEventListener('click', fallback);
+      status.append(' ', pick);
+    } else {
+      fallback();
+    }
     return;
   } finally {
     starting = false;
@@ -48,11 +65,18 @@ export async function toggleAudioRecording(fallback: () => void): Promise<void> 
   current = rec;
   btn.setAttribute('aria-pressed', 'true');
   if (label) label.textContent = btn.dataset.stop ?? idle;
+  // Another file arriving (a drop, a paste, the gallery) takes over: the
+  // Stop button is hidden then, so end the recording and discard it rather
+  // than let it replace that file 30 s later.
+  let superseded = false;
+  const onOtherFiles = () => { superseded = true; rec.stop(); };
+  document.addEventListener('rastrum:files-dropped', onOtherFiles, { once: true });
 
   const file = await rec.done;
+  document.removeEventListener('rastrum:files-dropped', onOtherFiles);
   current = null;
   btn.setAttribute('aria-pressed', 'false');
   if (label) label.textContent = idle;
-  show('');
-  if (file) document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [file] } }));
+  show(timer, '');
+  if (file && !superseded) document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [file] } }));
 }

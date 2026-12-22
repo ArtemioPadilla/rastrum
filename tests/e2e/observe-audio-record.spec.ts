@@ -51,7 +51,13 @@ for (const { path, stop, record } of [
     await btn.click();
     await expect(btn).toHaveAttribute('aria-pressed', 'true');
     await expect(btn).toContainText(stop);
-    await expect(page.locator('#dz-audio-status')).toContainText('/ 30 s');
+    // The running time is shown but kept out of every live region, so a
+    // screen reader does not read numbers through the recording.
+    const timer = page.locator('#dz-audio-timer');
+    await expect(timer).toContainText('/ 30 s');
+    await expect(timer).toHaveAttribute('aria-hidden', 'true');
+    expect(await timer.evaluate((el) => !!el.closest('[role="status"],[role="alert"],[aria-live]'))).toBe(false);
+    await expect(page.locator('#dz-audio-status')).toBeHidden();
     await page.waitForTimeout(1_500);
     await btn.click();
 
@@ -62,6 +68,7 @@ for (const { path, stop, record } of [
     expect(file.name).toMatch(/^recording-.*\.(webm|ogg|m4a)$/);
     await expect(btn).toHaveAttribute('aria-pressed', 'false');
     await expect(btn).toContainText(record);
+    await expect(timer).toBeHidden();
 
     await page.locator('#obs2-audio-skip-continue').click({ timeout: 15_000 });
     await page.locator('#obs2-save-btn').click();
@@ -93,14 +100,34 @@ test('a second tap while the microphone is starting does not start a second reco
   expect(await page.evaluate(() => (window as unknown as { __mics: number }).__mics)).toBe(1);
 });
 
-test('with no microphone it offers the audio file picker instead of a wrong "denied"', async ({ page }) => {
+test('with no microphone it says so and offers the audio file picker as a button', async ({ page }) => {
   await dismissConsent(page);
   await fakeMic(page, 'nomic');
   await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
-  const chooser = page.waitForEvent('filechooser');
   await page.locator('#dz-audio-btn').click();
+  const status = page.locator('#dz-audio-status');
+  await expect(status).toContainText('The microphone could not be used here.');
+  await expect(status).not.toContainText('denied');
+  const chooser = page.waitForEvent('filechooser');
+  await status.getByRole('button', { name: 'Choose an audio file' }).click();
   expect((await chooser).element()).toBeTruthy();
-  await expect(page.locator('#dz-audio-status')).toBeHidden();
+});
+
+test('a file that arrives during a recording ends it, and the recording is dropped', async ({ page }) => {
+  await dismissConsent(page);
+  await fakeMic(page, 'ok');
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  const btn = page.locator('#dz-audio-btn');
+  await btn.click();
+  await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(1_200);
+  await page.evaluate(() => {
+    const f = new File([new Uint8Array(1024)], 'call.webm', { type: 'audio/webm' });
+    document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [f] } }));
+  });
+  await expect(btn).toHaveAttribute('aria-pressed', 'false');
+  await page.waitForTimeout(1_500);
+  expect((await dropped(page)).map((f) => f.name)).toEqual(['call.webm']);
 });
 
 test('without MediaRecorder the button opens the audio file picker', async ({ page }) => {

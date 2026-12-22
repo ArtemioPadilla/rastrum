@@ -1106,7 +1106,9 @@
     "obs_hidden_by_mod_no_reason": "No reason provided.",
     "obs_hidden_by_mod_appeal_link": "View reason / Appeal",
     "exposure_label": "Exposure",
-    "exposure_aria": "Adjust exposure"
+    "exposure_aria": "Adjust exposure",
+    "audio_no_mic": "The microphone could not be used here. You can add a recording you already have.",
+    "audio_pick_file": "Choose an audio file"
   },
   "obs_detail": {
     "tabs": {
