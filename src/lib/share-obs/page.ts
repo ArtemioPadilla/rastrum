@@ -165,12 +165,14 @@ async function mountAudio(row: ObservationRow, sounds: MediaRow[], expand: boole
   host.innerHTML = sounds.map((s, i) => `<div class="rastrum-audio-player-mount" data-audio-url="${escapeHtml(s.url)}" data-mime-type="${escapeHtml(s.mime_type ?? 'audio/mpeg')}" data-obs-id="obs-detail-audio-${i}" data-lang="${pageLang()}" data-auto-expand="${expand}"></div>`).join('');
   document.dispatchEvent(new CustomEvent('rastrum:audio-players-ready'));
 
-  const { data } = await getSupabase()
+  const { data, error } = await getSupabase()
     .from('identifications')
     .select('source, scientific_name, confidence, raw_response')
     .eq('observation_id', row.id)
     .eq('is_primary', true)
     .maybeSingle();
+  // The players work without it; only the identification trace is missing.
+  if (error) logLoadFailure('audio identification', error);
   if (!data) return;
   const ident = data as { source: string; scientific_name: string; confidence: number; raw_response: unknown };
 

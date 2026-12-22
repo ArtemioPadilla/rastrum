@@ -16,6 +16,14 @@ import { openConfirmDialog } from './confirm-dialog';
 import { createDeleteConfirmController } from './delete-confirm';
 import { correctIdentificationName } from './taxonomy-synonyms';
 import { errorMessage } from './error-message';
+import { errorCode } from './load-error';
+
+type Said = 'load_error' | 'save_error' | 'action_error';
+/** A plain translated sentence for a failure; the error itself is logged by code only. */
+function failure(lang: 'en' | 'es', kind: Said, what: string, err: unknown): string {
+  console.warn(`[rastrum] ${what} failed (${errorCode(err)})`);
+  return (t(lang) as { common: Record<Said, string> }).common[kind];
+}
 
 type Ident = { scientific_name?: string; is_primary?: boolean } | undefined;
 
@@ -298,9 +306,9 @@ export async function wireManagePanelDetails(
         detail: { observationId: obsId },
       }));
     } catch (err) {
+      // The form keeps what was typed; pressing Save again retries.
       if (errEl) {
-        const msg = errorMessage(err);
-        errEl.textContent = msg;
+        errEl.textContent = failure(lang, 'save_error', 'observation details save', err);
         errEl.classList.remove('hidden');
       }
     } finally {
@@ -349,8 +357,7 @@ export async function wireManagePanelDetails(
       window.location.href = `/${lang}/${lang === 'es' ? 'perfil/observaciones' : 'profile/observations'}/?deleted=1`;
     } catch (err) {
       if (errEl) {
-        const msg = errorMessage(err);
-        errEl.textContent = msg;
+        errEl.textContent = failure(lang, 'action_error', 'observation delete', err);
         errEl.classList.remove('hidden');
       }
     } finally {
@@ -506,7 +513,7 @@ export async function wireManagePanelPhotos(obsId: string): Promise<void> {
       .order('is_primary', { ascending: false })
       .order('sort_order', { ascending: true });
     if (error) {
-      setError(error.message);
+      setError(failure(lang, 'load_error', 'photos', error));
       allPhotos = [];
     } else {
       allPhotos = (data ?? []) as PhotoRow[];
@@ -531,8 +538,7 @@ export async function wireManagePanelPhotos(obsId: string): Promise<void> {
       'delete-photo',
       { body: { observation_id: obsId, media_id: mediaId, will_demote: demote } },
     );
-    if (error) { setError(error.message); return; }
-    if (data && !data.ok) { setError(data.error ?? 'Delete failed'); return; }
+    if (error || (data && !data.ok)) { setError(failure(lang, 'action_error', 'photo delete', error ?? data?.error)); return; }
     await refresh();
   }
 
@@ -578,7 +584,8 @@ export async function wireManagePanelPhotos(obsId: string): Promise<void> {
             }
             await refresh();
           } catch (err) {
-            setError(err instanceof Error ? err.message : copy.upload_failed);
+            console.warn(`[rastrum] photo upload failed (${errorCode(err)})`);
+            setError(copy.upload_failed);
           } finally {
             addBtn.disabled = false;
             setBusy(null);
@@ -625,7 +632,8 @@ export async function wireManagePanelPhotos(obsId: string): Promise<void> {
       }
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : copy.upload_failed);
+      console.warn(`[rastrum] photo upload failed (${errorCode(err)})`);
+      setError(copy.upload_failed);
     } finally {
       addBtn.disabled = false;
       setBusy(null);
@@ -693,8 +701,8 @@ export async function wireManagePanelLocation(
   const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
   const isEs = lang === 'es';
   const errCopy = isEs
-    ? { saveFailed: 'No se pudo guardar la ubicación.', invalidCoords: 'Coordenadas no válidas.' }
-    : { saveFailed: 'Failed to save location.',         invalidCoords: 'Invalid coordinates.' };
+    ? { invalidCoords: 'Coordenadas no válidas.' }
+    : { invalidCoords: 'Invalid coordinates.' };
 
   // Pre-populate both pickers (view + edit modal) with the current coords
   // pulled off the loaded observation. The location is a GeoJSON Point;
@@ -788,12 +796,6 @@ export async function wireManagePanelLocation(
       const timeout = new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error('save_timeout')), 15_000),
       );
-      // Log params before calling RPC
-      console.log('[manage-panel] calling update_observation_location', {
-        p_obs_id: obsId,
-        p_lat: e.detail.coords.lat,
-        p_lng: e.detail.coords.lng,
-      });
       const updatePromise = supabase.rpc('update_observation_location', {
         p_obs_id: obsId,
         p_lat:    e.detail.coords.lat,
@@ -801,20 +803,9 @@ export async function wireManagePanelLocation(
       });
       const result = await Promise.race([updatePromise, timeout]) as { error: { message?: string; code?: string } | null };
       if (result.error) {
-        // Log full error details so the console report includes the actual
-        // Supabase/PostgREST message instead of "[object Object]"
         const errMsg = result.error.message ?? result.error.code ?? 'unknown';
         const errCode = (result.error as { code?: string }).code ?? '';
-        const errDetails = (result.error as { details?: string }).details ?? '';
-        const errHint = (result.error as { hint?: string }).hint ?? '';
-        console.error('[manage-panel] location update failed', {
-          obsId,
-          message: errMsg,
-          code: errCode,
-          details: errDetails,
-          hint: errHint,
-        });
-        throw new Error(`${errCode ? errCode + ': ' : ''}${errMsg}`);
+        throw Object.assign(new Error(`${errCode ? errCode + ': ' : ''}${errMsg}`), { code: errCode });
       }
 
       window.dispatchEvent(new CustomEvent('rastrum:mappicker-set', {
@@ -838,13 +829,9 @@ export async function wireManagePanelLocation(
       if (noLocEl) noLocEl.classList.add('hidden');
       savedEl?.classList.remove('hidden');
     } catch (err) {
-      // PostgrestError is a plain object: log it whole, show its message.
-      const safeStr = (v: unknown): string => {
-        if (v instanceof Error) return v.message;
-        try { return JSON.stringify(v); } catch { return String(v); }
-      };
       const code = errorMessage(err);
-      console.error('[manage-panel] location save error', safeStr(err));
+      // The code only: messages can carry the coordinates or account details.
+      console.warn(`[rastrum] location save failed (${errorCode(err)})`);
       if (errEl) {
         // PostgREST 403 = RLS blocked the UPDATE. Most common cause: JWT expired.
         const is403 = code.includes('403') || code.includes('PGRST116') || code.includes('rls_filtered') || code.includes('JWT expired') || code.includes('permission denied');
@@ -859,7 +846,8 @@ export async function wireManagePanelLocation(
             ? 'Sesión expirada. Vuelve a iniciar sesión para guardar cambios.'
             : 'Session expired. Sign in again to save changes.';
         } else {
-          errEl.textContent = `${errCopy.saveFailed} (${code})`;
+          // The picked point stays in the editor; saving again retries.
+          errEl.textContent = (t(lang) as { common: { save_error: string } }).common.save_error;
         }
         errEl.classList.remove('hidden');
       }
