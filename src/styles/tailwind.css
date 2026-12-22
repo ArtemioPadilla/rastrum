@@ -15,17 +15,21 @@
  */
 @layer components {
   /*
-   * Where a toast sits. On a phone the bottom bar's camera button rises
-   * 1.75rem above the 4rem bar, with a 4px ring, so a toast starts above it;
-   * from `sm` up there is no bottom bar. tests/unit/toast-offset.test.ts
-   * keeps every bottom toast on it.
+   * Where a bottom toast sits. On a phone the bottom bar's camera button
+   * rises 1.75rem above the 4rem bar, with a 4px ring, so a toast starts
+   * above it, and is narrow enough (centred) to clear the round buttons in
+   * the right column (report, share: 4.5rem from the edge). From `sm` up
+   * there is no bottom bar. tests/unit/toast-offset.test.ts keeps every
+   * bottom toast on it.
    */
   .toast-offset {
     bottom: calc(6.5rem + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 10rem);
   }
   @media (min-width: 640px) {
     .toast-offset {
       bottom: 1rem;
+      max-width: none;
     }
   }
 

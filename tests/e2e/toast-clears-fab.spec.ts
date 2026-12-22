@@ -22,3 +22,18 @@ test('a toast clears the camera button at 390 px', async ({ authedPage: page }) 
   // The button's ring (4px) is drawn outside its box.
   expect(toastBox.y + toastBox.height).toBeLessThanOrEqual(fabBox.y - 4);
 });
+
+test('a long toast stays clear of the round buttons on the right at 390 px', async ({ authedPage: page }) => {
+  await page.goto('/es/');
+  await expect(page.locator('#mbb-fab')).toBeVisible();
+  await page.evaluate(() => {
+    const toast = document.createElement('div');
+    toast.id = 'e2e-toast';
+    toast.className = 'max-w-sm px-4 py-2 rounded-lg text-sm';
+    toast.textContent = 'No se pudo guardar la observación. Revisa tu conexión e inténtalo de nuevo en unos minutos.';
+    document.getElementById('rastrum-toast-container')!.appendChild(toast);
+  });
+  const box = (await page.locator('#e2e-toast').boundingBox())!;
+  // The report and share buttons sit 1rem from the edge and are up to 3.5rem wide.
+  expect(box.x + box.width).toBeLessThanOrEqual(390 - 4.5 * 16);
+});

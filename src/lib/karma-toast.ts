@@ -51,11 +51,15 @@ function detectLang(): 'en' | 'es' {
   return document.documentElement.lang === 'es' ? 'es' : 'en';
 }
 
+// Centred above the camera button on a phone, in the right corner from sm up.
+const KARMA_CONTAINER_CLASS =
+  'fixed toast-offset left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-4 z-50 flex flex-col items-center sm:items-stretch gap-2 pointer-events-none';
+
 export function showKarmaToast(toast: KarmaToast): void {
   if (!toastContainer) {
     toastContainer = document.createElement('div');
     toastContainer.id = 'karma-toast-container';
-    toastContainer.className = 'fixed toast-offset right-4 z-50 flex flex-col gap-2 pointer-events-none';
+    toastContainer.className = KARMA_CONTAINER_CLASS;
     document.body.appendChild(toastContainer);
   }
 
@@ -91,7 +95,7 @@ export function showMilestoneToast(toast: MilestoneToast): void {
   if (!toastContainer) {
     toastContainer = document.createElement('div');
     toastContainer.id = 'karma-toast-container';
-    toastContainer.className = 'fixed toast-offset right-4 z-50 flex flex-col gap-2 pointer-events-none';
+    toastContainer.className = KARMA_CONTAINER_CLASS;
     document.body.appendChild(toastContainer);
   }
 

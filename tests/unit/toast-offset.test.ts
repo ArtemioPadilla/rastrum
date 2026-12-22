@@ -22,11 +22,26 @@ describe('.toast-offset clears the camera button', () => {
     const ring = Number(fab.match(/\bring-(\d+)\b/)![1]) / 16; // px -> rem
     const fabTop = barHeight + rise + ring;
 
-    const css = read('src/styles/tailwind.css');
-    const offset = Number(css.match(/\.toast-offset\s*\{\s*bottom:\s*calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom\)\)/)![1]);
+    const offset = Number(toastRule().match(/bottom:\s*calc\(([\d.]+)rem \+ env\(safe-area-inset-bottom\)\)/)![1]);
     expect(offset).toBeGreaterThan(fabTop);
   });
+
+  it('is narrow enough to clear the round buttons on the right', () => {
+    // A centred toast of max-width 100vw - X ends X/2 from the right edge.
+    const cut = Number(toastRule().match(/max-width:\s*calc\(100vw - ([\d.]+)rem\)/)![1]);
+    for (const p of ['src/components/ReportIssueButton.astro', 'src/components/GlobalShareFab.astro']) {
+      const cls = read(p).match(/class="([^"]*\bfixed\b[^"]*\bright-(\d+)\b[^"]*)"/)!;
+      const right = rem(cls[2]);
+      const width = rem(cls[1].match(/(?:^|\s)w-(\d+)\b/)![1]);
+      expect(cut / 2, p).toBeGreaterThan(right + width);
+    }
+  });
 });
+
+/** The phone rule for .toast-offset (the first one, outside the sm media query). */
+function toastRule(): string {
+  return read('src/styles/tailwind.css').match(/\.toast-offset\s*\{([^}]*)\}/)![1];
+}
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -48,6 +63,17 @@ describe('bottom toasts use .toast-offset', () => {
       for (const m of readFileSync(abs, 'utf8').matchAll(/["'`]([^"'`\n]*\bfixed\b[^"'`\n]*)["'`]/g)) {
         const cls = m[1];
         if (/\bleft-1\/2\b/.test(cls) && /(?:^|\s)bottom-(?!0\b)/.test(cls)) offenders.push(`${file}: ${cls.slice(0, 80)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('a toast on .toast-offset sets no width cap of its own on a phone', () => {
+    const offenders: string[] = [];
+    for (const abs of sourceFiles(join(ROOT, 'src'))) {
+      const file = relative(ROOT, abs).split('\\').join('/');
+      for (const m of readFileSync(abs, 'utf8').matchAll(/["'`]([^"'`\n]*\btoast-offset\b[^"'`\n]*)["'`]/g)) {
+        if (/(?:^|\s)max-w-/.test(m[1])) offenders.push(`${file}: ${m[1].slice(0, 80)}`);
       }
     }
     expect(offenders).toEqual([]);
