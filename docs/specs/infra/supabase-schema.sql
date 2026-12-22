@@ -1872,15 +1872,21 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
 BEGIN
-  -- Midnight is evaluated in the observer's timezone (falls back to UTC when
-  -- users.timezone is NULL). Mirrors the pattern in detect_admin_anomalies()
-  -- so a user observing at 1am their local time qualifies regardless of UTC.
+  -- 00:00-04:59 local: in the observer's time zone (users.timezone) when
+  -- Postgres knows it, else in solar time at the observation's longitude
+  -- (UTC + 4 min per degree east). users.timezone is unset for most people,
+  -- and UTC there would be 18:00-22:59 in Mexico. Without a zone or a
+  -- location an observation does not count.
   RETURN QUERY
     SELECT DISTINCT o.observer_id
       FROM public.observations o
       LEFT JOIN public.users u ON u.id = o.observer_id
+      LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
      WHERE o.sync_status = 'synced'
-       AND EXTRACT(HOUR FROM o.observed_at AT TIME ZONE COALESCE(u.timezone, 'UTC')) BETWEEN 0 AND 4
+       AND (z.name IS NOT NULL OR o.location IS NOT NULL)
+       AND EXTRACT(HOUR FROM CASE WHEN z.name IS NOT NULL THEN o.observed_at AT TIME ZONE z.name
+             ELSE (o.observed_at AT TIME ZONE 'UTC') + make_interval(secs => ST_X(o.location::geometry) * 240)
+           END) BETWEEN 0 AND 4
        AND (p_user_id IS NULL OR o.observer_id = p_user_id);
 END
 $$;
@@ -1893,48 +1899,8 @@ GRANT EXECUTE ON FUNCTION public.badge_eligible_streak(integer)                T
 GRANT EXECUTE ON FUNCTION public.badge_eligible_state_diversity(integer)       TO service_role;
 GRANT EXECUTE ON FUNCTION public.badge_eligible_midnight_observation(uuid)     TO service_role;
 
--- ============================================================
--- EXPERT-WEIGHTED CONSENSUS (v0.5/v1.0 — module 08)
--- ============================================================
--- A community validation contributes 1.0; an expert validation in the
--- relevant kingdom contributes 3.0. Research-grade fires when the
--- weighted score for the leading taxon ≥ 2.0 AND ≥ 2 distinct validators.
-CREATE OR REPLACE FUNCTION public.recompute_consensus(p_observation_id uuid)
-RETURNS void AS $$
-DECLARE
-  winning_taxon uuid;
-  winning_score numeric;
-  validator_count integer;
-BEGIN
-  WITH weighted AS (
-    SELECT i.taxon_id,
-           SUM(CASE WHEN u.is_expert AND t.kingdom = ANY(u.expert_taxa) THEN 3.0 ELSE 1.0 END) AS score,
-           count(DISTINCT i.validated_by) AS validators
-    FROM public.identifications i
-    JOIN public.taxa t ON t.id = i.taxon_id
-    LEFT JOIN public.users u ON u.id = i.validated_by
-    WHERE i.observation_id = p_observation_id
-      AND i.taxon_id IS NOT NULL
-      AND i.validated_by IS NOT NULL
-    GROUP BY i.taxon_id
-  )
-  SELECT taxon_id, score, validators
-  INTO winning_taxon, winning_score, validator_count
-  FROM weighted
-  ORDER BY score DESC
-  LIMIT 1;
-
-  IF winning_taxon IS NULL THEN RETURN; END IF;
-
-  IF winning_score >= 2.0 AND validator_count >= 2 THEN
-    UPDATE public.identifications
-       SET is_research_grade = true
-     WHERE observation_id = p_observation_id AND taxon_id = winning_taxon AND is_primary;
-  END IF;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
-GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO service_role;
+-- recompute_consensus() (expert-weighted community consensus) is defined once,
+-- further down, after the karma and expertise tables it reads.
 
 -- ============================================================
 -- ACTIVITY FEED (v0.3 — module 08)
@@ -2362,8 +2328,8 @@ GRANT SELECT ON public.sync_failures TO authenticated;
 --   • id_validator_insert/update/delete  — RLS policies for the
 --                                          community-vote write path
 --   • partial UNIQUE index on (observation_id, validated_by)
---   • tie-handling guard inside recompute_consensus() (in-place
---     CREATE OR REPLACE — single source of truth)
+--   • tie-handling guard in recompute_consensus() (its one definition is
+--     further down)
 --
 -- ─────────────────────────────────────────────────────────────────────
 
@@ -2463,69 +2429,6 @@ END
 $uniq_validator$;
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_id_obs_validator
   ON public.identifications(observation_id, validated_by);
-
--- recompute_consensus() — IN-PLACE CREATE OR REPLACE. Adds a tie-
--- handling guard: if multiple taxa share the winning weighted score,
--- promotion is skipped and the queue waits for a tiebreaker. The rest
--- of the function body is identical to the earlier definition.
-CREATE OR REPLACE FUNCTION public.recompute_consensus(p_observation_id uuid)
-RETURNS void AS $$
-DECLARE
-  winning_taxon uuid;
-  winning_score numeric;
-  validator_count integer;
-  tied_count integer;
-BEGIN
-  WITH weighted AS (
-    SELECT i.taxon_id,
-           SUM(CASE WHEN u.is_expert AND t.kingdom = ANY(u.expert_taxa) THEN 3.0 ELSE 1.0 END) AS score,
-           count(DISTINCT i.validated_by) AS validators
-    FROM public.identifications i
-    JOIN public.taxa t ON t.id = i.taxon_id
-    LEFT JOIN public.users u ON u.id = i.validated_by
-    WHERE i.observation_id = p_observation_id
-      AND i.taxon_id IS NOT NULL
-      AND i.validated_by IS NOT NULL
-    GROUP BY i.taxon_id
-  )
-  SELECT taxon_id, score, validators
-  INTO winning_taxon, winning_score, validator_count
-  FROM weighted
-  ORDER BY score DESC
-  LIMIT 1;
-
-  IF winning_taxon IS NULL THEN RETURN; END IF;
-
-  -- Tie guard: refuse promotion when multiple taxa share the winning
-  -- score. Without this, the LIMIT 1 above would promote one row
-  -- non-deterministically.
-  SELECT count(*) INTO tied_count
-  FROM (
-    SELECT i.taxon_id,
-           SUM(CASE WHEN u.is_expert AND t.kingdom = ANY(u.expert_taxa) THEN 3.0 ELSE 1.0 END) AS score
-    FROM public.identifications i
-    JOIN public.taxa t ON t.id = i.taxon_id
-    LEFT JOIN public.users u ON u.id = i.validated_by
-    WHERE i.observation_id = p_observation_id
-      AND i.taxon_id IS NOT NULL
-      AND i.validated_by IS NOT NULL
-    GROUP BY i.taxon_id
-  ) w
-  WHERE score = winning_score;
-  IF tied_count > 1 THEN RETURN; END IF;
-
-  IF winning_score >= 2.0 AND validator_count >= 2 THEN
-    UPDATE public.identifications
-       SET is_research_grade = true
-     WHERE observation_id = p_observation_id AND taxon_id = winning_taxon AND is_primary;
-  END IF;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- Allow signed-in users to call recompute_consensus from PostgREST RPC
--- after submitting a suggestion. SECURITY DEFINER means the caller
--- doesn't need elevated permissions on identifications/taxa.
-GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO authenticated;
 
 -- ============================================================
 -- KARMA + EXPERTISE + RARITY (module 23) — additive Phase 1
@@ -2824,160 +2727,6 @@ BEGIN
         refreshed_at = EXCLUDED.refreshed_at;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- ============================================================
--- recompute_consensus — replaced to (a) keep existing weighted
--- aggregation + research-grade promotion, (b) award karma deltas
--- to all voters when consensus actually changed.
--- ============================================================
-CREATE OR REPLACE FUNCTION public.recompute_consensus(p_observation_id uuid)
-RETURNS void AS $$
-DECLARE
-  winning_taxon  uuid;
-  winning_score  numeric;
-  validator_count integer;
-  prev_research_grade boolean;
-  was_promoted   boolean := false;
-  v_voter        record;
-  v_winner_rank  integer;
-  v_voter_rank   integer;
-  v_obs_path     uuid[];
-  v_outcome      text;
-BEGIN
-  -- Existing aggregation (unchanged behavior at the top, expertise-aware
-  -- weighting now reads user_expertise rather than is_expert kingdom).
-  WITH weighted AS (
-    SELECT i.taxon_id,
-           SUM(
-             CASE
-               WHEN EXISTS (
-                 SELECT 1 FROM public.user_expertise ue
-                 WHERE ue.user_id = i.validated_by
-                   AND ue.taxon_id = ANY(
-                     SELECT array_prepend(t.id, t.ancestor_path)
-                     FROM public.taxa t WHERE t.id = i.taxon_id
-                   )
-               )
-               THEN 3.0
-               ELSE 1.0
-             END
-           ) AS score,
-           count(DISTINCT i.validated_by) AS validators
-    FROM   public.identifications i
-    WHERE  i.observation_id = p_observation_id
-      AND  i.taxon_id IS NOT NULL
-      AND  i.validated_by IS NOT NULL
-    GROUP BY i.taxon_id
-  )
-  SELECT taxon_id, score, validators
-    INTO winning_taxon, winning_score, validator_count
-    FROM weighted
-   ORDER BY score DESC
-   LIMIT 1;
-
-  IF winning_taxon IS NULL THEN RETURN; END IF;
-
-  -- Tie guard (existing behavior).
-  IF (
-    SELECT count(*) FROM (
-      SELECT i.taxon_id,
-             SUM(CASE
-                   WHEN EXISTS (
-                     SELECT 1 FROM public.user_expertise ue
-                     WHERE ue.user_id = i.validated_by
-                       AND ue.taxon_id = ANY(
-                         SELECT array_prepend(t.id, t.ancestor_path)
-                         FROM public.taxa t WHERE t.id = i.taxon_id
-                       )
-                   )
-                   THEN 3.0
-                   ELSE 1.0
-                 END) AS s
-      FROM public.identifications i
-      WHERE i.observation_id = p_observation_id
-        AND i.taxon_id IS NOT NULL
-        AND i.validated_by IS NOT NULL
-      GROUP BY i.taxon_id
-    ) sub
-    WHERE sub.s = winning_score
-  ) > 1 THEN
-    RETURN;  -- tie blocks promotion AND blocks karma awards
-  END IF;
-
-  -- Read previous research-grade state.
-  SELECT COALESCE(bool_or(is_research_grade), false)
-    INTO prev_research_grade
-    FROM public.identifications
-   WHERE observation_id = p_observation_id AND is_primary;
-
-  -- Promote if eligible.
-  IF winning_score >= 2.0 AND validator_count >= 2 THEN
-    UPDATE public.identifications
-       SET is_research_grade = true
-     WHERE observation_id = p_observation_id
-       AND taxon_id = winning_taxon
-       AND is_primary;
-    was_promoted := NOT prev_research_grade;
-  END IF;
-
-  -- Karma is only awarded when consensus actually crossed into research-grade
-  -- on this call. Repeat calls without a state change are no-ops.
-  IF NOT was_promoted THEN RETURN; END IF;
-
-  -- Determine the winning voter's expertise rank in the lineage of winning_taxon
-  -- (used to decide which losing voters got beaten by a deeper expert).
-  SELECT array_prepend(t.id, t.ancestor_path)
-    INTO v_obs_path
-    FROM public.taxa t
-   WHERE t.id = winning_taxon;
-
-  SELECT MIN(array_position(v_obs_path, ue.taxon_id))
-    INTO v_winner_rank
-    FROM public.identifications i
-    JOIN public.user_expertise ue ON ue.user_id = i.validated_by
-   WHERE i.observation_id = p_observation_id
-     AND i.taxon_id = winning_taxon
-     AND ue.taxon_id = ANY(v_obs_path);
-
-  -- For each distinct voter on this observation, award karma.
-  FOR v_voter IN
-    SELECT DISTINCT i.validated_by AS user_id, i.taxon_id, i.confidence
-    FROM   public.identifications i
-    WHERE  i.observation_id = p_observation_id
-      AND  i.validated_by IS NOT NULL
-  LOOP
-    IF v_voter.taxon_id = winning_taxon THEN
-      v_outcome := 'win';
-    ELSE
-      -- Loss only counts if SOME winning-side voter has a deeper expertise
-      -- in this lineage than this voter. Otherwise it was a peer disagreement
-      -- and we silently skip the karma update.
-      SELECT MIN(array_position(v_obs_path, ue.taxon_id))
-        INTO v_voter_rank
-        FROM public.user_expertise ue
-       WHERE ue.user_id = v_voter.user_id
-         AND ue.taxon_id = ANY(v_obs_path);
-
-      IF v_winner_rank IS NOT NULL
-         AND (v_voter_rank IS NULL OR v_winner_rank < v_voter_rank) THEN
-        v_outcome := 'loss';
-      ELSE
-        CONTINUE;
-      END IF;
-    END IF;
-
-    PERFORM public.award_karma(
-      v_voter.user_id,
-      p_observation_id,
-      winning_taxon,
-      v_outcome,
-      COALESCE(v_voter.confidence, 0.7)
-    );
-  END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
-GRANT EXECUTE ON FUNCTION public.recompute_consensus(uuid) TO service_role;
 
 -- ═════════════════════════════════════════════════════════════════════
 -- ADMIN CONSOLE FOUNDATION (PR1)
@@ -8579,9 +8328,11 @@ AS $$
   JOIN public.users u ON u.id = o.observer_id
   -- Public rows only. place_id is already assigned at public precision
   -- (observation_place_for), so every row linked here is public at the
-  -- place's size.
+  -- place's size. Members who hide from leaderboards are left out, as in
+  -- community_observers.
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
     AND NOT o.hidden AND o.obscure_level <> 'full'
+    AND NOT u.hide_from_leaderboards
   GROUP BY u.id, u.username, u.avatar_url
   ORDER BY obs_count DESC
   LIMIT p_limit;
@@ -12898,8 +12649,13 @@ DECLARE
   v_count int := 0;
 BEGIN
   IF NEW.slug IS NOT NULL AND NEW.slug != '' THEN RETURN NEW; END IF;
-  v_base := lower(regexp_replace(coalesce(NEW.name_es, NEW.name_en, 'list'), '[^a-z0-9]+', '-', 'g'));
-  v_base := trim(both '-' from v_base);
+  -- Lower case first, then accents to plain letters, so "Águilas de México"
+  -- becomes "aguilas-de-mexico". A name with nothing usable becomes "list".
+  -- Only new lists get a slug here; existing slugs are never rewritten.
+  v_base := lower(coalesce(nullif(btrim(NEW.name_es), ''), nullif(btrim(NEW.name_en), ''), ''));
+  v_base := translate(v_base, 'áàâäãåéèêëíìîïóòôöõøúùûüñçýÿ', 'aaaaaaeeeeiiiioooooouuuuncyy');
+  v_base := trim(both '-' from regexp_replace(v_base, '[^a-z0-9]+', '-', 'g'));
+  IF v_base = '' THEN v_base := 'list'; END IF;
   v_slug := v_base;
   LOOP
     EXIT WHEN NOT EXISTS (SELECT 1 FROM public.species_lists WHERE user_id = NEW.user_id AND slug = v_slug);
@@ -15358,6 +15114,193 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) TO service_role;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Predicates for the rest of the seeded catalogue (seed-badges.sql) whose
+-- data exists. Same contract: SETOF uuid of users eligible now; the
+-- award-badges Edge Function diffs against user_badges. Observations a
+-- moderator hid do not count. Invoker functions: only service_role (which
+-- bypasses RLS) may call them.
+-- Not here because the data does not exist yet: endemic_count (no
+-- per-state endemism), gbif_count (no record of what was published),
+-- helpful_comments (nothing marks a comment helpful), governance_completion
+-- (no courses).
+-- ─────────────────────────────────────────────────────────────────────
+
+-- nom059_any: a synced observation whose primary taxon is NOM-059 listed.
+CREATE OR REPLACE FUNCTION public.badge_eligible_nom059_any()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.observations o
+  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+  JOIN public.taxa t ON t.id = i.taxon_id
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND t.nom059_status IS NOT NULL;
+$$;
+
+-- endemic_first (region MX): a synced observation of a Mexican endemic.
+CREATE OR REPLACE FUNCTION public.badge_eligible_endemic_mx()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.observations o
+  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+  JOIN public.taxa t ON t.id = i.taxon_id
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND t.is_endemic_mexico;
+$$;
+
+-- habitat_count: at least p_threshold synced observations in p_habitat.
+CREATE OR REPLACE FUNCTION public.badge_eligible_habitat_count(p_habitat text, p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT o.observer_id
+  FROM public.observations o
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND o.habitat = p_habitat
+  GROUP BY o.observer_id
+  HAVING count(*) >= greatest(p_threshold, 1);
+$$;
+
+-- evidence_first: a synced observation with evidence_type p_evidence.
+CREATE OR REPLACE FUNCTION public.badge_eligible_evidence_first(p_evidence text)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.observations o
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND o.evidence_type = p_evidence;
+$$;
+
+-- validation_given_count: identifications suggested on at least
+-- p_threshold other people's synced observations (validated_by is who
+-- suggested; one per observation, uniq_id_obs_validator).
+CREATE OR REPLACE FUNCTION public.badge_eligible_validation_given(p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT i.validated_by
+  FROM public.identifications i
+  JOIN public.observations o ON o.id = i.observation_id
+  WHERE i.validated_by IS NOT NULL
+    AND i.validated_by <> o.observer_id
+    AND o.sync_status = 'synced' AND NOT o.hidden
+  GROUP BY i.validated_by
+  HAVING count(DISTINCT i.observation_id) >= greatest(p_threshold, 1);
+$$;
+
+-- follower_count: at least p_threshold accepted followers.
+CREATE OR REPLACE FUNCTION public.badge_eligible_follower_count(p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT f.followee_id
+  FROM public.follows f
+  WHERE f.status = 'accepted'
+  GROUP BY f.followee_id
+  HAVING count(*) >= greatest(p_threshold, 1);
+$$;
+
+-- night_count: at least p_threshold synced observations made between 20:00
+-- and 04:59 local: in the observer's time zone (users.timezone) when
+-- Postgres knows it, else in solar time at the observation's longitude (UTC
+-- + 4 min per degree east; users.timezone is unset for most people, and UTC
+-- would be the afternoon in Mexico). Without a zone or a location an
+-- observation does not count.
+CREATE OR REPLACE FUNCTION public.badge_eligible_night_count(p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT l.observer_id
+  FROM (
+    SELECT o.observer_id,
+           extract(hour FROM CASE WHEN z.name IS NOT NULL THEN o.observed_at AT TIME ZONE z.name
+             ELSE (o.observed_at AT TIME ZONE 'UTC') + make_interval(secs => ST_X(o.location::geometry) * 240)
+           END) AS local_hour
+    FROM public.observations o
+    JOIN public.users u ON u.id = o.observer_id
+    LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
+    WHERE o.sync_status = 'synced' AND NOT o.hidden
+      AND (z.name IS NOT NULL OR o.location IS NOT NULL)
+  ) l
+  WHERE l.local_hour >= 20 OR l.local_hour < 5
+  GROUP BY l.observer_id
+  HAVING count(*) >= greatest(p_threshold, 1);
+$$;
+
+-- event_participation: a synced observation inside a BioBlitz's area and
+-- time window, uploaded during it or within 7 days after (offline sync),
+-- so one backdated afterwards does not count.
+CREATE OR REPLACE FUNCTION public.badge_eligible_event_participation()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.events e
+  JOIN public.observations o
+    ON o.sync_status = 'synced' AND NOT o.hidden
+   AND o.observed_at >= e.starts_at AND o.observed_at <= e.ends_at
+   AND o.created_at  >= e.starts_at AND o.created_at  <= e.ends_at + interval '7 days'
+   AND ST_Covers(e.region_geojson, o.location)
+  WHERE e.kind = 'bioblitz';
+$$;
+
+-- event_top_decile: in a BioBlitz that has ended, among its participants
+-- the top 10 % (rounded up, ties included) by research-grade observations
+-- made in it; at least one is needed.
+CREATE OR REPLACE FUNCTION public.badge_eligible_event_top_decile()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH per_user AS (
+    SELECT e.id AS event_id, o.observer_id,
+           count(*) FILTER (WHERE i.is_research_grade) AS rg
+    FROM public.events e
+    JOIN public.observations o
+      ON o.sync_status = 'synced' AND NOT o.hidden
+     AND o.observed_at >= e.starts_at AND o.observed_at <= e.ends_at
+     AND o.created_at  >= e.starts_at AND o.created_at  <= e.ends_at + interval '7 days'
+     AND ST_Covers(e.region_geojson, o.location)
+    LEFT JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+    WHERE e.kind = 'bioblitz' AND e.ends_at < now()
+    GROUP BY e.id, o.observer_id
+  ), ranked AS (
+    SELECT observer_id, rg,
+           rank()   OVER (PARTITION BY event_id ORDER BY rg DESC) AS rk,
+           count(*) OVER (PARTITION BY event_id)                  AS n
+    FROM per_user
+  )
+  SELECT DISTINCT observer_id FROM ranked WHERE rg > 0 AND rk <= ceil(n * 0.1);
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_nom059_any()                    FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_endemic_mx()                    FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_habitat_count(text, integer)    FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_evidence_first(text)            FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_validation_given(integer)       FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_follower_count(integer)         FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_night_count(integer)            FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_event_participation()           FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_event_top_decile()              FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_nom059_any()                    TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_endemic_mx()                    TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_habitat_count(text, integer)    TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_evidence_first(text)            TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_validation_given(integer)       TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_follower_count(integer)         TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_night_count(integer)            TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_event_participation()           TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_event_top_decile()              TO service_role;
 
 -- recompute-user-stats (#713) refreshes its materialized views through this.
 -- REFRESH needs the view's owner, which service_role is not, hence DEFINER.

@@ -5,28 +5,17 @@
  * the badge yet, and inserts user_badges rows. Idempotent (UNIQUE constraint
  * on (user_id, badge_key) prevents double-awards).
  *
- * Implements rule_json predicate types from module 08:
- *   - kingdom_first
- *   - endemic_first
- *   - nom059_any
- *   - habitat_count
- *   - research_grade_count (with optional class)
- *   - endemic_count
- *   - species_count
- *   - kingdom_diversity
- *   - my_research_grade_count
- *   - validation_given_count
- *   - night_count
- *   - evidence_first
- *   - gbif_count                — stub: 0 until GBIF publish lands (v0.5)
- *   - event_participation       — stub: handled by the BioBlitz job
- *   - event_top_decile          — stub: handled by the BioBlitz job
- *   - governance_completion     — stub: requires a "courses" table (later)
- *   - helpful_comments
- *   - follower_count
- *   - streak                    — #701: user_streaks.current_days >= min_days
- *   - state_diversity           — #701: distinct state_province count >= min_states
- *   - midnight_observation      — #701: any obs between 00:00 and 04:59 UTC (easter egg)
+ * Evaluates every rule_json type in the seeded catalogue (seed-badges.sql),
+ * each through a badge_eligible_* SQL function that returns the users
+ * eligible now:
+ *   kingdom_first, research_grade_count (optional kingdom/class),
+ *   my_research_grade_count, species_count, kingdom_diversity, streak,
+ *   state_diversity, country_diversity, midnight_observation,
+ *   birthday_observation, nom059_any, endemic_first (MX), habitat_count,
+ *   evidence_first, validation_given_count, follower_count, night_count,
+ *   event_participation, event_top_decile.
+ * Types whose data does not exist yet evaluate to nobody (NO_DATA_YET);
+ * an unknown type is reported as a failed badge.
  */
 import { serve } from '@std/http/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -89,13 +78,50 @@ async function eligibleUserIds(db: SupabaseClient, badge: Badge): Promise<Eligib
       const t = r.threshold as number;
       return ids(await db.rpc('badge_eligible_country_diversity', { p_min: t }));
     }
-    // The remaining predicate types are stubbed — they'll come online with the
-    // matching feature (GBIF publish, BioBlitz scoring, comments helpful flag,
-    // governance courses). Returning empty is correct: nobody is eligible yet.
+    case 'nom059_any':
+      return ids(await db.rpc('badge_eligible_nom059_any'));
+    case 'endemic_first': {
+      // Only Mexico's endemism is recorded (taxa.is_endemic_mexico).
+      if ((r.region ?? 'MX') !== 'MX') return { ids: [] };
+      return ids(await db.rpc('badge_eligible_endemic_mx'));
+    }
+    case 'habitat_count':
+      return ids(await db.rpc('badge_eligible_habitat_count', {
+        p_habitat: r.habitat as string, p_threshold: r.threshold as number,
+      }));
+    case 'evidence_first':
+      return ids(await db.rpc('badge_eligible_evidence_first', { p_evidence: r.evidence as string }));
+    case 'my_research_grade_count':
+      // The observer's own observations that reached research grade, any taxon.
+      return ids(await db.rpc('badge_eligible_rg_count', {
+        p_kingdom: null, p_class: null, p_threshold: r.threshold as number,
+      }));
+    case 'validation_given_count':
+      return ids(await db.rpc('badge_eligible_validation_given', { p_threshold: r.threshold as number }));
+    case 'follower_count':
+      return ids(await db.rpc('badge_eligible_follower_count', { p_threshold: r.threshold as number }));
+    case 'night_count':
+      return ids(await db.rpc('badge_eligible_night_count', { p_threshold: r.threshold as number }));
+    case 'event_participation':
+      return ids(await db.rpc('badge_eligible_event_participation'));
+    case 'event_top_decile':
+      return ids(await db.rpc('badge_eligible_event_top_decile'));
     default:
-      return { ids: [] };
+      // Rule types whose data does not exist yet: nobody is eligible. Any
+      // other type is a badge this job cannot evaluate, reported as a failure
+      // rather than skipped in silence.
+      return NO_DATA_YET.has(type) ? { ids: [] } : { ids: [], failed: true };
   }
 }
+
+/**
+ * Seeded rule types with nothing to evaluate them on yet:
+ *   endemic_count         — no per-state endemism (only taxa.is_endemic_mexico)
+ *   gbif_count            — no record of which observations were published to GBIF
+ *   helpful_comments      — nothing marks a comment helpful (helpful_count is never written)
+ *   governance_completion — no courses or completions table
+ */
+export const NO_DATA_YET = new Set(['endemic_count', 'gbif_count', 'helpful_comments', 'governance_completion']);
 
 /**
  * 200 only when every badge was evaluated and awarded. A failed read,

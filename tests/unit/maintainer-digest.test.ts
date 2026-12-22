@@ -13,6 +13,7 @@ import {
   digestTitle,
   failedRunsByWorkflow,
   findPii,
+  FUNNEL_MIN_COHORT,
   isoWeekLabel,
   isoWeekStart,
   needsYou,
@@ -51,6 +52,7 @@ const FULL: DigestInput = {
   ai_accuracy_week: '2026-12-14',
   ai_accuracy: [{ source: 'plantnet', n: 60, n_exact: 45, exact_rate: 0.75 }],
   reports: { waiting: 4, oldest_waiting_days: 9 },
+  funnel: { all: { joined: 40, observed: 30, came_back: 10 }, recent: { joined: 8, observed: 4, came_back: 1 } },
   ops_alerts: { opened: 2, closed: 1, open_now: 1 },
   failed_runs: [{ workflow: 'Nightly Smoke Test', n: 3 }],
   heartbeat: { success: 27, failure: 1, other: 0 },
@@ -69,6 +71,7 @@ const NONE: DigestInput = {
   ai_accuracy_week: null,
   ai_accuracy: null,
   reports: null,
+  funnel: null,
   ops_alerts: null,
   failed_runs: null,
   heartbeat: null,
@@ -113,6 +116,9 @@ describe('renderDigest', () => {
     expect(body).toContain("- Owner's open PRs (1):\n  - #1280 feat: something (3 d)");
     expect(body).toContain('- Claude PRs awaiting review (1):\n  - #1296 fix(ops): lane work (1 d)');
     expect(body).toContain('  - #1100 build(deps): bump types/node from 22 to 24 (30 d)');
+    expect(body).toContain('| Created an account | 40 | 8 |');
+    expect(body).toContain('| Recorded a first observation | 30 (75%) | 4 (50%) |');
+    expect(body).toContain('| Came back and recorded another (a day or more later) | 10 (25%) | 1 (12.5%) |');
     expect(body).toContain('- User reports waiting: 4, oldest 9 d. Review them in the console: https://rastrum.org/en/console/flag-queue/');
     // Public issue, small community: no type, reason or weekly count that could point at someone.
     const line = body.split('\n').find((l) => l.includes('User reports'))!;
@@ -137,10 +143,24 @@ describe('renderDigest', () => {
     expect(body).toContain(`- Owner's open PRs: ${NO_DATA}`);
     expect(body).toContain(`- Claude PRs awaiting review: ${NO_DATA}`);
     expect(body).toContain(`- User reports: ${NO_DATA}`);
+    expect(body).toContain(`| Created an account | ${NO_DATA} | ${NO_DATA} |`);
+    expect(body).toContain(`| Recorded a first observation | ${NO_DATA} | ${NO_DATA} |`);
     expect(body).toMatch(/Dependabot PRs older than 14 days: no data/);
     // No digit in the data rows at all: nothing defaulted to 0.
     const data = body.split('\n').filter((l) => /^(\| (?!Metric|---)|- )/.test(l));
     expect(data.filter((l) => /\d/.test(l.replace(/14 days/, '')))).toEqual([]);
+  });
+
+  it('does not print what a handful of new accounts did next', () => {
+    const digest = (joined: number, observed: number) => renderDigest({
+      ...FULL, funnel: { all: { joined: 12, observed: 7, came_back: 4 }, recent: { joined, observed, came_back: 0 } },
+    }).body;
+    const few = digest(FUNNEL_MIN_COHORT - 1, 1);
+    expect(few).toContain('| Created an account | 12 | 4 |');
+    expect(few).toContain('| Recorded a first observation | 7 (58.3%) | too few to show |');
+    expect(few).toContain('| Came back and recorded another (a day or more later) | 4 (33.3%) | too few to show |');
+    expect(digest(FUNNEL_MIN_COHORT, 1)).toContain('| Recorded a first observation | 7 (58.3%) | 1 (20%) |');
+    expect(digest(0, 0)).toContain('| Recorded a first observation | 7 (58.3%) | – |');
   });
 
   it('tells a real zero from no data', () => {
@@ -216,6 +236,20 @@ describe('parsers keep only aggregates', () => {
     expect(parseDbSection({ ...doc, ids_by_source_kingdom: [{ source: 'plantnet', kingdom: 'Plantae', n: -1 }] }).ids_by_source_kingdom).toBeNull();
     const w = parseDbSection({ ...doc, weeks: [{ ...FULL.weeks![0], observations: '12a' }, ...FULL.weeks!.slice(1)] }).weeks!;
     expect(w[0].observations).toBeNull();
+  });
+
+  it('reads the funnel, and rejects one whose steps do not add up', () => {
+    const all = { joined: 12, observed: 7, came_back: 4 };
+    const recent = { joined: 2, observed: 1, came_back: 0 };
+    expect(parseDbSection({ ...doc, funnel: { all, recent, ids: ['x'] } }).funnel).toEqual({ all, recent });
+    expect(parseDbSection(doc).funnel).toBeNull();
+    for (const bad of [
+      { all: { ...all, observed: 13 }, recent },
+      { all: { ...all, came_back: 8 }, recent },
+      { all, recent: { ...recent, joined: 13 } },
+      { all: { ...all, joined: '12a' }, recent },
+      { all },
+    ]) expect(parseDbSection({ ...doc, funnel: bad }).funnel).toBeNull();
   });
 
   it('reads only the waiting total and the oldest age of reports, and rejects malformed ones', () => {

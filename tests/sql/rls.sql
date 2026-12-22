@@ -4275,6 +4275,40 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+
+-- Test leaderboard-optout-1: place_top_observers() leaves out members who
+-- hide from leaderboards, as community_observers does, for anyone asking.
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+  ('a6000000-0000-0000-0000-00000000d002', 'a6000000-0000-0000-0000-0000000000a2', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced'),
+  ('a6000000-0000-0000-0000-00000000d003', 'a6000000-0000-0000-0000-0000000000a2', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced');
+UPDATE public.observations SET place_id = 'a6000000-0000-0000-0000-0000000000f1', hidden = false, obscure_level = 'none'
+ WHERE id IN ('a6000000-0000-0000-0000-00000000d002', 'a6000000-0000-0000-0000-00000000d003');
+UPDATE public.users SET hide_from_leaderboards = true WHERE id = 'a6000000-0000-0000-0000-0000000000a2';
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF (SELECT array_agg(user_id ORDER BY user_id) FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5))
+     IS DISTINCT FROM ARRAY['a6000000-0000-0000-0000-0000000000a1'::uuid] THEN
+    RAISE EXCEPTION 'FAIL [leaderboard-optout-1]: anon sees a member who hides from leaderboards in place_top_observers';
+  END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF (SELECT array_agg(user_id ORDER BY user_id) FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5))
+     IS DISTINCT FROM ARRAY['a6000000-0000-0000-0000-0000000000a1'::uuid] THEN
+    RAISE EXCEPTION 'FAIL [leaderboard-optout-1]: a signed-in member sees one who hides from leaderboards in place_top_observers';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = 'a6000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [leaderboard-optout-1]: community_observers lists a member who hides from leaderboards';
+  END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;
 
 -- ════════════════════════════════════════════════════════════════════════
