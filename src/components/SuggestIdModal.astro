@@ -113,6 +113,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getMyProfile } from '../lib/my-profile';
   import { microcopyForVote, type Bucket } from '../lib/karma';
+  import { belowKarmaGate } from '../lib/karma-gate';
 
   const modal = document.getElementById('suggest-id-modal') as HTMLElement | null;
   const form  = document.getElementById('suggest-id-form') as HTMLFormElement | null;
@@ -227,7 +228,7 @@ const v = (tr as unknown as { validation: Record<string, string> }).validation;
         if (gateErr || uErr) { karmaGateEl.classList.add('hidden'); return; }
         const minKarma = Number((gate as { min_karma?: number } | null)?.min_karma ?? 0);
         const karma = (u as { karma_total?: number } | null)?.karma_total ?? 0;
-        if (karma < minKarma) {
+        if (belowKarmaGate(minKarma, karma)) {
           karmaGateEl.textContent = karmaGateValidateMsg.replace('{min_karma}', String(minKarma));
           karmaGateEl.classList.remove('hidden');
         } else {

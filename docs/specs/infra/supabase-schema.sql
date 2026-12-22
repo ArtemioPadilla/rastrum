@@ -969,6 +969,8 @@ DECLARE
     'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
     'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
+  v_expert_applications_insert CONSTANT text[] := ARRAY[
+    'user_id', 'taxa', 'credentials', 'institution', 'orcid'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
   -- percentile pair.
   v_no_client_select CONSTANT text[] := ARRAY[
@@ -986,7 +988,8 @@ BEGIN
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
       ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
       ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
-      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
+      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert),
+      ('expert_applications', 'INSERT', 'authenticated', v_expert_applications_insert)
     ) AS t(tbl, priv, roles, cols)
   LOOP
     CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
@@ -2182,7 +2185,13 @@ CREATE POLICY "expert_apps_read_own" ON public.expert_applications
 -- regular users by design. The admin read policy lives in the admin-console
 -- foundation block at the bottom of this file (after has_role() is defined).
 
-GRANT SELECT, INSERT ON public.expert_applications TO authenticated;
+GRANT SELECT ON public.expert_applications TO authenticated;
+-- An application is written by its applicant with what the form asks for;
+-- status, reviewer and dates are the review's, set by the admin function.
+-- Revoking the table-wide INSERT also drops column grants, so re-grant.
+REVOKE INSERT ON public.expert_applications FROM anon, authenticated;
+GRANT INSERT (user_id, taxa, credentials, institution, orcid)
+  ON public.expert_applications TO authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────
 -- API usage log (v1.0.x — `plantnet-quota-monitor`)
@@ -8258,7 +8267,7 @@ CREATE TABLE IF NOT EXISTS public.places (
   h3_cells        text[],
   h3_resolution   int,
   source          text NOT NULL
-                  CHECK (source IN ('wdpa','user','auto_h3','nominatim')),
+                  CHECK (source IN ('conanp','wdpa','user','auto_h3','nominatim')),
   source_id       text,
   country_code    text,
   state_province  text,
@@ -8272,6 +8281,14 @@ CREATE TABLE IF NOT EXISTS public.places (
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- 'conanp': Mexico's federal protected areas (scripts/import-conanp.ts).
+-- 'wdpa' stays allowed for rows labelled before 2026-12.
+ALTER TABLE public.places DROP CONSTRAINT IF EXISTS places_source_check;
+ALTER TABLE public.places ADD CONSTRAINT places_source_check
+  CHECK (source IN ('conanp','wdpa','user','auto_h3','nominatim'));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_places_conanp_source_id
+  ON public.places(source_id) WHERE source = 'conanp';
 
 CREATE INDEX IF NOT EXISTS idx_places_geometry  ON public.places USING GIST(geometry);
 CREATE INDEX IF NOT EXISTS idx_places_h3_cells  ON public.places USING GIN(h3_cells);
@@ -8515,6 +8532,45 @@ CREATE TRIGGER observation_place_left_trigger
   FOR EACH ROW
   EXECUTE FUNCTION public.observation_place_left();
 
+-- The public counts of each place (cron 'refresh-place-stats', and the
+-- protected-areas import). Hidden observations do not count, as in the
+-- place RPCs below; a place its last observation left goes back to zero.
+CREATE OR REPLACE FUNCTION public.refresh_place_stats()
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH s AS (
+    SELECT place_id,
+           count(*)::int                         AS obs_count,
+           count(DISTINCT primary_taxon_id)::int AS species_count,
+           count(DISTINCT observer_id)::int      AS observer_count,
+           min(observed_at)                      AS first_obs_at,
+           max(observed_at)                      AS last_obs_at
+      FROM public.observations
+     WHERE sync_status = 'synced' AND NOT hidden AND place_id IS NOT NULL
+     GROUP BY place_id
+  ), changed AS (
+    UPDATE public.places p
+       SET obs_count      = coalesce(n.obs_count, 0),
+           species_count  = coalesce(n.species_count, 0),
+           observer_count = coalesce(n.observer_count, 0),
+           first_obs_at   = n.first_obs_at,
+           last_obs_at    = n.last_obs_at,
+           updated_at     = now()
+      FROM (SELECT pl.id, s.* FROM public.places pl LEFT JOIN s ON s.place_id = pl.id) n
+     WHERE p.id = n.id
+       AND (p.obs_count, p.species_count, p.observer_count, p.first_obs_at, p.last_obs_at)
+           IS DISTINCT FROM
+           (coalesce(n.obs_count, 0), coalesce(n.species_count, 0), coalesce(n.observer_count, 0), n.first_obs_at, n.last_obs_at)
+    RETURNING 1
+  )
+  SELECT count(*)::int FROM changed;
+$$;
+REVOKE EXECUTE ON FUNCTION public.refresh_place_stats() FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.refresh_place_stats() TO service_role;
+
 -- ── M-Loc-3: Place detail RPCs ────────────────────────────────────────────────
 
 CREATE OR REPLACE FUNCTION public.place_top_species(
@@ -8571,6 +8627,18 @@ AS $$
   LIMIT p_limit;
 $$;
 
+-- A place's outline for a map: detail finer than 1/2000 of its size is
+-- not visible when the whole place is in view, and some outlines have tens
+-- of thousands of points. Assignment always uses the full outline.
+CREATE OR REPLACE FUNCTION public.place_outline(p_geometry geography)
+RETURNS json
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT ST_AsGeoJSON(ST_SimplifyPreserveTopology(g, greatest(ST_XMax(g) - ST_XMin(g), ST_YMax(g) - ST_YMin(g)) / 2000), 6)::json
+    FROM (SELECT p_geometry::geometry AS g) x;
+$$;
+
 CREATE OR REPLACE FUNCTION public.place_geojson_by_slug(p_slug text)
 RETURNS json
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
@@ -8581,7 +8649,7 @@ AS $$
       country_code, state_province, description,
       obs_count, species_count, observer_count,
       first_obs_at, last_obs_at,
-      ST_AsGeoJSON(geometry)::json AS geometry_geojson,
+      public.place_outline(geometry) AS geometry_geojson,
       ST_AsGeoJSON(ST_Centroid(geometry::geometry))::json AS centroid_geojson
     FROM public.places
     WHERE slug = p_slug
@@ -8606,7 +8674,7 @@ AS $$
   FROM (
     SELECT json_build_object(
       'type',       'Feature',
-      'geometry',   ST_AsGeoJSON(geometry)::json,
+      'geometry',   public.place_outline(geometry),
       'properties', json_build_object(
         'id',            id,
         'slug',          slug,
@@ -14031,7 +14099,7 @@ INSERT INTO public.karma_thresholds (privilege, min_karma, description_en, descr
 VALUES
   ('validation_suggest', 0,    'Suggest species IDs on others'' observations',
                                 'Sugerir identificaciones de especie en observaciones ajenas'),
-  ('expert_application', 1000, 'Apply for expert status in a taxon group',
+  ('expert_application', 0,    'Apply for expert status in a taxon group',
                                 'Solicitar estatus de experto en un grupo taxonómico')
 ON CONFLICT (privilege) DO NOTHING;
 
@@ -14039,11 +14107,18 @@ ON CONFLICT (privilege) DO NOTHING;
 -- Only the old seed value moves; any other value an operator sets stays.
 UPDATE public.karma_thresholds SET min_karma = 0
  WHERE privilege = 'validation_suggest' AND min_karma = 100;
+-- Applying to be an expert needs no karma: the owner reviews every
+-- application. As above, only the old seed value moves.
+UPDATE public.karma_thresholds SET min_karma = 0
+ WHERE privilege = 'expert_application' AND min_karma = 1000;
 -- Reporting is a safety feature and is never gated on karma (see
 -- reports_owner_write below), so it has no threshold.
 DELETE FROM public.karma_thresholds WHERE privilege = 'observation_flag';
 
 -- Helper function: check if a user has a privilege by karma.
+-- A threshold of 0 means no karma gate at all: karma can go below zero
+-- (identifications the community overturns take it back), and that must
+-- not lock anyone out of a privilege that has no minimum.
 CREATE OR REPLACE FUNCTION public.has_karma_privilege(
   p_uid       uuid,
   p_privilege text
@@ -14051,7 +14126,7 @@ CREATE OR REPLACE FUNCTION public.has_karma_privilege(
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp AS $$
   SELECT COALESCE((
-    SELECT u.karma_total >= kt.min_karma
+    SELECT kt.min_karma <= 0 OR u.karma_total >= kt.min_karma
       FROM public.users u
       JOIN public.karma_thresholds kt ON kt.privilege = p_privilege
      WHERE u.id = p_uid
@@ -14099,6 +14174,31 @@ CREATE POLICY "expert_apps_insert_own" ON public.expert_applications
     user_id = auth.uid()
     AND public.has_karma_privilege(auth.uid(), 'expert_application')
   );
+
+-- With no karma minimum, one account could file applications without end.
+-- One pending at a time and at most 3 in 30 days; the advisory lock makes
+-- two inserts at once count each other.
+CREATE OR REPLACE FUNCTION public.expert_application_limit()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('expert_application:' || NEW.user_id::text, 0));
+  IF EXISTS (SELECT 1 FROM public.expert_applications
+              WHERE user_id = NEW.user_id AND status = 'pending') THEN
+    RAISE EXCEPTION 'an expert application is already pending' USING ERRCODE = 'unique_violation';
+  END IF;
+  IF (SELECT count(*) FROM public.expert_applications
+       WHERE user_id = NEW.user_id AND created_at > now() - interval '30 days') >= 3 THEN
+    RAISE EXCEPTION 'too many expert applications in 30 days' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS expert_application_limit_trigger ON public.expert_applications;
+CREATE TRIGGER expert_application_limit_trigger
+  BEFORE INSERT ON public.expert_applications
+  FOR EACH ROW EXECUTE FUNCTION public.expert_application_limit();
 
 
 -- #932: one-time backfill of rarity_tier from observation counts
@@ -15004,6 +15104,7 @@ BEGIN
     'public.observation_project_for(uuid,text,geography)',
     'public.observation_project_allowed(uuid,uuid,text,geography)',
     'public.prune_orphan_auto_places(uuid)',
+    'public.refresh_place_stats()',
     'public.digest_unsubscribe(uuid)',
     'public.digest_followee_observations(uuid,integer)',
     'public.add_karma_simple(uuid,numeric,text)',

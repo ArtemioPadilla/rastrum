@@ -115,6 +115,14 @@ describe('early narrowing lists equal the late grants', () => {
     }
   });
 
+  it('expert_applications INSERT: what the form sends, never the review', () => {
+    expect(sorted(earlyArray('v_expert_applications_insert')))
+      .toEqual(sorted(union(lateColumnGrants('INSERT', 'expert_applications', 'authenticated'))));
+    for (const reviewOnly of ['id', 'status', 'reviewer_id', 'reviewer_note', 'reviewed_at', 'created_at']) {
+      expect(earlyArray('v_expert_applications_insert')).not.toContain(reviewOnly);
+    }
+  });
+
   it('objects without RLS: early revokes exactly the privilege the late block revokes', () => {
     const lateRevokes = (priv: string) => [...sql.slice(EARLY_END).matchAll(new RegExp(
       `REVOKE\\s+${priv}\\s+ON\\s+public\\.([a-z0-9_]+)\\s+FROM\\s+[^;]*\\b(?:anon|authenticated)\\b[^;]*;`, 'g'))]
@@ -151,7 +159,7 @@ const RLS_GATED: Record<string, string> = {
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
   const earlyObjects = new Set([
-    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files',
+    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'expert_applications',
     ...earlyArray('v_no_client_select'), ...earlyArray('v_no_client_all'),
   ]);
 
