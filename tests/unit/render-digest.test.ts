@@ -123,19 +123,21 @@ describe('renderDigest — empty follower_obs', () => {
 // ---------------------------------------------------------------------------
 
 describe('renderDigest — unsubscribe link', () => {
-  it('includes PLACEHOLDER token in HTML unsubscribe link (EN)', () => {
+  // The link carries the user id and a PLACEHOLDER token (weekly-digest
+  // swaps in the signed one) and lands on the locale's unsubscribe page.
+  it('includes uid + PLACEHOLDER token in the HTML link (EN, & escaped)', () => {
     const { html } = renderDigest(baseData);
-    expect(html).toContain('https://rastrum.org/en/unsubscribe?token=PLACEHOLDER');
+    expect(html).toContain('href="https://rastrum.org/en/unsubscribe/?uid=user-1&amp;token=PLACEHOLDER"');
   });
 
-  it('includes PLACEHOLDER token in text unsubscribe link (EN)', () => {
+  it('includes uid + PLACEHOLDER token in the text link (EN)', () => {
     const { text } = renderDigest(baseData);
-    expect(text).toContain('https://rastrum.org/en/unsubscribe?token=PLACEHOLDER');
+    expect(text).toContain('https://rastrum.org/en/unsubscribe/?uid=user-1&token=PLACEHOLDER');
   });
 
-  it('uses /es/ path for Spanish users', () => {
+  it('uses the Spanish page for Spanish users', () => {
     const { html } = renderDigest(esData);
-    expect(html).toContain('https://rastrum.org/es/unsubscribe?token=PLACEHOLDER');
+    expect(html).toContain('https://rastrum.org/es/cancelar-suscripcion/?uid=');
   });
 });
 

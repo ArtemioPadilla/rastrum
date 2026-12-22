@@ -108,6 +108,7 @@
 | `profileImportCameraTrap` | /en/profile/import/camera-trap | /es/perfil/importar/camara-trampa | authed | R+W | — | 2026-05-17 |  |
 | `profileLists` | /en/profile/lists | /es/perfil/listas | authed | R+W | — | never |  |
 | `profileNotifications` | /en/profile/notifications | /es/perfil/notificaciones | authed | R | — | 2026-05-17 |  |
+| `unsubscribe` | /en/unsubscribe | /es/cancelar-suscripcion | anon | R+W | unsubscribe.spec.ts | 2026-12-22 |  |
 | `profileObservations` | /en/profile/observations | /es/perfil/observaciones | authed | R | — | 2026-05-17 |  |
 | `profileObservationsLocal` | /en/profile/observations/local | /es/perfil/observaciones/local | anon | R | — | never |  |
 | `profileSettings` | /en/profile/settings | /es/perfil/ajustes | authed | R | — | 2026-05-17 |  |
