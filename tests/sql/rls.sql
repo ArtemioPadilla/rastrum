@@ -2517,7 +2517,8 @@ END $$;
 
 -- Test my-profile-2: it returns exactly the users columns anon may not read
 -- (plus id), so the owner can read everything the table grants withhold.
--- Except display_name: signed-in members read it from the table (auth-users-1).
+-- Except display_name: names come through member_name(s)(), the caller's own
+-- included.
 DO $$
 DECLARE
   outs text[];
@@ -2628,7 +2629,7 @@ END $$;
 DO $$
 DECLARE
   granted CONSTANT text[] := ARRAY[
-    'id','username','display_name','bio','avatar_url','region_primary','country_code',
+    'id','username','bio','avatar_url','region_primary','country_code',
     'joined_at','is_expert','expert_taxa','credentialed_researcher','karma_total',
     'karma_updated_at','observation_count','species_count','obs_count_7d','obs_count_30d',
     'last_observation_at','follower_count','following_count','profile_public',
@@ -2672,9 +2673,21 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   -- Other users' public columns still read; own private ones via the RPC.
-  PERFORM display_name FROM public.karma_leaderboard_30d LIMIT 1;
-  PERFORM id, username, display_name, centroid_geog, observer_license
+  PERFORM user_id, username, avatar_url, karma_30d FROM public.karma_leaderboard_30d LIMIT 1;
+  PERFORM id, username, centroid_geog, observer_license
      FROM public.users WHERE id = 'a2000000-0000-0000-0000-0000000000b2';
+  -- Names come through member_name(s)(), which apply each member's setting:
+  -- not from the table or the leaderboard, the caller's own included.
+  BEGIN
+    PERFORM display_name FROM public.users WHERE id = 'a2000000-0000-0000-0000-0000000000a1';
+    RAISE EXCEPTION 'FAIL [auth-users-2]: authenticated read users.display_name';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM display_name FROM public.karma_leaderboard_30d LIMIT 1;
+    RAISE EXCEPTION 'FAIL [auth-users-2]: authenticated read karma_leaderboard_30d.display_name';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   IF NOT EXISTS (SELECT 1 FROM public.get_my_profile() WHERE id = 'a2000000-0000-0000-0000-0000000000a1') THEN
     RAISE EXCEPTION 'FAIL [auth-users-2]: get_my_profile() lost the caller''s row';
   END IF;
