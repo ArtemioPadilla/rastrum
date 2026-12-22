@@ -33,8 +33,8 @@ export const appealRejectHandler: ActionHandler<Payload> = {
       .eq('id', payload.appeal_id);
     if (appealErr) throw new Error(`appeal.reject: update failed: ${appealErr.message}`);
 
-    try {
-      await admin.from('notifications').insert({
+    // The action is done; a missing notification is logged, not fatal.
+    const { error: notifErr } = await admin.from('notifications').insert({
         user_id: appeal.appellant_id,
         kind: 'appeal_rejected',
         payload: {
@@ -43,9 +43,7 @@ export const appealRejectHandler: ActionHandler<Payload> = {
           reviewer_note: payload.reviewer_note ?? reason,
         },
       });
-    } catch (notifErr) {
-      console.warn('[appeal.reject] notification insert failed:', notifErr);
-    }
+    if (notifErr) console.warn(`[appeal.reject] notification insert failed (${notifErr.code ?? 'no code'})`);
 
     return {
       before: { status: 'pending' },

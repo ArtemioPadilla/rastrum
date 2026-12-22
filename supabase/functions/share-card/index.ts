@@ -41,13 +41,14 @@ export async function handler(req: Request): Promise<Response> {
   const obsId = url.searchParams.get('obs_id') ?? url.searchParams.get('id');
   const format = url.searchParams.get('format') ?? 'html';   // html | svg
   if (!obsId) return new Response('Missing obs_id', { status: 400, headers: CORS_HEADERS });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(obsId)) return new Response('Not found', { status: 404, headers: CORS_HEADERS });
 
   const sUrl = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!sUrl || !role) return new Response('Function not configured', { status: 500, headers: CORS_HEADERS });
   const db = createClient(sUrl, role);
 
-  const { data: obs } = await db
+  const { data: obs, error: obsErr } = await db
     .from('observations')
     .select(`
       id, observed_at, obscure_level, state_province, habitat,
@@ -58,6 +59,8 @@ export async function handler(req: Request): Promise<Response> {
     .eq('identifications.is_primary', true)
     .maybeSingle();
 
+  // A failed read is not a missing observation (a 404 would be cached).
+  if (obsErr) return new Response('Read failed', { status: 500, headers: CORS_HEADERS });
   if (!obs) return new Response('Not found', { status: 404, headers: CORS_HEADERS });
   if (obs.obscure_level === 'full') return new Response('Not found', { status: 404, headers: CORS_HEADERS });
 

@@ -143,16 +143,18 @@ export async function maybeNotifyThreshold(
     throw new Error(`notification idempotency insert failed: ${insErr.message}`);
   }
 
-  const { data: ctx } = await supabase
+  const { data: ctx, error: ctxErr } = await supabase
     .from('sponsorships')
     .select('sponsor_id, beneficiary_id, monthly_call_cap')
     .eq('id', sponsorshipId)
     .single();
+  if (ctxErr) throw new Error(`threshold email: sponsorship read failed (${ctxErr.code ?? 'no code'})`);
   if (!ctx) return;
   const sCtx = ctx as { sponsor_id: string; beneficiary_id: string; monthly_call_cap: number };
 
-  const { data: sponsor }     = await supabase.from('users').select('id,email,display_name,username').eq('id', sCtx.sponsor_id).single();
-  const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', sCtx.beneficiary_id).single();
+  const { data: sponsor, error: sponsorErr }         = await supabase.from('users').select('id,email,display_name,username').eq('id', sCtx.sponsor_id).single();
+  const { data: beneficiary, error: beneficiaryErr } = await supabase.from('users').select('username,display_name').eq('id', sCtx.beneficiary_id).single();
+  if (sponsorErr || beneficiaryErr) throw new Error(`threshold email: user read failed (${(sponsorErr ?? beneficiaryErr)?.code ?? 'no code'})`);
   if (!sponsor || !beneficiary) return;
 
   const sponsorEmail = (sponsor as { email?: string | null }).email;
@@ -215,14 +217,15 @@ export async function autoPauseSponsorship(
   reason: string,
   beneficiaryId: string,
 ): Promise<void> {
-  await supabase.from('sponsorships').update({
+  const { error: pauseErr } = await supabase.from('sponsorships').update({
     status:        'paused',
     paused_reason: reason,
     paused_at:     new Date().toISOString(),
     updated_at:    new Date().toISOString(),
   }).eq('id', sponsorshipId);
+  if (pauseErr) throw new Error(`auto-pause failed (${pauseErr.code ?? 'no code'})`);
 
-  await supabase.from('admin_audit').insert({
+  const { error: auditErr } = await supabase.from('admin_audit').insert({
     actor_id:    beneficiaryId,
     op:          'ai_sponsorship_pause',
     target_type: 'sponsorship',
@@ -230,14 +233,18 @@ export async function autoPauseSponsorship(
     reason,
     after:       { status: 'paused', source: 'edge_function:identify' },
   });
+  // The pause is done; the three-strike count reads these rows, so a missing one is logged.
+  if (auditErr) console.warn(`[sponsorship] auto-pause audit insert failed (${auditErr.code ?? 'no code'})`);
 
   try {
-    const { data: spons } = await supabase
+    const { data: spons, error: sponsErr } = await supabase
       .from('sponsorships').select('sponsor_id, beneficiary_id').eq('id', sponsorshipId).single();
+    if (sponsErr) throw new Error(`auto-pause email: sponsorship read failed (${sponsErr.code ?? 'no code'})`);
     if (!spons) return;
     const s = spons as { sponsor_id: string; beneficiary_id: string };
-    const { data: sponsor }     = await supabase.from('users').select('email,display_name,username').eq('id', s.sponsor_id).single();
-    const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', s.beneficiary_id).single();
+    const { data: sponsor, error: sponsorErr }         = await supabase.from('users').select('email,display_name,username').eq('id', s.sponsor_id).single();
+    const { data: beneficiary, error: beneficiaryErr } = await supabase.from('users').select('username,display_name').eq('id', s.beneficiary_id).single();
+    if (sponsorErr || beneficiaryErr) throw new Error(`auto-pause email: user read failed (${(sponsorErr ?? beneficiaryErr)?.code ?? 'no code'})`);
     if (!sponsor || !beneficiary) return;
     const sponsorEmail = (sponsor as { email?: string | null }).email;
     if (!sponsorEmail) return;
@@ -257,5 +264,8 @@ export async function autoPauseSponsorship(
 </body></html>`;
     const text = `${sponsorDisplay},\n\nWe auto-paused your sponsorship of @${beneficiaryHandle} because of: ${reason}\n\nReactivate or revoke at https://rastrum.org/en/profile/sponsoring/`;
     await sendCountedEmail(supabase, 'identify', { to: sponsorEmail, subject, html, text });
-  } catch { /* best-effort */ }
+  } catch (e) {
+    // Best effort: the pause is done; the email is not sent.
+    console.warn(`[sponsorship] auto-pause email not sent: ${e instanceof Error ? e.message : 'unknown'}`);
+  }
 }

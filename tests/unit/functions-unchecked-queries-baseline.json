@@ -1,0 +1,21 @@
+{
+  "supabase/functions/admin/handlers/badge-award-manual.ts": 2,
+  "supabase/functions/admin/handlers/badge-revoke.ts": 1,
+  "supabase/functions/admin/handlers/comment-hide.ts": 2,
+  "supabase/functions/admin/handlers/comment-lock.ts": 2,
+  "supabase/functions/admin/handlers/comment-unhide.ts": 2,
+  "supabase/functions/admin/handlers/comment-unlock.ts": 2,
+  "supabase/functions/admin/handlers/observation-hide.ts": 1,
+  "supabase/functions/admin/handlers/observation-license-override.ts": 2,
+  "supabase/functions/admin/handlers/observation-obscure.ts": 2,
+  "supabase/functions/admin/handlers/observation-unhide.ts": 1,
+  "supabase/functions/admin/handlers/pool-approve.ts": 1,
+  "supabase/functions/admin/handlers/report-dismiss.ts": 2,
+  "supabase/functions/admin/handlers/report-resolve.ts": 1,
+  "supabase/functions/admin/handlers/report-triage.ts": 2,
+  "supabase/functions/admin/handlers/role-grant.ts": 2,
+  "supabase/functions/admin/handlers/role-revoke.ts": 2,
+  "supabase/functions/admin/handlers/user-ban.ts": 1,
+  "supabase/functions/admin/handlers/user-unban.ts": 2,
+  "supabase/functions/generate-wrapped/index.ts": 6
+}
