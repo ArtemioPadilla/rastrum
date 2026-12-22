@@ -50,6 +50,7 @@ const tr = t(lang);
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { formatTimeAgo } from '../lib/social';
+  import { memberNames } from '../lib/member-name';
 
   type ActivityRow = {
     id: string;
@@ -149,14 +150,15 @@ const tr = t(lang);
     const authorIds = Array.from(new Set(rows.map(r => r.actor_id)));
     const { data: usersData } = await supabase
       .from('users')
-      .select('id, username, display_name, avatar_url')
+      .select('id, username, avatar_url')
       .in('id', authorIds);
+    const authorNames = await memberNames(authorIds);
     const authors: Record<string, Author> = {};
     for (const u of usersData ?? []) {
       authors[u.id as string] = {
         id: u.id as string,
         username: u.username as string | null,
-        display_name: u.display_name as string | null,
+        display_name: authorNames.get(u.id as string) ?? null,
         avatar_url: u.avatar_url as string | null,
       };
     }

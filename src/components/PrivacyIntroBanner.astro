@@ -22,6 +22,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
 
 <aside
   id="privacy-intro-banner"
+  data-label-action-error={tr.common.action_error}
   class="hidden rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-4 mb-6"
   role="region"
   aria-labelledby="privacy-intro-banner-title"
@@ -39,6 +40,8 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { PRIVACY_PRESETS } from '../lib/profile-widgets';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
+  import { logLoadFailure } from '../lib/load-error';
+  import { showToast } from '../lib/toast';
 
   async function init() {
     const banner = document.getElementById('privacy-intro-banner');
@@ -55,10 +58,12 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
     document.getElementById('privacy-intro-dismiss')?.addEventListener('click', async () => {
       banner.classList.add('hidden');
       try {
-        await supabase
+        const { error } = await supabase
           .from('users')
           .update({ dismissed_privacy_intro_at: new Date().toISOString() })
           .eq('id', user.id);
+        // Not saved: the banner shows again next time; nothing else.
+        if (error) { logLoadFailure('privacy intro dismiss', error); return; }
         invalidateMyProfile();
       } catch { /* env not configured / column missing — best-effort */ }
     });
@@ -66,13 +71,21 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
     document.getElementById('privacy-intro-default')?.addEventListener('click', async () => {
       banner.classList.add('hidden');
       try {
-        await supabase
+        const { error } = await supabase
           .from('users')
           .update({
             profile_privacy: PRIVACY_PRESETS.researcher,
             dismissed_privacy_intro_at: new Date().toISOString(),
           })
           .eq('id', user.id);
+        // The person chose these settings: if they weren't saved, say so and
+        // keep the banner, so they can try again.
+        if (error) {
+          logLoadFailure('privacy intro defaults', error);
+          banner.classList.remove('hidden');
+          showToast({ message: banner.dataset.labelActionError ?? '', variant: 'error' });
+          return;
+        }
         invalidateMyProfile();
       } catch { /* column may not exist if v1.2.0 hasn't landed yet */ }
     });

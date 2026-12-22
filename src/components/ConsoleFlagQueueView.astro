@@ -141,6 +141,7 @@ const tr = t(lang);
 />
 
 <script>
+  import { memberNames } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -159,7 +160,7 @@ const tr = t(lang);
     note: string | null;
     status: string;
     created_at: string;
-    users: { username: string | null; display_name: string | null } | null;
+    users: { username: string | null } | null;
   };
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
@@ -212,7 +213,7 @@ const tr = t(lang);
 
     let query = supabase
       .from('reports')
-      .select('id, reporter_id, target_type, target_id, reason, note, status, created_at, users(username, display_name)')
+      .select('id, reporter_id, target_type, target_id, reason, note, status, created_at, users(username)')
       .order('created_at', { ascending: true })
       .limit(100);
 
@@ -349,13 +350,13 @@ const tr = t(lang);
       if (r.target_type === 'observation') {
         const { data, error } = await supabase
           .from('observations')
-          .select('id, observed_at, state_province, users:observer_id(username, display_name), identifications(scientific_name, is_primary)')
+          .select('id, observed_at, state_province, users:observer_id(username), identifications(scientific_name, is_primary)')
           .eq('id', r.target_id)
           .maybeSingle();
         if (error) throw error;
         const obs = data as unknown as {
           id: string; observed_at: string | null; state_province: string | null;
-          users: { username: string | null; display_name: string | null } | null;
+          users: { username: string | null } | null;
           identifications: { scientific_name: string | null; is_primary: boolean }[] | null;
         } | null;
         if (obs) {
@@ -419,13 +420,14 @@ const tr = t(lang);
       } else if (r.target_type === 'user') {
         const { data, error } = await supabase
           .from('users')
-          .select('username, display_name, avatar_url')
+          .select('username, avatar_url')
           .eq('id', r.target_id)
           .maybeSingle();
         if (error) throw error;
-        const u = data as unknown as { username: string | null; display_name: string | null; avatar_url: string | null } | null;
+        const u = data as unknown as { username: string | null; avatar_url: string | null } | null;
         if (u) {
-          title = u.display_name ?? (u.username ? `@${u.username}` : '—');
+          const name = (await memberNames([r.target_id])).get(r.target_id);
+          title = name ?? (u.username ? `@${u.username}` : '—');
           sub = u.username ? `@${u.username}` : '';
           img = u.avatar_url ?? '';
           if (u.username) href = reportTargetHref({ type: 'user', username: u.username }, pageLang);

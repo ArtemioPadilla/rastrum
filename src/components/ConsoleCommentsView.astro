@@ -112,6 +112,7 @@ const tr = t(lang);
 />
 
 <script>
+  import { memberNames } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -176,7 +177,7 @@ const tr = t(lang);
 
     let query = supabase
       .from('observation_comments')
-      .select('id, observation_id, author_id, body, locked, parent_id, created_at, deleted_at, users(username, display_name)')
+      .select('id, observation_id, author_id, body, locked, parent_id, created_at, deleted_at, users(username)')
       .order('created_at', { ascending: false })
       .limit(100);
 
@@ -196,6 +197,8 @@ const tr = t(lang);
     }
 
     allComments = (data ?? []) as unknown as CommentRow[];
+    const authorNames = await memberNames(allComments.map((c) => c.author_id));
+    for (const c of allComments) if (c.users) c.users.display_name = authorNames.get(c.author_id) ?? null;
     if (allComments.length === 0) { show('modcom-list-empty'); return; }
     renderList();
     show('modcom-list');

@@ -6,6 +6,7 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -27,6 +28,7 @@ const tr = t(lang);
           placeholder={tr.console.users_search_placeholder}
           class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
+        <p id="users-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
         <input
           id="users-search-email"
           type="search"
@@ -67,6 +69,7 @@ const tr = t(lang);
   </div>
 
   <p id="users-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="users-load-error" lang={lang} class="mt-3" />
 </section>
 
 <ConsoleSlideOver
@@ -101,8 +104,10 @@ const tr = t(lang);
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
+  import { findMemberIds, MIN_SEARCH, withMemberNames } from '../lib/member-name';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type UserRow = {
     id: string;
@@ -154,38 +159,65 @@ const tr = t(lang);
   }
 
   async function loadUsers(q: string) {
+    hideLoadError(document.getElementById('users-load-error'));
+    hide('users-search-hint');
     hide('users-list-empty');
     hide('users-list');
     show('users-list-loading');
 
     let query = supabase
       .from('users')
-      .select('id, username, display_name, avatar_url')
+      .select('id, username, avatar_url')
       .limit(50)
       .order('username', { ascending: true });
 
-    if (q.trim()) {
-      query = query.or(`username.ilike.%${q}%,display_name.ilike.%${q}%`);
+    const term = q.trim();
+    if (term && term.length < MIN_SEARCH) {
+      // Too short to search: say so, and show the list unfiltered.
+      show('users-search-hint');
+    } else if (term) {
+      // By username or name: names follow each person's setting, which
+      // find_members() applies (console staff see them all).
+      let found: string[];
+      try { found = await findMemberIds(term, 25); } catch (e) {
+        hide('users-list-loading');
+        logLoadFailure('console people search', e);
+        showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
+        return;
+      }
+      if (found.length === 0) { hide('users-list-loading'); show('users-list-empty'); return; }
+      query = query.in('id', found);
     }
 
     const { data: users, error } = await query;
     hide('users-list-loading');
 
+    // A failed read is not "no users".
     if (error) {
-      const e = document.getElementById('users-error')!;
-      e.textContent = error.message;
-      show('users-error');
+      logLoadFailure('console users', error);
+      showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
       return;
     }
     allUsers = (users ?? []) as UserRow[];
+    await withMemberNames(allUsers, (u) => u.id, (u, n) => { u.display_name = n; });
 
     if (allUsers.length === 0) { show('users-list-empty'); return; }
 
     const ids = allUsers.map(u => u.id);
-    const { data: roles } = await supabase
+    const { data: roles, error: rolesError } = await supabase
       .from('user_roles')
       .select('user_id, role, granted_at, expires_at, revoked_at')
       .in('user_id', ids);
+    // Without the roles every user would look role-less, next to the
+    // grant and revoke controls.
+    if (rolesError) {
+      // Nothing from this load stays usable (no list without its roles).
+      allUsers = [];
+      rolesByUser = new Map();
+      logLoadFailure('console user roles', rolesError);
+      showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
+      return;
+    }
 
     rolesByUser = new Map();
     for (const r of (roles ?? []) as RoleRow[]) {
@@ -363,11 +395,20 @@ const tr = t(lang);
       }
       document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: true } }));
       if (selectedUserId) {
-        const { data: roles } = await supabase
+        const { data: roles, error: rolesError } = await supabase
           .from('user_roles')
           .select('user_id, role, granted_at, expires_at, revoked_at')
           .eq('user_id', selectedUserId);
-        rolesByUser.set(selectedUserId, (roles ?? []) as RoleRow[]);
+        // The change went through; if the re-read fails the roles shown are
+        // stale, so the list says so and offers to load again.
+        if (rolesError) {
+          logLoadFailure('console user role re-read', rolesError);
+          const searchEl = document.getElementById('users-search') as HTMLInputElement | null;
+          const q = searchEl?.value ?? '';
+          showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
+        } else {
+          rolesByUser.set(selectedUserId, (roles ?? []) as RoleRow[]);
+        }
         renderRoleChips(selectedUserId);
         renderList();
       }
@@ -382,7 +423,9 @@ const tr = t(lang);
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       const q = (ev.target as HTMLInputElement).value;
-      writeFilterState({ q });
+      // The text can be someone's name: it stays in the box, not in the
+      // address bar or the browser's history.
+      writeFilterState({});
       loadUsers(q);
     }, 300);
   });
@@ -419,9 +462,12 @@ const tr = t(lang);
     }, 400);
   });
 
-  init().catch(err => {
-    const e = document.getElementById('users-error')!;
-    e.textContent = (err as Error).message;
-    show('users-error');
-  });
+  function start() {
+    hideLoadError(document.getElementById('users-load-error'));
+    init().catch((err) => {
+      logLoadFailure('console users', err);
+      showLoadError(document.getElementById('users-load-error'), start);
+    });
+  }
+  start();
 </script>

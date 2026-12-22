@@ -4,19 +4,28 @@
  */
 
 export const WRAPPED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+/** Bump when the payload's meaning changes: older cached payloads are rebuilt. */
+export const WRAPPED_PAYLOAD_VERSION = 2;
 
 export interface WrappedTaxon {
   common_name_es: string | null;
   common_name_en: string | null;
-  thumbnail_url: string | null;
   nom059_status?: string | null;
+}
+
+export interface WrappedMedia {
+  url: string;
+  thumbnail_url: string | null;
+  is_primary: boolean;
+  media_type: string;
+  deleted_at: string | null;
 }
 
 export interface WrappedObservation {
   id: string;
   observed_at: string;
   habitat: string | null;
-  photos?: Array<{ photo_url: string; is_primary: boolean }> | null;
+  media?: WrappedMedia[] | null;
   identifications?: Array<{ scientific_name: string; is_primary: boolean; taxa: WrappedTaxon | null }> | null;
   reactions?: Array<{ count: number }> | null;
 }
@@ -33,8 +42,19 @@ export interface WrappedStats {
   peak_hour: number | null;
 }
 
-export function isWrappedCacheFresh(generatedAt: string, now: number = Date.now()): boolean {
-  return now - new Date(generatedAt).getTime() < WRAPPED_CACHE_TTL_MS;
+/** A cached payload is served only while fresh and of the current version. */
+export function isWrappedCacheFresh(
+  cached: { generated_at: string; payload: { version?: unknown } | null },
+  now: number = Date.now(),
+): boolean {
+  return cached.payload?.version === WRAPPED_PAYLOAD_VERSION
+    && now - new Date(cached.generated_at).getTime() < WRAPPED_CACHE_TTL_MS;
+}
+
+/** The observation's photos still shown, primary first. */
+function livePhotos(obs: WrappedObservation): WrappedMedia[] {
+  const photos = (obs.media ?? []).filter((m) => m.media_type === 'photo' && !m.deleted_at && m.url);
+  return [...photos.filter((m) => m.is_primary), ...photos.filter((m) => !m.is_primary)];
 }
 
 /** `observations` must be ordered by observed_at ascending, as the handler reads them. */
@@ -60,19 +80,25 @@ export function aggregateWrapped(observations: readonly WrappedObservation[]): W
       const entry = species.get(primary.scientific_name) ?? {
         common_name_es: primary.taxa?.common_name_es ?? null,
         common_name_en: primary.taxa?.common_name_en ?? null,
-        thumbnail_url: primary.taxa?.thumbnail_url ?? null,
+        thumbnail_url: null,
         count: 0,
       };
       entry.count++;
+      // The species' picture is this person's own earliest photo of it.
+      if (!entry.thumbnail_url) {
+        const photo = livePhotos(obs)[0];
+        entry.thumbnail_url = photo ? (photo.thumbnail_url ?? photo.url) : null;
+      }
       species.set(primary.scientific_name, entry);
     }
 
+    // The top photo is the most-reacted observation that still has a photo.
     const reactionCount = (obs.reactions ?? []).reduce((sum, r) => sum + r.count, 0);
-    if (reactionCount > topReactionCount) {
+    const photo = livePhotos(obs)[0];
+    if (photo && reactionCount > topReactionCount) {
       topReactionCount = reactionCount;
       topPhotoObsId = obs.id;
-      const photos = obs.photos ?? [];
-      topPhotoUrl = photos.find((p) => p.is_primary)?.photo_url ?? photos[0]?.photo_url ?? null;
+      topPhotoUrl = photo.url;
     }
   }
 

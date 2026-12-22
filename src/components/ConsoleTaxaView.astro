@@ -131,11 +131,12 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="taxa-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <p id="taxa-error" data-load-error={tr.common.load_error} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
 </section>
 
 <script>
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient } from '../lib/admin-client';
   import { openConfirmDialog } from '../lib/confirm-dialog';
@@ -214,8 +215,9 @@ const tr = t(lang);
     hide('taxa-list-loading');
 
     if (error) {
+      logLoadFailure('console taxa', error);
       const e = document.getElementById('taxa-error')!;
-      e.textContent = error.message;
+      e.textContent = e.dataset.loadError ?? '';
       show('taxa-error');
       return;
     }
@@ -224,10 +226,12 @@ const tr = t(lang);
 
     if (allTaxa.length > 0) {
       const ids = allTaxa.map(t => t.id);
-      const { data: rarityData } = await supabase
+      const { data: rarityData, error: rarityError } = await supabase
         .from('taxon_rarity')
         .select('taxon_id, obs_count, percentile, bucket, multiplier, refreshed_at')
         .in('taxon_id', ids);
+      // The taxa still list; their rarity columns stay empty.
+      if (rarityError) logLoadFailure('taxon rarity', rarityError);
       rarityMap = new Map((rarityData ?? []).map((r: RarityRow) => [r.taxon_id, r]));
     }
 
@@ -388,9 +392,10 @@ const tr = t(lang);
     });
   }
 
-  init().catch(err => {
+  init().catch((err) => {
+    logLoadFailure('console taxa page', err);
     const e = document.getElementById('taxa-error')!;
-    e.textContent = (err as Error).message;
+    e.textContent = e.dataset.loadError ?? '';
     show('taxa-error');
   });
 </script>

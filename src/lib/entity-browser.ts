@@ -14,6 +14,7 @@
  *   - Auto-populated dropdowns over the last 90 days, capped at 2000.
  */
 import { getSupabase } from './supabase';
+import { memberNames } from './member-name';
 import { escapeHtml } from './escape';
 import { logLoadFailure } from './load-error';
 import { readFilterState, writeFilterState } from './console-filter-state';
@@ -550,12 +551,13 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       if (ids.size > 0) {
         const { data, error } = await supabase
           .from('users')
-          .select('id, username, display_name')
+          .select('id, username')
           .in('id', [...ids]);
         // Without names the rows show the ids.
         if (error) logLoadFailure(`${this.cfg.prefix} usernames`, error);
-        for (const u of (data ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
-          this.st.ctx.users[u.id] = { username: u.username, display_name: u.display_name };
+        const names = await memberNames([...ids]);
+        for (const u of (data ?? []) as Array<{ id: string; username: string | null }>) {
+          this.st.ctx.users[u.id] = { username: u.username, display_name: names.get(u.id) ?? null };
         }
       }
     }
