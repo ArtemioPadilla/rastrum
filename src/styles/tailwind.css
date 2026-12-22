@@ -23,7 +23,8 @@
    * bottom toast on it.
    */
   .toast-offset {
-    bottom: calc(6.5rem + env(safe-area-inset-bottom));
+    /* --toast-floor: above an open bottom panel (Toast.astro measures it). */
+    bottom: max(calc(6.5rem + env(safe-area-inset-bottom)), var(--toast-floor, 0px));
     /* As wide as its text, up to the cap: centred with left: 50%, an auto
        width would only get the half of the screen right of the centre. */
     width: max-content;
@@ -31,7 +32,7 @@
   }
   @media (min-width: 640px) {
     .toast-offset {
-      bottom: 1rem;
+      bottom: max(1rem, var(--toast-floor, 0px));
       width: auto;
       max-width: none;
     }
