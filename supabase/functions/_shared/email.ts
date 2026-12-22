@@ -19,8 +19,7 @@ export interface EmailResult {
 
 export async function sendEmail(msg: EmailMessage): Promise<EmailResult> {
   if (!RESEND_API_KEY) {
-    // allowed: log of recipient (no secret content)
-    console.warn(`[email] RESEND_API_KEY not set; skipping email to ${msg.to}: "${msg.subject}"`);
+    console.warn(`[email] RESEND_API_KEY not set; skipping "${msg.subject}"`);
     return { ok: false, skipped: true, error: 'no_api_key' };
   }
 
