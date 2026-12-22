@@ -43,11 +43,9 @@
   "src/lib/active-observers.ts": 1,
   "src/lib/check-ban-status.ts": 1,
   "src/lib/entity-browser.ts": 3,
-  "src/lib/kairos.ts": 2,
   "src/lib/karma-toast.ts": 1,
   "src/lib/outlier-alert.ts": 1,
   "src/lib/pool-analytics.ts": 4,
-  "src/lib/push.ts": 1,
   "src/lib/social.ts": 1,
   "src/lib/surprise-trigger.ts": 3
 }

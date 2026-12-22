@@ -1,43 +1,22 @@
 ---
 /**
- * NotificationPrefsView — granular notification preferences UI (#870).
+ * NotificationPrefsView — Profile → Notifications (#870).
  *
- * Reads/writes users.notification_prefs jsonb directly via supabase-js.
- * RLS: users_self_write ensures only the authenticated user can update
- * their own row. notification_prefs_get() helper is available to EFs.
+ * Shows only what is really sent. Each phone/computer alert is one switch,
+ * on only when that alert will arrive: a device subscribed, the opt-in the
+ * Edge Function reads, and the preference below (src/lib/push-alerts.ts).
+ * tests/unit/notification-toggles-parity.test.ts keeps this list equal to
+ * the triggers the Edge Functions check.
  *
- * Structure of notification_prefs:
+ * The preference lives in users.notification_prefs:
  *   {
- *     "push": {
- *       "after_rain": true,
- *       "migration_window": true,
- *       "lunar_event": true,
- *       "streak_reminder": true,
- *       "kairos_golden_hour": true,
- *       "badge_unlock": true,
- *       "comment_on_my_obs": true,
- *       "new_follower": true,
- *       "id_accepted_on_my_obs": true,
- *       "day3_nudge": true
- *     },
- *     "email": {
- *       "weekly_digest": true,
- *       "badge_unlock": true,
- *       "new_follower": true
- *     },
- *     "inbox": {
- *       "validator_thanks": true
- *     },
- *     "quiet_hours": {
- *       "start": 22,
- *       "end": 7
- *     }
+ *     "push":  { "streak_reminder": true, "after_rain": true, … },
+ *     "email": { "weekly_digest": true },
+ *     "inbox": { "validator_thanks": true },
+ *     "quiet_hours": { "start": 22, "end": 7 }
  *   }
- *
- * Missing keys → default true (opt-out model, matches notification_prefs_get COALESCE).
+ * Missing keys → true (opt-out model, matches notification_prefs_get COALESCE).
  */
-import KairosGoldenHourSection from './KairosGoldenHourSection.astro';
-import StreakRemindersSection from './StreakRemindersSection.astro';
 import { t, getLocalizedPath, routes, type Locale } from '../i18n/utils';
 
 interface Props { lang: 'en' | 'es'; }
@@ -49,8 +28,6 @@ type NotifTr = {
   notifications: {
     page_title: string;
     page_subtitle: string;
-    kairos_group_title: string;
-    streak_group_title: string;
     back_to_settings: string;
     prefs: Record<string, string>;
   };
@@ -59,133 +36,104 @@ const ns = (tr as unknown as NotifTr).notifications;
 const p = ns.prefs;
 
 const settingsPath = getLocalizedPath(lang, routes.profileSettings[locale] + '/preferences/');
+const signInPath = `${getLocalizedPath(lang, routes.signIn[locale])}/`;
 
 const PUSH_TOGGLES = [
-  { key: 'after_rain',           label: p.push_after_rain },
-  { key: 'migration_window',     label: p.push_migration_window },
-  { key: 'lunar_event',          label: p.push_lunar_event },
-  { key: 'streak_reminder',      label: p.push_streak_reminder },
-  { key: 'kairos_golden_hour',   label: p.push_kairos_golden_hour },
-  { key: 'badge_unlock',         label: p.push_badge_unlock },
-  { key: 'comment_on_my_obs',    label: p.push_comment_on_my_obs },
-  { key: 'new_follower',         label: p.push_new_follower },
-  { key: 'id_accepted_on_my_obs', label: p.push_id_accepted_on_my_obs },
-  { key: 'day3_nudge',           label: p.push_day3_nudge },
+  { key: 'streak_reminder',    label: p.push_streak_reminder,    hint: p.push_streak_reminder_hint },
+  { key: 'kairos_golden_hour', label: p.push_kairos_golden_hour, hint: p.push_kairos_golden_hour_hint },
+  { key: 'after_rain',         label: p.push_after_rain,         hint: p.push_after_rain_hint },
+  { key: 'lunar_event',        label: p.push_lunar_event,        hint: p.push_lunar_event_hint },
+  { key: 'day3_nudge',         label: p.push_day3_nudge,         hint: p.push_day3_nudge_hint },
+] as const;
+
+const EMAIL_TOGGLES = [
+  { key: 'weekly_digest', label: p.email_weekly_digest, hint: p.email_weekly_digest_hint },
 ] as const;
 
 // In-app inbox notes that are not replies to something you did.
 const INBOX_TOGGLES = [
-  { key: 'validator_thanks', label: p.inbox_validator_thanks },
+  { key: 'validator_thanks', label: p.inbox_validator_thanks, hint: '' },
 ] as const;
 
-const EMAIL_TOGGLES = [
-  { key: 'weekly_digest', label: p.email_weekly_digest },
-  { key: 'badge_unlock',  label: p.email_badge_unlock },
-  { key: 'new_follower',  label: p.email_new_follower },
+const SECTIONS = [
+  { channel: 'push',  title: p.push_section,  toggles: PUSH_TOGGLES },
+  { channel: 'email', title: p.email_section, toggles: EMAIL_TOGGLES },
+  { channel: 'inbox', title: p.inbox_section, toggles: INBOX_TOGGLES },
 ] as const;
+
+const messages = {
+  saved: p.saved,
+  error: p.save_error,
+  loadError: p.load_error,
+  unavailable: p.alerts_unavailable,
+  add: p.device_add,
+  remove: p.device_remove,
+  here: p.device_here,
+  other: p.device_other,
+  none: p.device_none,
+  unsupported: p.device_unsupported,
+  blocked: p.device_blocked,
+};
 ---
 
-<div class="mx-auto max-w-3xl px-4 py-10 space-y-10" id="notif-prefs-root">
+<div class="mx-auto max-w-3xl px-4 py-10 space-y-10" id="notif-prefs-root" data-messages={JSON.stringify(messages)}>
   <header>
     <h1 class="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{ns.page_title}</h1>
     <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{ns.page_subtitle}</p>
   </header>
 
-  <!-- Status toast (hidden until needed) -->
-  <div
-    id="notif-prefs-toast"
-    role="status"
-    aria-live="polite"
-    class="hidden rounded-lg px-4 py-2 text-sm font-medium"
-  ></div>
+  <div id="notif-signed-out" class="hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 px-4 py-4 flex-wrap items-center justify-between gap-3">
+    <p class="text-sm text-zinc-800 dark:text-zinc-200">{p.signed_out}</p>
+    <a id="notif-sign-in" href={signInPath} class="inline-flex items-center rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white">{p.sign_in}</a>
+  </div>
 
-  <!-- ── Push section ───────────────────────────────────────────────── -->
-  <section aria-labelledby="push-section-heading">
-    <h2 id="push-section-heading"
-        class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
-      {p.push_section}
-    </h2>
-    <ul class="space-y-3">
-      {PUSH_TOGGLES.map(toggle => (
-        <li class="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 px-4 py-3">
-          <span class="text-sm text-zinc-800 dark:text-zinc-200">{toggle.label}</span>
-          <button
-            type="button"
-            role="switch"
-            data-channel="push"
-            data-trigger={toggle.key}
-            aria-checked="true"
-            class="notif-toggle relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 bg-emerald-500"
-          >
-            <span class="sr-only">{toggle.label}</span>
-            <span aria-hidden="true"
-              class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform translate-x-5"
-            ></span>
-          </button>
-        </li>
-      ))}
-    </ul>
-    <!-- Keep the existing Kairos golden-hour subscription UI as a sub-section -->
-    <div class="mt-6 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 p-4">
-      <KairosGoldenHourSection lang={lang} />
-    </div>
-  </section>
-
-  <!-- ── Email section ─────────────────────────────────────────────── -->
-  <section aria-labelledby="email-section-heading">
-    <h2 id="email-section-heading"
-        class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
-      {p.email_section}
-    </h2>
-    <ul class="space-y-3">
-      {EMAIL_TOGGLES.map(toggle => (
-        <li class="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 px-4 py-3">
-          <span class="text-sm text-zinc-800 dark:text-zinc-200">{toggle.label}</span>
-          <button
-            type="button"
-            role="switch"
-            data-channel="email"
-            data-trigger={toggle.key}
-            aria-checked="true"
-            class="notif-toggle relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 bg-emerald-500"
-          >
-            <span class="sr-only">{toggle.label}</span>
-            <span aria-hidden="true"
-              class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform translate-x-5"
-            ></span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  </section>
-
-  <!-- ── Inbox section ─────────────────────────────────────────────── -->
-  <section aria-labelledby="inbox-section-heading">
-    <h2 id="inbox-section-heading"
-        class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
-      {p.inbox_section}
-    </h2>
-    <ul class="space-y-3">
-      {INBOX_TOGGLES.map(toggle => (
-        <li class="flex items-center justify-between gap-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 px-4 py-3">
-          <span class="text-sm text-zinc-800 dark:text-zinc-200">{toggle.label}</span>
-          <button
-            type="button"
-            role="switch"
-            data-channel="inbox"
-            data-trigger={toggle.key}
-            aria-checked="true"
-            class="notif-toggle relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 bg-emerald-500"
-          >
-            <span class="sr-only">{toggle.label}</span>
-            <span aria-hidden="true"
-              class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform translate-x-5"
-            ></span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  </section>
+  {SECTIONS.map(({ channel, title, toggles }) => (
+    <section aria-labelledby={`${channel}-section-heading`}>
+      <h2 id={`${channel}-section-heading`}
+          class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
+        {title}
+      </h2>
+      {channel === 'push' && (
+        <div class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <p id="push-device-state" class="text-sm text-zinc-600 dark:text-zinc-400">{p.device_none}</p>
+          <button id="push-device-button" type="button"
+            class="hidden min-h-[24px] text-sm font-medium text-emerald-700 dark:text-emerald-400 underline underline-offset-2 hover:no-underline disabled:opacity-60"></button>
+        </div>
+      )}
+      <ul class="space-y-3">
+        {toggles.map((toggle) => (
+          <li data-toggle-row={`${channel}.${toggle.key}`}
+              class:list={[
+                'flex items-center justify-between gap-4 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 px-4 py-3',
+                toggle.key === 'day3_nudge' && 'hidden',
+              ]}>
+            <div class="min-w-0">
+              <p id={`notif-${channel}-${toggle.key}`} class="text-sm font-medium text-zinc-800 dark:text-zinc-200">{toggle.label}</p>
+              {toggle.hint && (
+                <p id={`notif-${channel}-${toggle.key}-hint`}
+                   class:list={['mt-0.5 text-xs text-zinc-600 dark:text-zinc-400', channel === 'email' && 'hidden']}>{toggle.hint}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              role="switch"
+              data-channel={channel}
+              data-trigger={toggle.key}
+              aria-checked="false"
+              aria-labelledby={`notif-${channel}-${toggle.key}`}
+              aria-describedby={toggle.hint ? `notif-${channel}-${toggle.key}-hint` : undefined}
+              disabled
+              class="notif-toggle relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900 disabled:cursor-not-allowed disabled:opacity-60 bg-zinc-400 dark:bg-zinc-600"
+            >
+              <span aria-hidden="true"
+                class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow ring-0 transition-transform translate-x-0"
+              ></span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
 
   <!-- ── Quiet hours section ───────────────────────────────────────── -->
   <section aria-labelledby="quiet-hours-heading">
@@ -204,6 +152,7 @@ const EMAIL_TOGGLES = [
           type="time"
           step="3600"
           value="22:00"
+          disabled
           class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
       </label>
@@ -214,6 +163,7 @@ const EMAIL_TOGGLES = [
           type="time"
           step="3600"
           value="07:00"
+          disabled
           class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
         />
       </label>
@@ -235,6 +185,9 @@ const EMAIL_TOGGLES = [
 import { getCachedUser, getSupabase } from '../lib/supabase';
 import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
 import { applyPrefChanges, type PrefChange } from '../lib/notification-prefs-merge';
+import { alertIsOn, readAlertState, setAlert, type AlertState, type PushAlert } from '../lib/push-alerts';
+import { subscribeDevice, unsubscribeDevice, type PushSetupResult } from '../lib/push';
+import { showToast } from '../lib/toast';
 
 type NotifPrefs = {
   push?: Record<string, boolean>;
@@ -245,80 +198,64 @@ type NotifPrefs = {
 
 const DEBOUNCE_MS = 500;
 
+const root = document.getElementById('notif-prefs-root');
+const msg = JSON.parse(root?.dataset.messages ?? '{}') as Record<string, string>;
+const deviceText = document.getElementById('push-device-state');
+const deviceButton = document.getElementById('push-device-button') as HTMLButtonElement | null;
+const quietStart = document.getElementById('quiet-start') as HTMLInputElement | null;
+const quietEnd   = document.getElementById('quiet-end')   as HTMLInputElement | null;
+const pushToggles  = [...document.querySelectorAll<HTMLButtonElement>('.notif-toggle[data-channel="push"]')];
+const otherToggles = [...document.querySelectorAll<HTMLButtonElement>('.notif-toggle:not([data-channel="push"])')];
+
+const say = (message: string, isError: boolean) =>
+  showToast({ message, variant: isError ? 'error' : 'success', durationMs: isError ? 8000 : 3000 });
+
+function paintToggle(btn: HTMLButtonElement, on: boolean) {
+  btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  btn.classList.toggle('bg-emerald-600', on);
+  btn.classList.toggle('bg-zinc-400', !on);
+  btn.classList.toggle('dark:bg-zinc-600', !on);
+  const thumb = btn.querySelector('span[aria-hidden]');
+  thumb?.classList.toggle('translate-x-5', on);
+  thumb?.classList.toggle('translate-x-0', !on);
+}
+
+// ── Writes, one at a time, so an older one can never land after a newer one ──
+let writes: Promise<unknown> = Promise.resolve();
+function inOrder<T>(write: () => Promise<T>): Promise<T> {
+  const next = writes.then(write, write);
+  writes = next.catch(() => undefined);
+  return next;
+}
+
+// ── Email, inbox and quiet hours: saved to notification_prefs ──
 let prefs: NotifPrefs = {};
 // What the user changed since the last save, keyed by path.
 const changes = new Map<string, PrefChange>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-const root = document.getElementById('notif-prefs-root');
-const toast = document.getElementById('notif-prefs-toast') as HTMLDivElement | null;
-const tzEl  = document.getElementById('user-tz');
-const quietStart = document.getElementById('quiet-start') as HTMLInputElement | null;
-const quietEnd   = document.getElementById('quiet-end')   as HTMLInputElement | null;
-
-function showToast(msg: string, isError: boolean) {
-  if (!toast) return;
-  toast.textContent = msg;
-  toast.className = [
-    'rounded-lg px-4 py-2 text-sm font-medium',
-    isError
-      ? 'bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400'
-      : 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400',
-  ].join(' ');
-  toast.classList.remove('hidden');
-  setTimeout(() => toast.classList.add('hidden'), 3000);
+function prefIsOn(channel: 'email' | 'inbox', key: string): boolean {
+  return prefs[channel]?.[key] !== false; // default true
 }
 
-function toggleEl(btn: HTMLButtonElement, on: boolean) {
-  btn.setAttribute('aria-checked', on ? 'true' : 'false');
-  btn.classList.toggle('bg-emerald-500', on);
-  btn.classList.toggle('bg-zinc-300',    !on);
-  btn.classList.toggle('dark:bg-zinc-600', !on);
-  const thumb = btn.querySelector('span[aria-hidden]') as HTMLSpanElement | null;
-  if (thumb) {
-    thumb.classList.toggle('translate-x-5', on);
-    thumb.classList.toggle('translate-x-0', !on);
+function paintOthers() {
+  for (const btn of otherToggles) {
+    paintToggle(btn, prefIsOn(btn.dataset.channel as 'email' | 'inbox', btn.dataset.trigger ?? ''));
   }
 }
 
-function prefGet(channel: string, trigger: string): boolean {
-  const channelObj = (prefs as Record<string, Record<string, boolean>>)[channel] ?? {};
-  return channelObj[trigger] !== false; // default true
-}
-
-function prefSet(channel: string, trigger: string, value: boolean) {
-  if (!(prefs as Record<string, unknown>)[channel]) {
-    (prefs as Record<string, Record<string, boolean>>)[channel] = {};
-  }
-  (prefs as Record<string, Record<string, boolean>>)[channel][trigger] = value;
-  changes.set(`${channel}.${trigger}`, { path: [channel, trigger], value });
-}
-
-let saving: Promise<void> = Promise.resolve();
-
-/** Saves run one at a time, so an older one can never land after a newer one. */
-function savePrefs(): Promise<void> {
-  saving = saving.then(savePrefsNow, savePrefsNow);
-  return saving;
-}
-
-async function savePrefsNow() {
-  const sb = getSupabase();
+async function savePrefs() {
   const user = await getCachedUser();
   if (!user) return;
-
-  const savedMsg   = root?.getAttribute('data-msg-saved')   ?? 'Saved.';
-  const errorMsg   = root?.getAttribute('data-msg-error')   ?? 'Error saving.';
-
-  // Only the toggles changed here, on top of what is stored now (another
-  // tab or the email unsubscribe link may have changed other keys).
+  // Only what changed here, on top of what is stored now (another tab or
+  // the email unsubscribe link may have changed other keys).
   const pending = [...changes.entries()];
   if (pending.length === 0) return;
   const fresh = await getMyProfile({ fresh: true });
-  if (!fresh) { showToast(errorMsg, true); return; }
+  if (!fresh) { say(msg.error, true); return; }
   const merged = applyPrefChanges(fresh.notification_prefs, pending.map(([, c]) => c));
 
-  const { error } = await sb
+  const { error } = await getSupabase()
     .from('users')
     .update({ notification_prefs: merged })
     .eq('id', user.id);
@@ -328,87 +265,152 @@ async function savePrefsNow() {
     // a newer change and stays pending (and in the page state).
     for (const [key, c] of pending) if (changes.get(key) === c) changes.delete(key);
     prefs = applyPrefChanges(merged, changes.values()) as NotifPrefs;
+    paintOthers();
   }
-  showToast(error ? errorMsg : savedMsg, !!error);
+  say(error ? msg.error : msg.saved, !!error);
 }
 
 function scheduleSave() {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { savePrefs(); }, DEBOUNCE_MS);
+  saveTimer = setTimeout(() => { void inOrder(savePrefs); }, DEBOUNCE_MS);
+}
+
+// ── Phone and computer alerts ──
+let alerts: AlertState | null = null;
+let busy = false;
+
+function paintAlerts() {
+  for (const btn of pushToggles) {
+    const on = !!alerts && alertIsOn(btn.dataset.trigger as PushAlert, alerts.facts);
+    paintToggle(btn, on);
+    // Turning one on needs this browser; turning one off never does.
+    const cannotTurnOn = !alerts || alerts.device === 'unsupported' || alerts.device === 'blocked';
+    btn.disabled = busy || !alerts || (!on && cannotTurnOn);
+  }
+  if (!alerts) return;
+  document.querySelector('[data-toggle-row="push.day3_nudge"]')?.classList.toggle('hidden', !alerts.day3);
+  const { device, facts } = alerts;
+  if (deviceText) {
+    deviceText.textContent = device === 'here' ? msg.here
+      : device === 'unsupported' ? msg.unsupported
+      : device === 'blocked' ? msg.blocked
+      : facts.devices > 0 ? msg.other
+      : msg.none;
+  }
+  if (deviceButton) {
+    const can = device === 'here' || (device === 'ready' && facts.devices > 0);
+    deviceButton.classList.toggle('hidden', !can);
+    deviceButton.textContent = device === 'here' ? msg.remove : msg.add;
+    deviceButton.disabled = busy;
+  }
+}
+
+function failureText(r: PushSetupResult): string {
+  return r.reason === 'unsupported' ? msg.unsupported
+    : r.reason === 'permission_blocked' ? msg.blocked
+    : r.reason === 'vapid_missing' ? msg.unavailable
+    : msg.error;
+}
+
+/** Runs one change, then paints what is stored now: never what was hoped for. */
+async function changeAlerts(run: () => Promise<PushSetupResult>) {
+  if (busy || !alerts) return;
+  busy = true;
+  paintAlerts();
+  // Called before any await: browsers only ask for permission during a click.
+  const result = await run().catch((): PushSetupResult => ({ ok: false, reason: 'unknown' }));
+  alerts = await readAlertState().catch(() => null);
+  busy = false;
+  paintAlerts();
+  if (!alerts) say(msg.loadError, true);
+  else say(result.ok ? msg.saved : failureText(result), !result.ok);
+}
+
+for (const btn of pushToggles) {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.trigger as PushAlert;
+    const before = alerts?.facts;
+    if (!before) return;
+    const turnOn = !alertIsOn(key, before);
+    void changeAlerts(async () => {
+      if (turnOn) {
+        const sub = await subscribeDevice();
+        if (!sub.ok) return sub;
+      }
+      return inOrder(() => setAlert(key, turnOn, before));
+      // A disabled button drops the keyboard focus: give it back.
+    }).then(() => { if (document.activeElement === document.body) btn.focus(); });
+  });
+}
+
+deviceButton?.addEventListener('click', () => {
+  const here = alerts?.device === 'here';
+  void changeAlerts(() => (here ? unsubscribeDevice() : subscribeDevice()));
+});
+
+/** The weekly email is behind a feature flag: say so while it is off. */
+async function paintDigestHint() {
+  const { data, error } = await getSupabase()
+    .from('app_feature_flags').select('value').eq('key', 'weeklyDigest').maybeSingle();
+  if (error || !data || data.value) return;
+  document.getElementById('notif-email-weekly_digest-hint')?.classList.remove('hidden');
 }
 
 async function init() {
-  // Show browser timezone
-  if (tzEl) {
-    try {
-      tzEl.textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    } catch {
-      // ignore
-    }
-  }
+  const tzEl = document.getElementById('user-tz');
+  try {
+    if (tzEl) tzEl.textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch { /* keep UTC */ }
 
   const user = await getCachedUser();
-  if (!user) return;
-
-  // Load current prefs (not a public users column: through get_my_profile()).
-  const data = await getMyProfile({ fresh: true });
-
-  // Unloaded prefs would read as all-on, and the next toggle would save that
-  // over the stored ones: keep the controls disabled instead.
-  if (!data) {
-    document.querySelectorAll<HTMLButtonElement>('.notif-toggle').forEach((btn) => { btn.disabled = true; });
-    if (quietStart) quietStart.disabled = true;
-    if (quietEnd) quietEnd.disabled = true;
-    showToast(document.documentElement.lang === 'es'
-      ? 'No se pudieron cargar tus preferencias. Recarga la página.'
-      : "Couldn't load your preferences. Reload the page.", true);
+  if (!user) {
+    const box = document.getElementById('notif-signed-out');
+    box?.classList.replace('hidden', 'flex');
+    const link = document.getElementById('notif-sign-in') as HTMLAnchorElement | null;
+    if (link) link.href = `${link.pathname}?next=${encodeURIComponent(window.location.pathname)}`;
     return;
   }
 
-  if (data.notification_prefs) {
-    prefs = data.notification_prefs as NotifPrefs;
-  }
+  void paintDigestHint();
+  const [data, state] = await Promise.all([
+    getMyProfile(),
+    readAlertState().catch(() => null),
+  ]);
+  alerts = state;
+  paintAlerts();
+  // Unloaded prefs would read as all-on, and the next change would save that
+  // over the stored ones: everything stays disabled instead.
+  if (!data || !state) say(msg.loadError, true);
+  if (!data) return;
+  prefs = (data.notification_prefs ?? {}) as NotifPrefs;
+  paintOthers();
 
-  // Apply toggle states
-  document.querySelectorAll<HTMLButtonElement>('.notif-toggle').forEach(btn => {
-    const channel = btn.dataset.channel ?? '';
-    const trigger = btn.dataset.trigger ?? '';
-    toggleEl(btn, prefGet(channel, trigger));
-
+  for (const btn of otherToggles) {
+    const channel = btn.dataset.channel as 'email' | 'inbox';
+    const key = btn.dataset.trigger ?? '';
+    btn.disabled = false;
     btn.addEventListener('click', () => {
-      const current = prefGet(channel, trigger);
-      prefSet(channel, trigger, !current);
-      toggleEl(btn, !current);
+      const value = !prefIsOn(channel, key);
+      prefs[channel] = { ...prefs[channel], [key]: value };
+      changes.set(`${channel}.${key}`, { path: [channel, key], value });
+      paintToggle(btn, value);
       scheduleSave();
     });
-  });
-
-  // Quiet hours
-  const qh = prefs.quiet_hours ?? {};
-  if (quietStart && qh.start !== undefined) {
-    quietStart.value = String(qh.start).padStart(2, '0') + ':00';
-  }
-  if (quietEnd && qh.end !== undefined) {
-    quietEnd.value = String(qh.end).padStart(2, '0') + ':00';
   }
 
-  function onQuietChange() {
-    const startVal = parseInt(quietStart?.value ?? '22', 10);
-    const endVal   = parseInt(quietEnd?.value   ?? '07', 10);
-    prefs.quiet_hours = { start: isNaN(startVal) ? 22 : startVal, end: isNaN(endVal) ? 7 : endVal };
-    changes.set('quiet_hours', { path: ['quiet_hours'], value: prefs.quiet_hours });
-    scheduleSave();
-  }
-
-  quietStart?.addEventListener('change', onQuietChange);
-  quietEnd?.addEventListener('change',   onQuietChange);
-}
-
-// Store i18n strings as data attrs so the script can read them
-if (root) {
-  const savedText = root.querySelector<HTMLElement>('[data-msg-saved]')?.getAttribute('data-msg-saved');
-  if (!savedText) {
-    // Inject from server-rendered strings via a hidden span
+  const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
+  const { start, end } = prefs.quiet_hours ?? {};
+  for (const [input, stored] of [[quietStart, start], [quietEnd, end]] as const) {
+    if (!input) continue;
+    input.disabled = false;
+    if (stored !== undefined) input.value = hour(stored);
+    input.addEventListener('change', () => {
+      const s = parseInt(quietStart?.value ?? '', 10);
+      const e = parseInt(quietEnd?.value ?? '', 10);
+      prefs.quiet_hours = { start: Number.isNaN(s) ? 22 : s, end: Number.isNaN(e) ? 7 : e };
+      changes.set('quiet_hours', { path: ['quiet_hours'], value: prefs.quiet_hours });
+      scheduleSave();
+    });
   }
 }
 

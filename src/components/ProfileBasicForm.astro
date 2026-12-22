@@ -402,8 +402,8 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
 
   async function refreshSpp() {
     if (!sppBtn) return;
-    const { isStreakPushEnabled } = await import('../lib/push');
-    const on = await isStreakPushEnabled();
+    const { deviceEndpoint } = await import('../lib/push');
+    const on = !!(await deviceEndpoint());
     if (on) {
       setSppLabel(SPP_TXT.disable);
       setSppStatus('✓ ' + SPP_TXT.enabled);
@@ -424,7 +424,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     setSppLabel(turningOn ? SPP_TXT.enabling : SPP_TXT.disabling);
     let prefSaveFailed = false;
     const lib = await import('../lib/push');
-    const r = turningOn ? await lib.enableStreakPush() : await lib.disableStreakPush();
+    const r = turningOn ? await lib.subscribeDevice() : await lib.unsubscribeDevice();
     sppBtn.disabled = false;
     if (!r.ok) {
       const reasonMap: Record<string, string> = {
