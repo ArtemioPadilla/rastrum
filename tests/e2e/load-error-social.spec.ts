@@ -72,3 +72,45 @@ test('inbox: without the block list, no follow request is shown', async ({ authe
   await page.locator('#inbox-requests-load-error').getByRole('button').click();
   await expect(page.locator('#inbox-requests-list li')).toHaveCount(1);
 });
+
+test('public profile: a failed read is not "not found"', async ({ page }) => {
+  const down = new Set(['users']);
+  await backend(page, down, { 'rpc/can_see_facets': { profile: true } });
+  await dismissConsent(page);
+  await page.goto('/en/profile/u/?username=ana');
+  await expect(page.locator('[data-pp-not-found]')).toBeHidden();
+  await seeFailureThenRetry(page, '#pp-load-error', down, async () => {
+    await expect(page.locator('[data-pp-not-found]')).toBeVisible();
+  });
+});
+
+test('public profile: visibility that could not be read shows nothing of the profile', async ({ page }) => {
+  const down = new Set(['rpc/can_see_facets']);
+  await backend(page, down, { users: [ANA] });
+  await dismissConsent(page);
+  await page.goto('/en/profile/u/?username=ana');
+  await expect(page.locator('#pp-load-error')).toBeVisible();
+  await expect(page.locator('[data-pp-profile]')).toBeHidden();
+  await expect(page.locator('[data-pp-private]')).toBeHidden();
+});
+
+test('public profile: stats that could not be read show "—", not 0', async ({ page }) => {
+  await backend(page, new Set(['profile_stats_counts']), { users: [ANA], 'rpc/can_see_facets': { profile: true, stats_counts: true } });
+  await dismissConsent(page);
+  await page.goto('/en/profile/u/?username=ana');
+  await expect(page.locator('[data-pp-stat-obs]')).toHaveText('—');
+  await expect(page.locator('#pp-load-error')).toBeVisible();
+});
+
+for (const [name, path] of [['followers', '/en/profile/u/followers/?username=ana'], ['following', '/en/profile/u/following/?username=ana']]) {
+  test(`${name} list: a failed read is not "nobody yet"`, async ({ page }) => {
+    const down = new Set(['follows']);
+    await backend(page, down, { users: [ANA] });
+    await dismissConsent(page);
+    await page.goto(path);
+    await expect(page.locator('[data-fv-empty]')).toBeHidden();
+    await seeFailureThenRetry(page, '#fv-load-error', down, async () => {
+      await expect(page.locator('[data-fv-empty]')).toBeVisible();
+    });
+  });
+}
