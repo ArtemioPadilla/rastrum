@@ -34,7 +34,7 @@ export function firstIsRecent(createdAt: string | null | undefined, now: Date): 
 }
 
 const LICENSES = new Set(['CC BY 4.0', 'CC BY-NC 4.0', 'CC0']);
-const LEVELS = new Set(['none', '0.1deg', '0.2deg', '5km', 'full']);
+const LEVELS = new Set(['none', '1km', '0.1deg', '0.2deg', '5km', 'full']);
 
 export interface WelcomeFacts {
   /** The observation has an identification; null when it could not be read. */

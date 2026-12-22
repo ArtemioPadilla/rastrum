@@ -183,6 +183,16 @@ export function namedPlace(row: ObservationRow): { slug: string; name: string } 
 
 export const isObscured = (row: ObservationRow) => !!row.obscure_level && row.obscure_level !== 'none';
 
+/**
+ * The note under the map: approximate (about 1 km, the default for every
+ * observation) or coarser (a sensitive species, or the observer's choice);
+ * none for an exact point.
+ */
+export function locationNote(row: ObservationRow): 'approximate' | 'coarser' | null {
+  if (!isObscured(row)) return null;
+  return row.obscure_level === '1km' ? 'approximate' : 'coarser';
+}
+
 export function coordinatesText(lat: number, lng: number, obscured: boolean): string {
   const digits = obscured ? 2 : 4;
   return `${lat.toFixed(digits)}, ${lng.toFixed(digits)}`;

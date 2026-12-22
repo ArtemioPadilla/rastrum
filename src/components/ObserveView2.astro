@@ -3,6 +3,7 @@ import DropZone from "./DropZone.astro";
 import PhotoCropModal from "./PhotoCropModal.astro";
 import PipelineStepper from "./PipelineStepper.astro";
 import MapPicker from "./MapPicker.astro";
+import LocationPrecisionField from "./LocationPrecisionField.astro";
 import TaxonAutocomplete from "./TaxonAutocomplete.astro";
 import ActiveObserversBanner from "./ActiveObserversBanner.astro";
 import ContextualSpeciesChips from "./ContextualSpeciesChips.astro";
@@ -197,6 +198,7 @@ const weathers = WEATHERS;
         {isEs ? "Obteniendo GPS..." : "Acquiring GPS..."}
       </div>
       <MapPicker mode="edit" lang={lang} pickerId="obs2-map" initialCoords={null} />
+      <LocationPrecisionField lang={lang} id="obs2-precision" />
     </div>
 
     <!-- Notes -->
@@ -368,6 +370,7 @@ import {
   pipelineCanResume, skipPipeline,
 } from '../lib/pipeline-engine';
 import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
+import { asPrecision, readPrecision, setPrecision } from '../lib/location-precision';
 import { identifyFailedMessage, saveFailedMessage } from '../lib/sync-notices';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
 import { SYNC_EVENTS, type SyncRowDetail } from '../lib/sync-events';
@@ -1432,6 +1435,7 @@ postForm?.addEventListener('submit', async (e) => {
       lifeStage: (lifeStageVal || null) as import('../lib/observe').ObservationDraft['lifeStage'],
       vitalStatus: (vitalStatusVal || null) as import('../lib/observe').ObservationDraft['vitalStatus'],
       reviewRequested,
+      locationPrecision: readPrecision('obs2-precision'),
     });
 
     // Fire sync without blocking success UX. Try immediately; if the
@@ -1583,6 +1587,12 @@ document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   observerAffirmed = false;
   observerAffirmedTaxon = null;
   reviewRequested = false;
+  const precisionField = document.getElementById('obs2-precision');
+  if (precisionField) {
+    // Back to the saved default, or Approximate if it was never read.
+    setPrecision('obs2-precision', asPrecision(precisionField.dataset.default));
+    delete precisionField.dataset.touched;
+  }
   const cardV2El = document.getElementById('obs2-card-v2');
   if (cardV2El) { cardV2El.innerHTML = ''; cardV2El.classList.add('hidden'); }
   pipelineState = null;

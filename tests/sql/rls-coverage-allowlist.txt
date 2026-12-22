@@ -108,7 +108,6 @@ public.notifications.notif_owner_read  # justification: initial seed 2026-05-24;
 public.notifications.notif_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_reactions.obsreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observations.obs_collaborator_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.observations.obs_credentialed_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.photo_reactions.photoreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.pits.pits_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.places.places_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
