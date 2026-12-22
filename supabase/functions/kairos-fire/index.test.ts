@@ -77,8 +77,15 @@ interface KWorld {
   /** what notification_prefs_get answers: a boolean, or 'error' (404, as when it did not exist) */
   rpc?: boolean | 'error';
   failUsers?: boolean;
-  /** mm of rain in the last 12 h at the user's location */
-  rain?: number;
+  /** mm of rain Open-Meteo reports for every cell in the last 12 h, or 'error' */
+  rain?: number | 'error';
+  /** cells already in weather_snapshots (key → mm), younger than an hour */
+  cached?: Record<string, number>;
+  /** users with no observed location */
+  noLocation?: string[];
+  /** last-observation point per user ([lng, lat]); default: Mexico City */
+  points?: Record<string, [number, number]>;
+  maxCells?: number;
   rpcByTrigger?: Record<string, boolean>;
   deviceTz?: string;
   profileTz?: string;
@@ -107,6 +114,17 @@ async function runKairos(w: KWorld, now = GOLDEN) {
   /** record:<uid> / send:<endpoint>, in order */
   const log: string[] = [];
   w.day3Records ??= [];
+  const snapshots = { reads: [] as string[], inserted: [] as Array<{ geohash5: string; precipitation_mm: number }>, pruned: [] as string[] };
+  const meteoCalls: string[] = [];
+  const weatherFetch = (input: RequestInfo | URL) => {
+    const u = new URL(String(input));
+    meteoCalls.push(u.searchParams.get('latitude') ?? '');
+    if (w.rain === 'error') return Promise.resolve(new Response('busy', { status: 503 }));
+    const n = (u.searchParams.get('latitude') ?? '').split(',').length;
+    const t = Math.floor(now.getTime() / 1000 / 3600) * 3600;
+    const one = { hourly: { time: [t - 7200, t - 3600, t], precipitation: [0, w.rain ?? 0, 0] } };
+    return Promise.resolve(new Response(JSON.stringify(n === 1 ? one : Array.from({ length: n }, () => one)), { status: 200 }));
+  };
   const rpcCalls: Array<Record<string, unknown>> = [];
   const errors: Array<Record<string, unknown>> = [];
   const sink: ErrorSinkClient = { from: () => ({ insert: (row) => { errors.push(row); return Promise.resolve({ error: null }); } }) };
@@ -163,10 +181,17 @@ async function runKairos(w: KWorld, now = GOLDEN) {
       const ids = (u.searchParams.get('user_id') ?? '').replace(/^in\.\(|\)$/g, '').split(',').map((x) => x.replace(/"/g, ''));
       return ok(ids.map(push));
     }
-    if (table === 'observations') return ok([]);
+    if (table === 'observations') {
+      const ids = (u.searchParams.get('observer_id') ?? '').replace(/^in\.\(|\)$/g, '').split(',').map((x) => x.replace(/"/g, ''));
+      return ok(ids.filter((id) => !(w.noLocation ?? []).includes(id)).map((id) => ({
+        observer_id: id, location: { type: 'Point', coordinates: w.points?.[id] ?? [-99.1332, 19.4326] }, observed_at: '2026-12-20T00:00:00Z',
+      })));
+    }
+    if (table === 'weather_snapshots' && req.method === 'DELETE') { snapshots.pruned.push(u.searchParams.get('recorded_at') ?? ''); return new Response(null, { status: 204 }); }
+    if (table === 'weather_snapshots' && req.method === 'POST') { snapshots.inserted.push(...await req.json()); return new Response(null, { status: 201 }); }
     if (table === 'weather_snapshots') {
-      // weather.ts judges staleness by the real clock, not the injected one.
-      return ok(w.rain ? [{ geohash5: 'x', precipitation_mm: w.rain, recorded_at: new Date().toISOString() }] : []);
+      snapshots.reads.push(u.searchParams.get('geohash5') ?? '');
+      return ok(Object.entries(w.cached ?? {}).map(([geohash5, mm]) => ({ geohash5, precipitation_mm: mm, recorded_at: now.toISOString() })));
     }
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
@@ -177,9 +202,9 @@ async function runKairos(w: KWorld, now = GOLDEN) {
     };
     const res = await handler(
       new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }),
-      { send: send as never, now: () => now },
+      { send: send as never, now: () => now, weatherFetch: weatherFetch as typeof fetch, maxCells: w.maxCells },
     );
-    return { status: res.status, body: await res.json(), sent, payloads, rpcCalls, errors, log };
+    return { status: res.status, body: await res.json(), sent, payloads, rpcCalls, errors, log, snapshots, meteoCalls };
   } finally {
     globalThis.fetch = original;
     setErrorSinkClientForTests(undefined);
@@ -313,4 +338,81 @@ Deno.test('kairos-fire: VAPID keys missing → 503, nothing sent', async () => {
     globalThis.fetch = original;
     for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
   }
+});
+
+// ── after rain: Open-Meteo by coarse cell, cached for an hour ──
+
+const CDMX_CELL = '19.4,-99.2';
+
+Deno.test('kairos-fire: rain is fetched for the coarse cell, cached, and old rows pruned', async () => {
+  const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 8, rpc: true }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals(r.status, 200);
+  assertEquals(r.sent, [`https://push.test/${UID}`]);
+  assertEquals(r.meteoCalls, ['19.4']);
+  assertEquals(r.snapshots.inserted.map((x) => [x.geohash5, x.precipitation_mm]), [[CDMX_CELL, 8]]);
+  assertEquals(r.snapshots.pruned, ['lt.2026-12-19T16:00:00.000Z']);
+  assertEquals([r.body.rain_cells, r.body.rain_fetched, r.body.rain_cached], [1, 1, 0]);
+});
+
+Deno.test('kairos-fire: a cell cached within the hour is not fetched again', async () => {
+  const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], cached: { [CDMX_CELL]: 9 }, rpc: true }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals([r.meteoCalls, r.sent.length, r.body.rain_cached], [[], 1, 1]);
+});
+
+Deno.test('kairos-fire: under the threshold, no rain prompt', async () => {
+  const r = await runKairos({ subs: [{ user_id: UID, kind: 'after_rain', last_sent_at: null }], rain: 4, rpc: true }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals([r.status, r.sent], [200, []]);
+});
+
+Deno.test('kairos-fire: an Open-Meteo failure is a 502 and no rain prompt, not a cached dry day', async () => {
+  const subs = [
+    { user_id: UID, kind: 'after_rain', last_sent_at: null },
+    { user_id: UID, kind: 'golden_hour', last_sent_at: null },
+  ];
+  const r = await runKairos({ subs, rain: 'error', rpc: true });
+  assertEquals(r.status, 502);
+  // Golden hour, due in this run only, still goes out.
+  assertEquals(r.rpcCalls.map((c) => c.p_trigger), ['kairos_golden_hour']);
+  assertEquals([r.body.rain_failed, r.body.rain_unknown], [1, 1]);
+  assertEquals(r.snapshots.inserted, []);
+  assertEquals(r.errors.map((e) => e.code), ['weather_fetch_failed']);
+});
+
+Deno.test('kairos-fire: only cells of users who can still be prompted today are asked', async () => {
+  const subs = [
+    { user_id: 'a', kind: 'after_rain', last_sent_at: '2026-12-21T15:00:00Z' },
+    { user_id: 'b', kind: 'golden_hour', last_sent_at: null },
+    { user_id: 'c', kind: 'after_rain', last_sent_at: null },
+    { user_id: 'd', kind: 'after_rain', last_sent_at: null },
+  ];
+  const points: Record<string, [number, number]> = { a: [-103.35, 20.67], b: [-89.6, 20.97], c: [-99.13, 19.43] };
+  const r = await runKairos({ subs, points, noLocation: ['d'], rain: 0, rpc: true }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals(r.meteoCalls, ['19.4']);
+  assertEquals(r.body.rain_cells, 1);
+});
+
+Deno.test('kairos-fire: the per-run cell cap is applied and reported; the rest wait', async () => {
+  const subs = ['a', 'b', 'c'].map((user_id) => ({ user_id, kind: 'after_rain', last_sent_at: null }));
+  const points: Record<string, [number, number]> = { a: [-99.13, 19.43], b: [-103.35, 20.67], c: [-89.6, 20.97] };
+  const r = await runKairos({ subs, points, rain: 7, rpc: true, maxCells: 2 }, new Date('2026-12-21T16:00:00Z'));
+  assertEquals(r.status, 200);
+  assertEquals([r.body.rain_fetched, r.body.rain_capped, r.body.rain_unknown], [2, 1, 1]);
+  assertEquals(r.sent.length, 2);
+  assertEquals(r.errors.map((e) => e.code), ['rain_cells_capped']);
+  // The next run starts elsewhere in the list, so every cell is reached.
+  const later = await runKairos({ subs, points, rain: 7, rpc: true, maxCells: 2 }, new Date('2026-12-21T16:15:00Z'));
+  const asked = new Set([...r.meteoCalls, ...later.meteoCalls].flatMap((x) => x.split(',')));
+  assertEquals(asked.size, 3);
+});
+
+import { sumWindow } from '../_shared/weather.ts';
+
+Deno.test('weather: the 12 hourly values are summed; all missing is unknown, not 0', () => {
+  const now = new Date('2026-12-21T16:07:00Z');
+  const t = Date.UTC(2026, 11, 21, 16) / 1000;
+  const time = Array.from({ length: 12 }, (_, i) => t - (11 - i) * 3600);
+  assertEquals(sumWindow({ hourly: { time, precipitation: time.map(() => 0.5) } }, now), 6);
+  assertEquals(sumWindow({ hourly: { time, precipitation: time.map(() => null) } }, now), null);
+  assertEquals(sumWindow({ hourly: { time: [t + 3600], precipitation: [9] } }, now), null);
+  assertEquals(sumWindow({}, now), null);
 });
