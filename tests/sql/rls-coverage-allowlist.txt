@@ -91,10 +91,6 @@ public.identifications.id_public_read  # justification: initial seed 2026-05-24;
 public.institutional_affiliations.affiliations_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.institutions.institutions_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.iso_countries.iso_countries_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.kairos_subscriptions.kairos_subs_delete_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.kairos_subscriptions.kairos_subs_insert_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.kairos_subscriptions.kairos_subs_select_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.kairos_subscriptions.kairos_subs_update_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.karma_config.karma_config_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.karma_events.karma_events_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.karma_events.karma_events_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -128,9 +124,6 @@ public.projects.projects_owner_delete  # justification: initial seed 2026-05-24;
 public.projects.projects_owner_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.projects.projects_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.projects.projects_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.push_subscriptions.push_subs_delete_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.push_subscriptions.push_subs_insert_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.push_subscriptions.push_subs_select_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.rate_limit_buckets.rate_limit_no_client_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.regional_taxa_baseline.regional_baseline_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.spatial_ref_sys.spatial_ref_sys_world_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched

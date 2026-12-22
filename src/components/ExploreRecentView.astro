@@ -219,6 +219,11 @@ const distancePage = page as unknown as Record<string, string>;
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { canShowObserver } from '../lib/observer-handle';
+  import {
+    getCachedUserLocation, setCachedUserLocation, publicPoint, withinKm, USER_LOCATION_TTL_MS,
+    DISTANCE_RADII, distanceLabel,
+  } from '../lib/user-location';
   import { getCachedUser } from '../lib/supabase';
   import { showLoadError, hideLoadError, logLoadFailure } from '../lib/load-error';
   import { nameColumn } from '../lib/member-name';
@@ -269,6 +274,7 @@ const distancePage = page as unknown as Record<string, string>;
     observer_id: string;
     content_sensitive?: boolean | null;
     vital_status?: string | null;
+    location_public?: unknown;
     identifications: Ident[] | Ident | null;
     media_files: Media[];
     users: Observer | Observer[] | null;
@@ -312,15 +318,8 @@ const distancePage = page as unknown as Record<string, string>;
     return r.users;
   }
 
-  function canShowRealName(observer: Observer | null, viewerAuthed: boolean): boolean {
-    if (!observer) return false;
-    const level = observer.profile_privacy?.real_name;
-    if (level === 'public') return true;
-    if (level === 'signed_in') return viewerAuthed;
-    if (level === 'private') return false;
-    // Forward-compat: missing level falls through to legacy boolean.
-    return !!observer.profile_public;
-  }
+  // Same rule as the map's observer filter (src/lib/observer-handle.ts).
+  const canShowRealName = canShowObserver;
 
   // The link covers the card instead of wrapping it, so the observer's own
   // link and the media controls can sit above it (a link inside a link
@@ -535,48 +534,10 @@ const distancePage = page as unknown as Record<string, string>;
     let userLat: number | null = null;
     let userLng: number | null = null;
 
-    const LOCATION_KEY = 'rastrum.user_location';
-    const LOCATION_TTL_MS = 5 * 60 * 1000;
-    function getCachedLoc(): { lat: number; lng: number } | null {
-      try {
-        const raw = sessionStorage.getItem(LOCATION_KEY);
-        if (!raw) return null;
-        const loc: { lat: number; lng: number; ts: number } = JSON.parse(raw);
-        if (Date.now() - loc.ts > LOCATION_TTL_MS) return null;
-        return { lat: loc.lat, lng: loc.lng };
-      } catch { return null; }
-    }
-    function setCachedLoc(lat: number, lng: number): void {
-      try { sessionStorage.setItem(LOCATION_KEY, JSON.stringify({ lat, lng, ts: Date.now() })); } catch { /* quota */ }
-    }
-
-    /**
-     * Haversine distance in km between two WGS84 points.
-     * Used for client-side distance filtering when the DB row includes lat/lng.
-     */
-    function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-      const R = 6371;
-      const dLat = ((lat2 - lat1) * Math.PI) / 180;
-      const dLng = ((lng2 - lng1) * Math.PI) / 180;
-      const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos((lat1 * Math.PI) / 180) *
-          Math.cos((lat2 * Math.PI) / 180) *
-          Math.sin(dLng / 2) ** 2;
-      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    }
-
-    type RowWithDist = Row & { _distKm?: number };
-
+    // Judged by location_public only: the point this reader may see.
     function applyDistanceFilter(rows: Row[]): Row[] {
-      if (distanceFilterKm === null || userLat === null || userLng === null) return rows;
-      return (rows as RowWithDist[]).filter((r) => {
-        // Rows from explore_recent don't carry lat/lng directly; the filter
-        // is best-effort: if the row has distance data we use it, otherwise
-        // we pass it through so we don't drop observations without coords.
-        if (typeof r._distKm === 'number') return r._distKm <= distanceFilterKm!;
-        return true; // no coord data — include conservatively
-      });
+      const reader = userLat !== null && userLng !== null ? { lat: userLat, lng: userLng } : null;
+      return withinKm(rows, reader, distanceFilterKm, (r) => publicPoint(r.location_public));
     }
 
     /**
@@ -599,12 +560,11 @@ const distancePage = page as unknown as Record<string, string>;
       btnsEl.classList.remove('hidden');
       btnsEl.classList.add('flex');
 
-      const RADII = [null, 5, 10, 25, 50] as const; // null = "All"
       const labelAll = root.dataset.labelDistanceAll ?? 'All';
       const labelKm = root.dataset.labelDistanceKm ?? '{{km}} km';
 
-      btnsEl.innerHTML = RADII.map((km) => {
-        const label = km === null ? labelAll : labelKm.replace('{{km}}', String(km));
+      btnsEl.innerHTML = DISTANCE_RADII.map((km) => {
+        const label = distanceLabel(km, labelAll, labelKm);
         const active = km === null && distanceFilterKm === null;
         return `<button
           type="button"
@@ -638,12 +598,18 @@ const distancePage = page as unknown as Record<string, string>;
             }
           });
 
-          // Re-render the list with the new filter applied
+          // Re-render every view with the new filter applied
+          const filtered = applyDistanceFilter(allRows);
           if (listEl) {
-            const filtered = applyDistanceFilter(allRows);
             listEl.innerHTML = filtered.map(r => rowMarkup(r, lang, anonLabel, unknownLabel, shareBase, profileBase, rgLabel, rgTitle, viewerAuthed, viewerId, labels)).join('');
+            wireOverflowMenus(listEl);
             paintReactionCounts(filtered.map(r => r.id)).catch(() => {});
           }
+          const mode = readViewMode();
+          if (mode === 'list') renderListBlock(filtered);
+          if (mode === 'timeline') renderTimelineBlock(filtered);
+          syncEmpty();
+          if (filtered.length === 0 && !exhausted) loadMoreVisible().catch(() => {});
         });
       });
     }
@@ -789,8 +755,8 @@ const distancePage = page as unknown as Record<string, string>;
       }
 
       // Render alternative views
-      if (mode === 'list') renderListBlock(allRows);
-      if (mode === 'timeline') renderTimelineBlock(allRows);
+      if (mode === 'list') renderListBlock(applyDistanceFilter(allRows));
+      if (mode === 'timeline') renderTimelineBlock(applyDistanceFilter(allRows));
 
       // Update aria-pressed on buttons
       root.querySelectorAll<HTMLButtonElement>('.er-view-btn').forEach((btn) => {
@@ -823,7 +789,8 @@ const distancePage = page as unknown as Record<string, string>;
 
     let offset = 0;
     let exhausted = false;
-    let busy = false;
+    // The page load in flight, shared by everyone who asks for one meanwhile.
+    let inflight: Promise<number> | null = null;
 
     const hideSkeleton = () => skeletonEl?.classList.add('hidden');
 
@@ -853,7 +820,7 @@ const distancePage = page as unknown as Record<string, string>;
       const { data, error } = await supabase
         .from('observations')
         .select(`
-          id, observed_at, state_province, observer_id, content_sensitive, vital_status,
+          id, observed_at, state_province, observer_id, content_sensitive, vital_status, location_public,
           identifications(scientific_name, is_primary, is_research_grade, confidence, taxa(common_name_es, common_name_en)),
           media_files(url, thumbnail_url, is_primary, media_type, deleted_at),
           users:observer_id(id, username${nameCol}, profile_public, profile_privacy, avatar_url, karma_total)
@@ -1027,9 +994,18 @@ const distancePage = page as unknown as Record<string, string>;
       });
     }
 
-    async function loadMore() {
-      if (busy || exhausted) return;
-      busy = true;
+    /**
+     * Loads the next page; returns how many of its rows the current filter
+     * shows, or -1 when the read failed. A call while a page is loading
+     * waits for that one.
+     */
+    function loadMore(): Promise<number> {
+      if (exhausted) return Promise.resolve(0);
+      inflight ??= loadPage().finally(() => { inflight = null; });
+      return inflight;
+    }
+
+    async function loadPage(): Promise<number> {
       loadMoreBtn?.setAttribute('disabled', '1');
       try {
         const page = await fetchPage();
@@ -1042,7 +1018,7 @@ const distancePage = page as unknown as Record<string, string>;
           const baseOffset = offset;
           listEl.insertAdjacentHTML(
             'beforeend',
-            page.map((r, i) => {
+            applyDistanceFilter(page).map((r, i) => {
               renderedIds.push(r.id);
               const isLCP = baseOffset === 0 && i === 0;
               return rowMarkup(r, lang, anonLabel, unknownLabel, shareBase, profileBase, rgLabel, rgTitle, viewerAuthed, viewerId, labels, isLCP);
@@ -1063,15 +1039,11 @@ const distancePage = page as unknown as Record<string, string>;
         }
         // Re-render active alternative mode with updated data
         const currentMode = readViewMode();
-        if (currentMode === 'list') renderListBlock(allRows);
-        if (currentMode === 'timeline') renderTimelineBlock(allRows);
+        if (currentMode === 'list') renderListBlock(applyDistanceFilter(allRows));
+        if (currentMode === 'timeline') renderTimelineBlock(applyDistanceFilter(allRows));
         offset += page.length;
         if (page.length < PAGE_SIZE) exhausted = true;
-        if (allRows.length === 0) {
-          emptyEl?.classList.remove('hidden');
-        } else {
-          emptyEl?.classList.add('hidden');
-        }
+        syncEmpty();
         if (exhausted) {
           loadMoreWrap?.classList.add('hidden');
         } else {
@@ -1079,18 +1051,33 @@ const distancePage = page as unknown as Record<string, string>;
         }
         // Fire-and-forget reaction-count fetch for the rows just rendered.
         paintReactionCounts(renderedIds).catch(() => { /* silent */ });
+        return renderedIds.length;
       } catch (e) {
         hideSkeleton();
         logLoadFailure('recent observations', e);
         showLoadError(loadErrEl, loadMore);
+        return -1;
       } finally {
         loadMoreBtn?.removeAttribute('disabled');
-        busy = false;
+      }
+    }
+
+    function syncEmpty(): void {
+      emptyEl?.classList.toggle('hidden', applyDistanceFilter(allRows).length > 0);
+    }
+
+    // With a radius set, a page can hold nothing near the reader: keep
+    // reading (a few pages) until something shows, the feed ends or a read
+    // fails (the error panel then offers Try again).
+    async function loadMoreVisible(): Promise<void> {
+      for (let i = 0; i < 5; i++) {
+        const shown = await loadMore();
+        if (shown !== 0 || exhausted || distanceFilterKm === null) return;
       }
     }
 
     loadMoreBtn?.addEventListener('click', () => {
-      loadMore().catch(() => { /* surfaced via errEl */ });
+      loadMoreVisible().catch(() => { /* surfaced via errEl */ });
     });
 
     // #712 / PBI 1.3 — Distance filter is wired here but geolocation is
@@ -1100,7 +1087,7 @@ const distancePage = page as unknown as Record<string, string>;
     const distanceShowBtn = root.querySelector<HTMLButtonElement>('.er-distance-show');
     const distanceLocatingEl = root.querySelector<HTMLElement>('.er-distance-locating');
     const distanceNoLocEl = root.querySelector<HTMLElement>('.er-distance-no-loc');
-    const cachedDistanceLoc = getCachedLoc();
+    const cachedDistanceLoc = getCachedUserLocation();
     if (cachedDistanceLoc) {
       renderDistanceButtons(cachedDistanceLoc.lat, cachedDistanceLoc.lng);
     } else {
@@ -1111,12 +1098,12 @@ const distancePage = page as unknown as Record<string, string>;
         distanceNoLocEl?.classList.add('hidden');
         distanceLocatingEl?.classList.remove('hidden');
         new Promise<GeolocationPosition>((res, rej) =>
-          navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000, maximumAge: LOCATION_TTL_MS }),
+          navigator.geolocation.getCurrentPosition(res, rej, { timeout: 8000, maximumAge: USER_LOCATION_TTL_MS }),
         )
           .then((pos) => {
             const lat = pos.coords.latitude;
             const lng = pos.coords.longitude;
-            setCachedLoc(lat, lng);
+            setCachedUserLocation(lat, lng);
             renderDistanceButtons(lat, lng);
           })
           .catch(() => {

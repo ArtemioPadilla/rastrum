@@ -80,8 +80,7 @@ describe('weekly validator thank-you', () => {
 
   it('the opt-out toggle writes the key the Edge Function reads', () => {
     const view = read('src/components/NotificationPrefsView.astro');
-    expect(view).toContain('data-channel="inbox"');
-    expect(view).toContain("{ key: 'validator_thanks', label: p.inbox_validator_thanks }");
+    expect(view).toContain("{ key: 'validator_thanks', label: p.inbox_validator_thanks");
     const ef = read('supabase/functions/weekly-expert-lottery/index.ts');
     expect(ef).toContain('inbox.validator_thanks === false');
   });

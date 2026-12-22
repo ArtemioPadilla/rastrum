@@ -13,10 +13,8 @@ import { describe, it, expect } from 'vitest';
 import { existsSync } from 'fs';
 import { resolve } from 'path';
 
-// ---------------------------------------------------------------------------
-// Place card social layer helpers (mirroring the renderCard logic in
-// ExplorePlacesView.astro for testing the business rules separately)
-// ---------------------------------------------------------------------------
+// The social line of each card: src/lib/place-card.ts, imported by ExplorePlacesView.astro.
+import { placeSocialLayer as buildSocialLayer } from '../../src/lib/place-card';
 
 interface PlaceCardData {
   slug: string;
@@ -26,23 +24,6 @@ interface PlaceCardData {
   species_count: number;
   observer_count?: number;
   last_obs_at?: string | null;
-}
-
-function buildSocialLayer(place: PlaceCardData, lang: string): {
-  observersStr: string;
-  lastActivityStr: string;
-} {
-  const obsCountVal = place.observer_count ?? 0;
-  const observersStr = obsCountVal > 0
-    ? `👥 ${obsCountVal.toLocaleString()}`
-    : '';
-  const lastActivityStr = place.last_obs_at
-    ? `🕒 ${new Date(place.last_obs_at).toLocaleDateString(
-        lang === 'es' ? 'es-MX' : 'en-US',
-        { year: 'numeric', month: 'short' }
-      )}`
-    : '';
-  return { observersStr, lastActivityStr };
 }
 
 describe('Place card social layer (#711)', () => {
@@ -105,7 +86,7 @@ describe('Place card social layer (#711)', () => {
     );
     expect(lastActivityStr).toContain('2026');
     // Month will be in Spanish
-    expect(lastActivityStr.toLowerCase()).toMatch(/abr|apr/);
+    expect(lastActivityStr.toLowerCase()).toContain('abr');
   });
 });
 

@@ -71,7 +71,30 @@ async function notifyRejectedFiles(observationId: string): Promise<void> {
   await notifyMediaRejected(reason);
 }
 
+type FirstCount = { count: Promise<number | null>; userId: string; obsId: string };
+
 async function syncOne(record: ObservationRecord): Promise<void> {
+  let first: FirstCount | null = null;
+  await syncOneSteps(record, (f) => { first = f; });
+  // Only once every step went through (media, the identification): the
+  // welcome then reads a complete observation. The count is the server's,
+  // for the account, so a new device does not make an old one "first".
+  const f = first as FirstCount | null;
+  if (f && (await f.count) === 1) void announceFirstObservation(f.userId, f.obsId);
+}
+
+/** The account's first observation reached the server: record it for the welcome and say so. */
+async function announceFirstObservation(userId: string, obsId: string): Promise<void> {
+  try {
+    const { recordFirstObservation } = await import('./onboarding-state');
+    recordFirstObservation(userId, obsId);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('rastrum:first-observation-synced', { detail: { obsId } }));
+    }
+  } catch { /* storage disabled: no welcome, nothing else changes */ }
+}
+
+async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) => void): Promise<void> {
   const db = getDB();
   const supabase = getSupabase();
 
@@ -202,23 +225,27 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —
   // the count query uses a HEAD request so it's cheap.
+  // Only count observations that have been fully synced to the server
+  // (sync_status='synced'). Drafts or locally-pending rows don't count.
+  // select('id'), not '*': observations has column-level SELECT grants
+  // (precise `location` is owner-RPC-only) and PostgREST expands '*'
+  // to every column, which now fails with permission denied.
+  // An unread count is null: no first-observation event, no welcome.
+  const syncedCount = (async (): Promise<number | null> => {
+    const { count, error } = await supabase
+      .from('observations')
+      .select('id', { count: 'exact', head: true })
+      .eq('observer_id', observerRef.id)
+      .eq('sync_status', 'synced');
+    return error ? null : count;
+  })().catch(() => null);
+  // The welcome (per account) is announced by syncOne once every step is done.
+  onFirst({ count: syncedCount, userId: observerRef.id, obsId: serverRow.id });
   void (async () => {
     try {
-      // Only count observations that have been fully synced to the server
-      // (sync_status='synced'). Drafts or locally-pending rows don't count.
-      // select('id'), not '*': observations has column-level SELECT grants
-      // (precise `location` is owner-RPC-only) and PostgREST expands '*'
-      // to every column, which now fails with permission denied.
-      const { count, error: countErr } = await supabase
-        .from('observations')
-        .select('id', { count: 'exact', head: true })
-        .eq('observer_id', observerRef.id)
-        .eq('sync_status', 'synced');
-      // Analytics only: an unread count just skips the first-observation event.
-      if (countErr) return;
+      const count = await syncedCount;
       if (count === 1) {
-        // This was the first synced observation.
-        // Mark the moment so InstallDiscoveryHint can defer the PWA install
+        // This was the first synced observation.        // Mark the moment so InstallDiscoveryHint can defer the PWA install
         // prompt until after the value has been demonstrated. Idempotent —
         // a later sync with count!==1 won't overwrite the timestamp.
         // A retried sync of the same first observation (the identification

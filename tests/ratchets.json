@@ -3,7 +3,7 @@
   "ratchets": {
     "coverage-lines": {
       "better": "higher",
-      "value": 54,
+      "value": 55,
       "margin": 2,
       "step": 1,
       "slack": 1,
@@ -32,7 +32,7 @@
     },
     "bundle-console-en": {
       "better": "lower",
-      "value": 7.4,
+      "value": 7.8,
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,

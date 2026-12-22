@@ -85,7 +85,7 @@ const psp = (tr as unknown as { profile_streak_push: { section_title: string; se
     ]);
 
     async function refreshSpp() {
-      const on = await pushLib.isStreakPushEnabled();
+      const on = await pushLib.deviceEndpoint();
       if (on) {
         setSppLabel(SPP_TXT.disable);
         setSppStatus('✓ ' + SPP_TXT.enabled);
@@ -102,7 +102,7 @@ const psp = (tr as unknown as { profile_streak_push: { section_title: string; se
       sppBtn.disabled = true;
       const turningOn = sppBtn.dataset.state !== 'on';
       setSppLabel(turningOn ? SPP_TXT.enabling : SPP_TXT.disabling);
-      const r = turningOn ? await pushLib.enableStreakPush() : await pushLib.disableStreakPush();
+      const r = turningOn ? await pushLib.subscribeDevice() : await pushLib.unsubscribeDevice();
       sppBtn.disabled = false;
       if (!r.ok) {
         const reasonMap = {

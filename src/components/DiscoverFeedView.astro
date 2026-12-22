@@ -13,6 +13,7 @@
  * Spec: #865 — dedicated personalized Discover feed page.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -78,6 +79,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
   </div>
 
   <!-- Main feed (populated by JS) -->
+  <LoadError id="discover-load-error" lang={lang} class="mx-4" />
   <div id="discover-feed-content" class="hidden space-y-8 pb-24 px-4">
     <!-- Section: Followed users -->
     <section id="discover-section-followed" aria-labelledby="discover-followed-heading">
@@ -93,6 +95,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         <!-- Populated by JS -->
       </div>
       <p id="discover-followed-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-300 italic">{noFollowsHint}</p>
+      <LoadError id="discover-followed-load-error" lang={lang} />
     </section>
 
     <!-- Section: Nearby species -->
@@ -106,6 +109,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         <!-- Populated by JS -->
       </div>
       <p id="discover-nearby-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-300 italic">{noNearbyHint}</p>
+      <LoadError id="discover-nearby-load-error" lang={lang} />
     </section>
 
     <!-- Section: Trending this week -->
@@ -122,6 +126,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         <!-- Populated by JS -->
       </div>
       <p id="discover-trending-empty" class="hidden text-sm text-zinc-600 dark:text-zinc-300 italic">{noTrendingHint}</p>
+      <LoadError id="discover-trending-load-error" lang={lang} />
     </section>
   </div>
 </section>
@@ -129,6 +134,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { escapeHtml } from '../lib/escape';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveViewer } from '../lib/sensitive-media';
@@ -234,16 +240,17 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
   async function loadFollowedObservations(sb: ReturnType<typeof getSupabase>, userId: string): Promise<FollowedObs[]> {
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1_000).toISOString();
     // Get followed user IDs — column is followee_id (not following_id)
-    const { data: follows } = await sb
+    const { data: follows, error: followsError } = await sb
       .from('follows')
       .select('followee_id')
       .eq('follower_id', userId)
       .limit(200);
+    if (followsError) throw followsError;
     const followedIds = (follows ?? []).map((f: { followee_id: string }) => f.followee_id);
     if (!followedIds.length) return [];
 
     // Fetch observations + join identifications (scientific_name) and media_files (photo_url)
-    const { data: obsRows } = await sb
+    const { data: obsRows, error: obsError } = await sb
       .from('observations')
       .select('id, observer_id, observed_at, content_sensitive, vital_status, users:observer_id ( username, avatar_url )')
       .in('observer_id', followedIds)
@@ -251,12 +258,13 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
       .eq('sync_status', 'synced')
       .order('observed_at', { ascending: false })
       .limit(12);
+    if (obsError) throw obsError;
 
     if (!obsRows?.length) return [];
     sensitiveViewer = await getSensitiveViewer();
     const obsIds = (obsRows as Array<{ id: string }>).map(o => o.id);
 
-    const [{ data: idRows }, { data: mediaRows }] = await Promise.all([
+    const [{ data: idRows, error: idError }, { data: mediaRows, error: mediaError }] = await Promise.all([
       sb.from('identifications')
         .select('observation_id, scientific_name, is_primary, taxa(common_name_en, common_name_es)')
         .in('observation_id', obsIds)
@@ -265,6 +273,9 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
         .select('observation_id, url, thumbnail_url, is_primary, deleted_at')
         .in('observation_id', obsIds),
     ]);
+    // Without names the cards would say nothing; without photos they still do.
+    if (idError) throw idError;
+    if (mediaError) logLoadFailure('followed observations photos', mediaError);
 
     const sciByObs    = new Map<string, { sci: string | null; common: string | null }>();
     const photoByObs  = new Map<string, string>();
@@ -299,18 +310,20 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
 
   async function loadNearbySpecies(sb: ReturnType<typeof getSupabase>, userId: string): Promise<SpeciesTip[]> {
     // Get user's dex (observed taxa) — scientific_name lives in identifications, not observations
-    const { data: dex } = await sb
+    const { data: dex, error: dexError } = await sb
       .from('identifications')
       .select('scientific_name, observations!inner(observer_id)')
       .eq('observations.observer_id', userId)
       .eq('is_primary', true)
       .not('scientific_name', 'is', null);
+    // Without the person's own species, "new to you" can't be told apart.
+    if (dexError) throw dexError;
     const observed = new Set<string>(
       (dex ?? []).map((o: { scientific_name: string }) => o.scientific_name).filter(Boolean)
     );
 
     // Get recent synced primary IDs as proxy for "probable nearby taxa"
-    const { data: nearby } = await sb
+    const { data: nearby, error: nearbyError } = await sb
       .from('identifications')
       .select('scientific_name, taxa(common_name_en, common_name_es), observations!inner(sync_status, observed_at)')
       .eq('is_primary', true)
@@ -318,6 +331,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
       .not('scientific_name', 'is', null)
       .order('created_at', { ascending: false })
       .limit(100);
+    if (nearbyError) throw nearbyError;
 
     const seen = new Set<string>();
     const result: SpeciesTip[] = [];
@@ -336,7 +350,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
   async function loadTrendingSpecies(sb: ReturnType<typeof getSupabase>): Promise<SpeciesTip[]> {
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1_000).toISOString();
     // scientific_name and common_name live in identifications/taxa, not observations
-    const { data } = await sb
+    const { data, error } = await sb
       .from('identifications')
       .select('scientific_name, taxa(common_name_en, common_name_es), observations!inner(sync_status, observed_at)')
       .eq('is_primary', true)
@@ -345,6 +359,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
       .gte('observations.observed_at', since7d)
       .order('created_at', { ascending: false })
       .limit(200);
+    if (error) throw error;
 
     const counts = new Map<string, { common_name: string | null; count: number }>();
     for (const r of (data ?? []) as Array<{ scientific_name: string; taxa?: { common_name_en?: string | null; common_name_es?: string | null } | null }>) {
@@ -362,6 +377,28 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
       .map(([taxon_name, v]) => ({ taxon_name, common_name: v.common_name, obs_count: v.count }));
   }
 
+  // ── Sections ───────────────────────────────────────────────────────────────
+
+  async function fillSection<T>(name: string, load: () => Promise<T[]>, build: (item: T) => HTMLElement): Promise<void> {
+    const list = document.getElementById(`discover-${name}-list`);
+    const empty = document.getElementById(`discover-${name}-empty`);
+    const errEl = document.getElementById(`discover-${name}-load-error`);
+    hideLoadError(errEl);
+    hide(empty);
+    list?.replaceChildren();
+    try {
+      const items = await load();
+      if (items.length && list) {
+        for (const item of items) list.appendChild(build(item));
+      } else {
+        show(empty);
+      }
+    } catch (err) {
+      logLoadFailure(`discover ${name}`, err);
+      showLoadError(errEl, () => fillSection(name, load, build));
+    }
+  }
+
   // ── Main hydration ─────────────────────────────────────────────────────────
 
   async function hydrate(): Promise<void> {
@@ -373,53 +410,33 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
 
     const lang = root?.dataset.lang ?? 'en';
 
-    // Load all sections in parallel
-    const [followed, nearby, trending] = await Promise.allSettled([
-      loadFollowedObservations(sb, user.id),
-      loadNearbySpecies(sb, user.id),
-      loadTrendingSpecies(sb),
-    ]);
-
     hide(loading);
     show(feedEl);
 
-    // Followed section
-    const followedList = document.getElementById('discover-followed-list');
-    const followedEmpty = document.getElementById('discover-followed-empty');
-    const followedData = followed.status === 'fulfilled' ? followed.value : [];
-    if (followedData.length && followedList) {
-      for (const obs of followedData) followedList.appendChild(buildObsCard(obs));
-    } else if (followedEmpty) {
-      show(followedEmpty);
-    }
-
-    // Nearby section
-    const nearbyList = document.getElementById('discover-nearby-list');
-    const nearbyEmpty = document.getElementById('discover-nearby-empty');
-    const nearbyData = nearby.status === 'fulfilled' ? nearby.value : [];
-    if (nearbyData.length && nearbyList) {
-      for (const sp of nearbyData) nearbyList.appendChild(buildSpeciesChip(sp, lang));
-    } else if (nearbyEmpty) {
-      show(nearbyEmpty);
-    }
-
-    // Trending section
-    const trendingList = document.getElementById('discover-trending-list');
-    const trendingEmpty = document.getElementById('discover-trending-empty');
-    const trendingData = trending.status === 'fulfilled' ? trending.value : [];
-    if (trendingData.length && trendingList) {
-      for (const sp of trendingData) trendingList.appendChild(buildSpeciesChip(sp, lang));
-    } else if (trendingEmpty) {
-      show(trendingEmpty);
-    }
+    // Each section loads on its own: a failed one shows its load error with
+    // "Try again", never its "nothing yet" hint; the others still show.
+    await Promise.all([
+      fillSection('followed', () => loadFollowedObservations(sb, user.id), (obs) => buildObsCard(obs)),
+      fillSection('nearby', () => loadNearbySpecies(sb, user.id), (sp) => buildSpeciesChip(sp, lang)),
+      fillSection('trending', () => loadTrendingSpecies(sb), (sp) => buildSpeciesChip(sp, lang)),
+    ]);
 
     // PostHog
     try { window.posthog?.capture('discover_feed_viewed'); } catch { /* noop */ }
   }
 
+  // A failure here is not "sign in": the person may well be signed in.
+  function start() {
+    hideLoadError(document.getElementById('discover-load-error'));
+    hydrate().catch((err) => {
+      hide(loading);
+      logLoadFailure('discover feed', err);
+      showLoadError(document.getElementById('discover-load-error'), start);
+    });
+  }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { hydrate().catch(() => { hide(loading); show(signinEl); }); });
+    document.addEventListener('DOMContentLoaded', start);
   } else {
-    hydrate().catch(() => { hide(loading); show(signinEl); });
+    start();
   }
 </script>

@@ -263,7 +263,10 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
   import { parseSuggestedSpecies } from '../lib/observe-species-param';
   import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
   import { parseChips, parseSort, buildSpeciesUrl, type ChipsState, type SortMode } from '../lib/species-filters';
-  import { deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, type TaxonNode } from '../lib/species-display';
+  import {
+    deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, collectCladeTaxonIds, radialLayout,
+    estimateLabelWidth, truncateLabel, type TaxonNode, type RadialNode,
+  } from '../lib/species-display';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
 
@@ -863,17 +866,6 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
     };
 
     // ── M34: Sunburst ──────────────────────────────────────────
-    // #463: Collect all leaf taxon IDs under a TaxonNode (for clade filtering).
-    function collectCladeTaxonIds(node: TaxonNode): Set<string> {
-      const ids = new Set<string>();
-      function walk(n: TaxonNode) {
-        if (n.taxonId) ids.add(n.taxonId);
-        n.children.forEach(walk);
-      }
-      walk(node);
-      return ids;
-    }
-
     let sunburstInitialized = false;
     function initSunburst() {
       if (sunburstInitialized || allTaxa.length === 0) return;
@@ -929,21 +921,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
       // fall back to a per-character-class width table when OffscreenCanvas is
       // unavailable (SSR, old browsers). The table is calibrated for system-ui at
       // the font-size we render (TEXT_FONT SVG user units).
-      //
-      // Character classes (as fraction of em):
-      //   wide  (W M w m)   ≈ 0.78
-      //   mid   (A-Z excl.)  ≈ 0.68
-      //   narrow (i l r t f j . , : ;) ≈ 0.40
-      //   space              ≈ 0.28
-      //   default            ≈ 0.62
-      const _WIDE   = new Set([..."WMwm"]);
-      const _NARROW = new Set([..."ilrtfj.,:; "]);
-      function _charW(c: string): number {
-        if (_WIDE.has(c))   return 0.78;
-        if (_NARROW.has(c)) return c === ' ' ? 0.28 : 0.40;
-        if (c >= 'A' && c <= 'Z') return 0.68;
-        return 0.62;
-      }
+      // (estimateLabelWidth, src/lib/species-display.ts).
       // Returns estimated text width in SVG user units for a string rendered at TEXT_FONT em.
       // null = not yet tried; false = unavailable; OffscreenCanvasRenderingContext2D = ready
       let _offCtx: OffscreenCanvasRenderingContext2D | null | false = null;
@@ -961,10 +939,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
           _offCtx.font = `${leafParam ? 'italic ' : ''}600 ${PX}px system-ui`;
           return (_offCtx.measureText(s).width / PX) * TEXT_FONT;
         }
-        // Fallback: sum per-character estimates
-        let w = 0;
-        for (const c of s) w += _charW(c) * TEXT_FONT;
-        return w;
+        return estimateLabelWidth(s, TEXT_FONT);
       }
       const TEXT_RADIAL_FRAC   = 0.85;  // label must fit in this fraction of the ring
       const TEXT_MIN_SWEEP_RAD = 0.18;  // ~10° — below this, label is illegible
@@ -972,16 +947,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
         if (sweep < TEXT_MIN_SWEEP_RAD) return;
         const ringW = r1 - r0;
         const budget = ringW * TEXT_RADIAL_FRAC;
-        // Binary-search the truncation point using proper measurement.
-        let label = name;
-        if (measureLabelWidth(name, isLeaf) > budget) {
-          let lo = 1, hi = name.length - 1;
-          while (lo < hi) {
-            const mid = (lo + hi + 1) >> 1;
-            if (measureLabelWidth(name.slice(0, mid) + '…', isLeaf) <= budget) lo = mid; else hi = mid - 1;
-          }
-          label = lo >= 1 ? name.slice(0, lo) + '…' : '…';
-        }
+        const label = truncateLabel(name, budget, (s) => measureLabelWidth(s, isLeaf));
 
         const r = (r0 + r1) / 2;
         const midAngleDeg = midAngle * 180 / Math.PI;
@@ -1089,30 +1055,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
       if (!svgEl) return;
 
       const tree = buildTaxonomicTree(allTaxa);
-      const maxDepth = Math.max(1, taxonomicDepth(tree));
-
-      // Collect and number leaves for angle assignment.
-      type RadialNode = TaxonNode & { _angle: number; _depth: number };
-      const leaves: RadialNode[] = [];
-      function collectLeaves(n: TaxonNode) {
-        if (!n.children.length) leaves.push(n as RadialNode);
-        else n.children.forEach(collectLeaves);
-      }
-      collectLeaves(tree);
-      const TOTAL = Math.max(1, leaves.length);
-
-      // Assign angles to leaves and propagate to parents.
-      // Parent angle = average of first and last child angle.
-      leaves.forEach((leaf, i) => { leaf._angle = (i / TOTAL) * 2 * Math.PI; });
-      function assignAngles(n: TaxonNode, depth: number): number {
-        const rn = n as RadialNode;
-        rn._depth = depth;
-        if (!n.children.length) return rn._angle;
-        const childAngles = n.children.map(c => assignAngles(c, depth + 1));
-        rn._angle = (childAngles[0] + childAngles[childAngles.length - 1]) / 2;
-        return rn._angle;
-      }
-      assignAngles(tree, 0);
+      const { leaves, maxDepth } = radialLayout(tree);
 
       // Layout constants (SVG user units; viewBox is square).
       const SIZE = 600;      // viewBox width & height

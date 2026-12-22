@@ -4,19 +4,30 @@
  * Gate: moderator OR admin. The /console/ root picks this view when the active
  * role pill is 'moderator'.
  */
-import { t } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+const flagQueueHref = getLocalizedPath(lang, routes.consoleModFlagQueue[lang] + '/');
 ---
 
-<section class="max-w-5xl">
+<section
+  id="mod-overview-section"
+  class="max-w-5xl"
+  data-lang={lang}
+  data-alert-reports={tr.console.admin_overview_alert_reports}
+  data-alert-view={tr.console.admin_overview_alert_view}
+  data-resolved={tr.console.mod_overview_resolved}
+  data-href-flag-queue={flagQueueHref}
+>
   <div id="mod-overview-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="mod-overview-shell" class="hidden space-y-6">
+    <LoadError id="mod-overview-load-error" lang={lang} />
     <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.console.mod_overview_intro}</p>
 
     <!-- KPI counters -->
@@ -52,16 +63,23 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="mod-overview-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="mod-overview-init-error" lang={lang} class="mt-3" />
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
+  import { escapeHtml as escHtml } from '../lib/escape';
+  import { countOrNull, dash, runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
 
+
+  const section = document.getElementById('mod-overview-section')!;
   const supabase = getSupabase();
+  const loadErrEl = document.getElementById('mod-overview-load-error');
+  const itemsEl = document.getElementById('mod-overview-items');
+  const noItemsHtml = itemsEl?.innerHTML ?? '';
 
   async function init() {
     const user = await getCachedUser();
@@ -72,7 +90,11 @@ const tr = t(lang);
       return;
     }
     show('mod-overview-shell');
-    await loadKpis();
+    await loadAll();
+  }
+
+  function loadAll() {
+    return runWithRetry(loadErrEl, 'moderator overview', loadKpis);
   }
 
   async function loadKpis() {
@@ -92,34 +114,42 @@ const tr = t(lang);
       if (el) el.textContent = val;
     };
 
-    kpiEl('mod-kpi-open-reports', String(openReports.count ?? '—'));
-    kpiEl('mod-kpi-hidden-24h', String(hidden24h.count ?? '—'));
-    kpiEl('mod-kpi-active-bans', String(activeBans.count ?? '—'));
+    // A count that failed to load is unknown ("—"), never 0, and raises no item.
+    let firstError: unknown = null;
+    const known = (r: { count: number | null; error: unknown }) => countOrNull(r, (e) => { firstError ??= e; });
+    const openCount = known(openReports);
+    const hiddenCount = known(hidden24h);
+    const bansCount = known(activeBans);
 
-    const resolved = resolvedAudit.data ?? [];
-    if (resolved.length > 0) {
+    kpiEl('mod-kpi-open-reports', dash(openCount));
+    kpiEl('mod-kpi-hidden-24h', dash(hiddenCount));
+    kpiEl('mod-kpi-active-bans', dash(bansCount));
+
+    if (resolvedAudit.error) {
+      firstError ??= resolvedAudit.error;
+      kpiEl('mod-kpi-response-time', '—');
+    } else if ((resolvedAudit.data ?? []).length > 0) {
       // Mean time between created_at pairs (not meaningful but shows activity)
-      kpiEl('mod-kpi-response-time', `${resolved.length} resolved`);
+      kpiEl('mod-kpi-response-time', (section.dataset.resolved ?? '{n}').replace('{n}', String((resolvedAudit.data ?? []).length)));
     }
 
-    // Action items — show oldest open report if any
-    const openCount = openReports.count ?? 0;
-    if (openCount > 0) {
-      const itemsEl = document.getElementById('mod-overview-items');
-      if (itemsEl) {
+    // Action items: the open reports, if any. "Nothing to do" only when the count loaded.
+    if (itemsEl) {
+      if (openCount !== null && openCount > 0) {
+        const text = (section.dataset.alertReports ?? '{n} open report(s) need attention').replace('{n}', String(openCount));
+        const href = section.dataset.hrefFlagQueue ?? '';
         itemsEl.innerHTML = `
           <div class="flex items-center justify-between rounded-md border border-amber-200 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm">
-            <span class="text-amber-900 dark:text-amber-100">${openCount} open report(s) need attention</span>
-            <a href={lang === "es" ? "/es/consola/cola-banderas/" : "/en/console/flag-queue/"} class="text-amber-700 dark:text-amber-300 underline text-xs">View queue →</a>
+            <span class="text-amber-900 dark:text-amber-100">${escHtml(text)}</span>
+            <a href="${escHtml(href)}" class="text-amber-700 dark:text-amber-300 underline text-xs">${escHtml(section.dataset.alertView ?? 'View →')}</a>
           </div>
         `;
+      } else {
+        itemsEl.innerHTML = openCount === null ? '' : noItemsHtml;
       }
     }
+    if (firstError) throw firstError;
   }
 
-  init().catch(err => {
-    const e = document.getElementById('mod-overview-error')!;
-    e.textContent = (err as Error).message;
-    e.classList.remove('hidden');
-  });
+  void runWithRetry(document.getElementById('mod-overview-init-error'), 'moderator overview', init);
 </script>
