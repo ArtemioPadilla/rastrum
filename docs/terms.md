@@ -16,7 +16,7 @@ them, don't use the service.
 
 The service is operated by the Rastrum project (volunteers + maintainers
 listed at <https://github.com/ArtemioPadilla/rastrum>). The codebase is
-released under the MIT license (client) and AGPL-3.0 (server). Per-observation
+released under the MIT license. Per-observation
 data is licensed by you, the observer, under one of the Creative Commons
 options described below.
 
@@ -137,8 +137,8 @@ We'll review and reply, usually within a week.
 
 Rastrum is provided "as is", on a best-effort basis. There is no service
 level agreement (SLA), no uptime guarantee, no warranty of fitness for a
-particular purpose. The server is licensed under AGPL-3.0; the AGPL-3.0
-disclaimer of warranty applies in full.
+particular purpose. The code is released under the MIT license,
+whose disclaimer of warranty applies in full.
 
 In particular: **identifications produced by Rastrum are suggestions, not
 authoritative determinations.** Treat every species identification as a

@@ -18,7 +18,7 @@ Bilingual EN/ES from day one.
 
 - **Public site:** https://rastrum.org
 - **Repo:** https://github.com/ArtemioPadilla/rastrum
-- **License:** MIT (code), AGPL-3.0 (server per README), per-observation CC
+- **License:** MIT (code), per-observation CC
   (BY / BY-NC / CC0)
 
 ---
