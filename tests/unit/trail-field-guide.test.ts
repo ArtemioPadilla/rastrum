@@ -84,6 +84,12 @@ describe('buildFieldGuideHtml()', () => {
     expect(html).toContain('<title>&lt;img');
   });
 
+  it('the footer names rastrum.org', () => {
+    const html = buildFieldGuideHtml(trail, waypoints, false);
+    expect(html).toContain('rastrum.org');
+    expect(html).not.toContain('rastrum.app');
+  });
+
   it('the function returns this builder\'s page', () => {
     const src = readFileSync('supabase/functions/export-trail-pdf/index.ts', 'utf-8');
     expect(src).toContain("import { buildFieldGuideHtml } from './field-guide-html.ts';");

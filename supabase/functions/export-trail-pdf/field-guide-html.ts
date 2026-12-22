@@ -231,7 +231,7 @@ export function buildFieldGuideHtml(
   <!-- Footer -->
   <div class="field-guide-footer">
     Rastrum · ${isEs ? 'Guía de campo generada el' : 'Field guide generated'} ${new Date().toLocaleDateString(isEs ? 'es-MX' : 'en-US')}
-    · rastrum.app
+    · rastrum.org
   </div>
 
 </body>

@@ -12,9 +12,10 @@
 import { serve } from '@std/http/server';
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
-import { aggregateWrapped, isWrappedCacheFresh, type WrappedObservation } from './stats.ts';
+import { aggregateWrapped, isWrappedCacheFresh, WRAPPED_PAYLOAD_VERSION, type WrappedObservation } from './stats.ts';
 
 interface WrappedPayload {
+  version: number;
   year: number;
   total_observations: number;
   total_species: number;
@@ -68,7 +69,7 @@ export async function handler(req: Request): Promise<Response> {
     .maybeSingle<{ payload: WrappedPayload; generated_at: string }>();
   if (cacheError) return failed();
 
-  if (cached && isWrappedCacheFresh(cached.generated_at)) {
+  if (cached && isWrappedCacheFresh(cached)) {
     return new Response(JSON.stringify(cached.payload), {
       headers: { 'content-type': 'application/json', 'x-cache': 'HIT' },
     });
@@ -94,10 +95,10 @@ export async function handler(req: Request): Promise<Response> {
     .from('observations')
     .select(`
       id, observed_at, habitat,
-      photos:observation_photos(photo_url, is_primary),
+      media:media_files(url, thumbnail_url, is_primary, media_type, deleted_at),
       identifications(
-        taxon_id, scientific_name, is_primary, is_research_grade,
-        taxa(common_name_es, common_name_en, nom059_status, thumbnail_url)
+        scientific_name, is_primary,
+        taxa(common_name_es, common_name_en, nom059_status)
       ),
       reactions:observation_reactions(count)
     `)
@@ -118,19 +119,19 @@ export async function handler(req: Request): Promise<Response> {
     .maybeSingle<{ longest_days: number }>();
   const longestStreak = streakData?.longest_days ?? 0;
 
-  // DwC export count (approximate: count export jobs that included this user's obs)
+  // Darwin Core exports that included this person's observations this year.
   const { count: dwcCount, error: dwcError } = await db
-    .from('export_jobs')
+    .from('dwc_export_log')
     .select('id', { count: 'exact', head: true })
-    .contains('user_ids', [userId])
-    .gte('created_at', yearStart)
-    .lte('created_at', yearEnd)
-    .limit(1000);
+    .eq('user_id', userId)
+    .gte('exported_at', yearStart)
+    .lte('exported_at', yearEnd);
 
   // A failed read must not become an empty Wrapped, cached for a day.
   if (countError || obsError || streakError || dwcError) return failed();
 
   const payload: WrappedPayload = {
+    version: WRAPPED_PAYLOAD_VERSION,
     year,
     total_observations: totalObs ?? 0,
     ...stats,
