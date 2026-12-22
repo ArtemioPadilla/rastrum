@@ -12,7 +12,6 @@
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import Skeleton from './Skeleton.astro';
-import FirstObservationCelebration from './FirstObservationCelebration.astro';
 import LoadError from './LoadError.astro';
 
 interface Props {
@@ -224,7 +223,6 @@ const tabs = [
   </div>
 </div>
 
-<FirstObservationCelebration lang={lang} />
 
 <script>
   import { errorCode, hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
