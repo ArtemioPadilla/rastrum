@@ -261,12 +261,21 @@ jobs:
             AS $$ SELECT NULL::uuid WHERE false $$;
           SQL
 
+      - name: Watch for functions opened part-way through an apply
+        # Loads the watch the next apply runs under; checked right after it.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f tests/sql/apply-window-watch.sql
+
       - name: Apply supabase-schema.sql (second pass — idempotency check)
         # Re-running must be a no-op. Catches non-idempotent statements
         # (CREATE TABLE without IF NOT EXISTS, CREATE POLICY without DROP POLICY
         # IF EXISTS, INSERT without ON CONFLICT, etc.).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: No server-only function was open part-way through that apply
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f tests/sql/apply-window-check.sql
 
       - name: Column-gated objects are narrowed right after the blanket grants
         # db-apply runs the file statement by statement. Replay it on this

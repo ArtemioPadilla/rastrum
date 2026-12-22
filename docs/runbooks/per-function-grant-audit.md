@@ -5,6 +5,12 @@
 > explicit per-function grants, surfacing the ~15 functions that should be
 > `service_role`-only but were previously callable by any signed-in user.
 
+> **Update 2026-12-22.** The blanket grant is gone from the schema. New
+> functions still get `authenticated` through default privileges, and the
+> server-only ones are revoked by name. An apply no longer changes the
+> permissions of functions that already exist. The rest of this page is the
+> 2026-05 audit as written.
+
 ---
 
 ## Background

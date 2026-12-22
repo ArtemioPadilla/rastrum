@@ -133,9 +133,8 @@ $check3$;
 -- Check 4: SECURITY DEFINER functions that anon/authenticated can EXECUTE
 --          must be on tests/sql/definer-exec-allowlist.txt
 -- ─────────────────────────────────────────────────────────────────────────
--- The schema re-runs `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO
--- authenticated` in its remediation block, so a definer function that only
--- revokes from PUBLIC (check 2) is still callable by every signed-in user,
+-- Default privileges grant every new function to authenticated, so a definer
+-- function that only revokes from PUBLIC (check 2) is still callable by every signed-in user,
 -- with the owner's privileges. That must be a deliberate, listed choice.
 -- Trigger functions (not callable via rpc) and extension functions are
 -- exempt. The list only shrinks: an entry that no longer exists or is no
@@ -187,7 +186,7 @@ BEGIN
    WHERE l.sig NOT IN (SELECT sig FROM pg_temp._definer_exec_actual);
 
   IF unlisted IS NOT NULL THEN
-    RAISE EXCEPTION E'check4: SECURITY DEFINER functions executable by anon/authenticated but not in tests/sql/definer-exec-allowlist.txt:\n  - %\n\nFix: if signed-in users must not call it, `REVOKE EXECUTE ON FUNCTION <sig> FROM PUBLIC, anon, authenticated;` placed AFTER the blanket `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated` in supabase-schema.sql (next to the merge_user_accounts revoke); a revoke beside the definition is undone by that grant on every apply. Otherwise add the signature to the allowlist with a `# justification`.', unlisted;
+    RAISE EXCEPTION E'check4: SECURITY DEFINER functions executable by anon/authenticated but not in tests/sql/definer-exec-allowlist.txt:\n  - %\n\nFix: if signed-in users must not call it, `REVOKE EXECUTE ON FUNCTION <sig> FROM PUBLIC, anon, authenticated;` in supabase-schema.sql, beside its definition. Otherwise add the signature to the allowlist with a `# justification`.', unlisted;
   END IF;
   IF stale IS NOT NULL THEN
     RAISE EXCEPTION E'check4: stale entries in tests/sql/definer-exec-allowlist.txt (function gone, renamed, or no longer executable by anon/authenticated):\n  - %\n\nFix: delete these lines. The list only shrinks.', stale;
