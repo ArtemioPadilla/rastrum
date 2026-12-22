@@ -71,7 +71,7 @@ console.log({ data, error });
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Response is `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | See `rotate-secret.md` → VAPID keys, then redeploy. |
+| Response is HTTP 503 `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | See `rotate-secret.md` → VAPID keys, then redeploy. |
 | Response is `403 forbidden` | `X-Cron-Secret` header missing or stale | Verify Vault and GitHub secret match; rotate via `rotate-secret.md`. |
 | `candidates` > 0 but `sent` = 0 | Push endpoints returning 4xx — the SW endpoint may have changed (browser uninstall, extension cleanup) | EF auto-deletes 404/410 endpoints. Check `errored` for transient 5xx. |
 | User never receives push | `notification` permission revoked, or device offline at fire time | Web Push has at-most-once semantics; the EF doesn't queue. Wait for next day. |
@@ -225,7 +225,7 @@ DELETE FROM public.push_subscriptions;
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set the Supabase secrets and re-deploy `kairos-fire`. |
+| HTTP 503 `{ "error": "vapid_unconfigured" }` | `VAPID_PUBLIC_KEY` or `VAPID_PRIVATE_KEY` missing on the EF | Re-set the Supabase secrets and re-deploy `kairos-fire`. |
 | Push 401 from FCM/APNS endpoint (visible in `errored`) | `VAPID_SUBJECT` not a `mailto:` URL or an https origin, or the public/private keys are mismatched halves | Verify `VAPID_SUBJECT` per RFC 8292; regenerate the pair if half is missing. |
 | No `push_subscriptions` rows after opt-in | `PUBLIC_VAPID_PUBLIC_KEY` is missing or doesn't match `VAPID_PUBLIC_KEY` on the EF | Re-set the GitHub secret to the SAME value as the Supabase secret and re-deploy `deploy.yml`. |
 | Cron fires `"sent": 1` but no notification arrives | SW push handler not wired, or `_shared/web-push.ts` import path stale | Check `supabase/functions/kairos-fire/index.ts` imports `sendPushNoPayload` from `../_shared/web-push.ts`, and that the SW (`public/sw.js`) has a `push` event listener rendering the kairos copy. |
