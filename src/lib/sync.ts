@@ -22,6 +22,7 @@ import { capConfidence, isCappedSource } from './confidence-ceiling';
 import { saveOwnObservation } from './observation-write';
 import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
+import { oneAtATime } from './one-at-a-time';
 
 export interface SyncResult {
   synced: number;
@@ -603,17 +604,19 @@ async function triggerIdentify(observationId: string): Promise<void> {
  * Wraps the actual outbox flush in a Web Lock so two tabs of the same
  * user can't both walk the queue simultaneously (which double-uploads
  * blobs and can cause UNIQUE conflicts on identifications). Lock is
- * scoped per-origin via navigator.locks; if the API isn't available
- * (older Safari), we fall through and rely on the existing per-row
- * `uploaded` flag to prevent double-PUT.
+ * scoped per-origin via navigator.locks. Without the API (Safari before
+ * 15.4) flushes still run one at a time within this page: two started
+ * together would both read a blob as not yet uploaded and PUT it twice.
  */
 export async function syncOutbox(): Promise<SyncResult> {
   const locks = (typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined);
   if (locks?.request) {
     return await locks.request('rastrum-sync-outbox', { mode: 'exclusive' }, async () => syncOutboxInner());
   }
-  return syncOutboxInner();
+  return syncOutboxInPage();
 }
+
+const syncOutboxInPage = oneAtATime(() => syncOutboxInner());
 
 async function syncOutboxInner(): Promise<SyncResult> {
   const db = getDB();
