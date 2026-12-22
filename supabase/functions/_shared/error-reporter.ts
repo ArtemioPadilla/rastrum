@@ -21,7 +21,7 @@
  * `function_errors` has no severity column, so severity lives in
  * `context.severity` ('error' | 'warn').
  */
-import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export async function reportFunctionError(
   admin: SupabaseClient,

@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { describeQuotaShape, handler, isoDay, isQuotaLow, parseQuota, shouldAlert, warnPercent } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 

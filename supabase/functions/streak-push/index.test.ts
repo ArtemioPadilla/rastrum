@@ -2,7 +2,7 @@
  * streak-push consent: the push.streak_reminder toggle and quiet hours from
  * Profile → Notifications, and no push when the preference cannot be read.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 

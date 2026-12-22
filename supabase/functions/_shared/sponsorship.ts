@@ -1,4 +1,4 @@
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { sendCountedEmail } from './email-budget.ts';
 import { defaultClaudeModel } from './model-config.ts';
 

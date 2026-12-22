@@ -17,8 +17,8 @@
  *   SELECT cron.schedule('weekly-digest', '0 * * * *', $$...$$);
  */
 
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { sendEmail } from '../_shared/email.ts';
 import { renderDigest, DigestData, DigestUser } from '../_shared/render-digest.ts';

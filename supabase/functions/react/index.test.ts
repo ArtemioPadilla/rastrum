@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler, KIND_BY_TARGET } from './index.ts';
 
 Deno.test('react: best_shot is a photo kind only', () => {

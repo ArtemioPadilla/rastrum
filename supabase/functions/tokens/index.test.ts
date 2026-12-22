@@ -11,7 +11,7 @@
  * Supabase project + a valid JWT — those paths are integration-only.
  */
 
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 
 // tokens/index.ts constructs the supabase client inside each handler
 // invocation (not at module top), so the pin needs to be in place

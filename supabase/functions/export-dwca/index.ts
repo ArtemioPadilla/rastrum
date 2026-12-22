@@ -31,9 +31,9 @@
  *
  * See docs/gbif-ipt.md for operator deployment notes.
  */
-import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import JSZip from 'https://esm.sh/jszip@3.10.1';
+import { serve } from '@std/http/server';
+import { createClient } from '@supabase/supabase-js';
+import JSZip from 'jszip';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { publicCoordinates, rowLicense, licenseUrl, type ObscureLevel } from './occurrence.ts';
 import { readPoint } from '../_shared/geo.ts';

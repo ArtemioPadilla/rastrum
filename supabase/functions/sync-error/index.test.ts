@@ -1,4 +1,4 @@
-import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assert, assertEquals } from '@std/assert';
 import { callerKey, handler, MAX_BODY_BYTES, parseSyncErrorBody, RATE_LIMIT } from './index.ts';
 
 const SB = 'http://supabase.test';

@@ -8,7 +8,7 @@
  *
  * Happy-path (real Supabase + GBIF API) is skipped.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 Deno.test('enrich-taxon: missing X-Cron-Secret → 403', async () => {
