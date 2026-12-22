@@ -15,11 +15,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { triageFile } from '../../src/lib/pipeline-engine';
+import {
+  triageFile, pipelineCanResume, skipPipeline, type PipelineState,
+} from '../../src/lib/pipeline-engine';
+import { filterDroppedFiles as filterFiles } from '../../src/lib/make-drop-target';
 
-// ── makeDropTarget filterFiles (via triageFile proxy) ─────────────────────
-// makeDropTarget is a DOM function — we test its file-filtering logic via
-// the exported triageFile helper which uses the same MIME + extension paths.
+// ── triageFile ────────────────────────────────────────────────────────────
 
 describe('triageFile — Android Chrome defensive cases', () => {
   function makeFile(name: string, type: string): File {
@@ -64,19 +65,9 @@ describe('triageFile — Android Chrome defensive cases', () => {
   });
 });
 
-// ── filterFiles null-safety (mirrors make-drop-target.ts fix) ─────────────
+// ── makeDropTarget's file filter ──────────────────────────────────────────
 
-describe('filterFiles — null/undefined file entries', () => {
-  // Inline the fixed logic to test it in isolation
-  function filterFiles(
-    rawFiles: Array<File | null | undefined>,
-    accept?: string[],
-  ): File[] {
-    const files = rawFiles.filter(Boolean) as File[];
-    if (!accept?.length) return files;
-    return files.filter(f => f && accept.some(prefix => f.type?.startsWith(prefix)));
-  }
-
+describe('filterDroppedFiles — null/undefined file entries', () => {
   it('filters out null entries without throwing', () => {
     const files = [null, new File(['x'], 'a.jpg', { type: 'image/jpeg' }), undefined];
     expect(() => filterFiles(files)).not.toThrow();
@@ -119,44 +110,30 @@ describe('filterFiles — null/undefined file entries', () => {
   });
 });
 
-// ── Pipeline escape hatch state transition ─────────────────────────────────
+// ── Pipeline escape hatch ─────────────────────────────────────────────────
 
-describe('pipeline escape hatch — status transition', () => {
-  // The escape button click handler does:
-  //   if (pipelineState.status === 'processing') pipelineState.status = 'failed'
-  // This prevents resumePipeline() from retrying on next reload (#786).
-
-  type Status = 'processing' | 'done' | 'failed';
-
-  function applyEscapeHatch(state: { status: Status }): { status: Status } {
-    if (state.status === 'processing') {
-      return { ...state, status: 'failed' };
-    }
-    return state;
-  }
+describe('pipeline escape hatch — status transition (#786)', () => {
+  type Status = PipelineState['status'];
+  const state = (status: Status) => ({ status }) as PipelineState;
 
   it('marks processing pipeline as failed', () => {
-    const state = { status: 'processing' as Status };
-    expect(applyEscapeHatch(state).status).toBe('failed');
+    const s = state('processing');
+    expect(skipPipeline(s)).toBe(true);
+    expect(s.status).toBe('failed');
   });
 
-  it('does not change already-failed pipeline', () => {
-    const state = { status: 'failed' as Status };
-    expect(applyEscapeHatch(state).status).toBe('failed');
+  it.each(['failed', 'done', 'idle'] as Status[])('leaves a %s pipeline as it is', (status) => {
+    const s = state(status);
+    expect(skipPipeline(s)).toBe(false);
+    expect(s.status).toBe(status);
   });
 
-  it('does not change done pipeline', () => {
-    const state = { status: 'done' as Status };
-    expect(applyEscapeHatch(state).status).toBe('done');
-  });
-
-  it('failed status prevents resume retry (matches resumePipeline guard)', () => {
-    // resumePipeline only calls runPipeline when status !== 'done' && !== 'failed'
-    function wouldResume(status: Status): boolean {
-      return status !== 'done' && status !== 'failed';
-    }
-    expect(wouldResume('processing')).toBe(true);  // without escape: would retry
-    expect(wouldResume('failed')).toBe(false);      // after escape: no retry
-    expect(wouldResume('done')).toBe(false);
+  it('a skipped pipeline is not resumed on the next load', () => {
+    const s = state('processing');
+    expect(pipelineCanResume(s.status)).toBe(true);
+    skipPipeline(s);
+    expect(pipelineCanResume(s.status)).toBe(false);
+    expect(pipelineCanResume('done')).toBe(false);
+    expect(pipelineCanResume('idle')).toBe(true);
   });
 });
