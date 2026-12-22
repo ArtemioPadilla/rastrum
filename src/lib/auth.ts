@@ -234,9 +234,9 @@ export async function getCurrentUser() {
   return user;
 }
 
-/** Sign out of this device only. */
+/** Sign out of this device only (supabase-js defaults to every device). */
 export async function signOut() {
-  return getSupabase().auth.signOut();
+  return getSupabase().auth.signOut({ scope: 'local' });
 }
 
 /** Sign out from every device the user is currently signed in on. */

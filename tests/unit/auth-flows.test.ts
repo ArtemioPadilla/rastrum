@@ -99,6 +99,17 @@ describe('session', () => {
 });
 
 describe('sign-out', () => {
+  it('ends this device\'s session on the server and on this device, not the others', async () => {
+    await load();
+    expect(await sb.getCachedSession()).not.toBeNull();
+    await auth.signOut();
+
+    const [req] = be.calls('POST', '/auth/v1/logout');
+    expect(req.query.get('scope')).toBe('local');
+    expect(be.validTokens.has('at-1')).toBe(false);
+    expect(stored()).toBeNull();
+    expect(await sb.getCachedSession()).toBeNull();
+  });
 
   it('sign-out everywhere asks the server to end every session', async () => {
     await load();
