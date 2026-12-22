@@ -14,7 +14,7 @@ import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './uplo
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
-  type SyncDoneDetail, type SyncProgressDetail, type SyncRowDetail,
+  type MediaRejectedDetail, type SyncDoneDetail, type SyncProgressDetail, type SyncRowDetail,
 } from './sync-events';
 import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
@@ -75,6 +75,7 @@ async function syncOne(record: ObservationRecord): Promise<void> {
       if (err instanceof UploadRejectedError) {
         console.warn(`[rastrum] media file not uploaded (${err.reason}); syncing the observation without it`);
         await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });
+        emit<MediaRejectedDetail>(SYNC_EVENTS.mediaRejected, { observation_id: record.id, blob_id: b.id, reason: err.reason });
         continue;
       }
       throw err;
@@ -185,9 +186,12 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   // 3. Insert media_files rows for every uploaded blob
   const uploaded = await db.mediaBlobs.where('observation_id').equals(record.id).toArray();
   if (uploaded.length) {
+    // Keep each blob's own index: a blob without a URL (refused by the
+    // server) must not shift which photo is primary.
     const mediaRows = uploaded
-      .filter(b => b.upload_url)
-      .map((b, idx) => ({
+      .map((b, idx) => ({ b, idx }))
+      .filter(({ b }) => b.upload_url)
+      .map(({ b, idx }) => ({
         id: b.id,
         observation_id: record.id,
         media_type: ((): 'photo' | 'audio' | 'video' => {

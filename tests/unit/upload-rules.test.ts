@@ -146,7 +146,10 @@ describe('PWA: a refused file does not hold back the observation', () => {
     expect(block).toContain('await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });');
     expect(block).toContain('continue;');
     expect(block).not.toContain('upload_url');
-    // Media rows are written only for blobs with a URL.
-    expect(src).toContain('.filter(b => b.upload_url)');
+    expect(block).toContain('emit<MediaRejectedDetail>(SYNC_EVENTS.mediaRejected');
+    // Media rows are written only for blobs with a URL, and each keeps its
+    // own index, so a refused file does not shift the primary photo.
+    expect(src).toContain('.map((b, idx) => ({ b, idx }))\n      .filter(({ b }) => b.upload_url)');
+    expect(src).toContain('is_primary: idx === obs.primaryPhotoIndex');
   });
 });
