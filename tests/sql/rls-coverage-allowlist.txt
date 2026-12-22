@@ -104,7 +104,6 @@ public.karma_milestones.karma_milestones_public_read  # justification: initial s
 public.karma_rarity_multipliers.karma_rarity_multipliers_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.karma_thresholds.karma_thresholds_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.media_files.media_owner  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.media_files.media_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.migration_windows.migration_windows_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.notifications_sent.notifications_sent_no_client_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.notifications_sent.notifications_sent_no_client_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -117,7 +116,6 @@ public.notifications.notif_owner_update  # justification: initial seed 2026-05-2
 public.observation_comments.comments_authenticated_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_comments.comments_mod_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_comments.comments_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.observation_comments.comments_self_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_reactions.obsreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_reactions.obsreact_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_reactions.obsreact_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
