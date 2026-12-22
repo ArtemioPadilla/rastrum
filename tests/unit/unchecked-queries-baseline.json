@@ -1,7 +1,6 @@
 {
   "src/components/AdminExpertsView.astro": 2,
   "src/components/AppealView.astro": 1,
-  "src/components/ChatEntityPicker.astro": 5,
   "src/components/console/ExpertApplicationsBrowser.astro": 1,
   "src/components/ConsoleAnomaliesView.astro": 1,
   "src/components/ConsoleAppealsView.astro": 1,
