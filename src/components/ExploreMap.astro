@@ -58,7 +58,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import * as maplibregl from '../lib/maplibre';
   import { Protocol } from 'pmtiles';
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { visibleObserverHandle, type ObserverPrivacy } from '../lib/observer-handle';
+  import { pointHandle, type MapViewer, type ObserverPrivacy } from '../lib/observer-handle';
+  import { getMyProfile } from '../lib/my-profile';
   import { logLoadFailure, waitForRetry } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
@@ -259,7 +260,10 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
       ({ data, error } = await fetchPoints());
     }
     const sensitiveViewer = await getSensitiveViewer();
-    const viewerAuthed = !!(await getCachedUser().catch(() => null));
+    const viewerUser = await getCachedUser().catch(() => null);
+    const viewer: MapViewer | null = viewerUser
+      ? { id: viewerUser.id, username: (await getMyProfile().catch(() => null))?.username ?? null }
+      : null;
 
     const features: GeoJSON.Feature[] = [];
     for (const row of data ?? []) {
@@ -304,7 +308,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           date: dateStr,
           observed_on: observedAt ? localDay(new Date(observedAt)) : null,
           // For the observer filter only; the popup does not print it.
-          observer_handle: visibleObserverHandle(observerOf(row), viewerAuthed),
+          observer_handle: pointHandle(observerOf(row), (row as { observer_id?: string | null }).observer_id, viewer),
           observed_month: observedMonth,
           pending: false,
         },
@@ -339,6 +343,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
             id: rec.id,
             kingdom: 'Unknown',
             observed_month: observedMonth,
+            // Only this account's rows get here: they are the viewer's own.
+            observer_handle: pointHandle(null, uid, viewer),
             pending: true,
           },
         });

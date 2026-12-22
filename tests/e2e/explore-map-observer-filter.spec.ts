@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dismissConsent } from './fixtures/journey-helpers';
+import { injectMockSession } from './fixtures/auth';
+import { seedOutbox } from './fixtures/outbox';
 
 // Explore → Map's observer filter matches the username Explore → Recent
 // would show for each observation (src/lib/observer-handle.ts): a private
@@ -23,7 +25,16 @@ const POINTS = [
   point('d1', -99.5, dan), point('d2', -99.6, dan), point('d3', -99.7, dan),
 ];
 
-async function setup(page: Page) {
+const ME = 'e2e-user-00000000-0000-0000-0000-000000000001';
+const ME_PROFILE = { id: ME, username: 'e2e_tester', profile_public: false, profile_privacy: { real_name: 'private' } };
+
+async function setup(page: Page, opts: { signedIn?: boolean; points?: unknown[] } = {}) {
+  const points = opts.points ?? POINTS;
+  if (opts.signedIn) {
+    await injectMockSession(page, { role: 'authenticated' });
+    // The welcome tour would cover the filter panel.
+    await page.addInitScript(() => localStorage.setItem('rastrum.onboarding.seen', 'v1'));
+  }
   await page.route(
     (url) => !['localhost', '127.0.0.1'].includes(url.hostname),
     (route) => {
@@ -33,9 +44,15 @@ async function setup(page: Page) {
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ version: 8, sources: {}, layers: [] }) });
       }
       if (!url.hostname.endsWith('.supabase.co')) return route.abort();
+      if (opts.signedIn && url.pathname === '/auth/v1/user') {
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: ME, aud: 'authenticated', role: 'authenticated' }) });
+      }
       if (url.pathname.startsWith('/auth/v1/')) return route.fulfill({ status: 401, contentType: 'application/json', body: '{}' });
       if (url.pathname === '/rest/v1/observations') {
-        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(POINTS) });
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(points) });
+      }
+      if (opts.signedIn && (url.pathname === '/rest/v1/users' || url.pathname === '/rest/v1/rpc/get_my_profile')) {
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify([ME_PROFILE]) });
       }
       return route.fulfill({ contentType: 'application/json', body: '[]' });
     },
@@ -77,5 +94,28 @@ test('a private profile, or one shown to signed-in readers only, is not found by
   await filterBy(page, 'bea_privada');
   await expect.poll(() => lastCount(page)).toBe(0);
   await filterBy(page, 'ceci_cuenta');
+  await expect.poll(() => lastCount(page)).toBe(0);
+});
+
+test('a signed-in observer\'s own name finds their points, unsynced ones included', async ({ page }) => {
+  const mine = { ...point('m1', -99.8, { username: 'e2e_tester', profile_public: false, profile_privacy: { real_name: 'private' } }), observer_id: ME };
+  const points = [...POINTS, mine];
+  await setup(page, { signedIn: true, points });
+  await page.goto('/en/explore/map/');
+  await expect.poll(() => lastCount(page), { timeout: 20_000 }).toBe(points.length);
+  const waiting = (id: string, owner: string, lng: number) => ({
+    id, observer_kind: 'user', sync_status: 'pending', created_at: '2026-12-21T00:00:00Z',
+    data: { observerRef: { kind: 'user', id: owner }, location: { lat: 19.4, lng }, createdAt: '2026-12-21T00:00:00Z' },
+  });
+  await seedOutbox(page, { observations: [waiting('local-1', ME, -98.1), waiting('local-2', ME, -98.2), waiting('theirs', 'someone-else', -98.3)] });
+  await page.reload();
+  // The other account's waiting row is not on the map at all.
+  await expect.poll(() => lastCount(page), { timeout: 20_000 }).toBe(points.length + 2);
+  await filterBy(page, '@e2e_tester');
+  await expect.poll(() => lastCount(page)).toBe(3);
+  // Signed in, a signed-in-only profile is found; a private one still is not.
+  await filterBy(page, 'ceci_cuenta');
+  await expect.poll(() => lastCount(page)).toBe(1);
+  await filterBy(page, 'bea_privada');
   await expect.poll(() => lastCount(page)).toBe(0);
 });
