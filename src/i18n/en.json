@@ -1129,7 +1129,7 @@
       "establishment": "Origin",
       "observer": "Observed by",
       "sensitive": "This observation is of a sensitive species. Precise coordinates are obscured to protect it.",
-      "approximate": "The location is shown about 1 km from where it was observed.",
+      "approximate_note": "The location is shown about 1 km from where it was observed.",
       "report_btn": "Report observation",
       "reactions_help": "Tap the heart to favorite this observation.",
       "community_ids": "Community suggestions",
