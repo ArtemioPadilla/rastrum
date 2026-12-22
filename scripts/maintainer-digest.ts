@@ -169,7 +169,7 @@ async function main(): Promise<number> {
   // A document for another week (a stale file) counts as unreadable.
   const parsed = parseDbSection(readJson(arg('--db')));
   const db = parsed.weeks !== null && parsed.weeks[0]?.week_start === weekStart ? parsed : EMPTY_DB;
-  if (db.weeks === null || db.ids_by_source_kingdom === null || db.ai_accuracy === null || db.reports === null) failed.push('database');
+  if (db.weeks === null || db.ids_by_source_kingdom === null || db.ai_accuracy === null || db.reports === null || db.funnel === null) failed.push('database');
 
   // The gc report is optional: no file or no row is "no data", not a failure.
   const gc = parseGcSection(readJson(arg('--gc')));
@@ -184,6 +184,7 @@ async function main(): Promise<number> {
     ai_accuracy_week: db.ai_accuracy_week,
     ai_accuracy: db.ai_accuracy,
     reports: db.reports,
+    funnel: db.funnel,
     ops_alerts: g.alerts,
     failed_runs: g.failedRuns,
     heartbeat: g.heartbeat,

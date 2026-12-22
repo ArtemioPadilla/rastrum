@@ -1,17 +1,15 @@
 /**
- * VAPID-authenticated payload-less Web Push. Shared between
- * `streak-push` and `kairos-fire` Edge Functions.
+ * VAPID-authenticated Web Push, shared between the `streak-push` and
+ * `kairos-fire` Edge Functions.
  *
- * The bare minimum to satisfy the Voluntary Application Server
- * Identification protocol:
+ * VAPID:
  *   1. ES256 JWT with `aud` (origin of the push endpoint), `exp`,
  *      `sub` (operator contact mailto:).
  *   2. `Authorization: vapid t=<jwt>, k=<public-key-base64url>` header.
  *
- * We do NOT encrypt a payload — sending an empty body is valid Web Push,
- * and the SW renders fixed bilingual copy for each notification kind.
- * That keeps this helper tiny (no AES-128-GCM / ECDH / HKDF) and the
- * SW deterministic.
+ * `streak-push` sends no payload and the SW renders fixed bilingual copy.
+ * `kairos-fire` sends `{ title, body, url }` encrypted per RFC 8291
+ * (`Content-Encoding: aes128gcm`).
  */
 
 function b64UrlEncode(bytes: Uint8Array): string {
@@ -19,7 +17,7 @@ function b64UrlEncode(bytes: Uint8Array): string {
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function b64UrlDecode(s: string): Uint8Array {
+function b64UrlDecode(s: string): Uint8Array<ArrayBuffer> {
   const pad = '='.repeat((4 - (s.length % 4)) % 4);
   const norm = (s + pad).replace(/-/g, '+').replace(/_/g, '/');
   const bin = atob(norm);
@@ -76,135 +74,94 @@ async function signVapidJwt(
   return `${signingInput}.${b64UrlEncode(sig)}`;
 }
 
+const enc = new TextEncoder();
+
+function concat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
+async function hkdf(
+  salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey('raw', concat(ikm), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: concat(salt), info: concat(info) }, key, bytes * 8,
+  ));
+}
+
+/** Record size written in the header; one record holds the whole message. */
+const RECORD_SIZE = 4096;
+
 /**
- * Build an RFC 8291 (AES-128-GCM + ECDH) encrypted Web Push payload.
+ * Encrypt a push message for one subscription: RFC 8291 key derivation and
+ * the RFC 8188 `aes128gcm` content coding, as Chrome, Firefox and Safari
+ * expect. Returns the request body: header (salt, record size, sender
+ * public key) followed by the single encrypted record.
  *
- * Algorithm:
- *   1. Generate ephemeral ECDH key pair (P-256)
- *   2. ECDH shared secret with subscriber's p256dh public key
- *   3. HKDF to derive Content-Encryption-Key (16 bytes) and IV (12 bytes)
- *      from the shared secret + PRK, per RFC 8291 §3.3
- *   4. AES-128-GCM encrypt the padded plaintext
- *
- * Returns an object with:
- *   - ciphertext: Uint8Array of the encrypted payload
- *   - serverPublicKey: Uint8Array uncompressed ephemeral public key (65 bytes)
- *   - salt: Uint8Array 16-byte random salt
- *
- * If anything fails, returns null so the caller can fall back to payload-less push.
+ * `opts` fixes the salt and the sender's key pair, for the RFC 8291
+ * appendix A test vector only.
+ */
+export async function encryptAes128gcm(
+  plaintext: Uint8Array,
+  uaPublic: Uint8Array,
+  authSecret: Uint8Array,
+  opts: { salt?: Uint8Array; senderKeys?: CryptoKeyPair } = {},
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (plaintext.length + 1 + 16 > RECORD_SIZE) throw new Error('push payload too large');
+  const uaKey = await crypto.subtle.importKey(
+    'raw', concat(uaPublic), { name: 'ECDH', namedCurve: 'P-256' }, false, [],
+  );
+  const sender = opts.senderKeys ?? await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'],
+  ) as CryptoKeyPair;
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', sender.publicKey));
+  const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: uaKey }, sender.privateKey, 256,
+  ));
+  const salt = opts.salt ?? crypto.getRandomValues(new Uint8Array(16));
+
+  // RFC 8291 §3.4: IKM = HKDF(auth_secret, ecdh_secret, "WebPush: info" 0x00 ua_public as_public, 32)
+  const keyInfo = concat(enc.encode('WebPush: info\0'), uaPublic, asPublic);
+  const ikm = await hkdf(authSecret, ecdhSecret, keyInfo, 32);
+  // RFC 8188 §2.2-2.3
+  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  // The last (and only) record ends with the 0x02 delimiter and no padding.
+  const record = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, tagLength: 128 }, key, concat(plaintext, new Uint8Array([2])),
+  ));
+  const header = new Uint8Array(16 + 4 + 1);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, RECORD_SIZE);
+  header[20] = asPublic.length;
+  return concat(header, asPublic, record);
+}
+
+/**
+ * The encrypted body for a `{ title, body, url }` notification, or null when
+ * the subscription's keys are unusable (the caller then sends no payload).
  */
 export async function buildEncryptedPayload(
   p256dhB64Url: string,
   authB64Url: string,
   payloadObj: { title: string; body: string; url?: string },
-): Promise<{ ciphertext: Uint8Array; serverPublicKey: Uint8Array; salt: Uint8Array } | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   try {
-    // ── 1. Import subscriber public key (receiver key) ────────────────────
-    const receiverPubBytes = b64UrlDecode(p256dhB64Url);
-    const receiverKey = await crypto.subtle.importKey(
-      'raw',
-      receiverPubBytes,
-      { name: 'ECDH', namedCurve: 'P-256' },
-      false,
-      [],
+    return await encryptAes128gcm(
+      enc.encode(JSON.stringify(payloadObj)), b64UrlDecode(p256dhB64Url), b64UrlDecode(authB64Url),
     );
-
-    // ── 2. Generate ephemeral sender ECDH key pair ────────────────────────
-    const senderPair = await crypto.subtle.generateKey(
-      { name: 'ECDH', namedCurve: 'P-256' },
-      true,
-      ['deriveBits'],
-    );
-    const senderPubJwk = await crypto.subtle.exportKey('jwk', senderPair.publicKey);
-    // Convert JWK x/y to uncompressed 65-byte point
-    const senderX = b64UrlDecode(senderPubJwk.x!);
-    const senderY = b64UrlDecode(senderPubJwk.y!);
-    const serverPublicKey = new Uint8Array(65);
-    serverPublicKey[0] = 0x04;
-    serverPublicKey.set(senderX, 1);
-    serverPublicKey.set(senderY, 33);
-
-    // ── 3. ECDH shared secret ────────────────────────────────────────────
-    const sharedBits = await crypto.subtle.deriveBits(
-      { name: 'ECDH', public: receiverKey },
-      senderPair.privateKey,
-      256,
-    );
-    const sharedSecret = new Uint8Array(sharedBits);
-
-    // ── 4. Random salt (16 bytes) ────────────────────────────────────────
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-
-    // ── 5. HKDF to derive PRK (RFC 8291 §3.3) ────────────────────────────
-    // auth_info = "Content-Encoding: auth\0"
-    const authSecret = b64UrlDecode(authB64Url);
-    const enc = new TextEncoder();
-    const authInfo = enc.encode('Content-Encoding: auth\x00');
-    const ikm = await crypto.subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveBits']);
-    // PRK = HKDF-Extract(auth_secret, shared_secret)
-    const prkBits = await crypto.subtle.deriveBits(
-      { name: 'HKDF', hash: 'SHA-256', salt: authSecret, info: authInfo },
-      ikm,
-      256,
-    );
-
-    // context = 0x00 || receiver_key_length (2 bytes) || receiver_key
-    //                 || sender_key_length (2 bytes)   || sender_key
-    const ctx = new Uint8Array(1 + 2 + receiverPubBytes.length + 2 + serverPublicKey.length);
-    let pos = 0;
-    ctx[pos++] = 0x00; // label separator
-    ctx[pos++] = 0x00; ctx[pos++] = receiverPubBytes.length;
-    ctx.set(receiverPubBytes, pos); pos += receiverPubBytes.length;
-    ctx[pos++] = 0x00; ctx[pos++] = serverPublicKey.length;
-    ctx.set(serverPublicKey, pos);
-
-    // CEK = HKDF-Expand(PRK, "Content-Encoding: aesgcm" + context, 16 bytes)
-    const cekInfo = new Uint8Array(enc.encode('Content-Encoding: aesgcm\x00').length + ctx.length);
-    cekInfo.set(enc.encode('Content-Encoding: aesgcm\x00'), 0);
-    cekInfo.set(ctx, enc.encode('Content-Encoding: aesgcm\x00').length);
-
-    const prkKey = await crypto.subtle.importKey('raw', prkBits, 'HKDF', false, ['deriveBits']);
-    const cekBits = await crypto.subtle.deriveBits(
-      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: cekInfo },
-      prkKey,
-      128,
-    );
-
-    // IV = HKDF-Expand(PRK, "Content-Encoding: nonce" + context, 12 bytes)
-    const nonceInfo = new Uint8Array(enc.encode('Content-Encoding: nonce\x00').length + ctx.length);
-    nonceInfo.set(enc.encode('Content-Encoding: nonce\x00'), 0);
-    nonceInfo.set(ctx, enc.encode('Content-Encoding: nonce\x00').length);
-
-    const ivBits = await crypto.subtle.deriveBits(
-      { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: nonceInfo },
-      prkKey,
-      96,
-    );
-
-    // ── 6. AES-128-GCM encrypt ───────────────────────────────────────────
-    const plaintext = enc.encode(JSON.stringify(payloadObj));
-    // Add 2-byte padding length header (0 = no padding) per RFC 8291
-    const padded = new Uint8Array(2 + plaintext.length);
-    padded[0] = 0x00; padded[1] = 0x00; // padding_length = 0
-    padded.set(plaintext, 2);
-
-    const cekKey = await crypto.subtle.importKey(
-      'raw', cekBits, { name: 'AES-GCM' }, false, ['encrypt'],
-    );
-    const ciphertextBuf = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: new Uint8Array(ivBits), tagLength: 128 },
-      cekKey,
-      padded,
-    );
-
-    return { ciphertext: new Uint8Array(ciphertextBuf), serverPublicKey, salt };
   } catch {
-    return null; // fall back to payload-less push
+    return null;
   }
 }
 
 /**
- * Send a VAPID-authenticated push with an RFC 8291 encrypted payload.
+ * Send a VAPID-authenticated push (RFC 8292) with an encrypted payload.
  * Falls back to payload-less push if encryption fails.
  */
 export async function sendPushWithPayload(
@@ -216,13 +173,9 @@ export async function sendPushWithPayload(
   authB64Url: string,
   payload: { title: string; body: string; url?: string },
 ): Promise<{ ok: boolean; status: number }> {
-  const encrypted = await buildEncryptedPayload(p256dhB64Url, authB64Url, payload);
-  if (!encrypted) {
-    // Encryption failed — fall back to payload-less push (existing behavior).
-    return sendPushNoPayload(endpoint, privateKey, publicKeyB64Url, subject);
-  }
+  const body = await buildEncryptedPayload(p256dhB64Url, authB64Url, payload);
+  if (!body) return sendPushNoPayload(endpoint, privateKey, publicKeyB64Url, subject);
 
-  const { ciphertext, serverPublicKey, salt } = encrypted;
   const aud = new URL(endpoint).origin;
   const jwt = await signVapidJwt(privateKey, aud, subject);
   const res = await fetch(endpoint, {
@@ -231,12 +184,10 @@ export async function sendPushWithPayload(
       'Authorization': `vapid t=${jwt}, k=${publicKeyB64Url}`,
       'TTL': '86400',
       'Content-Type': 'application/octet-stream',
-      'Content-Encoding': 'aesgcm',
-      'Crypto-Key': `dh=${b64UrlEncode(serverPublicKey)}; vapid`,
-      'Encryption': `salt=${b64UrlEncode(salt)}`,
-      'Content-Length': String(ciphertext.length),
+      'Content-Encoding': 'aes128gcm',
+      'Content-Length': String(body.length),
     },
-    body: ciphertext,
+    body,
   });
   return { ok: res.ok, status: res.status };
 }

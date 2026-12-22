@@ -104,16 +104,18 @@ const FALLBACK_TZ  = 'America/Mexico_City';
 const AFTER_RAIN_THRESHOLD_MM = 5;
 
 // ── Day-3 nudge push payloads ────────────────────────────────────────
-function buildDay3Nudge(lang: 'en' | 'es', weatherContext?: string | null): { title: string; body: string } {
+function buildDay3Nudge(lang: 'en' | 'es', weatherContext?: string | null): { title: string; body: string; url: string } {
   const weatherLine = weatherContext ? `\n${weatherContext}` : '';
   return lang === 'es'
     ? {
         title: '¡Sal a explorar! 🌿',
         body: `Ya llevas 3 días en Rastrum y aún no has registrado tu primera observación.${weatherLine} ¿Qué hay afuera hoy?`,
+        url: '/es/observar/',
       }
     : {
         title: 'Go explore! 🌿',
         body: `You've been on Rastrum for 3 days but haven't logged your first observation yet.${weatherLine} What's out there today?`,
+        url: '/en/observe/',
       };
 }
 
@@ -284,7 +286,7 @@ export async function handler(
           try {
             const r = await sendWithPayload(
               p.endpoint, privateKey, vapidPub, vapidSubject,
-              p.p256dh, p.auth, { title: payload.title, body: payload.body },
+              p.p256dh, p.auth, payload,
             );
             if (r.ok) day3Sent++;
             else if (r.status === 404 || r.status === 410) {
