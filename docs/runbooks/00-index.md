@@ -123,6 +123,7 @@ high-level system view.
 | [`edge-function-deps.md`](edge-function-deps.md) | Edge Function packages: deno.json, the npm packages built into `supabase/functions/_vendor/`, the lock, the CI checks, and how to change a version. |
 | [`badges.md`](badges.md) | Badge catalogue: how `seed-badges.sql` reaches production (db-apply + key check), adding a badge, hidden easter eggs, and how to change a rule (the seed never overwrites `rule_json`). |
 | [`seeds.md`](seeds.md) | Seed files next to the schema (badges, taxon traits): how db-apply applies and checks them, the db-validate double apply, adding a seed, and how taxon traits reach taxa created later. |
+| [`plantnet-benchmark.md`](plantnet-benchmark.md) | Weekly PlantNet accuracy on the labelled plant photos: the sample, the metrics and the 0.4 floor, quota skips, the drop threshold, failure reasons, the training-data caveat, adding a billed model. |
 | [`sw-cache.md`](sw-cache.md) | Service-worker cache layout, invalidation, debugging stale assets. |
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails. |
 | [`rotate-secret.md`](rotate-secret.md) | Secret rotation playbook — Supabase, R2, sponsor pool credentials. |
