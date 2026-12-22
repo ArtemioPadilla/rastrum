@@ -159,6 +159,8 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
 
   panel.appendChild(heading);
   panel.appendChild(navSection);
+  const more = buildMoreSection(labels);
+  if (more) panel.appendChild(more);
   panel.appendChild(actionsSection);
   panel.appendChild(closeBtn);
   overlay.appendChild(panel);
@@ -168,6 +170,41 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
   });
 
   return overlay;
+}
+
+/**
+ * "More pages": the active role's tabs that are off the sidebar
+ * (console-tabs.ts `hidden` / hidden features), from the list ConsoleLayout
+ * renders into [data-console-more] and keeps on the active role.
+ */
+function buildMoreSection(labels: Record<string, string>): HTMLElement | null {
+  const links = document.querySelectorAll<HTMLAnchorElement>('[data-console-more] ul[data-role]:not(.hidden) a');
+  if (links.length === 0) return null;
+  const section = document.createElement('nav');
+  section.className = 'mb-4';
+  section.setAttribute('aria-label', labels['kb_help_more'] ?? '');
+  const heading = document.createElement('p');
+  heading.className = 'text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300 mb-2';
+  heading.textContent = labels['kb_help_more'] ?? '';
+  section.appendChild(heading);
+  const list = document.createElement('ul');
+  list.className = 'grid grid-cols-2 gap-x-3 gap-y-1 text-sm';
+  links.forEach((a) => {
+    const li = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = a.getAttribute('href') ?? '';
+    link.textContent = a.textContent;
+    link.className = 'text-emerald-700 dark:text-emerald-400 hover:underline';
+    li.appendChild(link);
+    list.appendChild(li);
+  });
+  section.appendChild(list);
+  return section;
+}
+
+/** Opens the ? overlay (the sidebar's "More pages" button does this). */
+export function openConsoleHelp(labels: Record<string, string>): void {
+  if (!document.getElementById('console-kb-help')) document.body.appendChild(buildHelpOverlay(labels));
 }
 
 function closeHelp() {

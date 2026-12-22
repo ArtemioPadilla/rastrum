@@ -3952,7 +3952,9 @@
       "next": "Siguiente",
       "start": "Empezar"
     },
-    "audit_empty": "Ninguna entrada de auditoría coincide con los filtros."
+    "audit_empty": "Ninguna entrada de auditoría coincide con los filtros.",
+    "more_pages": "Más páginas",
+    "kb_help_more": "Más páginas"
   },
   "projects": {
     "title": "Proyectos",
