@@ -969,6 +969,8 @@ DECLARE
     'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
     'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
+  v_expert_applications_insert CONSTANT text[] := ARRAY[
+    'user_id', 'taxa', 'credentials', 'institution', 'orcid'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
   -- percentile pair.
   v_no_client_select CONSTANT text[] := ARRAY[
@@ -986,7 +988,8 @@ BEGIN
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
       ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
       ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
-      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
+      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert),
+      ('expert_applications', 'INSERT', 'authenticated', v_expert_applications_insert)
     ) AS t(tbl, priv, roles, cols)
   LOOP
     CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
@@ -2182,7 +2185,13 @@ CREATE POLICY "expert_apps_read_own" ON public.expert_applications
 -- regular users by design. The admin read policy lives in the admin-console
 -- foundation block at the bottom of this file (after has_role() is defined).
 
-GRANT SELECT, INSERT ON public.expert_applications TO authenticated;
+GRANT SELECT ON public.expert_applications TO authenticated;
+-- An application is written by its applicant with what the form asks for;
+-- status, reviewer and dates are the review's, set by the admin function.
+-- Revoking the table-wide INSERT also drops column grants, so re-grant.
+REVOKE INSERT ON public.expert_applications FROM anon, authenticated;
+GRANT INSERT (user_id, taxa, credentials, institution, orcid)
+  ON public.expert_applications TO authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────
 -- API usage log (v1.0.x — `plantnet-quota-monitor`)
@@ -14106,6 +14115,31 @@ CREATE POLICY "expert_apps_insert_own" ON public.expert_applications
     user_id = auth.uid()
     AND public.has_karma_privilege(auth.uid(), 'expert_application')
   );
+
+-- With no karma minimum, one account could file applications without end.
+-- One pending at a time and at most 3 in 30 days; the advisory lock makes
+-- two inserts at once count each other.
+CREATE OR REPLACE FUNCTION public.expert_application_limit()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('expert_application:' || NEW.user_id::text, 0));
+  IF EXISTS (SELECT 1 FROM public.expert_applications
+              WHERE user_id = NEW.user_id AND status = 'pending') THEN
+    RAISE EXCEPTION 'an expert application is already pending' USING ERRCODE = 'unique_violation';
+  END IF;
+  IF (SELECT count(*) FROM public.expert_applications
+       WHERE user_id = NEW.user_id AND created_at > now() - interval '30 days') >= 3 THEN
+    RAISE EXCEPTION 'too many expert applications in 30 days' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS expert_application_limit_trigger ON public.expert_applications;
+CREATE TRIGGER expert_application_limit_trigger
+  BEFORE INSERT ON public.expert_applications
+  FOR EACH ROW EXECUTE FUNCTION public.expert_application_limit();
 
 
 -- #932: one-time backfill of rarity_tier from observation counts
