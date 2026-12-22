@@ -9,7 +9,7 @@
  * empty so the quota isn't silently doubled by a re-added format.
  */
 import { describe, it, expect } from 'vitest';
-import { buildImageVariants, EXPLORE_CARD_SIZES } from '../../src/lib/image-variants';
+import { buildImageVariants, EXPLORE_CARD_SIZES, PHONE_VARIANT } from '../../src/lib/image-variants';
 
 describe('buildImageVariants', () => {
   it('emits an AVIF-only srcset at 320/640 for media.rastrum.org', () => {
@@ -36,6 +36,12 @@ describe('buildImageVariants', () => {
     // The transform URL stays on media.rastrum.org and contains the option string + origin path.
     expect(v.avifSrcset).toMatch(/^https:\/\/media\.rastrum\.org\/cdn-cgi\/image\//);
     expect(v.avifSrcset).toContain('/observations/abc/primary.jpg');
+  });
+
+  it('the /share/obs/ phone copy is the same transformation as the 640 px card', () => {
+    const photo = 'observations/abc/primary.jpg';
+    const { avifSrcset } = buildImageVariants(`${PHONE_VARIANT.origin}${photo}`);
+    expect(avifSrcset.split(', ')).toContain(`${PHONE_VARIANT.prefix}${photo} 640w`);
   });
 
   it('returns raw URL only for non-resizing hosts (Supabase Storage etc.)', () => {

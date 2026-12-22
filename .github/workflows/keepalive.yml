@@ -57,3 +57,15 @@ jobs:
           done < <(gh api "repos/$REPO/actions/workflows?per_page=100" \
             --jq '.workflows[] | select(.path | startswith(".github/workflows/")) | [.id, .state, .path, .name] | @tsv')
           echo "revived=$revived" >> "$GITHUB_STEP_SUMMARY"
+
+          # Proof, not hope: read the states back. A workflow GitHub still has
+          # disabled for inactivity (an enable that did not take) fails the run.
+          still=$(gh api "repos/$REPO/actions/workflows?per_page=100" \
+            --jq '.workflows[] | select(.path | startswith(".github/workflows/")) | select(.state == "disabled_inactivity") | .path' \
+            | while read -r path; do [[ "$KEEP_OFF" == *" $path "* ]] || echo "$path"; done)
+          if [ -n "$still" ]; then
+            echo "::error::still disabled after re-enabling: $(echo $still)"
+            exit 1
+          fi
+          echo "All workflows active (or kept off on purpose)."
+

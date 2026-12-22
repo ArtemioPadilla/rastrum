@@ -42,6 +42,9 @@ re-discovering it the hard way.
 | 27 | `db-validate` is green on every schema PR | It applies the file to an empty database, so it cannot see objects that exist only in production. The #867 migration was applied by hand in May 2026 and never committed: a column, a trigger, and a function with a parameter default. #1308 then broke db-apply on that default ("cannot remove parameter defaults"), seven months later. | 2026-12-21 (db-apply run 50723094138) | `schema-drift-report.yml` compares production (read-only) with a fresh apply every week, by fingerprint, and fails on drift not explained in `infra/schema-drift-allowlist.txt`. ops-alert watches it, and the maintainer digest shows its last result. |
 | 28 | `kairos-fire` sends the day-3 nudge once per user | It recorded the send in `kairos_subscriptions` with kind `day3_nudge` after sending, but the table's kind CHECK did not allow that value, and the upsert's error was not read. Nothing was ever recorded, so every 15-minute run sent the nudge again for as long as the user stayed in the 24-hour window. The function's own tests faked a 204 for every write, and CI never ran them. | 2026-12-22, audit (coordinator wave 0) | The CHECK includes `day3_nudge`; the record is written before the send and a failed write (or read) stops the send and is reported as `day3_record_failed`; the nudge is one-time. The Deno tests' fake rejects kinds the schema does not allow, and CI now runs them (`deno test kairos-fire`). `tests/sql/edge-function-rpcs.sql` inserts a `day3_nudge` row. |
 | 29 | A failed Edge Function deploy or schema apply is fixed by the next green run | `deploy-functions.yml` and `db-apply.yml` diffed each push against its own `before`. What a failed run should have shipped was outside every later diff, so the next push went green without it; a function or a schema change could stay undeployed until someone touched that file again. | 2026-12-22 | Both diff against the last complete run that succeeded (`scripts/deploy-base.sh`, run names `Deploy functions (push\|all)` / `db-apply (push\|dispatch)`), and deploy everything when there is none. On failure they emit an `Undeployed` annotation naming what is left; `ops-alert.sh` copies it into the issue. `tests/unit/deploy-base.test.ts` runs the workflows' own steps in a scratch repo. |
+| 30 | `enrich-taxa.yml` is green, so taxa are being enriched | It failed only on a non-200. A batch that attempted 250 taxa and enriched none (GBIF down, the update failing), or a body without counts, went green. It also printed the whole response body to the public log. | 2026-12-22 | `scripts/enrich-taxa-verdict.sh`: a 200 must say `ok` and carry `attempted`/`enriched`, and a batch of 10 or more must have enriched a taxon or heard back from GBIF ("nothing found" is an answer); the log shows counts only. `tests/unit/scheduled-jobs-prove-result.test.ts`. |
+| 31 | Keepalive keeps every scheduled workflow enabled | It called `enable` and never read the states back: an enable that did not take left a workflow disabled with a green keepalive. | 2026-12-22 | After the loop it lists the workflows again and fails, by path, on any still `disabled_inactivity` (except the billed one kept off on purpose). Same test file. |
+| 32 | A cron job that ran without error did its job | pg_cron's `succeeded` and an Edge Function's 2xx only mean nothing threw. Read errors left unchecked, a kill switch, or every write failing still finish green: `sync-gbif-regional-baseline` answers 207 when all 30 requests failed. The heartbeat saw failed runs, missing runs and HTTP errors, not missing results. | 2026-12-22 | `scripts/sql/heartbeat-stale-artefacts.sql` (in `ops-heartbeat.yml`): for nine jobs whose result is written on every run, the newest timestamp must be within one period plus slack, while the job is active. `db-validate`'s contracts job checks the query against a fixture; a unit test keeps every job it names scheduled under that name. |
 
 ## To check (not yet confirmed)
 
@@ -49,6 +52,33 @@ re-discovering it the hard way.
   names the source `speciesnet_distilled`. If rows are written with the
   latter, `ceilingForSource()` returns 1 and the cap does not apply. Find
   the string the SpeciesNet runner actually writes before changing either.
+
+Found on 2026-12-22 and not guarded yet. Each finishes green while doing
+less than it should; the fix belongs in the job, not in a monitor:
+
+- `award-badges` handles 9 of the 22 seeded rule types; the other 14 fall
+  into `default: []`, so those badges are never awarded. It also ignores
+  its read and insert errors.
+- `kairos-fire`'s after-rain prompt reads `weather_snapshots`, which nothing
+  writes.
+- `recompute-streaks` ignores the error of its user read and of each
+  per-user call, and answers 200 with zero processed.
+- `retry-unidentified` takes 20 rows with no order and no "last tried" mark,
+  so the same skipped rows can fill every batch; its `identify` calls are
+  not awaited.
+- `refresh-conservation-status` takes 100 taxa with no order; taxa without
+  an IUCN category stay NULL and can be picked again every month.
+- `research-grade-recheck-daily` swallows every `recompute_consensus` error
+  (`EXCEPTION WHEN OTHERS THEN NULL`).
+- Edge Functions that answer 200 when a secret is missing: `streak-push`
+  and `kairos-fire` (VAPID), `plantnet-monitor` (PlantNet key),
+  `weekly-digest` (unsubscribe secret, mail key).
+
+Jobs that do nothing at all, for the owner to switch off or repair:
+`vertex_token_expiry_monitor` (every 10 minutes; reads a column nothing
+writes), `ai_errors_log_cleanup` (deletes from a table nothing writes),
+`recompute-taxa-rarity` (already run inside `recompute_user_stats()`), and
+`weekly-digest` while its flag stays off (an hourly no-op).
 
 ## What catches these
 
