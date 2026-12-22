@@ -16,6 +16,20 @@ export type CredentialKind =
   | 'gemini_api_key'
   | 'vertex_ai';
 
+/** The name `viewer` may see for `target` (their real_name setting, as
+ *  can_see_facet() reads it), or null: the email then gives the username.
+ *  This client is the service role, which no setting stops. */
+export async function nameSeenBy(
+  supabase: SupabaseClient,
+  target: string,
+  viewer: string,
+  name: string | null | undefined,
+): Promise<string | null> {
+  if (!name) return null;
+  const { data, error } = await supabase.rpc('can_see_facet', { target, facet: 'real_name', viewer });
+  return !error && data === true ? name : null;
+}
+
 function escHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -161,8 +175,8 @@ export async function maybeNotifyThreshold(
   const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name
                           ?? (sponsor as { username: string }).username;
   const beneficiaryHandle  = (beneficiary as { username: string }).username;
-  const beneficiaryDisplay = (beneficiary as { display_name?: string | null; username: string }).display_name
-                          ?? beneficiaryHandle;
+  const beneficiaryDisplay = await nameSeenBy(supabase, sCtx.beneficiary_id, sCtx.sponsor_id,
+                          (beneficiary as { display_name?: string | null }).display_name) ?? beneficiaryHandle;
 
   const subject = threshold === 100
     ? `Rastrum: @${beneficiaryHandle} reached 100% of their AI quota this month`
@@ -243,7 +257,8 @@ export async function autoPauseSponsorship(
     if (!sponsorEmail) return;
     const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name ?? (sponsor as { username: string }).username;
     const beneficiaryHandle  = (beneficiary as { username: string }).username;
-    const beneficiaryDisplay = (beneficiary as { display_name?: string | null; username: string }).display_name ?? beneficiaryHandle;
+    const beneficiaryDisplay = await nameSeenBy(supabase, s.beneficiary_id, s.sponsor_id,
+                          (beneficiary as { display_name?: string | null }).display_name) ?? beneficiaryHandle;
 
     const subject = `Rastrum: auto-paused @${beneficiaryHandle} for "${reason}"`;
     const html = `<!doctype html>
