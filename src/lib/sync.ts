@@ -23,6 +23,7 @@ import { saveOwnObservation } from './observation-write';
 import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
 import { oneAtATime } from './one-at-a-time';
+import { errorCode as errorCodeOf } from './load-error';
 
 export interface SyncResult {
   synced: number;
@@ -35,6 +36,19 @@ export interface SyncResult {
    * staying silent on the silent-fail path. Null when no failure.
    */
   last_error: string | null;
+}
+
+/** How many flushes retry the person's own identification before the server cascade takes over. */
+export const CLIENT_ID_RETRIES = 5;
+
+/**
+ * After the identification the person saved (their own name, or an
+ * on-device result such as BirdNET for audio, which no server identifier
+ * covers) failed to reach the server: keep the row in the outbox and retry,
+ * or, once the retries are spent, let the server cascade identify it.
+ */
+export function afterClientIdFailure(attempts: number): 'retry' | 'cascade' {
+  return attempts < CLIENT_ID_RETRIES ? 'retry' : 'cascade';
 }
 
 async function syncOne(record: ObservationRecord): Promise<void> {
@@ -343,8 +357,15 @@ async function syncOne(record: ObservationRecord): Promise<void> {
       clientIdErr = err;
     }
     if (clientIdErr) {
-      console.warn('[rastrum] client identification persist failed', clientIdErr);
-      // Fall through to server cascade as a backstop.
+      console.warn(`[rastrum] client identification persist failed (${errorCodeOf(clientIdErr)})`);
+      // The observation is on the server, the identification isn't: falling
+      // through would replace the person's name with a machine guess (or, for
+      // audio, leave it unidentified for good). The row goes back to the
+      // outbox; every earlier step is idempotent on the retry.
+      if (afterClientIdFailure(record.sync_attempts ?? 0) === 'retry') {
+        throw new Error('identification not saved yet');
+      }
+      // Retries spent: the server cascade is the backstop.
     } else if (isCappedSource(resolvedSource)) {
       // A capped on-device guess is persisted as the provisional primary, but
       // it can never pass the research-grade floor, so the server cascade

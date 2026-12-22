@@ -58,3 +58,25 @@ describe('sync tells the person about a refused file', () => {
     expect(src).toMatch(/rejected\.push\(err\.reason\)/);
   });
 });
+
+// When the person's own identification fails to reach the server, falling
+// through to the server cascade replaced their name with a machine guess
+// (and audio, which no server identifier covers, stayed unidentified).
+describe('the person\'s identification is retried before the cascade takes over', () => {
+  it('afterClientIdFailure keeps retrying, then hands over', async () => {
+    vi.doMock('../../src/lib/supabase', () => ({ getSupabase: vi.fn(), getCachedSession: vi.fn(), getCachedUser: vi.fn() }));
+    vi.doMock('../../src/lib/db', () => ({ getDB: vi.fn() }));
+    const { afterClientIdFailure, CLIENT_ID_RETRIES } = await import('../../src/lib/sync');
+    expect(afterClientIdFailure(0)).toBe('retry');
+    expect(afterClientIdFailure(CLIENT_ID_RETRIES - 1)).toBe('retry');
+    expect(afterClientIdFailure(CLIENT_ID_RETRIES)).toBe('cascade');
+  });
+
+  it('syncOne throws (row back to the outbox) instead of falling through', () => {
+    const src = readFileSync('src/lib/sync.ts', 'utf8');
+    const at = src.indexOf('if (clientIdErr) {');
+    expect(at).toBeGreaterThan(0);
+    const block = src.slice(at, at + 900);
+    expect(block).toMatch(/afterClientIdFailure\(record\.sync_attempts \?\? 0\) === 'retry'\)\s*\{\s*throw /);
+  });
+});
