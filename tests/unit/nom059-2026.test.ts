@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parseCsv, publishedName } from '../../scripts/lib/nom059-sql';
-import { compare, renderComparison, nameKey } from '../../scripts/lib/nom059-compare';
+import { compare, renderComparison, nameKey, mdCell } from '../../scripts/lib/nom059-compare';
 
 const OLD = readFileSync('docs/specs/infra/reference/nom059-anexo-iii-2019.csv', 'utf8');
 const NEW = readFileSync('docs/specs/infra/reference/nom059-2026.csv', 'utf8');
@@ -117,5 +117,11 @@ describe('compare()', () => {
 
   it('nameKey drops rank words and case', () => {
     expect(nameKey('Canis lupus subsp. baileyi')).toBe('canis lupus baileyi');
+  });
+
+  it('mdCell escapes backslashes as well as pipes, so a cell cannot end early', () => {
+    expect(mdCell('a|b')).toBe('a\\|b');
+    expect(mdCell('a\\|b')).toBe('a\\\\\\|b');
+    expect(mdCell('end\\')).toBe('end\\\\');
   });
 });
