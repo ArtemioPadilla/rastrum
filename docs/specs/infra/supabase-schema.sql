@@ -13484,6 +13484,12 @@ CREATE INDEX IF NOT EXISTS idx_obs_synced_at
 -- Add tracking column so the monthly delta job skips recently-synced rows.
 ALTER TABLE public.taxa
   ADD COLUMN IF NOT EXISTS conservation_synced_at timestamptz;
+-- When refresh-conservation-status last asked GBIF about the taxon,
+-- whatever the answer. Rows are taken never-asked / longest-ago first, so
+-- a taxon whose request keeps failing goes to the back of the queue
+-- instead of holding the front of every batch.
+ALTER TABLE public.taxa
+  ADD COLUMN IF NOT EXISTS conservation_attempted_at timestamptz;
 
 -- Monthly cron: triggers the refresh-conservation-status Edge Function.
 -- Runs on the 1st of each month at 03:00 UTC.
