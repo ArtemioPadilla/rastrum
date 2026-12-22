@@ -79,6 +79,7 @@ const GEOGRAPHY_HEX = '0101000020E61000006666666666C658C06666666666663340';
 const OBS_ID = 'a8e3f1f0-0000-4000-8000-000000000000';
 
 interface Seen { weatherUrl?: URL; update?: Record<string, unknown> }
+const OPEN_METEO_HOSTS = new Set(['api.open-meteo.com', 'archive-api.open-meteo.com']);
 
 // Stand-in for Supabase (auth, the observation row, the update) and Open-Meteo.
 function stub(weather: (u: URL) => Response, row: Record<string, unknown> = {}) {
@@ -89,7 +90,7 @@ function stub(weather: (u: URL) => Response, row: Record<string, unknown> = {}) 
     const u = new URL(req.url);
     const json = (status: number, body: unknown) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-    if (u.hostname.endsWith('open-meteo.com')) { seen.weatherUrl = u; return weather(u); }
+    if (OPEN_METEO_HOSTS.has(u.hostname)) { seen.weatherUrl = u; return weather(u); }
     if (u.pathname === '/auth/v1/user') return json(200, { id: 'u-1', aud: 'authenticated', role: 'authenticated' });
     if (u.pathname === '/rest/v1/observations' && req.method === 'GET') {
       return json(200, { id: OBS_ID, observed_at: '2026-05-01T12:00:00Z', location: GEOGRAPHY_HEX,
