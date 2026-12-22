@@ -21,7 +21,6 @@ supabase/functions/admin/handlers/observation-license-override.ts | unknown-colu
 supabase/functions/generate-wrapped/index.ts | unknown-column | taxa.thumbnail_url   # column not in taxa
 supabase/functions/generate-wrapped/index.ts | unknown-embed | observations -> observation_photos   # no such relation (media_files)
 supabase/functions/generate-wrapped/index.ts | unknown-relation | export_jobs   # table not in the schema
-supabase/functions/kairos-fire/index.ts | value-not-allowed | kairos_subscriptions.kind = 'day3_nudge'   # fixed by #1344 (CHECK gains day3_nudge)
 supabase/functions/sponsorships/index.ts | value-not-allowed | admin_audit.op = 'ai_pool_delete'   # admin_audit.op CHECK lacks this value; the audit row is rejected
 supabase/functions/sponsorships/index.ts | value-not-allowed | admin_audit.op = 'ai_pool_update'   # admin_audit.op CHECK lacks this value; the audit row is rejected
 supabase/functions/stripe-webhook/index.ts | unknown-column | users.subscription_tier (update)   # column not in users
