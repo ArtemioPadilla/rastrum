@@ -1517,6 +1517,7 @@
     "title": "Export observations",
     "subtitle": "Download your observations as Darwin Core CSV for use with GBIF, SNIB, or any biodiversity database.",
     "download_csv": "Download DwC CSV",
+    "exact_locations": "Include my exact locations of protected species (for my own use, don't share this file)",
     "generating": "Generating…",
     "count_prefix": "You have",
     "count_suffix": "synced observations.",
@@ -1531,9 +1532,10 @@
     "gbif_quality_research": "Research-grade only (recommended)",
     "gbif_quality_all": "All synced records",
     "gbif_license": "Dataset license",
+    "gbif_license_hint": "The archive gets the strictest of this and your observations' own licenses.",
     "gbif_include_multimedia": "Include multimedia extension (image URLs)",
     "gbif_download": "Download DwC-A ZIP",
-    "gbif_footer": "Sensitive species coordinates are obscured per the publisher's data policy. Upload the ZIP to your GBIF IPT instance to mint a DOI."
+    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI."
   },
   "vision": {
     "title": "Our Vision",
