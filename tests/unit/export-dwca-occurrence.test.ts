@@ -75,6 +75,19 @@ describe('publicCoordinates', () => {
     expect(c.informationWithheld).toMatch(/Precise location withheld/);
   });
 
+  it('the default approximate level (1km) exports the 1 km cell centre and about 715 m of uncertainty', () => {
+    // public_point('1km', (-99.13 19.43)), from the schema's own function.
+    const PUBLIC_1KM = '0101000020E610000081B8507312C858C0EB0653E4B36E3340';
+    const c = publicCoordinates(PUBLIC_1KM, '1km', 8);
+    expect(c.decimalLatitude).toBeCloseTo(19.43243243243243, 9);
+    expect(c.decimalLongitude).toBeCloseTo(-99.12612612612612, 9);
+    const halfDiagonal = (CELL_DEG['1km'] * 111_320 * Math.SQRT2) / 2;
+    expect(halfDiagonal).toBeGreaterThan(700);
+    expect(c.coordinateUncertaintyInMeters).toBe(Math.ceil(halfDiagonal + 8));
+    expect(c.dataGeneralizations).toMatch(/1 km grid cell/);
+    expect(c.informationWithheld).toMatch(/Precise location withheld/);
+  });
+
   it.each(['0.1deg', '0.2deg'] as const)('%s uncertainty covers the whole cell', (level) => {
     const c = publicCoordinates(GEOG, level, null);
     const cellMetres = CELL_DEG[level] * 111_320;
