@@ -5548,9 +5548,11 @@ BEGIN
     RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read observations.location';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
-    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read a preference';
-  END IF;
+  BEGIN
+    PERFORM 1 FROM public.user_location_prefs;
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read the preferences table';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   BEGIN
     INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
     RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor wrote a preference';

@@ -135,6 +135,13 @@ BEGIN
               AND relnamespace = 'public'::regnamespace AND NOT relrowsecurity) THEN
     RAISE EXCEPTION 'FAIL [lp-backfill-8]: a backfill table has RLS off';
   END IF;
+  -- No client grant at all on the backfill record; nothing for anon on preferences.
+  IF EXISTS (SELECT 1 FROM information_schema.role_table_grants
+              WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated', 'PUBLIC')
+                AND (table_name IN ('observation_location_backfill', 'location_default_backfill_run')
+                     OR (table_name = 'user_location_prefs' AND grantee <> 'authenticated'))) THEN
+    RAISE EXCEPTION 'FAIL [lp-backfill-8]: a client role holds a grant on a backfill or preference table';
+  END IF;
 END $$;
 
 SET LOCAL ROLE authenticated;
@@ -142,9 +149,16 @@ DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD:
 SET LOCAL "request.jwt.claim.sub" = 'a6000000-0000-0000-0000-0000000000a1';
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM public.observation_location_backfill) OR EXISTS (SELECT 1 FROM public.location_default_backfill_run) THEN
+  BEGIN
+    PERFORM 1 FROM public.observation_location_backfill;
     RAISE EXCEPTION 'FAIL [lp-backfill-8]: a signed-in user reads the backfill record';
-  END IF;
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM 1 FROM public.location_default_backfill_run;
+    RAISE EXCEPTION 'FAIL [lp-backfill-8]: a signed-in user reads the backfill run';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END $$;
 RESET ROLE;
 

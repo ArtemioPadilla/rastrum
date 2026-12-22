@@ -1473,6 +1473,9 @@ CREATE TABLE IF NOT EXISTS public.user_location_prefs (
   updated_at         timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.user_location_prefs ENABLE ROW LEVEL SECURITY;
+-- Signed in only (RLS keeps each to their own row); nothing for anon.
+REVOKE ALL ON public.user_location_prefs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_location_prefs TO authenticated;
 DROP POLICY IF EXISTS user_location_prefs_own ON public.user_location_prefs;
 CREATE POLICY user_location_prefs_own ON public.user_location_prefs
   FOR ALL TO authenticated
@@ -22127,8 +22130,9 @@ CREATE TABLE IF NOT EXISTS public.observation_location_backfill (
   previous_requested text NOT NULL,
   backfilled_at      timestamptz NOT NULL DEFAULT now()
 );
--- RLS on, no client policy: nobody but the service role reads or writes it.
+-- RLS on, no client policy, no client grant: only the service role.
 ALTER TABLE public.observation_location_backfill ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.observation_location_backfill FROM PUBLIC, anon, authenticated;
 
 CREATE TABLE IF NOT EXISTS public.location_default_backfill_run (
   run          boolean PRIMARY KEY DEFAULT true CHECK (run),
@@ -22136,6 +22140,7 @@ CREATE TABLE IF NOT EXISTS public.location_default_backfill_run (
   observations integer NOT NULL
 );
 ALTER TABLE public.location_default_backfill_run ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.location_default_backfill_run FROM PUBLIC, anon, authenticated;
 
 -- Returns how many observations it moved to 1km; NULL if it already ran.
 CREATE OR REPLACE FUNCTION public.location_default_backfill()
