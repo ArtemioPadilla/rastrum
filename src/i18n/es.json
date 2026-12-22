@@ -971,6 +971,8 @@
     "saved_not_uploaded": "Guardada en este dispositivo. Aún no se ha subido; lo seguiremos intentando.",
     "media_rejected_too_large": "Un archivo no se subió porque es demasiado grande. El resto de la observación se guardó y sincronizó; el archivo sigue en este dispositivo.",
     "media_rejected_unsupported": "Un archivo no se subió porque su tipo no es compatible. El resto de la observación se guardó y sincronizó; el archivo sigue en este dispositivo.",
+    "media_rejected_location": "Una foto o un video no se subió porque lleva datos de ubicación que no se pueden quitar. El resto de la observación se guardó y sincronizó; el archivo sigue en este dispositivo. Puedes agregar en su lugar una captura de pantalla o una copia compartida sin ubicación.",
+    "identify_location_unclearable": "Esta foto lleva datos de ubicación que no se pueden quitar, así que no se envió a identificar. Una captura de pantalla o una copia compartida sin ubicación sí se puede identificar.",
     "identify_failed": "No pudimos identificar esta foto ahora. Puedes intentarlo de nuevo o nombrarla tú.",
     "signout_unsynced_title": "Observaciones sin subir",
     "signout_unsynced_body_one": "Este dispositivo guarda 1 observación que aún no se ha subido. Si cierras sesión y se borran los datos de este navegador, se pierde. Sigue con la sesión hasta que se haya subido.",

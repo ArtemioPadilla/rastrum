@@ -11,6 +11,9 @@ import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { installFakeBackend, storedSession, FakeBackend, USER_ID, R2_PUBLIC, STORAGE_KEY } from './_support/fake-backend';
 import type { Observation } from '../../src/lib/types';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import exifr from 'exifr';
 
 type SyncMod = typeof import('../../src/lib/sync');
 type DbMod = typeof import('../../src/lib/db');
@@ -167,6 +170,32 @@ describe('syncOutbox', () => {
     expect(media[0].is_primary).toBe(true);
     const blobs = await db.mediaBlobs.where('observation_id').equals(id).toArray();
     expect(blobs.filter((b) => b.upload_rejected === 'unsupported_type')).toHaveLength(1);
+  });
+
+  it("an original is sent without the camera's position; one whose position cannot be removed is not sent", async () => {
+    const fixture = (name: string) => readFileSync(join(__dirname, '../fixtures/media-location', name));
+    const id = await queue({}, 2);
+    const blobs = await db.mediaBlobs.where('observation_id').equals(id).sortBy('id');
+    // This test runtime has no canvas, so the originals are what sync sends.
+    await db.mediaBlobs.update(blobs[0].id, { blob: new Blob([fixture('gps-im-text.png')], { type: 'image/png' }), mime_type: 'image/png' });
+    await db.mediaBlobs.update(blobs[1].id, { blob: new Blob([fixture('gps-im-raw.png')], { type: 'image/png' }), mime_type: 'image/png' });
+    const rejected: Array<{ reason: string }> = [];
+    window.addEventListener('rastrum:sync-media-rejected', (e) => rejected.push((e as CustomEvent).detail));
+
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    expect(rejected.map((r) => r.reason)).toEqual(['location']);
+    expect(be.r2Objects.size).toBe(1);
+    expect(be.requests.filter((r) => r.path === '/functions/v1/get-upload-url')).toHaveLength(1);
+    const [sent] = [...be.r2Objects.values()];
+    const bytes = Buffer.from(await sent.body.arrayBuffer());
+    expect(bytes.length).toBe(fixture('gps-im-text.png').length);
+    expect(await exifr.gps(bytes)).toBeUndefined();
+    expect(serverMedia(id)).toHaveLength(1);
+    const after = await db.mediaBlobs.where('observation_id').equals(id).sortBy('id');
+    expect(after[1].upload_rejected).toBe('location');
+    // The person is told why, in the page's language.
+    const en = JSON.parse(readFileSync(join(__dirname, '../../src/i18n/en.json'), 'utf8'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain(en.observe.media_rejected_location));
   });
 
   it('when the observation write fails after the upload, the retry does not upload the photo again', async () => {

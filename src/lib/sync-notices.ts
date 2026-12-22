@@ -32,6 +32,7 @@ export function saveFailedMessage(err: unknown, lang: Lang = pageLang()): string
 /** The sentence for a file the server refused for good. */
 export function mediaRejectedMessage(reason: MediaRejectedDetail['reason'], lang: Lang = pageLang()): string {
   const o = t(lang).observe as unknown as Record<string, string>;
+  if (reason === 'location') return o.media_rejected_location;
   return reason === 'too_large' ? o.media_rejected_too_large : o.media_rejected_unsupported;
 }
 
@@ -62,6 +63,9 @@ export function localStepFailedMessage(err: unknown, fallback: 'identify' | 'act
 
 /** The sentence for an identification that failed (on-device or cloud). */
 export function identifyFailedMessage(err: unknown, lang: Lang = pageLang()): string {
+  if (err instanceof Error && err.name === 'LocationNotClearedError') {
+    return (t(lang).observe as unknown as Record<string, string>).identify_location_unclearable;
+  }
   return localStepFailedMessage(err, 'identify', lang);
 }
 
