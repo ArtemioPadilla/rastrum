@@ -1,132 +1,67 @@
 /**
- * Unit tests for the day-3 nudge logic in kairos-fire (#897).
- *
- * Tests cover:
- *   - users with 0 observations and signup 3 days ago → should nudge
- *   - users who already got the nudge today → should skip
- *   - users with existing observations → should skip
- *   - build payload (EN / ES)
- *   - golden-hour enrichment context
+ * The day-3 nudge (#897), through kairos-fire's own module
+ * (supabase/functions/kairos-fire/picks.ts): who is in the sign-up window,
+ * and the text in each language. That the nudge goes only to people with no
+ * observation, once, and through the consent check is tested against the
+ * function in supabase/functions/kairos-fire/index.test.ts.
  */
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { buildDay3Nudge, day3SignupWindow } from '../../supabase/functions/kairos-fire/picks';
 
-// ── Inline the logic under test (avoids Deno runtime) ─────────────────────
-
-function buildDay3Nudge(
-  lang: 'en' | 'es',
-  weatherContext?: string | null,
-): { title: string; body: string } {
-  const weatherLine = weatherContext ? `\n${weatherContext}` : '';
-  return lang === 'es'
-    ? {
-        title: '¡Sal a explorar! 🌿',
-        body: `Ya llevas 3 días en Rastrum y aún no has registrado tu primera observación.${weatherLine} ¿Qué hay afuera hoy?`,
-      }
-    : {
-        title: 'Go explore! 🌿',
-        body: `You've been on Rastrum for 3 days but haven't logged your first observation yet.${weatherLine} What's out there today?`,
-      };
-}
-
-function isDay3Candidate(params: {
-  createdAt: string;
-  observationCount: number;
-  alreadySentTodayUtc: boolean;
-  now: Date;
-}): boolean {
-  const { createdAt, observationCount, alreadySentTodayUtc, now } = params;
-  if (observationCount > 0) return false;
-  if (alreadySentTodayUtc) return false;
-
-  const since4d = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1_000);
-  const since3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000);
-  const created = new Date(createdAt);
-  return created >= since4d && created <= since3d;
-}
-
-// ── Tests ──────────────────────────────────────────────────────────────────
-
+const HOUR = 60 * 60 * 1_000;
 const now = new Date('2026-05-10T15:00:00Z');
-const three_days_ago = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000 - 60 * 60 * 1_000).toISOString(); // 3d1h ago
-const two_days_ago   = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1_000).toISOString();
-const just_now       = now.toISOString();
+const inWindow = (createdAt: Date) => {
+  const { from, to } = day3SignupWindow(now);
+  const t = createdAt.toISOString();
+  return t >= from && t <= to;
+};
 
-describe('isDay3Candidate', () => {
-  it('returns true for user signed up 3 days ago with 0 observations', () => {
-    expect(isDay3Candidate({
-      createdAt: three_days_ago,
-      observationCount: 0,
-      alreadySentTodayUtc: false,
-      now,
-    })).toBe(true);
+describe('day3SignupWindow', () => {
+  it('runs from 4 days to 3 days before now', () => {
+    expect(day3SignupWindow(now)).toEqual({ from: '2026-05-06T15:00:00.000Z', to: '2026-05-07T15:00:00.000Z' });
   });
 
-  it('returns false when user already has an observation', () => {
-    expect(isDay3Candidate({
-      createdAt: three_days_ago,
-      observationCount: 1,
-      alreadySentTodayUtc: false,
-      now,
-    })).toBe(false);
+  it('includes someone who signed up 3 days and an hour ago, and both edges', () => {
+    expect(inWindow(new Date(now.getTime() - 73 * HOUR))).toBe(true);
+    expect(inWindow(new Date(now.getTime() - 72 * HOUR))).toBe(true);
+    expect(inWindow(new Date(now.getTime() - 96 * HOUR))).toBe(true);
   });
 
-  it('returns false when nudge was already sent today', () => {
-    expect(isDay3Candidate({
-      createdAt: three_days_ago,
-      observationCount: 0,
-      alreadySentTodayUtc: true,
-      now,
-    })).toBe(false);
+  it('leaves out anyone newer than 3 days or older than 4', () => {
+    expect(inWindow(new Date(now.getTime() - 48 * HOUR))).toBe(false);
+    expect(inWindow(now)).toBe(false);
+    expect(inWindow(new Date(now.getTime() - 97 * HOUR))).toBe(false);
   });
 
-  it('returns false for user who signed up only 2 days ago', () => {
-    expect(isDay3Candidate({
-      createdAt: two_days_ago,
-      observationCount: 0,
-      alreadySentTodayUtc: false,
-      now,
-    })).toBe(false);
-  });
-
-  it('returns false for user who just signed up', () => {
-    expect(isDay3Candidate({
-      createdAt: just_now,
-      observationCount: 0,
-      alreadySentTodayUtc: false,
-      now,
-    })).toBe(false);
+  it('kairos-fire reads users with exactly this window', () => {
+    const src = readFileSync('supabase/functions/kairos-fire/index.ts', 'utf-8');
+    expect(src).toContain('const day3 = day3SignupWindow(now);');
+    expect(src).toMatch(/\.gte\('created_at', day3\.from\)\s*\.lte\('created_at', day3\.to\)/);
+    expect(src).not.toMatch(/3 \* 24 \* 60 \* 60/);
   });
 });
 
-describe('buildDay3Nudge payload', () => {
-  it('builds English payload without weather context', () => {
+describe('buildDay3Nudge', () => {
+  it('English: title, body and the observe page', () => {
     const p = buildDay3Nudge('en');
-    expect(p.title).toContain('explore');
-    expect(p.body).toContain("3 days");
+    expect(p.title).toBe('Go explore! 🌿');
+    expect(p.body).toContain('3 days');
     expect(p.body).not.toContain('\n');
+    expect(p.url).toBe('/en/observe/');
   });
 
-  it('builds Spanish payload without weather context', () => {
+  it('Spanish: title, body and the observe page', () => {
     const p = buildDay3Nudge('es');
-    expect(p.title).toContain('explorar');
+    expect(p.title).toBe('¡Sal a explorar! 🌿');
     expect(p.body).toContain('3 días');
     expect(p.body).not.toContain('\n');
+    expect(p.url).toBe('/es/observar/');
   });
 
-  it('injects weather context into body when provided (EN)', () => {
-    const ctx = 'Golden hour is perfect right now. ☀️';
-    const p = buildDay3Nudge('en', ctx);
-    expect(p.body).toContain(ctx);
-  });
-
-  it('injects weather context into body when provided (ES)', () => {
-    const ctx = 'La luz dorada está perfecta ahora. ☀️';
-    const p = buildDay3Nudge('es', ctx);
-    expect(p.body).toContain(ctx);
-  });
-
-  it('handles null weatherContext without adding blank line', () => {
-    const p = buildDay3Nudge('en', null);
-    expect(p.body).not.toContain('\n');
+  it('a weather line goes on its own line in the body', () => {
+    expect(buildDay3Nudge('en', 'Golden hour now.').body).toContain('\nGolden hour now.');
+    expect(buildDay3Nudge('es', 'Hora dorada ahora.').body).toContain('\nHora dorada ahora.');
+    expect(buildDay3Nudge('en', null).body).not.toContain('\n');
   });
 });
