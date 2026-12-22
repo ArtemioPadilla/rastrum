@@ -54,6 +54,25 @@ test('privacy settings: a failed read shows the load error, not the defaults, an
   expect(writes).toEqual([]);
 });
 
+test('privacy settings: a change that wasn\'t saved goes back and says so', async ({ authedPage: page }) => {
+  await mock(page, (path, url, method) => {
+    if (path === 'users' && method === 'PATCH') return 'fail';
+    if (path === 'users' && (url.searchParams.get('select') ?? '') === 'profile_privacy') {
+      return [{ profile_privacy: { observation_map: 'private' } }];
+    }
+    return [];
+  });
+  await page.goto('/en/profile/settings/privacy/');
+  const priv = page.locator('button[data-facet="observation_map"][data-level="private"]');
+  const pub = page.locator('button[data-facet="observation_map"][data-level="public"]');
+  await expect(priv).toHaveAttribute('aria-checked', 'true');
+  await pub.click();
+  await expect(page.locator('[data-toast-error]')).toBeVisible();
+  // Back to what is saved.
+  await expect(priv).toHaveAttribute('aria-checked', 'true');
+  await expect(pub).toHaveAttribute('aria-checked', 'false');
+});
+
 test('privacy intro: "use recommended defaults" that wasn\'t saved says so and keeps the banner', async ({ authedPage: page }) => {
   await mock(page, (path, url, method) => {
     if (path === 'rpc/get_my_profile') return [{ id: ME, dismissed_privacy_intro_at: null }];

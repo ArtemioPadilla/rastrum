@@ -271,9 +271,11 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
       if (error) throw error;
     };
 
+    // `matrix` is what is saved: it changes only once the write went
+    // through, so a failed save repaints (rolls back to) the saved one.
     bindMatrix(rootEl, async (next) => {
-      matrix = next;
       await persist(next);
+      matrix = next;
     }, () => matrix);
 
     bindNuclear(rootEl, async () => {
