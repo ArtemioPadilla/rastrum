@@ -628,6 +628,10 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/job-heartbeats.sql
 
+      - name: Run NOM-059 lists-by-date suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/nom059-by-date.sql
+
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert
         # weight on an ancestor, research-grade floor). Rolled back.

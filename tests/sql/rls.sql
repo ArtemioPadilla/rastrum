@@ -4036,7 +4036,7 @@ BEGIN
     ('d2000000-0000-0000-0000-0000000000c5', 'Canis lupus', 'species', 'Canidae');
   INSERT INTO public.taxa (id, scientific_name, taxon_rank, gbif_taxon_key)
   SELECT 'd2000000-0000-0000-0000-0000000000c6', 'Sensitivia gbifiana', 'species', s.gbif_key
-    FROM public.nom059_species s WHERE s.listed_name = 'Panthera onca';
+    FROM public.nom059_species s WHERE s.source = 'dof-2019-11-14' AND s.listed_name = 'Panthera onca';
   FOR r IN SELECT id, nom059_status, obscure_level FROM public.taxa WHERE id::text LIKE 'd2000000-%' LOOP
     IF (r.id = 'd2000000-0000-0000-0000-0000000000c1' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM ('P'::text, '0.2deg'::text))
        OR (r.id = 'd2000000-0000-0000-0000-0000000000c2' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM (NULL::text, 'none'::text))
@@ -4114,8 +4114,14 @@ BEGIN
   IF (SELECT count(*) FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000002') <> 1 THEN
     RAISE EXCEPTION 'FAIL [sensitive-species-7]: anon cannot see the coarsened observation at all';
   END IF;
-  IF (SELECT category FROM public.nom059_species WHERE listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
+  IF (SELECT category FROM public.nom059_species WHERE source = 'dof-2019-11-14' AND listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: anon cannot read the official list';
+  END IF;
+  -- policy:public.nom059_sources.nom059_sources_public_read
+  -- The dates of the lists: readable by anyone (the triggers read them under
+  -- the writer's role), written by nobody but the schema.
+  IF (SELECT in_force_from FROM public.nom059_sources WHERE source = 'dof-2026-12-21') IS DISTINCT FROM DATE '2027-06-19' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: anon cannot read when the 2026 list takes effect';
   END IF;
 END $$;
 DO $$
@@ -4123,6 +4129,11 @@ BEGIN
   BEGIN
     INSERT INTO public.nom059_species (source, listed_name, category) VALUES ('x', 'Fakeus fakeus', 'E');
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: anon wrote to the official list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.nom059_sources SET in_force_from = DATE '2099-01-01' WHERE source = 'dof-2026-12-21';
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: anon moved the date a list takes effect';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 END $$;
@@ -4143,7 +4154,12 @@ BEGIN
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: a signed-in user wrote to the official list';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-  IF (SELECT category FROM public.nom059_species WHERE listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
+  BEGIN
+    UPDATE public.nom059_sources SET in_force_until = NULL WHERE source = 'dof-2019-11-14';
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: a signed-in user changed when a list ends';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  IF (SELECT category FROM public.nom059_species WHERE source = 'dof-2019-11-14' AND listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: a signed-in user cannot read the official list';
   END IF;
 END $$;
