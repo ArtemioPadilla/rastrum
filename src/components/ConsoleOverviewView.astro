@@ -4,12 +4,14 @@
  * 8 KPI tiles (4×2), conditional "Needs your attention" section,
  * and a recent admin activity feed. No right rail — grid is full-width.
  */
-import { t } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
 import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+type ConsoleRoute = 'consoleModFlagQueue' | 'consoleExperts' | 'consoleSync' | 'consoleApi';
+const consoleHref = (key: ConsoleRoute) => getLocalizedPath(lang, routes[key][lang] + '/');
 ---
 
 <section
@@ -22,6 +24,10 @@ const tr = t(lang);
   data-alert-quota={tr.console.admin_overview_alert_quota}
   data-alert-view={tr.console.admin_overview_alert_view}
   data-recent-empty={tr.console.admin_overview_recent_empty}
+  data-href-flag-queue={consoleHref('consoleModFlagQueue')}
+  data-href-experts={consoleHref('consoleExperts')}
+  data-href-sync={consoleHref('consoleSync')}
+  data-href-api={consoleHref('consoleApi')}
 >
   <div id="admin-overview-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
@@ -250,16 +256,16 @@ const tr = t(lang);
     const alerts: AlertEntry[] = [];
 
     if (openReportsCount !== null && openReportsCount > 0) {
-      alerts.push({ text: alertReportsTpl.replace('{n}', String(openReportsCount)), href: lang === 'es' ? '/es/consola/cola-banderas/' : '/en/console/flag-queue/', color: 'amber' });
+      alerts.push({ text: alertReportsTpl.replace('{n}', String(openReportsCount)), href: section.dataset.hrefFlagQueue ?? '', color: 'amber' });
     }
     if (pendingExpertsCount !== null && pendingExpertsCount > 0) {
-      alerts.push({ text: alertExpertsTpl.replace('{n}', String(pendingExpertsCount)), href: '../experts/', color: 'amber' });
+      alerts.push({ text: alertExpertsTpl.replace('{n}', String(pendingExpertsCount)), href: section.dataset.hrefExperts ?? '', color: 'amber' });
     }
     if (syncFailCount !== null && syncFailCount > 0) {
-      alerts.push({ text: alertSyncTpl.replace('{n}', String(syncFailCount)), href: '../sync/', color: 'red' });
+      alerts.push({ text: alertSyncTpl.replace('{n}', String(syncFailCount)), href: section.dataset.hrefSync ?? '', color: 'red' });
     }
     if (quotaPct >= 80) {
-      alerts.push({ text: alertQuotaTpl.replace('{pct}', String(quotaPct)), href: '../api/', color: 'amber' });
+      alerts.push({ text: alertQuotaTpl.replace('{pct}', String(quotaPct)), href: section.dataset.hrefApi ?? '', color: 'amber' });
     }
 
     // "Nothing on fire" only when every count loaded.
