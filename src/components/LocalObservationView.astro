@@ -197,8 +197,12 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
       });
       if (!ok) return;
       try {
-        await db.mediaBlobs.where('observation_id').equals(id).delete();
-        await db.observations.delete(id);
+        // One transaction: a failure part-way must not leave the observation
+        // on this device without its photos and recordings.
+        await db.transaction('rw', db.mediaBlobs, db.observations, async () => {
+          await db.mediaBlobs.where('observation_id').equals(id).delete();
+          await db.observations.delete(id);
+        });
         location.href = root!.dataset.obsList!;
       } catch (err) {
         showToast((isEs ? 'Error al eliminar: ' : 'Delete failed: ') + (errorMessage(err)), 'err');

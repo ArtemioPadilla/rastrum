@@ -85,3 +85,12 @@ describe('the person\'s identification is retried before the cascade takes over'
     expect(block).toMatch(/afterClientIdFailure\(idAttempts\) === 'retry'\)\s*\{[\s\S]{0,300}?client_id_attempts: idAttempts \+ 1[\s\S]{0,200}?throw /);
   });
 });
+
+// Discarding a local observation deleted its files and then the row, in two
+// steps: a failure between them left the observation without its photos.
+describe('discarding a local observation is all or nothing', () => {
+  it('deletes the files and the row in one transaction', () => {
+    const src = readFileSync('src/components/LocalObservationView.astro', 'utf8');
+    expect(src).toMatch(/db\.transaction\('rw', db\.mediaBlobs, db\.observations, async \(\) => \{\s*await db\.mediaBlobs\.where\('observation_id'\)\.equals\(id\)\.delete\(\);\s*await db\.observations\.delete\(id\);\s*\}\)/);
+  });
+});
