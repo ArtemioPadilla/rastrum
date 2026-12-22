@@ -222,7 +222,7 @@ jobs:
         # checking is the report-only step below.
         env:
           NO_COLOR: '1'
-        run: deno test --no-check --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
+        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
 
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2
@@ -237,7 +237,7 @@ jobs:
           for f in supabase/functions/*/index.ts; do
             fn=$(basename "$(dirname "$f")")
             case "$fn" in _*) continue ;; esac
-            if deno check --quiet "$f" > "check-$fn.log" 2>&1; then
+            if deno check --quiet --config supabase/functions/deno.json "$f" > "check-$fn.log" 2>&1; then
               echo "ok   $fn"
             else
               failed+=("$fn")

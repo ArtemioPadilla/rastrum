@@ -7,7 +7,7 @@
  *
  * Happy-path (real Supabase scan + identify EF fan-out) is skipped.
  */
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 const CRON = 'test-cron-secret';

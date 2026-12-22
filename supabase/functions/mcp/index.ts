@@ -41,7 +41,7 @@
  *
  * Tokens are issued at https://rastrum.org/profile/tokens.
  */
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';

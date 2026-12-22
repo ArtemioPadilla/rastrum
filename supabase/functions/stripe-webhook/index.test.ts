@@ -12,7 +12,7 @@
  * docs/runbooks/stripe-pro-tier.md).
  */
 
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 import { handler } from './index.ts';
 
 Deno.test('stripe-webhook: GET → 405', async () => {

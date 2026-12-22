@@ -1,5 +1,5 @@
-import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
-import { z } from 'https://esm.sh/zod@3.23.8';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { z } from 'zod';
 import type { Actor } from '../_shared/auth.ts';
 import type { ActionHandler, ActionResult } from './role-grant.ts';
 
