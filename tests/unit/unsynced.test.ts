@@ -26,6 +26,15 @@ describe('isOrphanToPrune', () => {
   it('keeps a recent orphan (a save may still be writing it)', () => {
     expect(isOrphanToPrune({ observation_id: 'gone', created_at: new Date(now - ORPHAN_BLOB_AGE_MS + 60_000).toISOString() }, live, now)).toBe(false);
   });
+  it('never prunes a file the server refused (it may be the only copy)', () => {
+    expect(isOrphanToPrune({ observation_id: 'gone', upload_rejected: 'too_large' }, live, now)).toBe(false);
+  });
+  it('reads only the orphans, not every file on the device', () => {
+    const src = readFileSync('src/lib/unsynced.ts', 'utf8');
+    const fn = src.slice(src.indexOf('export async function pruneOrphanBlobs'));
+    expect(fn.slice(0, 600)).toContain(".where('observation_id').noneOf([...live])");
+    expect(fn.slice(0, 600)).not.toContain('mediaBlobs.toArray()');
+  });
   it('prunes an orphan older than a day, and one from before timestamps', () => {
     expect(isOrphanToPrune({ observation_id: 'gone', created_at: new Date(now - ORPHAN_BLOB_AGE_MS - 1).toISOString() }, live, now)).toBe(true);
     expect(isOrphanToPrune({ observation_id: 'gone' }, live, now)).toBe(true);

@@ -21,9 +21,11 @@ export function isOtherAccount(rec: Pick<ObservationRecord, 'observer_kind' | 'd
 /**
  * A file with no observation left on this device (a save that wrote the
  * files but not the row): removed once it is a day old, so a save still in
- * progress is never touched. Files from before timestamps count as old.
+ * progress is never touched. Files from before timestamps count as old. A
+ * file the server refused is never removed: it may be the only copy.
  */
-export function isOrphanToPrune(blob: Pick<MediaBlobRecord, 'observation_id' | 'created_at'>, liveIds: ReadonlySet<string>, now: number): boolean {
+export function isOrphanToPrune(blob: Pick<MediaBlobRecord, 'observation_id' | 'created_at' | 'upload_rejected'>, liveIds: ReadonlySet<string>, now: number): boolean {
+  if (blob.upload_rejected) return false;
   if (liveIds.has(blob.observation_id)) return false;
   const at = blob.created_at ? Date.parse(blob.created_at) : NaN;
   return Number.isNaN(at) || now - at > ORPHAN_BLOB_AGE_MS;
@@ -67,7 +69,9 @@ export async function countWaitingToUpload(uid: string | null | undefined): Prom
 
 /** Observations waiting here for another account than `uid`. */
 export async function countOtherAccount(uid: string): Promise<number> {
-  const rows = await (await db()).observations.where('sync_status').anyOf([...NOT_UPLOADED]).toArray();
+  // Pending or failed only: a sync uploads those when that account signs in,
+  // which is what the line promises; drafts wait for their author.
+  const rows = await (await db()).observations.where('sync_status').anyOf(['pending', 'error']).toArray();
   return rows.filter((r) => isOtherAccount(r, uid)).length;
 }
 
@@ -75,7 +79,9 @@ export async function countOtherAccount(uid: string): Promise<number> {
 export async function pruneOrphanBlobs(now = Date.now()): Promise<number> {
   const d = await db();
   const live = new Set((await d.observations.toCollection().primaryKeys()) as string[]);
-  const orphans = (await d.mediaBlobs.toArray()).filter((b) => isOrphanToPrune(b, live, now));
+  // Only the files whose observation is gone are read, not every file here.
+  const candidates = await d.mediaBlobs.where('observation_id').noneOf([...live]).toArray();
+  const orphans = candidates.filter((b) => isOrphanToPrune(b, live, now));
   if (orphans.length) await d.mediaBlobs.bulkDelete(orphans.map((b) => b.id));
   return orphans.length;
 }
@@ -112,7 +118,7 @@ export async function confirmSignOutWithUnsynced(lang: 'en' | 'es'): Promise<boo
     const o = t(lang).observe as unknown as Record<string, string>;
     return await openConfirmDialog({
       title: o.signout_unsynced_title,
-      message: o.signout_unsynced_body.replace('{n}', String(n)),
+      message: n === 1 ? o.signout_unsynced_body_one : o.signout_unsynced_body_other.replace('{n}', String(n)),
       confirmLabel: o.signout_unsynced_leave,
       cancelLabel: o.signout_unsynced_stay,
       variant: 'danger',
