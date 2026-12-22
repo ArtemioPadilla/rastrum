@@ -7,6 +7,8 @@
  * Selecting a row dispatches `rastrum:chat-attach-entity` with
  * { kind, id } — ChatView handles the fetchCard + chip render.
  */
+import LoadError from './LoadError.astro';
+
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 
@@ -48,6 +50,7 @@ const labels = {
       <input id="chat-entity-picker-search" type="search" placeholder={labels.search} class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-sm" />
     </div>
     <ul id="chat-entity-picker-list" class="max-h-[60vh] overflow-y-auto px-3 pb-3 space-y-2"></ul>
+    <LoadError id="chat-entity-picker-load-error" lang={lang} class="mx-3 mb-3" />
   </div>
 </div>
 
@@ -57,7 +60,7 @@ const labels = {
 </style>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { bootstrapChatEntities, registry } from '../lib/chat-entities';
   import type { EntityKind } from '../lib/chat-entities/types';
@@ -75,6 +78,9 @@ const labels = {
 
   let activeTab: EntityKind = 'observation';
   let lastQuery = '';
+  const loadErrEl = document.getElementById('chat-entity-picker-load-error');
+  // Typing fires overlapping searches: only the latest one paints.
+  let seq = 0;
 
   function setActiveTab(kind: EntityKind) {
     activeTab = kind;
@@ -87,6 +93,8 @@ const labels = {
 
   async function refresh() {
     if (!list) return;
+    const mine = ++seq;
+    hideLoadError(loadErrEl);
     list.innerHTML = `<li class="text-xs text-zinc-600 dark:text-zinc-300 italic">${LOADING}</li>`;
     const sb = getSupabase();
     const q = lastQuery.trim();
@@ -94,21 +102,26 @@ const labels = {
     try {
       if (activeTab === 'observation') {
         const filters = q ? {} : { owner: 'me' };
-        const { data } = await sb.rpc('chat_find_observations', { p_filters: filters, p_limit: 20 });
+        const { data, error } = await sb.rpc('chat_find_observations', { p_filters: filters, p_limit: 20 });
+        if (error) throw error;
         rows = (data ?? []).map((r: { id: string; scientific_name?: string; observed_at?: string }) =>
           ({ id: r.id, label: `${r.scientific_name ?? '—'} · ${r.observed_at ? new Date(r.observed_at).toLocaleDateString() : ''}` }));
       } else if (activeTab === 'species') {
-        const { data } = await sb.rpc('chat_find_species', { p_query: q || ' ', p_limit: 20 });
+        const { data, error } = await sb.rpc('chat_find_species', { p_query: q || ' ', p_limit: 20 });
+        if (error) throw error;
         rows = (data ?? []).map((r: { id: string; scientific_name: string }) => ({ id: r.id, label: r.scientific_name }));
       } else if (activeTab === 'project') {
-        const { data } = await sb.rpc('chat_find_projects', { p_query: q || ' ', p_limit: 20 });
+        const { data, error } = await sb.rpc('chat_find_projects', { p_query: q || ' ', p_limit: 20 });
+        if (error) throw error;
         rows = (data ?? []).map((r: { id: string; slug: string; name?: string }) => ({ id: r.slug, label: r.name ?? r.slug }));
       } else if (activeTab === 'observer') {
-        const { data } = await sb.rpc('chat_find_observers', { p_query: q || ' ', p_limit: 20 });
+        const { data, error } = await sb.rpc('chat_find_observers', { p_query: q || ' ', p_limit: 20 });
+        if (error) throw error;
         rows = (data ?? []).map((r: { id: string; display_name?: string; username?: string }) => ({ id: r.id, label: r.display_name ?? r.username ?? r.id }));
       } else if (activeTab === 'location') {
         // The card is fetched by slug, the id the place pages use too.
-        const { data } = await sb.rpc('chat_find_location', { p_query: q, p_limit: 20 });
+        const { data, error } = await sb.rpc('chat_find_location', { p_query: q, p_limit: 20 });
+        if (error) throw error;
         rows = (data ?? []).map((r: { slug: string; name: string }) => ({ id: r.slug, label: r.name }));
       } else if (activeTab === 'self_profile') {
         const me = await getCachedUser();
@@ -118,9 +131,14 @@ const labels = {
         return;
       }
     } catch (e) {
-      list.innerHTML = `<li class="text-xs text-red-600 dark:text-red-400">${escapeHtml(errorMessage(e))}</li>`;
+      if (mine !== seq) return;
+      // Not "no matches": the search failed. No database text on screen.
+      logLoadFailure('chat picker', e);
+      list.innerHTML = '';
+      showLoadError(loadErrEl, refresh);
       return;
     }
+    if (mine !== seq) return;
 
     if (rows.length === 0) {
       list.innerHTML = `<li class="text-xs text-zinc-600 dark:text-zinc-300 italic">${EMPTY}</li>`;

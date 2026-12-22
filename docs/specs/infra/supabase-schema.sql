@@ -11027,6 +11027,72 @@ CREATE INDEX IF NOT EXISTS idx_taxon_traits_lang
 
 COMMENT ON TABLE public.taxon_traits IS
   'Curated field marks per taxon, surfaced in the "Why this species?" panel under AI cascade results (issue #736). One row per (taxon_id, lang). Read-public, expert-write only.';
+
+-- The curated marks by scientific name, as taxon-traits-seed.sql writes
+-- them. A taxon often has no taxa row yet when the seed runs (the cascade
+-- creates taxa lazily), so the seed fills this table and
+-- link_curated_taxon_traits() copies each entry into taxon_traits once its
+-- taxon exists: right away for existing taxa, and from the trigger below
+-- for taxa created later. Server-only: RLS on, no policy.
+CREATE TABLE IF NOT EXISTS public.taxon_traits_curated (
+  scientific_name text NOT NULL,
+  lang            text NOT NULL CHECK (lang IN ('en', 'es')),
+  trait_marks     text[] NOT NULL,
+  source_url      text,
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (scientific_name, lang)
+);
+ALTER TABLE public.taxon_traits_curated ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.taxon_traits_curated FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.taxon_traits_curated TO service_role;
+
+-- Copies curated marks into taxon_traits for one taxon (or all, when NULL).
+-- A row an expert edited (updated_by set) is left as it is.
+CREATE OR REPLACE FUNCTION public.link_curated_taxon_traits(p_taxon_id uuid DEFAULT NULL)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_rows integer;
+BEGIN
+  INSERT INTO public.taxon_traits (taxon_id, lang, trait_marks, source_url, updated_at)
+  SELECT t.id, c.lang, c.trait_marks, c.source_url, now()
+    FROM public.taxon_traits_curated c
+    JOIN public.taxa t ON t.scientific_name = c.scientific_name
+   WHERE p_taxon_id IS NULL OR t.id = p_taxon_id
+  ON CONFLICT (taxon_id, lang) DO UPDATE
+     SET trait_marks = EXCLUDED.trait_marks,
+         source_url  = EXCLUDED.source_url,
+         updated_at  = now()
+   WHERE public.taxon_traits.updated_by IS NULL
+     AND (public.taxon_traits.trait_marks, public.taxon_traits.source_url)
+         IS DISTINCT FROM (EXCLUDED.trait_marks, EXCLUDED.source_url);
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.link_curated_taxon_traits(uuid) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.link_curated_taxon_traits(uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.taxa_link_curated_traits()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  PERFORM public.link_curated_taxon_traits(NEW.id);
+  RETURN NULL;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.taxa_link_curated_traits() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS taxa_link_curated_traits_trigger ON public.taxa;
+CREATE TRIGGER taxa_link_curated_traits_trigger
+  AFTER INSERT OR UPDATE OF scientific_name ON public.taxa
+  FOR EACH ROW EXECUTE FUNCTION public.taxa_link_curated_traits();
 -- M22-range — taxon range index (issue #742)
 -- =====================================================================
 -- Polite "outlier alert" at submit time: when the user's location is far
@@ -12048,8 +12114,10 @@ ALTER TABLE public.kairos_subscriptions
   ADD CONSTRAINT kairos_subscriptions_kind_check
   CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event', 'day3_nudge'));
 
--- weather_snapshots: one row per (geohash5, hour-bucket).
--- Populated by enrich-environment; consumed by kairos-fire (after_rain).
+-- weather_snapshots: kairos-fire's 1-hour cache of Open-Meteo rainfall. One
+-- row per fetch: the geohash5 column holds the coarse cell key
+-- (rainCellKey in _shared/weather.ts) and precipitation_mm the 12-hour total
+-- at recorded_at. kairos-fire deletes rows older than 48 hours.
 CREATE TABLE IF NOT EXISTS public.weather_snapshots (
   id               bigserial PRIMARY KEY,
   geohash5         text        NOT NULL,
@@ -12066,21 +12134,40 @@ ALTER TABLE public.weather_snapshots ENABLE ROW LEVEL SECURITY;
 -- Only service_role can write snapshots; no direct user access.
 GRANT SELECT ON public.weather_snapshots TO service_role;
 GRANT INSERT ON public.weather_snapshots TO service_role;
+GRANT DELETE ON public.weather_snapshots TO service_role;
 
--- recent_rainfall_12h: total precipitation in the last 12 h per geohash5.
+-- recent_rainfall_12h: the latest 12-hour total per cell (each row is already
+-- a 12-hour total, so rows are not summed). For operators; nothing reads it.
 -- SECURITY INVOKER so RLS on weather_snapshots applies to the caller.
 DROP VIEW IF EXISTS public.recent_rainfall_12h;
 CREATE VIEW public.recent_rainfall_12h
   WITH (security_invoker = true) AS
-SELECT
+SELECT DISTINCT ON (geohash5)
   geohash5,
-  SUM(precipitation_mm) AS total_mm,
-  MAX(recorded_at)      AS latest_at
+  precipitation_mm AS total_mm,
+  recorded_at      AS latest_at
 FROM public.weather_snapshots
 WHERE recorded_at >= (now() - INTERVAL '12 hours')
-GROUP BY geohash5;
+ORDER BY geohash5, recorded_at DESC;
 
 GRANT SELECT ON public.recent_rainfall_12h TO service_role;
+
+-- kairos-fire: each subscriber's latest located observation, one row per
+-- user however many observations there are (idx_obs_observer). The precise
+-- point stays server-side: kairos-fire only sends the coarse cell out.
+CREATE OR REPLACE FUNCTION public.kairos_last_points(p_user_ids uuid[])
+RETURNS TABLE (observer_id uuid, location geography)
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT ON (o.observer_id) o.observer_id, o.location
+    FROM public.observations o
+   WHERE o.observer_id = ANY(p_user_ids)
+     AND o.location IS NOT NULL
+   ORDER BY o.observer_id, o.observed_at DESC, o.id DESC;
+$$;
+REVOKE EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) TO service_role;
 
 
 -- migration_windows: catalog of seasonal windows when notable taxa migrate.

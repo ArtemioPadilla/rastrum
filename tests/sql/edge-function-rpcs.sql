@@ -778,6 +778,29 @@ END $$;
 
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- kairos_last_points (kairos-fire): one latest located observation per user,
+-- service_role only.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  a CONSTANT uuid := 'ed9e0003-0000-0000-0000-000000000001';
+  b CONSTANT uuid := 'ed9e0003-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'klp-a@test.rastrum'), (b, 'klp-b@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (a, 'efr_klp_a', 'A'), (b, 'efr_klp_b', 'B') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (a, '2026-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    (a, '2026-02-01', ST_SetSRID(ST_MakePoint(-103, 20), 4326), 'synced'),
+    (a, '2026-03-01', NULL, 'synced'),
+    (b, '2026-01-01', NULL, 'synced');
+  ASSERT (SELECT count(*) FROM public.kairos_last_points(ARRAY[a, b])) = 1, 'one row per user with a location';
+  ASSERT (SELECT ST_X(location::geometry) FROM public.kairos_last_points(ARRAY[a, b])) = -103, 'the latest located observation';
+  ASSERT NOT has_function_privilege('anon', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- environment_backfill_queue (enrich-environment nightly batch): missing moon
 -- or weather, synced only, least-tried then oldest, out after 5 attempts,
 -- service_role only.

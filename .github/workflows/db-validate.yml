@@ -74,6 +74,7 @@ jobs:
         # Locally we stub both so the schema can apply.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-supabase-stub.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-default-privileges.sql
 
       - name: Apply supabase-schema.sql (first pass)
         run: |
@@ -536,15 +537,23 @@ jobs:
               | psql "$DATABASE_URL" -v ON_ERROR_STOP=1
           fi
 
-      - name: Apply seed-badges.sql twice and check its keys
-        # db-apply.yml applies the seed after the schema on every relevant
-        # push; applying it twice here proves it parses and is replay-safe.
-        # --exact: the ephemeral DB holds only seeded badges, so the key
-        # count read from the file must match the table exactly.
+      - name: Apply every seed twice and check its keys
+        # db-apply.yml applies the seeds after the schema on every relevant
+        # push; applying each twice here proves it parses and is replay-safe.
+        # --exact: the ephemeral DB holds only seeded rows, so the key
+        # count read from each file must match its table exactly.
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/seed-badges.sql
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/seed-badges.sql
-          bash scripts/check-badge-seed.sh --exact "$DATABASE_URL"
+          set -euo pipefail
+          for s in $(bash scripts/check-seed.sh --names); do
+            f=$(bash scripts/check-seed.sh "$s" --file)
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f" > /dev/null
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$f" > /dev/null
+            bash scripts/check-seed.sh "$s" --exact "$DATABASE_URL"
+          done
+
+      - name: Run seed regression suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/seeds.sql
 
       - name: Sentinel verify on the ephemeral DB
         # Single source of truth in scripts/db-sentinel.sql — same script
@@ -715,6 +724,7 @@ jobs:
       - name: Apply the schema
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-supabase-stub.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-default-privileges.sql > /dev/null
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
             -c 'CREATE SCHEMA IF NOT EXISTS ci_tools' \
