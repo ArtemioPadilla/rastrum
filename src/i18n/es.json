@@ -2783,7 +2783,7 @@
       },
       "real_name": {
         "label": "Nombre visible",
-        "description": "Tu nombre visible cuando difiere de tu usuario."
+        "description": "Tu nombre visible cuando difiere de tu usuario. Aunque elijas solo tú, el equipo de moderación (administradores y moderadores) puede verlo."
       },
       "bio": {
         "label": "Biografía",

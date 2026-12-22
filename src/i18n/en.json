@@ -2783,7 +2783,7 @@
       },
       "real_name": {
         "label": "Display name",
-        "description": "Your display name when it differs from your username."
+        "description": "Your display name when it differs from your username. Even set to only you, the moderation team (admins and moderators) can still see it."
       },
       "bio": {
         "label": "Bio",
