@@ -59,6 +59,7 @@ commits.
    the last run that succeeded, not against the previous push. To ship
    them now: `gh workflow run deploy-functions.yml -f function=<name>`
    (or `all`), or `gh workflow run db-apply.yml`.
+   To undo a bad change instead, see [`rollback.md`](rollback.md).
 5. An issue that says "Opened by the 6-hourly reconcile" means the
    event-driven path missed that run. The first reconcile after this lands
    also opens issues for every watched workflow whose last run on `main`
