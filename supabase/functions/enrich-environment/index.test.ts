@@ -236,11 +236,11 @@ Deno.test({ name: 'enrich-environment: a 200 without values writes no weather co
 
 // ── nightly batch ──
 
-interface BatchSeen { queueArgs?: unknown; updates: Array<{ id: string; body: Record<string, unknown> }>; attempts: Record<string, unknown>[]; meteo: URL[] }
+interface BatchSeen { queueArgs?: unknown; updates: Array<{ id: string; body: Record<string, unknown> }>; attempts: Record<string, unknown>[]; meteo: URL[]; marks: Record<string, unknown>[] }
 
-function batchStub(queue: unknown[] | 'error', weather: (u: URL) => Response, opts: { failUpdate?: boolean } = {}) {
+function batchStub(queue: unknown[] | 'error', weather: (u: URL) => Response, opts: { failUpdate?: boolean; failMark?: boolean } = {}) {
   const real = globalThis.fetch;
-  const seen: BatchSeen = { updates: [], attempts: [], meteo: [] };
+  const seen: BatchSeen = { updates: [], attempts: [], meteo: [], marks: [] };
   globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(String(input), init);
     const u = new URL(req.url);
@@ -255,6 +255,12 @@ function batchStub(queue: unknown[] | 'error', weather: (u: URL) => Response, op
       if (opts.failUpdate) return json(500, { message: 'x' });
       seen.updates.push({ id: (u.searchParams.get('id') ?? '').replace(/^eq\./, ''), body: await req.json() });
       return new Response(null, { status: 204 });
+    }
+    if (u.pathname === '/rest/v1/job_heartbeats' && req.method === 'POST') {
+      if (opts.failMark) return json(500, { message: 'x' });
+      const b = await req.json();
+      seen.marks.push(...(Array.isArray(b) ? b : [b]));
+      return new Response(null, { status: 201 });
     }
     if (u.pathname === '/rest/v1/environment_enrichment_attempts' && req.method === 'POST') {
       const b = await req.json();
@@ -276,7 +282,7 @@ const qrow = (id: string, extra: Record<string, unknown> = {}) =>
   ({ id, observed_at: '2026-05-01T12:00:00Z', location: GEOGRAPHY_HEX, attempts: 0, needs_weather: true, ...extra });
 const ID = (n: number) => `a8e3f1f0-0000-4000-8000-00000000000${n}`;
 
-async function runBatch(queue: unknown[] | 'error', weather: (u: URL) => Response = dailyOk, opts: { failUpdate?: boolean } = {}) {
+async function runBatch(queue: unknown[] | 'error', weather: (u: URL) => Response = dailyOk, opts: { failUpdate?: boolean; failMark?: boolean } = {}) {
   withEnv();
   Deno.env.set('CRON_SECRET', 'test-cron');
   const errors = recorder();
@@ -370,4 +376,19 @@ Deno.test({ name: 'enrich-environment batch: after 3 outages in a row it stops a
 Deno.test({ name: 'enrich-environment batch: a failed update is not counted against the row', ...loose, fn: async () => {
   const u = await runBatch([qrow(ID(1), { attempts: 3 })], dailyOk, { failUpdate: true });
   assertEquals([u.seen.attempts[0].attempts, u.seen.attempts[0].last_outcome], [3, 'update_failed']);
+} });
+
+Deno.test({ name: 'enrich-environment batch: a run that did its work leaves a mark for the heartbeat; a failed one does not', ...loose, fn: async () => {
+  const empty = await runBatch([]);
+  assertEquals(empty.status, 200);
+  assertEquals(empty.seen.marks.map((m) => [m.job, (m.detail as Record<string, number>).processed]), [['enrich-environment-nightly', 0]]);
+  const two = await runBatch([qrow(ID(1)), qrow(ID(2), { observed_at: '2026-05-02T12:00:00Z' })]);
+  assertEquals((two.seen.marks[0].detail as Record<string, number>).weather_requests, 2);
+  const q = await runBatch('error');
+  assertEquals([q.status, q.seen.marks.length], [500, 0]);
+  const down = await runBatch([qrow(ID(1))], () => new Response('busy', { status: 503 }));
+  assertEquals([down.status, down.seen.marks.length], [502, 0]);
+  const lost = await runBatch([], dailyOk, { failMark: true });
+  assertEquals(lost.status, 502);
+  assertEquals(lost.errors.map((e) => e.code), ['run_mark_failed']);
 } });

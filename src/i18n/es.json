@@ -1705,6 +1705,7 @@
       "kind_follow_accepted": "{{actor}} aceptó tu solicitud de seguidor",
       "kind_reaction": "{{actor}} reaccionó a tu observación",
       "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
+      "kind_ops_watch_stale": "GitHub lleva más de un día sin ejecutar el latido de operaciones; las revisiones programadas de Rastrum podrían haberse detenido. Abre GitHub Actions para revisarlo.",
       "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
       "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada.",
       "requests_title": "Solicitudes para seguirte",

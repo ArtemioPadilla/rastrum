@@ -22,7 +22,8 @@ WORKFLOW_FILE=${WORKFLOW_FILE:-.github/workflows/ops-alert.yml}
 # instead of an issue, and only while no alert is open for it (a workflow
 # already known to be broken is not re-run every time). Never list deploys,
 # db-apply, anything that writes data or sends mail, or anything that
-# bills a provider (vision-providers-smoke).
+# bills a provider (vision-providers-smoke). The one write allowed is Ops
+# heartbeat's own job_heartbeats row: one idempotent upsert, safe to repeat.
 RERUN_SAFE='Nightly Smoke Test
 CodeQL
 Scheduled scans

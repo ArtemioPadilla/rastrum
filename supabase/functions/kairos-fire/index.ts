@@ -41,7 +41,7 @@ import { isLunarEventToday } from '../_shared/moon.ts';
 import { rainCellKey, rainfallForCells, type RainLookup } from '../_shared/weather.ts';
 import { readPoint, type LngLat } from '../_shared/geo.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
-import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
+import { countVerdict, newConsentCounts, pushVerdict, triggerAllowed, type ConsentRow } from '../_shared/push-consent.ts';
 
 interface KairosRow {
   user_id: string;
@@ -347,14 +347,25 @@ export async function handler(
     return p ? rainCellKey(p) : null;
   };
   // Rain is asked only for cells where an answer could produce a prompt today.
-  const rainCells = new Set<string>();
-  for (const sub of subs) {
-    if (sub.kind !== 'after_rain') continue;
+  // Nor for people who turned the after-rain push off: their toggle is read
+  // here once and handed to pushVerdict below.
+  const rainCandidates = subs.filter((sub) => {
+    if (sub.kind !== 'after_rain') return false;
     const userPushes = pushesByUser.get(sub.user_id);
-    const cell = cellOf(sub.user_id);
-    if (!userPushes?.length || !cell) continue;
-    if (sentToday(userPushes[0].tz || FALLBACK_TZ, lastSentByUser.get(sub.user_id) ?? null, now)) continue;
-    rainCells.add(cell);
+    if (!userPushes?.length || !cellOf(sub.user_id)) return false;
+    return !sentToday(userPushes[0].tz || FALLBACK_TZ, lastSentByUser.get(sub.user_id) ?? null, now);
+  });
+  // 10 reads at a time: one per candidate, not one round trip after another.
+  const afterRainAllowed = new Map<string, boolean | null>();
+  for (let i = 0; i < rainCandidates.length; i += 10) {
+    const chunk = rainCandidates.slice(i, i + 10);
+    const answers = await Promise.all(chunk.map((s) => triggerAllowed(db, s.user_id, KAIROS_TRIGGER.after_rain)));
+    chunk.forEach((s, j) => afterRainAllowed.set(s.user_id, answers[j]));
+  }
+  const rainCells = new Set<string>();
+  for (const sub of rainCandidates) {
+    if (afterRainAllowed.get(sub.user_id) === false) { consent.pref_off++; continue; }
+    rainCells.add(cellOf(sub.user_id)!);
   }
   const rain = await rainfallForCells(db, [...rainCells], now, { fetchImpl: deps.weatherFetch, maxCells: deps.maxCells, retryDelayMs: deps.retryDelayMs });
 
@@ -380,7 +391,7 @@ export async function handler(
     const lastSentAt = lastSentByUser.get(userId) ?? null;
 
     // After_rain takes priority over golden_hour.
-    const afterRainSub = userSubs.find(s => s.kind === 'after_rain');
+    const afterRainSub = afterRainAllowed.get(userId) === false ? undefined : userSubs.find(s => s.kind === 'after_rain');
     const lunarSub = userSubs.find(s => s.kind === 'lunar_event');
     const goldenHourSub = userSubs.find(s => s.kind === 'golden_hour');
 
@@ -403,7 +414,8 @@ export async function handler(
       if (!sub || !(await pick())) continue;
       due = true;
       // The raw device tz: pushVerdict falls back to users.timezone itself.
-      const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[kind], consentByUser.get(userId), userPushes[0].tz, now);
+      const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[kind], consentByUser.get(userId), userPushes[0].tz, now,
+        kind === 'after_rain' ? afterRainAllowed.get(userId) : undefined);
       if (verdict === 'send') { firedKind = kind; break; }
       countVerdict(consent, verdict);
       if (verdict !== 'off') break;
