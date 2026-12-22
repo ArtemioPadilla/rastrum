@@ -1413,6 +1413,36 @@ postForm?.addEventListener('submit', async (e) => {
     // until a location is added) instead of syncing a (0,0) null-island
     // record that ExploreMap filters out. Mirrors QuickObserveSheet.
     const savedAsDraft = !location;
+
+    // Far outside the species' known range (#742): ask once, never block.
+    // "Review" keeps the form as it is. Offline, a slow lookup (2.5 s), a
+    // failed one or a missing dialog all say nothing and save.
+    let isRangeExtension = false;
+    const loc = location;
+    if (identifiedSpecies && loc && navigator.onLine && document.getElementById('rastrum-confirm-dialog')) {
+      const lookup = import('../lib/outlier-alert')
+        .then(async (m) => ({ verdict: await m.checkOutlier({ scientificName: identifiedSpecies, lat: loc.lat, lng: loc.lng }), km: m.formatDistanceKm }));
+      const outlier = await Promise.race([lookup, new Promise<null>((r) => setTimeout(() => r(null), 2500))])
+        .catch(() => null);
+      if (outlier?.verdict.kind === 'outlier') {
+        const km = outlier.km(outlier.verdict.distanceKm);
+        const o = tr.observe.outlier;
+        const confirmed = await import('../lib/confirm-dialog')
+          .then((m) => m.openConfirmDialog({
+            title: o.title.replace('{km}', km),
+            message: o.message.replace('{km}', km),
+            confirmLabel: o.confirm,
+            cancelLabel: o.review,
+          }))
+          .catch(() => true);
+        if (!confirmed) {
+          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
+          return;
+        }
+        isRangeExtension = true;
+      }
+    }
+
     const obs = await saveObservationToOutbox({
       observerRef,
       media: mediaInputs,
@@ -1432,6 +1462,7 @@ postForm?.addEventListener('submit', async (e) => {
       lifeStage: (lifeStageVal || null) as import('../lib/observe').ObservationDraft['lifeStage'],
       vitalStatus: (vitalStatusVal || null) as import('../lib/observe').ObservationDraft['vitalStatus'],
       reviewRequested,
+      isRangeExtension,
     });
     // Funnel count only: no location, species or ids. PostHog exists only
     // after analytics consent.

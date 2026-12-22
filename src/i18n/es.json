@@ -1098,7 +1098,13 @@
     "obs_hidden_by_mod_no_reason": "Sin razón especificada.",
     "obs_hidden_by_mod_appeal_link": "Ver razón / Apelar",
     "exposure_label": "Exposición",
-    "exposure_aria": "Ajustar exposición"
+    "exposure_aria": "Ajustar exposición",
+    "outlier": {
+      "title": "A ~{km} km del rango conocido",
+      "message": "Este registro está a ~{km} km del rango conocido en GBIF y Rastrum. ¿Es correcto? Puede ser un descubrimiento (una extensión de rango), un ejemplar escapado o cultivado, o una identificación equivocada.",
+      "confirm": "Es correcto, guardar",
+      "review": "Revisar"
+    }
   },
   "obs_detail": {
     "tabs": {

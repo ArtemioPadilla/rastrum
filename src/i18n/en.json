@@ -1098,7 +1098,13 @@
     "obs_hidden_by_mod_no_reason": "No reason provided.",
     "obs_hidden_by_mod_appeal_link": "View reason / Appeal",
     "exposure_label": "Exposure",
-    "exposure_aria": "Adjust exposure"
+    "exposure_aria": "Adjust exposure",
+    "outlier": {
+      "title": "~{km} km from the known range",
+      "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
+      "confirm": "It is right, save it",
+      "review": "Review"
+    }
   },
   "obs_detail": {
     "tabs": {
