@@ -100,4 +100,10 @@ describe('client code reads names through member_name(s)()', () => {
     expect(MY_TABLE_COLUMNS.split(', ')).not.toContain('display_name');
     expect(MY_TABLE_COLUMNS.split(', ')).toEqual(MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name'));
   });
+
+  it('the profile forms do not save when the name could not be read (saving would blank it)', () => {
+    for (const f of ['src/components/ProfileEditForm.astro', 'src/components/ProfileBasicForm.astro']) {
+      expect(readFileSync(f, 'utf8'), f).toMatch(/display_name_unread\) \{ blockSave\(\); return; \}/);
+    }
+  });
 });

@@ -8,6 +8,7 @@ const getCachedUser = vi.fn();
 const calls: string[] = [];
 let tableRow: Record<string, unknown> | null = null;
 let name: string | null = null;
+let nameError: { message: string } | null = null;
 let selected = '';
 vi.mock('../../src/lib/supabase', () => ({
   getCachedUser: () => getCachedUser(),
@@ -21,13 +22,13 @@ vi.mock('../../src/lib/supabase', () => ({
     rpc: (fn: string) => {
       calls.push(`rpc:${fn}`);
       if (fn === 'get_my_profile') return { maybeSingle: async () => ({ data: tableRow ? { id: 'me', timezone: 'UTC' } : null, error: null }) };
-      return Promise.resolve({ data: name, error: null });
+      return Promise.resolve({ data: nameError ? null : name, error: nameError });
     },
   }),
 }));
 const { getMyProfile, invalidateMyProfile } = await import('../../src/lib/my-profile');
 
-afterEach(() => { calls.length = 0; getCachedUser.mockReset(); invalidateMyProfile(); });
+afterEach(() => { calls.length = 0; nameError = null; getCachedUser.mockReset(); invalidateMyProfile(); });
 
 describe('getMyProfile', () => {
   it('reads the name through member_name(), not from the table', async () => {
@@ -52,5 +53,13 @@ describe('getMyProfile', () => {
     tableRow = null;
     name = null;
     expect(await getMyProfile()).toBeNull();
+  });
+
+  it('a failed name read keeps the rest and says the name is unknown', async () => {
+    getCachedUser.mockResolvedValue({ id: 'me' });
+    tableRow = { id: 'me', username: 'ana' };
+    nameError = { message: 'down' };
+    const p = await getMyProfile();
+    expect(p).toMatchObject({ username: 'ana', timezone: 'UTC', display_name: null, display_name_unread: true });
   });
 });

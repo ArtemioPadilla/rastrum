@@ -45,6 +45,9 @@ export interface MyProfile {
   id: string;
   username: string | null;
   display_name: string | null;
+  /** member_name() failed: display_name is unknown, not empty. A form that
+   *  writes the name back must not save. */
+  display_name_unread?: boolean;
   bio: string | null;
   avatar_url: string | null;
   region_primary: string | null;
@@ -104,12 +107,14 @@ async function load(uid: string): Promise<MyProfile | null> {
   // only path (the schema applies the column grants only after checking it
   // works in that database).
   // No row yet (a new account) is null too: callers fall back to the
-  // session's email or the username.
-  if (pub.error || !pub.data || priv.error || !priv.data || name.error) return null;
+  // session's email or the username. A failed name read leaves the rest.
+  if (pub.error || !pub.data || priv.error || !priv.data) return null;
   const privRow = priv.data as Record<string, unknown>;
   return {
     ...(pub.data as unknown as Record<string, unknown>), ...privRow,
-    display_name: (name.data as string | null) ?? null, id: uid,
+    display_name: name.error ? null : (name.data as string | null) ?? null,
+    ...(name.error ? { display_name_unread: true } : {}),
+    id: uid,
   } as unknown as MyProfile;
 }
 
