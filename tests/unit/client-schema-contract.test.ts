@@ -3,13 +3,14 @@
  * the db-validate 'contracts' job. A synthetic catalog stands in for the
  * one CI dumps from the applied schema.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as contract from '../../scripts/check-client-schema-contract.mjs';
 import * as plc from '../../scripts/check-plpgsql.mjs';
 
 const ROOT = join(__dirname, '../..');
+afterAll(() => contract.closeParser());
 const all = { select: true, insert: true, update: true, delete: true };
 
 const catalog = {
@@ -65,6 +66,11 @@ describe('client-schema contract: extraction', () => {
 
     const src = contract.astroSources('---\nconst a = 1;\n---\n<div/>\n<script type="application/json">{}</script>\n<script>\nfoo();\n</script>\n');
     expect(src.map((s: { code: string }) => s.code.trim())).toEqual(['const a = 1;', 'foo();']);
+    const codes = (t: string) => contract.astroSources(t).map((s: { code: string }) => s.code.trim());
+    expect(codes('<SCRIPT>a();</Script >\n<script type="APPLICATION/JSON">{}</script>')).toEqual(['a();']);
+    // `>` inside an attribute expression, a self-closing tag, and `<script>` as text.
+    expect(codes('<script type="application/json" set:html={JSON.stringify(xs.map((x) => x))} />\n<script>b(); // a <script> tag\n</script>')).toEqual(['b(); // a <script> tag']);
+    expect(codes('---\n// the inline <script> reads data-*\n---\n<div/>\n<script>c();</script>')).toEqual(['// the inline <script> reads data-*', 'c();']);
   });
 
   it('skips non-database .from() receivers and other schemas', () => {

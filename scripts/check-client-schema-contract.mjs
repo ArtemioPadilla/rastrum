@@ -29,14 +29,39 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
+// The project's TypeScript 7: typescript/sync parses through the native
+// compiler, typescript/ast has the node guards.
+import { API, ScriptKind } from 'typescript/sync';
+import * as is from 'typescript/ast/is';
+import { NodeFlags } from 'typescript/ast';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-// The TypeScript 5 compiler API: TypeScript 7, the project's compiler, has no
-// synchronous parser API. It comes from the dev-only scripts/contract-tools
-// package (nested, so its tsc bin does not replace the project's) and never
-// reaches the PWA bundle.
-const ts = createRequire(join(ROOT, 'scripts/contract-tools/package.json'))('typescript');
+
+// Guards are null-safe: TypeScript 7 leaves optional children (an anonymous
+// function's name, …) undefined.
+const guards = Object.fromEntries(Object.entries(is)
+  .filter(([k, f]) => k.startsWith('is') && typeof f === 'function')
+  .map(([k, f]) => [k, (node) => node != null && f(node)]));
+
+const ts = {
+  ...guards,
+  isParameter: guards.isParameterDeclaration,
+  NodeFlags,
+  forEachChild: (node, fn) => node.forEachChild(fn),
+};
+
+let api = null;
+function parse(fileName, code, fn) {
+  api ??= new API({ cwd: ROOT });
+  const retained = api.createSourceFile(`/${fileName}.ts`, code, { scriptKind: ScriptKind.TS });
+  try { return fn(retained.sourceFile); } finally { retained.dispose(); }
+}
+
+/** Stop the parser process; the next parse starts it again. */
+export function closeParser() {
+  api?.close();
+  api = null;
+}
 
 const FILTER_METHODS = new Set([
   'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike', 'likeAllOf', 'likeAnyOf', 'ilikeAllOf', 'ilikeAnyOf',
@@ -48,19 +73,43 @@ const NON_DB_RECEIVERS = /^(Array|Buffer|Uint8Array|Int8Array|Uint16Array|Int16A
 
 // ─────────────────────────── source → calls ───────────────────────────
 
-/** Script bodies of an .astro file: frontmatter and every real <script> block. */
+/**
+ * Script bodies of an .astro file: frontmatter and every real <script> block.
+ * Astro source, not untrusted HTML: this only finds the script bodies. A tag's
+ * attributes may hold {expressions} with `>` in them, so the opening tag is
+ * scanned with brace and quote depth; `<script` inside the frontmatter or a
+ * script body is text, not a tag.
+ */
 export function astroSources(text) {
   const out = [];
+  const lower = text.toLowerCase();
+  const lineAt = (i) => text.slice(0, i).split('\n').length;
+  let pos = 0;
   const fm = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (fm) out.push({ code: fm[1], line: 2 });
-  for (const m of text.matchAll(/<script(\s[^>]*?)?(\/?)>/g)) {
-    if (m[2] === '/') continue;
-    const attrs = m[1] ?? '';
-    if (/type=["'](application\/(ld\+)?json|text\/template)["']/.test(attrs)) continue;
-    const start = m.index + m[0].length;
-    const end = text.indexOf('</script>', start);
-    if (end < 0) continue;
-    out.push({ code: text.slice(start, end), line: text.slice(0, start).split('\n').length });
+  if (fm) { out.push({ code: fm[1], line: 2 }); pos = fm[0].length; }
+  for (;;) {
+    const open = lower.indexOf('<script', pos);
+    if (open < 0) break;
+    const after = lower[open + 7];
+    if (after !== undefined && !/[\s/>]/.test(after)) { pos = open + 7; continue; }
+    let i = open + 7, depth = 0, quote = '';
+    for (; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) { if (ch === quote) quote = ''; continue; }
+      if (ch === '"' || ch === "'" || (ch === '`' && depth > 0)) quote = ch;
+      else if (ch === '{') depth++;
+      else if (ch === '}') depth--;
+      else if (ch === '>' && depth <= 0) break;
+    }
+    if (i >= text.length) break;
+    const attrs = text.slice(open + 7, i);
+    if (attrs.trimEnd().endsWith('/')) { pos = i + 1; continue; }
+    const start = i + 1;
+    const end = lower.indexOf('</script', start);
+    if (end < 0) break;
+    pos = end + 8;
+    if (/type=["'](application\/(ld\+)?json|text\/template)["']/i.test(attrs)) continue;
+    out.push({ code: text.slice(start, end), line: lineAt(start) });
   }
   return out;
 }
@@ -158,7 +207,10 @@ function receiverText(call, sf) {
  * [{ kind: 'table'|'rpc', target, line, ops: [...] , unresolved?: reason }]
  */
 export function extractCalls(code, fileName, lineOffset = 1) {
-  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  return parse(fileName, code, (sf) => extractFrom(sf, lineOffset));
+}
+
+function extractFrom(sf, lineOffset) {
   const consts = collectConsts(sf);
   const roots = new Map(); // root call node -> record
   const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + lineOffset;
@@ -464,6 +516,7 @@ function main() {
   // One finding per key: the same mistake twice in a file is one entry.
   const seen = new Set();
   const unique = findings.filter((f) => { const k = findingKey(f); if (seen.has(k)) return false; seen.add(k); return true; });
+  closeParser();
   const { fresh, stale } = compare(unique, allow);
 
   console.log(`client-schema contract: ${calls.length} calls, ${unique.length} findings (${unique.length - fresh.length} allowlisted), ${unresolved.length} not statically readable`);

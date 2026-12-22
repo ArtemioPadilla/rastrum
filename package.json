@@ -65,7 +65,6 @@
     "@vitest/coverage-v8": "^5.1.2",
     "happy-dom": "^21.0.4",
     "jsdom": "^31.3.0",
-    "rastrum-contract-tools": "file:scripts/contract-tools",
     "satori": "^0.67.1",
     "size-limit": "^14.3.0",
     "typescript": "~7.1.2",

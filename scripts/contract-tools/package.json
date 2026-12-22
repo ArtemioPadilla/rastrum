@@ -1,8 +1,0 @@
-{
-  "name": "rastrum-contract-tools",
-  "private": true,
-  "description": "Dev-only: the TypeScript 5 compiler API for scripts/check-client-schema-contract.mjs (TypeScript 7 has no synchronous parser API). Nested so its tsc bin does not replace the project's.",
-  "dependencies": {
-    "typescript": "5.9.3"
-  }
-}
