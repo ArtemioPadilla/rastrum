@@ -111,6 +111,9 @@ export default defineConfig({
     // Species pages have per-locale slugs (/en/species/ ↔ /es/especies/).
     // The header/footer language switchers swap only the locale prefix
     // (getAlternateUrl), so the cross-locale spellings must resolve too.
+    // The classic observation form was removed; Observe replaces it.
+    '/en/observe/classic':        { status: 301, destination: '/en/observe/' },
+    '/es/observar/clasico':       { status: 301, destination: '/es/observar/' },
     '/es/species':                { status: 301, destination: '/es/especies/' },
     '/en/especies':               { status: 301, destination: '/en/species/' },
     '/es/species/[slug]':         { status: 301, destination: '/es/especies/[slug]' },

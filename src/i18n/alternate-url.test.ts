@@ -59,7 +59,6 @@ describe('getAlternateUrl', () => {
   });
 
   it('maps the asymmetric pairs found in the 2026-12 audit', () => {
-    expect(getAlternateUrl('/en/observe/classic/', 'es')).toBe('/es/observar/clasico/');
     expect(getAlternateUrl('/es/explorar/lugares/comparar/', 'en')).toBe('/en/explore/places/compare/');
     expect(getAlternateUrl('/en/docs/surprises/', 'es')).toBe('/es/docs/sorpresas/');
     expect(getAlternateUrl('/es/perfil/u/seguidores/', 'en')).toBe('/en/profile/u/followers/');

@@ -109,7 +109,7 @@ describe('pages show no raw error text', () => {
     'src/components/profile/ProfileTopSpeciesGrid.astro',
     'src/components/ProfileBasicForm.astro',
     'src/components/ProfileEditForm.astro',
-    'src/components/ObserveView2.astro', 'src/components/ObservationForm.astro', 'src/components/QuickObserveSheet.astro',
+    'src/components/ObserveView2.astro', 'src/components/QuickObserveSheet.astro',
     'src/components/ProfileSecurityForm.astro', 'src/components/profile/ProfileKarmaSection.astro',
     'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
     'src/components/SpeciesListsView.astro',
