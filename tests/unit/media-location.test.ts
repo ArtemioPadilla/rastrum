@@ -109,7 +109,7 @@ describe('where it is used', () => {
     expect(read('cli/src/media-location.ts')).toBe(read('src/lib/media-location.ts'));
   });
   it('the CLI clears the bytes before the PUT', () => {
-    expect(read('cli/src/cli.ts')).toMatch(/clearPhotoLocation\(bytes\);\n\s*await putBytes\(presigned\.upload_url, bytes,/);
+    expect(read('cli/src/cli.ts')).toMatch(/bytes = new Uint8Array\(await readFile\(entry\.path\)\);[^=]*?clearPhotoLocation\(bytes\);[\s\S]*?putBytes\(url, bytes, contentType\)/);
   });
   it('sync clears every original it uploads', () => {
     expect(read('src/lib/sync.ts')).toMatch(/if \(payload === b\.blob\) payload = await withoutLocation\(b\.blob\);[\s\S]*?uploadMedia\(payload,/);

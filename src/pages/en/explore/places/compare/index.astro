@@ -80,6 +80,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
 <noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 <script>
   import { getSupabase } from '../../../../../lib/supabase';
+  import { escapeHtml } from '../../../../../lib/escape';
 
   // Autocomplete helper for slug inputs
   function wireAC(inputId: string, acId: string, onSelect: (slug: string, name: string) => void) {
@@ -98,9 +99,9 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
           .ilike('name', `${val}%`).order('obs_count', { ascending: false }).limit(5);
         if (!data?.length) { ac.classList.add('hidden'); return; }
         ac.innerHTML = (data ?? []).map(p =>
-          `<li data-slug="${p.slug}" data-name="${p.name}"
+          `<li data-slug="${escapeHtml(p.slug)}" data-name="${escapeHtml(p.name)}"
             class="px-3 py-2 text-sm cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800 border-b border-zinc-100 dark:border-zinc-800 last:border-0 flex justify-between">
-            <span class="font-medium text-zinc-900 dark:text-zinc-100">${p.name}</span>
+            <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
             <span class="text-xs text-zinc-400">${p.obs_count} obs</span>
           </li>`
         ).join('');
@@ -197,7 +198,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
       const el = document.getElementById(elId)!;
       if (!list?.length) { el.innerHTML = '<li class="text-xs text-zinc-400">No species yet</li>'; return; }
       el.innerHTML = list.map((s, i) =>
-        `<li class="text-xs flex justify-between gap-2"><span><span class="text-zinc-400">${i+1}.</span> <em>${s.scientific_name}</em></span><span class="text-zinc-400">${s.obs_count}</span></li>`
+        `<li class="text-xs flex justify-between gap-2"><span><span class="text-zinc-400">${i+1}.</span> <em>${escapeHtml(s.scientific_name ?? '')}</em></span><span class="text-zinc-400">${s.obs_count}</span></li>`
       ).join('');
     };
     renderSpecies(spA ?? [], 'species-a');

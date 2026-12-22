@@ -16,11 +16,18 @@
  *   ?until=2026-04-25              — eventDate ≤ this ISO date
  *   ?bbox=west,south,east,north    — limit to bounding box
  *   ?quality=research_grade|all    — default research_grade
- *   ?license=CC0-1.0|CC-BY-4.0|… — override published license (default CC0-1.0)
+ *   ?license=CC0-1.0|CC-BY-4.0|… — dataset license, and the fallback for a record
+ *                                  with no license of its own (default CC0-1.0)
  *   ?include_multimedia=1          — include multimedia extension
  *
- * The pure builders live in src/lib/dwca.ts and are unit-tested under Vitest.
- * This Edge Function only handles auth, query, fetch, and ZIP packaging.
+ * Records: every synced, not hidden observation with a primary
+ * identification (research grade only unless ?quality=all), read in pages.
+ * Each record carries its own license (the observation's, else its
+ * observer's default, else ?license=). Coordinates are always the public
+ * point (location_public): an obscured observation exports its grid-cell
+ * centre with coordinateUncertaintyInMeters, dataGeneralizations and
+ * informationWithheld; a `full` one exports none. A failed query is a 500,
+ * never an empty archive. Row rules: ./occurrence.ts.
  *
  * See docs/gbif-ipt.md for operator deployment notes.
  */
@@ -28,17 +35,16 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import JSZip from 'https://esm.sh/jszip@3.10.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { publicCoordinates, rowLicense, licenseUrl, type ObscureLevel } from './occurrence.ts';
+import { readPoint } from '../_shared/geo.ts';
 
 // Inline the pure builders. Edge Functions can't import from `src/lib/*`
 // directly (the Deno runtime has its own module resolution and the project
 // doesn't ship a `--bundle` step today), so we duplicate the small set of
-// pure helpers needed at request time. Keep this in sync with src/lib/dwca.ts.
-//
-// Schema parity is enforced via the Vitest suite: the tests import the
-// canonical builders, so any drift between this file and src/lib/dwca.ts
-// would be caught by the developer running `npm test` before deploy.
+// pure XML/TSV builders needed at request time; keep them in sync with
+// src/lib/dwca.ts. The coordinate and license rules for each record live in
+// ./occurrence.ts and are tested in tests/unit/export-dwca-occurrence.test.ts.
 
-type ObscureLevel = 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
 
 interface ObservationRow {
   id: string;
@@ -47,7 +53,9 @@ interface ObservationRow {
   obscure_level: ObscureLevel;
   state_province: string | null;
   habitat: string | null;
-  location: { type: 'Point'; coordinates: [number, number] } | string | null;
+  location_public: unknown;
+  license: string | null;
+  establishment_means: string | null;
   primary_taxon_id: string | null;
   observer_id: string;
   taxa: { kingdom: string | null; family: string | null; scientific_name: string | null } | null;
@@ -58,7 +66,7 @@ interface ObservationRow {
     is_primary: boolean;
     is_research_grade: boolean;
   }>;
-  users: { display_name: string | null; username: string | null; observer_license: string; credentialed_researcher: boolean } | null;
+  users: { display_name: string | null; username: string | null; observer_license: string | null } | null;
 }
 
 interface MediaRow {
@@ -68,26 +76,6 @@ interface MediaRow {
   mime_type: string | null;
   media_type: 'photo' | 'audio' | 'video';
   created_at: string;
-}
-
-const KM_PER_DEG_LAT = 111;
-
-function snapDeg(v: number, cell: number): number { return Math.round(v / cell) * cell; }
-function snapKm(v: number, km: number, latRef: number): number {
-  const kmPerDegLng = Math.cos((latRef * Math.PI) / 180) * KM_PER_DEG_LAT;
-  return snapDeg(v, km / kmPerDegLng);
-}
-
-function applyObscuration(lat: number, lng: number, level: ObscureLevel, credentialed: boolean) {
-  if (credentialed || level === 'none') {
-    return { lat, lng, uncertaintyMeters: 30, withheld: false };
-  }
-  switch (level) {
-    case '0.1deg': return { lat: snapDeg(lat, 0.1), lng: snapDeg(lng, 0.1), uncertaintyMeters: 11_100, withheld: true };
-    case '0.2deg': return { lat: snapDeg(lat, 0.2), lng: snapDeg(lng, 0.2), uncertaintyMeters: 22_200, withheld: true };
-    case '5km':    return { lat: snapKm(lat, 5, lat), lng: snapKm(lng, 5, lat), uncertaintyMeters: 5_000, withheld: true };
-    case 'full':   return { lat: snapDeg(lat, 1), lng: snapDeg(lng, 1), uncertaintyMeters: 100_000, withheld: true };
-  }
 }
 
 function escapeXml(s: string): string {
@@ -167,15 +155,6 @@ ${occFields}
   </core>${multimedia}
 </archive>
 `;
-}
-
-function licenseUrl(license: string): string {
-  switch (license) {
-    case 'CC0-1.0': case 'CC0':       return 'https://creativecommons.org/publicdomain/zero/1.0/';
-    case 'CC-BY-4.0': case 'CC BY 4.0':     return 'https://creativecommons.org/licenses/by/4.0/';
-    case 'CC-BY-NC-4.0': case 'CC BY-NC 4.0': return 'https://creativecommons.org/licenses/by-nc/4.0/';
-    default: return license;
-  }
 }
 
 function licenseLabel(license: string): string {
@@ -268,22 +247,6 @@ function formatIdentifiedBy(source: string | null): string {
   }
 }
 
-// PostGIS PostgREST returns `geography(Point)` either as a GeoJSON object
-// (when the schema's been wired with a view) or as `SRID=4326;POINT(lng lat)`
-// text. Handle both shapes.
-function extractLatLng(loc: ObservationRow['location']): { lat: number; lng: number } | null {
-  if (!loc) return null;
-  if (typeof loc === 'object' && 'coordinates' in loc) {
-    return { lng: loc.coordinates[0], lat: loc.coordinates[1] };
-  }
-  if (typeof loc === 'string') {
-    const m = loc.match(/POINT\(([-\d.]+)\s+([-\d.]+)\)/);
-    if (!m) return null;
-    return { lng: parseFloat(m[1]), lat: parseFloat(m[2]) };
-  }
-  return null;
-}
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, content-type',
@@ -310,7 +273,6 @@ export async function handler(req: Request): Promise<Response> {
   // Distinguish service-role bearer (full corpus) from user JWT (own rows).
   const isServiceRole = auth === SERVICE_ROLE;
   let userId: string | null = null;
-  let userIsCredentialed = false;
 
   if (!isServiceRole) {
     const supa = createClient(SUPABASE_URL, ANON_KEY, {
@@ -319,13 +281,6 @@ export async function handler(req: Request): Promise<Response> {
     const { data: { user }, error } = await supa.auth.getUser();
     if (error || !user) return new Response('Invalid token', { status: 401, headers: corsHeaders });
     userId = user.id;
-
-    const { data: profile } = await supa
-      .from('users')
-      .select('credentialed_researcher')
-      .eq('id', user.id)
-      .maybeSingle<{ credentialed_researcher: boolean }>();
-    userIsCredentialed = !!profile?.credentialed_researcher;
   }
 
   // Parse query params (GET and POST both accepted; POST body is ignored).
@@ -346,102 +301,111 @@ export async function handler(req: Request): Promise<Response> {
     bbox = parts as [number, number, number, number];
   }
 
-  // Always use service-role for the SELECT so the EF can return precise
-  // coords for the credentialed researcher path; obscuration is enforced in
-  // applyObscuration() rather than relying on RLS row filtering. Safer
-  // contract: the policy lives in this file, not in the database.
+  // Service role for the reads, so RLS cannot silently drop rows; what is
+  // published is decided below, and only public points ever leave.
   const db = createClient(SUPABASE_URL, SERVICE_ROLE);
+  const fail = (what: string) => new Response(JSON.stringify({ error: `${what} query failed` }), {
+    status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
 
-  let q = db.from('observations').select(`
-    id, observed_at, accuracy_m, obscure_level, state_province, habitat, establishment_means, location,
-    primary_taxon_id, observer_id,
-    taxa:primary_taxon_id(kingdom, family, scientific_name),
-    identifications!inner(scientific_name, confidence, source, is_primary, is_research_grade),
-    users:observer_id(display_name, username, observer_license, credentialed_researcher)
-  `).eq('sync_status', 'synced').eq('identifications.is_primary', true);
-
-  if (userId) q = q.eq('observer_id', userId);
-  if (since)  q = q.gte('observed_at', since);
-  if (until)  q = q.lte('observed_at', until);
-  if (quality === 'research_grade') q = q.eq('identifications.is_research_grade', true);
-
-  const { data: rawObs, error: obsErr } = await q;
-  if (obsErr) {
-    return new Response(JSON.stringify({ error: obsErr.message }), {
-      status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+  // PostgREST caps a response at its max-rows setting, so read in pages.
+  const PAGE = 1000;
+  const observations: ObservationRow[] = [];
+  for (let from = 0; ; from += PAGE) {
+    let q = db.from('observations').select(`
+      id, observed_at, accuracy_m, obscure_level, state_province, habitat, establishment_means,
+      location_public, license, primary_taxon_id, observer_id,
+      taxa:primary_taxon_id(kingdom, family, scientific_name),
+      identifications!inner(scientific_name, confidence, source, is_primary, is_research_grade),
+      users:observer_id(display_name, username, observer_license)
+    `)
+      .eq('sync_status', 'synced')
+      .eq('hidden', false)
+      .eq('identifications.is_primary', true);
+    if (userId) q = q.eq('observer_id', userId);
+    if (since)  q = q.gte('observed_at', since);
+    if (until)  q = q.lte('observed_at', until);
+    if (quality === 'research_grade') q = q.eq('identifications.is_research_grade', true);
+    const { data, error } = await q.order('id').range(from, from + PAGE - 1);
+    if (error) {
+      console.error('[export-dwca] observations query failed:', error.message);
+      return fail('observations');
+    }
+    const page = (data ?? []) as unknown as ObservationRow[];
+    observations.push(...page);
+    if (page.length < PAGE) break;
   }
-  const observations = (rawObs ?? []) as unknown as ObservationRow[];
 
-  // bbox post-filter (cheap and explicit; PostGIS would need st_within).
+  // bbox filter on the public point (what the archive publishes).
   const inBbox = (lat: number, lng: number) =>
     !bbox || (lng >= bbox[0] && lat >= bbox[1] && lng <= bbox[2] && lat <= bbox[3]);
 
   const dwcRows: Record<typeof OCCURRENCE_COLUMNS[number], unknown>[] = [];
   const occurrenceIds: string[] = [];
+  const licenseById = new Map<string, string>();
 
   for (const o of observations) {
-    const ll = extractLatLng(o.location);
-    if (!ll || !inBbox(ll.lat, ll.lng)) continue;
-
-    // Service-role exports always honour observer obscuration unless the
-    // observation's own owner is credentialed (then the obs was already
-    // approved for precise publication). User-JWT exports get precise coords
-    // for their own observations as a courtesy (credentialed === true).
-    const credentialed = isServiceRole
-      ? !!o.users?.credentialed_researcher
-      : userIsCredentialed || o.observer_id === userId;
-
-    const { lat, lng, uncertaintyMeters, withheld } =
-      applyObscuration(ll.lat, ll.lng, o.obscure_level, credentialed);
-
+    if (bbox) {
+      const pt = readPoint(o.location_public);
+      if (!pt || !inBbox(pt.lat, pt.lng)) continue;
+    }
+    const coords = publicCoordinates(o.location_public, o.obscure_level, o.accuracy_m);
     const id0 = o.identifications.find(i => i.is_primary) ?? o.identifications[0];
     const qualifier = id0?.confidence != null && id0.confidence < 0.7 ? 'cf.' : '';
+    const recordLicense = licenseUrl(rowLicense(o.license, o.users?.observer_license, license));
+    licenseById.set(o.id, recordLicense);
 
     dwcRows.push({
       occurrenceID: o.id,
       basisOfRecord: 'HumanObservation',
       eventDate: o.observed_at,
-      decimalLatitude: lat,
-      decimalLongitude: lng,
-      geodeticDatum: 'WGS84',
-      coordinateUncertaintyInMeters: !withheld && o.accuracy_m != null ? o.accuracy_m : uncertaintyMeters,
+      decimalLatitude: coords.decimalLatitude,
+      decimalLongitude: coords.decimalLongitude,
+      geodeticDatum: coords.decimalLatitude === '' ? '' : 'WGS84',
+      coordinateUncertaintyInMeters: coords.coordinateUncertaintyInMeters,
       scientificName: id0?.scientific_name ?? o.taxa?.scientific_name ?? '',
       taxonRank: 'species',
       kingdom: o.taxa?.kingdom ?? '',
       identificationQualifier: qualifier,
       identifiedBy: formatIdentifiedBy(id0?.source ?? null),
       occurrenceStatus: 'present',
-      license: o.users?.observer_license ?? license,
+      license: recordLicense,
       rightsHolder: o.users?.display_name || o.users?.username || '',
       stateProvince: o.state_province ?? '',
       habitat: o.habitat?.replace(/_/g, ' ') ?? '',
-      establishmentMeans: (o as unknown as { establishment_means?: string }).establishment_means ?? 'wild',
-      informationWithheld: withheld ? `Precise location withheld: sensitive species (${o.obscure_level})` : '',
-      dataGeneralizations: withheld ? `Coordinates rounded (${o.obscure_level})` : '',
+      establishmentMeans: o.establishment_means ?? 'wild',
+      informationWithheld: coords.informationWithheld,
+      dataGeneralizations: coords.dataGeneralizations,
     });
     occurrenceIds.push(o.id);
   }
 
-  // Multimedia (optional): pull primary photo per observation
+  // Multimedia (optional), under each record's own license.
   const multimediaRows: Record<typeof MULTIMEDIA_COLUMNS[number], unknown>[] = [];
   if (includeMultimedia && occurrenceIds.length > 0) {
-    const { data: media } = await db
-      .from('media_files')
-      .select('id, observation_id, url, mime_type, media_type, created_at')
-      .in('observation_id', occurrenceIds)
-      .eq('metadata_redacted', false);
-
-    for (const m of (media ?? []) as MediaRow[]) {
-      multimediaRows.push({
-        coreId: m.observation_id,
-        identifier: m.url,
-        type: m.media_type === 'photo' ? 'StillImage' : m.media_type === 'audio' ? 'Sound' : 'MovingImage',
-        format: m.mime_type ?? '',
-        license: licenseUrl(license),
-        rightsHolder: '',
-        created: m.created_at,
-      });
+    const CHUNK = 200;
+    for (let i = 0; i < occurrenceIds.length; i += CHUNK) {
+      const { data: media, error: mediaErr } = await db
+        .from('media_files')
+        .select('id, observation_id, url, mime_type, media_type, created_at')
+        .in('observation_id', occurrenceIds.slice(i, i + CHUNK))
+        .eq('metadata_redacted', false)
+        .is('deleted_at', null);
+      if (mediaErr) {
+        console.error('[export-dwca] media query failed:', mediaErr.message);
+        return fail('media');
+      }
+      for (const m of (media ?? []) as MediaRow[]) {
+        multimediaRows.push({
+          coreId: m.observation_id,
+          identifier: m.url,
+          type: m.media_type === 'photo' ? 'StillImage' : m.media_type === 'audio' ? 'Sound' : 'MovingImage',
+          format: m.mime_type ?? '',
+          license: licenseById.get(m.observation_id) ?? licenseUrl(license),
+          rightsHolder: '',
+          created: m.created_at,
+        });
+      }
     }
   }
 
