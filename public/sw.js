@@ -3,9 +3,11 @@
 //
 // Cache strategy:
 //   - HTML pages: network-first (so users always get the latest JS hashes
-//     when they're online; falls back to cached HTML when offline).
+//     when they're online; falls back to cached HTML when offline, or when
+//     the network takes longer than NAV_TIMEOUT_MS and there is a copy).
 //   - Astro-hashed JS/CSS/assets (paths under /_astro/ or with a hash in
-//     the filename): cache-first (these are immutable per their URL).
+//     the filename): cache-first (these are immutable per their URL), in
+//     a cache that survives updates.
 //   - Manifest, favicon, sw.js itself: network-first so updates land fast.
 //
 // VERSION is generated at deploy time by scripts/inject-version.js from the
@@ -20,25 +22,56 @@ const VERSION = '__BUILD_VERSION__';
 const PMTILES_CACHE_NAME = 'rastrum/pmtiles';
 const SHARE_TARGET_CACHE = 'rastrum-share-target-v1';
 const SHARE_TARGET_PATH  = '/share-target';
-const SHELL = [
-  '/',
-  '/en/',
-  '/es/',
-  '/favicon.svg',
-  '/rastrum-logo.svg',
-  '/manifest.webmanifest',
-];
+
+// Hashed files. Kept across versions: a page that is still open, or a phone
+// that updated on weak signal, can keep loading the files it was built with.
+const ASSET_CACHE = 'rastrum-assets-v1';
+const MAX_OLD_ASSETS = 300;
+const NAV_TIMEOUT_MS = 4000;
+
+const SHELL = ['/favicon.svg', '/rastrum-logo.svg', '/manifest.webmanifest'];
+
+// Pages that must open with no connection, and every file they load.
+// scripts/sw-precache.mjs fills this in dist/sw.js after the build.
+const PRECACHE = { pages: [], assets: [] };
+
+/** Store every hashed file not stored yet. A failed install keeps what it got. */
+async function precacheAssets() {
+  const cache = await caches.open(ASSET_CACHE);
+  const queue = [...PRECACHE.assets];
+  async function worker() {
+    for (let url = queue.shift(); url; url = queue.shift()) {
+      if (await cache.match(url)) continue;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`precache ${url}: ${res.status}`);
+      await cache.put(url, res);
+    }
+  }
+  await Promise.all(Array.from({ length: 6 }, worker));
+}
+
+async function precacheShell() {
+  const cache = await caches.open(VERSION);
+  // 'reload' skips the HTTP cache: the HTML must match this version's files.
+  await cache.addAll([...SHELL, ...PRECACHE.pages].map((u) => new Request(u, { cache: 'reload' })));
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting())
-  );
+  event.waitUntil(precacheAssets().then(precacheShell).then(() => self.skipWaiting()));
 });
 
-// Caches owned by the page (not the SW shell). They persist across SW
-// upgrades — deleting them would wipe a user's downloaded offline map
-// or in-flight share-target stash.
-const PERSISTENT_CACHES = new Set([PMTILES_CACHE_NAME, SHARE_TARGET_CACHE]);
+/** Drop the oldest hashed files that this version does not need. */
+async function trimAssets() {
+  const cache = await caches.open(ASSET_CACHE);
+  const needed = new Set(PRECACHE.assets);
+  const old = (await cache.keys()).filter((r) => !needed.has(new URL(r.url).pathname));
+  await Promise.all(old.slice(0, Math.max(0, old.length - MAX_OLD_ASSETS)).map((r) => cache.delete(r)));
+}
+
+// Caches that persist across SW upgrades: the page's own (deleting them
+// would wipe a user's downloaded offline map or in-flight share-target
+// stash) and the hashed files, which trimAssets() bounds.
+const PERSISTENT_CACHES = new Set([PMTILES_CACHE_NAME, SHARE_TARGET_CACHE, ASSET_CACHE]);
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -48,7 +81,7 @@ self.addEventListener('activate', (event) => {
           .filter(k => k !== VERSION && !PERSISTENT_CACHES.has(k))
           .map(k => caches.delete(k))
       )
-    ).then(() => self.clients.claim())
+    ).then(trimAssets).then(() => self.clients.claim())
   );
 });
 
@@ -152,6 +185,42 @@ function isImmutableAsset(url) {
   // and safe to cache forever. Same for files matching .[8+hex].js/.css.
   return url.pathname.startsWith('/_astro/')
     || /\.[A-Za-z0-9]{8,}\.(js|css|woff2?|png|jpg|svg|webp|avif)$/.test(url.pathname);
+}
+
+// Every page is a static file, so its query never changes the HTML. Leaving
+// it out of the key keeps sign-in codes and observation ids out of the cache.
+function pageKey(url) {
+  return url.origin + url.pathname;
+}
+
+async function cachedPage(url) {
+  const cache = await caches.open(VERSION);
+  return (await cache.match(pageKey(url)))
+    || (url.pathname.endsWith('/') ? undefined : await cache.match(pageKey(url) + '/'));
+}
+
+function handleNavigation(event, url) {
+  const network = fetch(event.request);
+  event.waitUntil(network.then((res) => {
+    if (!res.ok || res.redirected) return undefined;
+    const copy = res.clone();
+    return caches.open(VERSION).then((c) => c.put(pageKey(url), copy));
+  }).catch(() => {}));
+  event.respondWith((async () => {
+    const cached = await cachedPage(url);
+    if (cached) {
+      const timeout = new Promise((r) => setTimeout(() => r(cached), NAV_TIMEOUT_MS));
+      return Promise.race([network.catch(() => cached), timeout]);
+    }
+    try {
+      return await network;
+    } catch (err) {
+      const home = url.pathname.startsWith('/es/') ? '/es/' : url.pathname.startsWith('/en/') ? '/en/' : '/';
+      const fallback = await caches.match(home);
+      if (fallback) return fallback;
+      throw err;
+    }
+  })());
 }
 
 function isHtmlNavigation(req, url) {
@@ -310,17 +379,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== location.origin) return;
 
   // HTML navigations: network-first — always pull the latest so new JS
-  // hashes land. Fall back to whatever is in the cache (or '/') offline.
+  // hashes land. Falls back to the cached page (or the home page) offline.
   if (isHtmlNavigation(req, url)) {
-    event.respondWith(
-      fetch(req).then((res) => {
-        if (res.ok) {
-          const clone = res.clone();
-          caches.open(VERSION).then((c) => c.put(req, clone));
-        }
-        return res;
-      }).catch(() => caches.match(req).then((c) => c || caches.match('/')))
-    );
+    handleNavigation(event, url);
     return;
   }
 
@@ -332,7 +393,7 @@ self.addEventListener('fetch', (event) => {
         return fetch(req).then((res) => {
           if (res.ok) {
             const clone = res.clone();
-            caches.open(VERSION).then((c) => c.put(req, clone));
+            caches.open(ASSET_CACHE).then((c) => c.put(req, clone));
           }
           return res;
         });

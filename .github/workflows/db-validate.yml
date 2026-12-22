@@ -145,6 +145,7 @@ jobs:
             bucket_id   text REFERENCES storage.buckets(id),
             name        text,
             owner       uuid,
+            owner_id    text,
             created_at  timestamptz DEFAULT now(),
             updated_at  timestamptz DEFAULT now(),
             metadata    jsonb,
@@ -275,8 +276,17 @@ jobs:
               'authenticated cannot update is_expert / credentialed_researcher';
             ASSERT NOT has_table_privilege('anon', 'public.sponsorships', 'SELECT')
                AND NOT has_table_privilege('authenticated', 'public.sponsorships', 'SELECT')
-               AND NOT has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE'),
-              'sponsorships SELECT / sponsor_pools UPDATE are column-level only';
+               AND NOT has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE')
+               AND NOT has_table_privilege('authenticated', 'public.sponsor_pools', 'INSERT')
+               AND NOT has_column_privilege('authenticated', 'public.sponsor_pools', 'status', 'INSERT')
+               AND NOT has_column_privilege('authenticated', 'public.sponsor_pools', 'created_at', 'INSERT'),
+              'sponsorships SELECT / sponsor_pools INSERT and UPDATE are column-level only';
+            ASSERT NOT has_table_privilege('anon', 'public.media_files', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.media_files', 'SELECT')
+               AND NOT has_column_privilege('anon', 'public.media_files', 'gps_lat', 'SELECT')
+               AND NOT has_column_privilege('authenticated', 'public.media_files', 'gps_lng', 'SELECT')
+               AND has_column_privilege('anon', 'public.media_files', 'url', 'SELECT'),
+              'media_files SELECT is column-level, without the photo GPS position';
             SELECT array_agg(c.relname::text ORDER BY 1) INTO bad
               FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r
              WHERE c.relnamespace = 'public'::regnamespace
@@ -435,6 +445,9 @@ jobs:
               ('anon SELECT users',                 has_table_privilege('anon', 'public.users', 'SELECT')),
               ('anon SELECT sponsorships',          has_table_privilege('anon', 'public.sponsorships', 'SELECT')),
               ('authenticated UPDATE sponsor_pools', has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE')),
+              ('authenticated INSERT sponsor_pools', has_table_privilege('authenticated', 'public.sponsor_pools', 'INSERT')),
+              ('anon SELECT media_files',           has_table_privilege('anon', 'public.media_files', 'SELECT')),
+              ('anon SELECT media_files.gps_lat',   has_column_privilege('anon', 'public.media_files', 'gps_lat', 'SELECT')),
               ('anon SELECT mv_user_observation_counts', has_table_privilege('anon', 'public.mv_user_observation_counts', 'SELECT')),
               ('authenticated SELECT user_metrics_percentile',
                  has_table_privilege('authenticated', 'public.user_metrics_percentile', 'SELECT'))
@@ -456,8 +469,10 @@ jobs:
           }
           check '^REVOKE UPDATE ON public\.users FROM authenticated;$' authenticated UPDATE users
           check '^REVOKE SELECT ON public\.sponsorships FROM anon, authenticated;$' anon SELECT sponsorships
-          check '^REVOKE UPDATE, DELETE ON public\.sponsor_pools FROM anon, authenticated;$' authenticated UPDATE sponsor_pools
+          check '^REVOKE INSERT, UPDATE, DELETE ON public\.sponsor_pools FROM anon, authenticated;$' authenticated UPDATE sponsor_pools
+          check '^REVOKE INSERT, UPDATE, DELETE ON public\.sponsor_pools FROM anon, authenticated;$' authenticated INSERT sponsor_pools
           check '^REVOKE SELECT ON public\.observations FROM anon, authenticated;$' authenticated SELECT observations
+          check '^REVOKE SELECT ON public\.media_files FROM anon, authenticated;$' anon SELECT media_files
           check '^REVOKE SELECT ON public\.mv_user_observation_counts FROM PUBLIC, anon, authenticated;$' anon SELECT mv_user_observation_counts
           check '^REVOKE ALL    ON public\.user_metrics_percentile FROM anon;$' anon SELECT user_metrics_percentile
           # Restore the full state for the steps after this one.

@@ -8,8 +8,8 @@
  * Mapping:
  *   photo    ← input nodes
  *   identify ← identify + merge nodes
- *   save     ← save + location nodes (location is shown only in the save-step
- *              detail popover; it does not own its own stepper visual)
+ *   save     ← save nodes (location nodes are listed in the detail popover
+ *              but do not drive the state)
  *
  * Collapse rules (preserved from the original inline implementation):
  *   - empty             → 'pending'
@@ -18,6 +18,7 @@
  *                                     of an in-flight node still surfaces)
  *   - all done          → 'done'
  *   - all skipped       → 'skipped'
+ *   - all done/skipped  → 'done'
  *   - some done         → 'running'  (partial done = still going)
  *   - otherwise         → 'pending'
  *
@@ -43,6 +44,7 @@ export function collapseStates(nodes: PipelineNode[]): StepState {
   if (nodes.some((n) => n.state === 'failed' || n.state === 'aborted')) return 'failed';
   if (nodes.every((n) => n.state === 'done')) return 'done';
   if (nodes.every((n) => n.state === 'skipped')) return 'skipped';
+  if (nodes.every((n) => n.state === 'done' || n.state === 'skipped')) return 'done';
   if (nodes.some((n) => n.state === 'done')) return 'running';
   return 'pending';
 }
@@ -50,14 +52,20 @@ export function collapseStates(nodes: PipelineNode[]): StepState {
 export function deriveSteps(nodes: PipelineNode[]): DerivedSteps {
   const inputNodes = nodes.filter((n) => n.kind === 'input');
   const identNodes = nodes.filter((n) => n.kind === 'identify' || n.kind === 'merge');
+  const identifyOnly = identNodes.filter((n) => n.kind === 'identify');
+  // The merge node still completes when nothing was identified; that must not
+  // read as "Done", nor spin forever.
+  const nothingIdentified = identifyOnly.length > 0 && identifyOnly.every((n) => n.state === 'skipped');
   const locationNodes = nodes.filter((n) => n.kind === 'location');
   const saveNodes = nodes.filter((n) => n.kind === 'save');
 
   const saveNodesToShow = [...saveNodes, ...locationNodes];
+  // Saving waits for the person: a resolved (or slow) location must not make
+  // the step spin while the form is still open.
 
   return {
     photo: { state: collapseStates(inputNodes), nodes: inputNodes },
-    identify: { state: collapseStates(identNodes), nodes: identNodes },
-    save: { state: collapseStates(saveNodesToShow), nodes: saveNodesToShow },
+    identify: { state: nothingIdentified ? 'skipped' : collapseStates(identNodes), nodes: identNodes },
+    save: { state: collapseStates(saveNodes), nodes: saveNodesToShow },
   };
 }

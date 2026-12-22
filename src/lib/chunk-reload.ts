@@ -36,6 +36,8 @@ export function isChunkLoadError(err: unknown): boolean {
 export interface ChunkReloadDeps {
   storage: Pick<Storage, 'getItem' | 'setItem'>;
   reload: () => void;
+  /** Offline, a reload cannot fetch the new files and would lose the form. */
+  online?: boolean;
 }
 
 /**
@@ -46,6 +48,7 @@ export interface ChunkReloadDeps {
  */
 export function recoverFromChunkLoadError(err: unknown, deps: ChunkReloadDeps): boolean {
   if (!isChunkLoadError(err)) return false;
+  if (deps.online === false) return false;
   if (deps.storage.getItem(GUARD_KEY)) return false;
   deps.storage.setItem(GUARD_KEY, String(Date.now()));
   deps.reload();
@@ -62,6 +65,7 @@ export function recoverFromChunkLoadError(err: unknown, deps: ChunkReloadDeps): 
 export function selfHealChunk(err: unknown): boolean {
   return recoverFromChunkLoadError(err, {
     storage: sessionStorage,
+    online: navigator.onLine,
     reload: () => {
       navigator.serviceWorker
         ?.getRegistration()

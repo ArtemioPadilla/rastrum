@@ -17,6 +17,7 @@ import { t } from '../i18n/utils';
 import { openConfirmDialog } from './confirm-dialog';
 import { createDeleteConfirmController } from './delete-confirm';
 import { correctIdentificationName } from './taxonomy-synonyms';
+import { errorMessage } from './error-message';
 
 type Ident = { scientific_name?: string; is_primary?: boolean } | undefined;
 
@@ -51,6 +52,7 @@ export function localDatetimeInputToIso(local: string | null | undefined): strin
 type DetailsFormPayload = {
   notes: string | null;
   obscure_level: string;
+  obscure_level_requested: string;
   observed_at: string | null;
   habitat: string | null;
   weather: string | null;
@@ -75,6 +77,10 @@ export function buildDetailsUpdatePayload(form: {
   const out: Partial<DetailsFormPayload> & { updated_at: string } = {
     notes: form.notes.trim() || null,
     obscure_level: form.obscure_level || 'none',
+    // Saving records the level shown as the observer's own choice, so it
+    // holds even if a later identification would allow a looser one (the
+    // server applies the stricter of this and the taxon's level).
+    obscure_level_requested: form.obscure_level || 'none',
     habitat: form.habitat || null,
     weather: form.weather || null,
     establishment_means: form.establishment_means || null,
@@ -295,13 +301,7 @@ export async function wireManagePanelDetails(
       }));
     } catch (err) {
       if (errEl) {
-        // PostgrestError is a plain object (not an Error instance), so
-        // String(err) produces "[object Object]". Extract .message first.
-        const msg = err instanceof Error
-          ? err.message
-          : (typeof err === 'object' && err !== null && 'message' in err)
-            ? String((err as { message: unknown }).message)
-            : String(err);
+        const msg = errorMessage(err);
         errEl.textContent = msg;
         errEl.classList.remove('hidden');
       }
@@ -351,11 +351,7 @@ export async function wireManagePanelDetails(
       window.location.href = `/${lang}/${lang === 'es' ? 'perfil/observaciones' : 'profile/observations'}/?deleted=1`;
     } catch (err) {
       if (errEl) {
-        const msg = err instanceof Error
-          ? err.message
-          : (typeof err === 'object' && err !== null && 'message' in err)
-            ? String((err as { message: unknown }).message)
-            : String(err);
+        const msg = errorMessage(err);
         errEl.textContent = msg;
         errEl.classList.remove('hidden');
       }
@@ -838,14 +834,12 @@ export async function wireManagePanelLocation(
       if (noLocEl) noLocEl.classList.add('hidden');
       savedEl?.classList.remove('hidden');
     } catch (err) {
-      // Serialize error properly - supabase-js PostgrestError is a POJO, not an Error
-      // instance, so err instanceof Error is false and String(err) = "[object Object]".
-      // Use JSON.stringify with a fallback to expose the full error object in the log.
+      // PostgrestError is a plain object: log it whole, show its message.
       const safeStr = (v: unknown): string => {
         if (v instanceof Error) return v.message;
         try { return JSON.stringify(v); } catch { return String(v); }
       };
-      const code = err instanceof Error ? err.message : safeStr(err);
+      const code = errorMessage(err);
       console.error('[manage-panel] location save error', safeStr(err));
       if (errEl) {
         // PostgREST 403 = RLS blocked the UPDATE. Most common cause: JWT expired.

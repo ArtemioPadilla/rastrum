@@ -154,7 +154,6 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
                 .posthog?.capture('onboarding:signed_up', {
                   days_since_signup: 0,
                   cohort_week: cohortWeek(),
-                  $set: { onboarded_at: new Date().toISOString() },
                 });
             }
           }

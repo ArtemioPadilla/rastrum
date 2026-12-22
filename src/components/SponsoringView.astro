@@ -33,6 +33,7 @@ const i18nBag = {
   pool_mgmt_edit:             tr.sponsoring.pool_management.edit,
   pool_mgmt_delete:           tr.sponsoring.pool_management.delete,
   pool_mgmt_delete_confirm:   tr.sponsoring.pool_management.delete_confirm,
+  pool_mgmt_pending:          tr.sponsoring.pool_management.pending_approval,
   pool_mgmt_beneficiaries:    tr.sponsoring.pool_management.beneficiaries,
   pool_mgmt_empty:            tr.sponsoring.pool_management.beneficiaries_empty,
   pool_mgmt_loading:          tr.sponsoring.pool_management.beneficiaries_loading,
@@ -398,6 +399,7 @@ const langJson = JSON.stringify(lang);
 <script type="application/json" id="sponsoring-lang" set:html={langJson} />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import {
     listCredentials, createCredential, rotateCredential, deleteCredential,
     listSponsorships, createSponsorship, unpauseSponsorship, revokeSponsorship, testCredential,
@@ -430,6 +432,7 @@ const langJson = JSON.stringify(lang);
     pool_mgmt_edit: string;
     pool_mgmt_delete: string;
     pool_mgmt_delete_confirm: string;
+    pool_mgmt_pending: string;
     pool_mgmt_beneficiaries: string;
     pool_mgmt_empty: string;
     pool_mgmt_loading: string;
@@ -902,6 +905,7 @@ const langJson = JSON.stringify(lang);
             <div class="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
               ${p.used} / ${p.total_cap} (${pct}%) · daily-user-cap ${p.daily_user_cap}${p.monthly_reset ? ' · monthly-reset' : ''}
             </div>
+            ${p.status === 'pending' ? `<p class="text-xs text-amber-800 dark:text-amber-300 mt-1">${escHtml(tr.pool_mgmt_pending)}</p>` : ''}
             <div class="mt-1 h-1.5 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
               <div class="h-full bg-emerald-600" style="width: ${pct}%"></div>
             </div>
@@ -1125,7 +1129,7 @@ const langJson = JSON.stringify(lang);
       await refreshCreds();
     } catch (err) {
       checkbox.checked = previous;
-      const detail = err instanceof Error ? err.message : String(err);
+      const detail = errorMessage(err);
       showToast({ message: `${tr.personal_error} (${detail})`, variant: 'error' });
     } finally {
       checkbox.disabled = false;

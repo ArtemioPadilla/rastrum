@@ -61,6 +61,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
 </div>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   type Lang = 'en' | 'es';
   const root = document.querySelector<HTMLElement>('.rastrum-local-obs');
@@ -174,7 +175,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
           showToast((isEs ? 'No se pudo: ' : 'Sync failed: ') + res.last_error, 'err');
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = errorMessage(err);
         showToast((isEs ? 'No se pudo: ' : 'Sync failed: ') + msg, 'err');
       } finally {
         retryBtn.disabled = false;
@@ -200,7 +201,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
         await db.observations.delete(id);
         location.href = root!.dataset.obsList!;
       } catch (err) {
-        showToast((isEs ? 'Error al eliminar: ' : 'Delete failed: ') + (err instanceof Error ? err.message : String(err)), 'err');
+        showToast((isEs ? 'Error al eliminar: ' : 'Delete failed: ') + (errorMessage(err)), 'err');
       }
     });
   }

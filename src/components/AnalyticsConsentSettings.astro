@@ -1,0 +1,79 @@
+---
+/**
+ * Withdraw or give analytics consent after the banner is gone (#781).
+ * Writes the same 'rastrum_analytics_consent' key as ConsentBanner and
+ * dispatches 'rastrum:consent-updated', which posthog.astro handles:
+ * withdrawal opts out and resets PostHog's stored id; consent starts it.
+ * With Do Not Track on, analytics never run, so the toggle is not offered.
+ */
+import enStrings from '../i18n/en.json';
+import esStrings from '../i18n/es.json';
+
+interface Props {
+  lang: 'en' | 'es';
+}
+
+const { lang } = Astro.props;
+const tr = lang === 'es' ? esStrings.consent : enStrings.consent;
+---
+
+<section
+  class="rastrum-analytics-consent mt-8 rounded-lg border border-zinc-200 dark:border-zinc-800 p-5"
+  data-status-on={tr.settings_status_on}
+  data-status-off={tr.settings_status_off}
+  data-enable={tr.settings_enable}
+  data-disable={tr.settings_disable}
+  data-toast-on={tr.opted_in_toast}
+  data-toast-off={tr.opted_out_toast}
+>
+  <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-1">{tr.settings_label}</h2>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300 mb-3">{tr.settings_description}</p>
+  <p class="rastrum-analytics-dnt hidden text-sm text-zinc-600 dark:text-zinc-300">{tr.settings_dnt}</p>
+  <div class="rastrum-analytics-controls flex flex-wrap items-center gap-3">
+    <p class="rastrum-analytics-status text-sm text-zinc-700 dark:text-zinc-200" aria-live="polite"></p>
+    <button
+      type="button"
+      class="rastrum-analytics-toggle rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800/40"
+    ></button>
+  </div>
+</section>
+
+<script>
+  const KEY = 'rastrum_analytics_consent';
+
+  document.querySelectorAll<HTMLElement>('.rastrum-analytics-consent').forEach((root) => {
+    const status = root.querySelector<HTMLElement>('.rastrum-analytics-status');
+    const toggle = root.querySelector<HTMLButtonElement>('.rastrum-analytics-toggle');
+    const controls = root.querySelector<HTMLElement>('.rastrum-analytics-controls');
+    const dntNote = root.querySelector<HTMLElement>('.rastrum-analytics-dnt');
+    if (!status || !toggle || !controls || !dntNote) return;
+
+    const w = window as Window & { doNotTrack?: string };
+    if (navigator.doNotTrack === '1' || w.doNotTrack === '1') {
+      controls.classList.add('hidden');
+      dntNote.classList.remove('hidden');
+      return;
+    }
+
+    const paint = (on: boolean, announce = false) => {
+      status.textContent = announce
+        ? (on ? root.dataset.toastOn : root.dataset.toastOff) ?? ''
+        : (on ? root.dataset.statusOn : root.dataset.statusOff) ?? '';
+      toggle.textContent = (on ? root.dataset.disable : root.dataset.enable) ?? '';
+      toggle.dataset.on = on ? 'true' : 'false';
+    };
+
+    let on = false;
+    try { on = localStorage.getItem(KEY) === 'true'; } catch { /* storage blocked */ }
+    paint(on);
+
+    toggle.addEventListener('click', () => {
+      on = toggle.dataset.on !== 'true';
+      try { localStorage.setItem(KEY, on ? 'true' : 'false'); } catch { /* storage blocked */ }
+      // The banner (if still open) is now answered.
+      document.getElementById('rastrum-consent-banner')?.classList.add('hidden');
+      window.dispatchEvent(new CustomEvent('rastrum:consent-updated', { detail: { accepted: on } }));
+      paint(on, true);
+    });
+  });
+</script>
