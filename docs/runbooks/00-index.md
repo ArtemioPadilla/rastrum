@@ -117,6 +117,7 @@ high-level system view.
 | [`species-guide.md`](species-guide.md) | The static species pages: refreshing `species-mx.json`, where names and NOM-059 marks come from, and how a species page hands its species to the observe page. |
 | [`ci-smoke-checks.md`](ci-smoke-checks.md) | `infra/smoke-model-assets.sh` post-deploy + nightly probe. |
 | [`ops-alerts.md`](ops-alerts.md) | Keepalive for scheduled workflows, `ops-alert` issues on unattended-job failure, Dependabot + auto-merge setup. |
+| [`backups.md`](backups.md) | The weekly encrypted copy of the database, photos and audio: what it holds, the four settings that turn it on, and how to restore into a new project. |
 | [`rollback.md`](rollback.md) | Going back after a bad merge: site, Edge Functions (revert, or a branch deploy of one function), schema (forward-fix only; never replay an older schema file), with the rehearsals done and what was not run. |
 | [`schema-drift.md`](schema-drift.md) | Production objects missing from `supabase-schema.sql` (the hand-applied #867 migration, adopted 2026-12-21), how drift broke db-apply, the db-validate drift simulation and sentinel guards, and how to find drift. |
 | [`ef-serving-layer-recovery.md`](ef-serving-layer-recovery.md) | Edge Function 404 despite ACTIVE — Supabase serving-layer drop, the CLI `No change found` no-op trap, bundle-hash-bust recovery + post-deploy runtime gate. |

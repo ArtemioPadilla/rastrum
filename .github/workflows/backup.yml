@@ -1,0 +1,210 @@
+name: Weekly backup
+
+# Every Sunday: dump the database, restore the dump into an empty Postgres
+# and compare row counts, encrypt it for the owner's public key, store it in
+# a private R2 bucket, read it back, and copy the photos and audio beside it.
+# Runbook (how to turn it on, how to restore): docs/runbooks/backups.md.
+# Logic: scripts/backup-db.sh, proved by scripts/backup-selftest.sh on every
+# pull request that touches these files.
+#
+# This repository is public, so is this log: counts and table names only,
+# and never a GitHub artifact. The dump leaves the runner only encrypted;
+# the key that opens it is not here.
+#
+# Until its settings exist the run stores nothing and says so, and the Monday
+# maintainer digest says that none is stored: it reads the `stored` job, not
+# the color of the run.
+
+on:
+  schedule:
+    - cron: '23 5 * * 0'
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: 'Dump and restore-check only: store nothing'
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/backup.yml
+      - scripts/backup-db.sh
+      - scripts/backup-selftest.sh
+      - scripts/install-backup-tools.sh
+      - tests/sql/backup-fixture.sql
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  selftest:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgis/postgis:17-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scripts/install-backup-tools.sh
+      - run: bash scripts/backup-selftest.sh postgres://postgres:postgres@localhost:5432/postgres
+
+  backup:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      stored: ${{ steps.store.outputs.stored }}
+    services:
+      postgres:
+        # Production's major version, so the dump is proved where it would be used.
+        image: postgis/postgis:17-3.4
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: restored
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Which settings exist
+        id: settings
+        env:
+          REHEARSE: ${{ inputs.rehearse }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+          BACKUP_R2_BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+          BACKUP_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          BACKUP_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for v in BACKUP_AGE_RECIPIENT BACKUP_R2_BUCKET BACKUP_R2_ACCESS_KEY_ID BACKUP_R2_SECRET_ACCESS_KEY; do
+            [ -n "${!v}" ] || missing+=("$v")
+          done
+          store=true; run=true
+          if [ "$REHEARSE" = true ]; then
+            store=false
+          elif [ "${#missing[@]}" -eq 4 ]; then
+            store=false; run=false
+            echo "::warning title=Backup::not set up yet, nothing was stored (docs/runbooks/backups.md)"
+          elif [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error title=Backup::half set up, missing: ${missing[*]}"
+            exit 1
+          fi
+          { echo "run=$run"; echo "store=$store"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.settings.outputs.run == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        if: steps.settings.outputs.run == 'true'
+        run: bash scripts/install-backup-tools.sh
+
+      - name: Dump the database
+        if: steps.settings.outputs.run == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then echo "::error::SUPABASE_DB_URL secret is not set"; exit 1; fi
+          bash scripts/backup-db.sh dump "$SUPABASE_DB_URL" "$RUNNER_TEMP/backup"
+
+      - name: Restore it into an empty database and compare
+        if: steps.settings.outputs.run == 'true'
+        run: bash scripts/backup-db.sh verify "$RUNNER_TEMP/backup" postgres://postgres:postgres@localhost:5432/restored
+
+      - name: Encrypt, store and read back
+        id: store
+        if: steps.settings.outputs.store == 'true'
+        env:
+          RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+          BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+          RCLONE_CONFIG_BACKUP_TYPE: s3
+          RCLONE_CONFIG_BACKUP_PROVIDER: Cloudflare
+          RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET: 'true'
+          RCLONE_CONFIG_BACKUP_ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
+          RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          file=$(bash scripts/backup-db.sh encrypt "$RUNNER_TEMP/backup" "$RECIPIENT")
+          rm -f "$RUNNER_TEMP/backup/database.dump"
+          name=$(basename "$file")
+          rclone copyto "$file" "backup:$BUCKET/database/$name"
+          want=$(sha256sum < "$file"); got=$(rclone cat "backup:$BUCKET/database/$name" | sha256sum)
+          if [ "$want" != "$got" ]; then echo "::error::the stored file differs from the one sent"; exit 1; fi
+          echo "stored=true" >> "$GITHUB_OUTPUT"
+          echo "stored $name, $(stat -c %s "$file") bytes, read back identical" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Only after a good new one: files older than 90 days go.
+          rclone delete "backup:$BUCKET/database" --min-age 90d --use-server-modtime
+          echo "database copies kept: $(rclone lsf "backup:$BUCKET/database" | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Copy the photos and audio
+        # Everything in the media bucket except files a script can rebuild
+        # (models, maps) and the 30-day trash. A file deleted by its author
+        # leaves the copy too: it waits 90 days in media-removed/. More than
+        # 500 removals in a week stops the copy, so an emptied bucket cannot
+        # empty its backup.
+        if: steps.settings.outputs.store == 'true'
+        env:
+          BUCKET: ${{ vars.BACKUP_R2_BUCKET }}
+          MEDIA_BUCKET: ${{ secrets.R2_BUCKET }}
+          RCLONE_CONFIG_MEDIA_TYPE: s3
+          RCLONE_CONFIG_MEDIA_PROVIDER: Cloudflare
+          RCLONE_CONFIG_MEDIA_NO_CHECK_BUCKET: 'true'
+          RCLONE_CONFIG_MEDIA_ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
+          RCLONE_CONFIG_MEDIA_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_MEDIA_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_BACKUP_TYPE: s3
+          RCLONE_CONFIG_BACKUP_PROVIDER: Cloudflare
+          RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET: 'true'
+          RCLONE_CONFIG_BACKUP_ENDPOINT: ${{ secrets.R2_ENDPOINT_URL }}
+          RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          # File names carry observation ids, also of hidden observations, so
+          # rclone's messages stay in a file; only what kind of failure shows.
+          log="$RUNNER_TEMP/rclone.log"
+          if ! rclone sync "media:$MEDIA_BUCKET" "backup:$BUCKET/media" \
+            --exclude '/models/**' --exclude '/maps/**' --exclude '/trash/**' \
+            --backup-dir "backup:$BUCKET/media-removed/$(date -u +%F)" --max-delete 500 \
+            --fast-list --size-only --transfers 8 --quiet 2> "$log"; then
+            why=$(grep -oE 'max-delete threshold reached|AccessDenied|NoSuchBucket|SlowDown|InvalidAccessKeyId|SignatureDoesNotMatch' "$log" | sort | uniq -c | tr '\n' ' ' || true)
+            echo "::error title=Backup::the media copy stopped (${why:-other error}); the database copy is stored"
+            exit 1
+          fi
+          if [ -n "$(rclone lsf "backup:$BUCKET" --dirs-only 2> /dev/null | grep -x 'media-removed/')" ]; then
+            rclone delete "backup:$BUCKET/media-removed" --min-age 90d --use-server-modtime 2> "$log" \
+              || { echo "::error title=Backup::old removed media could not be deleted"; exit 1; }
+          fi
+          rclone size "backup:$BUCKET/media" --json | jq -r '"media copied: \(.count) files, \(.bytes / 1e6 | floor) MB"' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  stored:
+    # Runs only when a verified, encrypted copy reached the bucket. The
+    # maintainer digest looks for this job.
+    needs: backup
+    if: ${{ !cancelled() && needs.backup.outputs.stored == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "a verified, encrypted copy is stored"
