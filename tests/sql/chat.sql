@@ -49,7 +49,7 @@ BEGIN
   VALUES (
     obs_id, uid_owner, taxon_id, '2026-05-01T12:00:00Z',
     ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326),
-    ST_SetSRID(ST_MakePoint(-99.10, 19.40), 4326),
+    ST_SetSRID(ST_MakePoint(-99.10, 19.40), 4326),  -- ignored: the trigger derives it
     '5km', 'CDMX', 'synced'
   )
   ON CONFLICT (id) DO NOTHING;
@@ -96,9 +96,14 @@ BEGIN
   ASSERT card IS NOT NULL, 'card should not be NULL for non-observer (RLS allows public read)';
   ASSERT (card -> 'fields' ->> 'coords_obscured')::boolean = true,
     'non-owner should see coords_obscured=true';
-  ASSERT abs((card -> 'fields' ->> 'lat')::numeric - 19.40) < 0.01,
-    'non-owner should see obscured lat ~19.40, got '
+  -- The obscured point is derived from the precise one by the privacy
+  -- trigger (public_point at 5km), whatever the fixture wrote.
+  ASSERT abs((card -> 'fields' ->> 'lat')::numeric
+             - ST_Y(public.public_point('5km', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography)::geometry)::numeric) < 0.000001,
+    'non-owner should see the 5km public point, got '
       || coalesce((card -> 'fields' ->> 'lat'), 'NULL');
+  ASSERT abs((card -> 'fields' ->> 'lat')::numeric - 19.43) > 0.005,
+    'non-owner must not see the precise lat';
 END $$;
 RESET ROLE;
 
@@ -146,9 +151,14 @@ BEGIN
   ASSERT (card ->> 'kind') = 'observation', 'non-owner card.kind must be observation';
   ASSERT (card -> 'fields' ->> 'coords_obscured')::boolean = true,
     'non-owner should see coords_obscured=true';
-  ASSERT abs((card -> 'fields' ->> 'lat')::numeric - 19.40) < 0.01,
-    'non-owner should see obscured lat ~19.40, got '
+  -- The obscured point is derived from the precise one by the privacy
+  -- trigger (public_point at 5km), whatever the fixture wrote.
+  ASSERT abs((card -> 'fields' ->> 'lat')::numeric
+             - ST_Y(public.public_point('5km', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography)::geometry)::numeric) < 0.000001,
+    'non-owner should see the 5km public point, got '
       || coalesce((card -> 'fields' ->> 'lat'), 'NULL');
+  ASSERT abs((card -> 'fields' ->> 'lat')::numeric - 19.43) > 0.005,
+    'non-owner must not see the precise lat';
 END $$;
 RESET ROLE;
 
