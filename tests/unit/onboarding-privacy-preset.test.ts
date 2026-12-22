@@ -4,8 +4,9 @@
  * The privacy step renders 3 buttons (Open scientist / Researcher / Private
  * observer) with Researcher pre-selected as the recommended default. The
  * interactive script lives inside an Astro <script> tag — it isn't directly
- * importable in vitest — so we pin the contract via source-string assertion
- * and a happy-dom localStorage round-trip.
+ * importable in vitest — so we pin the contract via source-string assertion.
+ * The behaviour (default pick, a different pick saved, still shown on going back)
+ * runs in the real tour in tests/e2e/onboarding.spec.ts.
  *
  * Contract this test guards:
  *   1. The localStorage key is the single source of truth across the tour
@@ -17,7 +18,7 @@
  *   4. The button keyset matches the PRESET_DEFS map keys.
  *   5. The visual selected state uses `ring-2 ring-emerald-500`.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -75,40 +76,5 @@ describe('OnboardingTour — privacy-preset visual affordance', () => {
 
   it('researcher preset shows ✓ recommendation glyph', () => {
     expect(SRC).toMatch(/check\.textContent = '✓'/);
-  });
-});
-
-describe('OnboardingTour — localStorage round-trip', () => {
-  beforeEach(() => {
-    // Node 22's experimental localStorage shadows happy-dom/jsdom and is
-    // missing most of the Storage API. Install a Map-backed shim (CLAUDE.md
-    // → known pitfalls).
-    const store = new Map<string, string>();
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: {
-        get length() { return store.size; },
-        clear() { store.clear(); },
-        getItem(k: string) { return store.get(k) ?? null; },
-        key(i: number) { return Array.from(store.keys())[i] ?? null; },
-        removeItem(k: string) { store.delete(k); },
-        setItem(k: string, v: string) { store.set(k, String(v)); },
-      },
-    });
-  });
-
-  it('round-trips researcher → localStorage → readback', () => {
-    localStorage.setItem(PRIVACY_PRESET_KEY, 'researcher');
-    expect(localStorage.getItem(PRIVACY_PRESET_KEY)).toBe('researcher');
-  });
-
-  it('round-trips open_scientist preset', () => {
-    localStorage.setItem(PRIVACY_PRESET_KEY, 'open_scientist');
-    expect(localStorage.getItem(PRIVACY_PRESET_KEY)).toBe('open_scientist');
-  });
-
-  it('round-trips private_observer preset', () => {
-    localStorage.setItem(PRIVACY_PRESET_KEY, 'private_observer');
-    expect(localStorage.getItem(PRIVACY_PRESET_KEY)).toBe('private_observer');
   });
 });

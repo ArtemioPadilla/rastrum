@@ -1,15 +1,9 @@
 /**
  * Unit tests for the OnboardingTour first_observation_demo step (#896).
  *
- * Since OnboardingTour.astro is a server-rendered component with an inline
- * <script>, we test the step-data shape and i18n keys rather than DOM
- * rendering (which would require a full Playwright e2e test).
- *
- * Tests cover:
- *   - step-data JSON includes a 'first_observation_demo' step
- *   - new step is inserted between quick_id and explore
- *   - i18n keys exist in en.json and es.json
- *   - step total is 7 (was 6)
+ * The i18n keys the step reads, in both languages. Where the step sits in
+ * the tour (step 4 of 7) and that it shows the page language's title runs
+ * in the real tour in tests/e2e/onboarding.spec.ts.
  */
 import { describe, it, expect } from 'vitest';
 import enJson from '../../src/i18n/en.json';
@@ -68,27 +62,5 @@ describe('OnboardingTour first_observation_demo i18n (es)', () => {
 
   it('has es first_obs_demo_cascade_label', () => {
     expect((onb as Record<string, unknown>).first_obs_demo_cascade_label).toBeTruthy();
-  });
-});
-
-describe('OnboardingTour total step count', () => {
-  it('step data array now has 7 entries (was 6)', () => {
-    // Replicate the step-data array as defined in the component
-    const enOnb = enJson.onboarding;
-    const steps = enOnb.steps as OnbSteps & {
-      first_observation_demo?: { title: string; body: string };
-    };
-    const stepList = [
-      steps.welcome,
-      steps.fab,
-      steps.quick_id,
-      steps.first_observation_demo,
-      steps.explore,
-      steps.privacy,
-      steps.settings,
-    ];
-    expect(stepList.length).toBe(7);
-    // All steps defined
-    expect(stepList.every(s => s !== undefined)).toBe(true);
   });
 });
