@@ -45,13 +45,16 @@ updates:
         update-types: [minor, patch]
 
   # Packages built into supabase/functions/_vendor/. A bump also needs
-  # `node scripts/build-functions-vendor.mjs` and its output committed: the
-  # verify job fails until the built files match.
+  # `node scripts/build-functions-vendor.mjs`, its output committed and often
+  # a code change (docs/runbooks/edge-function-deps.md), so a version PR from
+  # here could never pass: limit 0 stops them. Security updates still open
+  # (they ignore this limit), and the weekly vendor-advisories job in
+  # scheduled-scans.yml raises an ops alert on a high or critical advisory.
   - package-ecosystem: npm
     directory: /supabase/functions/_vendor
     schedule:
       interval: monthly
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels: [dependencies]
     commit-message:
       prefix: chore(deps-functions)

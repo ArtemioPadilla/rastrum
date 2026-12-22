@@ -56,6 +56,34 @@ export const WRAPPERS = [
   { name: '@aws-sdk/s3-request-presigner', file: 'aws-s3-request-presigner.ts', from: 'aws-s3.js', exports: '{ getSignedUrl }' },
 ];
 
+/**
+ * Files a package's "browser" field swaps in that cannot run in Deno or the
+ * Edge runtime. The build loads `use` in their place and fails if a swap no
+ * longer happens (the package moved the file), so a rebuild cannot slip a
+ * browser-only API back in.
+ */
+export const BROWSER_OVERRIDES = [
+  // The browser parser needs DOMParser, which Deno does not have; the other
+  // one is plain JS with no dependencies (S3 responses: DeleteObjects).
+  { pkg: '@aws-sdk/xml-builder', browser: 'dist-es/xml-parser.browser.js', use: 'dist-es/xml-parser.js' },
+];
+
+function browserOverrides(work, hits) {
+  return {
+    name: 'rastrum-browser-overrides',
+    load(id) {
+      const path = id.split('\\').join('/');
+      for (const o of BROWSER_OVERRIDES) {
+        if (path.endsWith(`/node_modules/${o.pkg}/${o.browser}`)) {
+          hits.add(o.pkg);
+          return readFileSync(join(work, 'node_modules', o.pkg, o.use), 'utf8');
+        }
+      }
+      return null;
+    },
+  };
+}
+
 const HEADER = [
   '// Do not edit: CI rebuilds this file and fails on any difference.',
 ].join('\n');
@@ -88,10 +116,12 @@ async function buildAll(outDir) {
       const entryPath = join(work, `entry-${entry.file}`);
       writeFileSync(entryPath, entry.source + '\n');
       const versions = entry.packages.map((p) => `${p}@${installedVersion(work, p)}`).join(', ');
+      const hits = new Set();
       const result = await build({
         input: entryPath,
         cwd: work,
         platform: 'browser',
+        plugins: [browserOverrides(work, hits)],
         treeshake: true,
         write: false,
         logLevel: 'warn',
@@ -109,6 +139,10 @@ async function buildAll(outDir) {
       });
       const chunks = result.output.filter((o) => o.type === 'chunk');
       if (chunks.length !== 1) throw new Error(`${entry.file}: expected one chunk, got ${chunks.length}`);
+      for (const o of BROWSER_OVERRIDES) {
+        const bundled = existsSync(join(work, 'node_modules', o.pkg)) && chunks[0].moduleIds.some((m) => m.includes(`/node_modules/${o.pkg}/`));
+        if (bundled && !hits.has(o.pkg)) throw new Error(`${entry.file}: ${o.pkg} is bundled but ${o.browser} was not replaced; update BROWSER_OVERRIDES`);
+      }
       writeFileSync(join(outDir, entry.file), chunks[0].code);
     }
     for (const w of WRAPPERS) {
