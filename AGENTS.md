@@ -214,9 +214,13 @@ const item = map[key];
 - **BYO API keys** (`localStorage[rastrum.byoKeys]`) are forwarded
   per-call to the Edge Function as `client_keys.<provider>`. Never
   persisted server-side, never logged.
-- **Sensitive species** (NOM-059 / CITES) use the `obscure_level` enum
-  to coarsen public coordinates; precise coords only readable by the
-  observer or a credentialed researcher.
+- **Public points are approximate by default.** A new observation's
+  public point is snapped to a ~1 km grid (`obscure_level = '1km'`) unless
+  its observer chooses exact (per observation, or `user_location_prefs`).
+  **Sensitive species** (NOM-059 / CITES) use stricter levels whatever is
+  chosen. The precise point is readable only by its observer
+  (`get_own_observation_locations`); there is no researcher path.
+  Runbook: [`docs/runbooks/location-precision.md`](docs/runbooks/location-precision.md).
 
 ### Schema security invariants
 

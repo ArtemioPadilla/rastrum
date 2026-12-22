@@ -221,12 +221,18 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
     life_stage:  obs.lifeStage  ?? null,
     vital_status: obs.vitalStatus ?? null,
     review_requested: obs.reviewRequested ?? false,
+    // The observer's choice for this observation; without one the server
+    // applies their profile default (observation_location_privacy).
+    ...(obs.locationPrecision
+      ? { obscure_level_requested: obs.locationPrecision === 'exact' ? 'none' : '1km' }
+      : {}),
     sync_status:     'synced' as const,
     app_version:     obs.appVersion,
     device_os:       obs.deviceOs,
     ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
   };
-  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id'] });
+  // A retry never overwrites a precision changed on the server since.
+  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id', 'obscure_level_requested'] });
 
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —

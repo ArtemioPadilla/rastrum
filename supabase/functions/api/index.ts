@@ -16,6 +16,7 @@ import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { r2Client } from '../_shared/r2-client.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
+import { requestedLevelFor } from '../_shared/location-precision.ts';
 import { allowedContentType, checkSize } from '../_shared/upload-rules.ts';
 
 const corsHeaders = {
@@ -89,6 +90,9 @@ export async function handler(req: Request): Promise<Response> {
     const { lat, lng, observed_at, notes, photo_url, habitat, evidence_type = 'direct_sighting',
             camera_station_id, project_slug } = body;
     if (lat == null || lng == null) return json({ error: 'lat and lng are required' }, 400);
+    // Public precision: 'approx' (about 1 km) or 'exact'; unset = the observer's profile default.
+    const precision = requestedLevelFor(body.location_precision);
+    if (precision.error) return json({ error: precision.error }, 400);
 
     // M31 v1.1 (#156): resolve a camera station explicitly by UUID,
     // or by (project_slug, station_key) — the second form is what the
@@ -141,6 +145,7 @@ export async function handler(req: Request): Promise<Response> {
         camera_station_id: resolvedStationId,
         app_version: 'api/v1',
         sync_status: 'synced',
+        ...(precision.level ? { obscure_level_requested: precision.level } : {}),
         ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
       })
       .select('id, observed_at, created_at, camera_station_id')
