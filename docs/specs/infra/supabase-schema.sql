@@ -2937,6 +2937,15 @@ CREATE TABLE IF NOT EXISTS public.user_roles (
   PRIMARY KEY (user_id, role)
 );
 
+ALTER TABLE public.user_roles
+  ADD COLUMN IF NOT EXISTS expires_at         timestamptz;
+ALTER TABLE public.user_roles
+  ADD COLUMN IF NOT EXISTS auto_revoke_reason text;
+
+CREATE INDEX IF NOT EXISTS user_roles_expires_at_idx
+  ON public.user_roles (expires_at)
+  WHERE expires_at IS NOT NULL AND revoked_at IS NULL;
+
 -- Partial index restricted to permanently-active rows (NULL revoked_at). Future-dated revocations are rare; has_role() handles the > now() check at query time.
 CREATE INDEX IF NOT EXISTS user_roles_active_idx
   ON public.user_roles (role)
@@ -2955,6 +2964,7 @@ AS $$
     WHERE user_id = uid
       AND role = r
       AND (revoked_at IS NULL OR revoked_at > now())
+      AND (expires_at IS NULL OR expires_at > now())
   );
 $$;
 REVOKE ALL ON FUNCTION public.has_role(uuid, public.user_role) FROM public;
@@ -6737,38 +6747,10 @@ GRANT EXECUTE ON FUNCTION public.compute_admin_health_digest() TO service_role;
 
 -- 1. Time-bounded role grants
 -- ─────────────────────────────────────────────────────────────────────
--- Adds expires_at + auto_revoke_reason to user_roles. has_role() rewrites
--- to also check (expires_at IS NULL OR expires_at > now()). A daily cron
+-- user_roles.expires_at and auto_revoke_reason are added next to the table,
+-- so has_role() checks expiry from its first definition. A daily cron
 -- (auto-revoke-expired-roles-daily) runs auto_revoke_expired_roles() to
 -- soft-revoke any role rows past expiry and write an admin_audit row.
-
-ALTER TABLE public.user_roles
-  ADD COLUMN IF NOT EXISTS expires_at         timestamptz;
-ALTER TABLE public.user_roles
-  ADD COLUMN IF NOT EXISTS auto_revoke_reason text;
-
-CREATE INDEX IF NOT EXISTS user_roles_expires_at_idx
-  ON public.user_roles (expires_at)
-  WHERE expires_at IS NOT NULL AND revoked_at IS NULL;
-
--- has_role() now treats expires_at the same as a future-dated revoked_at:
--- both gate the role to "currently active". The original revoked_at clause
--- is preserved for backwards compatibility (admin manual revocation path).
-CREATE OR REPLACE FUNCTION public.has_role(uid uuid, r public.user_role)
-RETURNS boolean
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.user_roles
-    WHERE user_id = uid
-      AND role = r
-      AND (revoked_at IS NULL OR revoked_at > now())
-      AND (expires_at IS NULL OR expires_at > now())
-  );
-$$;
-REVOKE ALL ON FUNCTION public.has_role(uuid, public.user_role) FROM public;
-GRANT EXECUTE ON FUNCTION public.has_role(uuid, public.user_role) TO authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.auto_revoke_expired_roles()
 RETURNS int
