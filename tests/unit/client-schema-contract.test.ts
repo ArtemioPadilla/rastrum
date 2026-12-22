@@ -95,6 +95,14 @@ describe('client-schema contract: extraction', () => {
     expect(unresolved).toHaveLength(2);
   });
 
+  it('reads a template whose parts are known, nameColumn() included', () => {
+    const read = (code: string) => contract.extractCalls(code, 'x.ts')
+      .map((c: { ops: Array<{ method: string; select?: string }> }) => c.ops.find((o) => o.method === 'select')?.select);
+    expect(read("const cols = 'id'; db.from('users').select(`${cols}, username`);")).toEqual(['id, username']);
+    expect(read("const nameCol = await nameColumn(); db.from('users').select(`id${nameCol}`);")).toEqual(['id, display_name']);
+    expect(read("const other = await f(); db.from('users').select(`id${other}`);")).toEqual([undefined]);
+  });
+
   it('parses select lists', () => {
     const p = contract.parseSelect('id, n:status, obscure_level::text, "username", meta->>k, owner:users!observations_observer_id_fkey(username), ...media_files!inner(url), count');
     expect(p.columns).toEqual(['id', 'status', 'obscure_level', 'username', 'meta']);

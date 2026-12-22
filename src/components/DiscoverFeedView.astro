@@ -128,6 +128,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveViewer } from '../lib/sensitive-media';
@@ -224,7 +225,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     anchor.href = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/?slug=${encodeURIComponent(slug)}`;
     anchor.role = 'listitem';
     anchor.className = 'inline-flex items-center gap-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 px-3 py-1.5 text-xs font-medium text-zinc-800 dark:text-zinc-200 transition-colors border border-zinc-200 dark:border-zinc-700';
-    anchor.innerHTML = `<span class="italic">${sp.taxon_name}</span>${sp.common_name ? `<span class="text-zinc-600 dark:text-zinc-300">· ${sp.common_name}</span>` : ''}`;
+    anchor.innerHTML = `<span class="italic">${escapeHtml(sp.taxon_name)}</span>${sp.common_name ? `<span class="text-zinc-600 dark:text-zinc-300">· ${escapeHtml(sp.common_name)}</span>` : ''}`;
     return anchor;
   }
 

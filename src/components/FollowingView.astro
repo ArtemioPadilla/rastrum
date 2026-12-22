@@ -59,13 +59,14 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { nameColumn } from '../lib/member-name';
 
   type Lang = 'en' | 'es';
 
   type RowUser = {
     id: string;
     username: string | null;
-    display_name: string | null;
+    display_name?: string | null;
     avatar_url: string | null;
   };
 
@@ -114,11 +115,12 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
       return;
     }
 
+    const nameCol = await nameColumn();
     const { data: target } = await supabase
       .from('users')
-      .select('id, username, display_name')
+      .select(`id, username${nameCol}`)
       .eq('username', username)
-      .maybeSingle<{ id: string; username: string | null; display_name: string | null }>();
+      .maybeSingle<{ id: string; username: string | null; display_name?: string | null }>();
 
     if (!target) {
       hide(root.querySelector('[data-fv-loading]'));
@@ -128,13 +130,12 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 
     const subtitle = root.querySelector<HTMLElement>('[data-fv-subtitle]');
     if (subtitle) {
-      const name = target.display_name || target.username || username;
-      subtitle.textContent = `@${target.username ?? username} · ${name}`;
+      subtitle.textContent = [`@${target.username ?? username}`, target.display_name].filter(Boolean).join(' · ');
     }
 
     const { data: rows } = await supabase
       .from('follows')
-      .select('tier, accepted_at, users:followee_id(id, username, display_name, avatar_url)')
+      .select(`tier, accepted_at, users:followee_id(id, username${nameCol}, avatar_url)`)
       .eq('follower_id', target.id)
       .eq('status', 'accepted')
       .order('accepted_at', { ascending: false })

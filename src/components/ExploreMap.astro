@@ -59,6 +59,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
+  import { escapeHtml } from '../lib/escape';
   import {
     decideTileSource,
     getPmtilesCacheStatus,
@@ -486,7 +487,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
       const mediaHtml = blurred
         ? blurred
         : hasPhoto
-        ? `<img src="${thumbUrl}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:6px 6px 0 0;display:block" loading="lazy"/>`
+        ? `<img src="${escapeHtml(String(thumbUrl))}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:6px 6px 0 0;display:block" loading="lazy"/>`
         : hasVideo && sensitive
           ? (blurredImageHtml(
               { content_sensitive: sensitive === 'graphic', vital_status: sensitive === 'dead' ? 'dead' : null },
@@ -498,7 +499,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           : hasAudio
             ? `<div id="map-media-thumb-${obsId}" data-media-kind="audio" style="width:100%;height:100px;border-radius:6px 6px 0 0;overflow:hidden"></div>`
             : `<div style="width:100%;height:60px;background:${isDark ? '#1e293b' : '#f4f4f5'};border-radius:6px 6px 0 0;display:flex;align-items:center;justify-content:center;color:${isDark ? '#64748b' : '#a1a1aa'};font-size:20px">🌿</div>`;
-      const html = `<div style="min-width:180px;max-width:220px;font-family:system-ui;overflow:hidden;border-radius:6px">${mediaHtml}<div style="padding:8px 10px"><div style="font-size:13px;font-weight:600;font-style:italic;color:${isDark ? '#f1f5f9' : '#18181b'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${speciesName}</div>${date ? `<div style="font-size:11px;color:${isDark ? '#94a3b8' : '#71717a'};margin-top:2px">${date}</div>` : ''}<a href="${shareBase}?id=${obsId}" style="display:inline-block;margin-top:6px;font-size:11px;color:#10b981;text-decoration:underline;text-underline-offset:2px;font-weight:500">${isEs ? 'Ver observación →' : 'View observation →'}</a></div></div>`;
+      const html = `<div style="min-width:180px;max-width:220px;font-family:system-ui;overflow:hidden;border-radius:6px">${mediaHtml}<div style="padding:8px 10px"><div style="font-size:13px;font-weight:600;font-style:italic;color:${isDark ? '#f1f5f9' : '#18181b'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(String(speciesName))}</div>${date ? `<div style="font-size:11px;color:${isDark ? '#94a3b8' : '#71717a'};margin-top:2px">${escapeHtml(String(date))}</div>` : ''}<a href="${shareBase}?id=${obsId}" style="display:inline-block;margin-top:6px;font-size:11px;color:#10b981;text-decoration:underline;text-underline-offset:2px;font-weight:500">${isEs ? 'Ver observación →' : 'View observation →'}</a></div></div>`;
       const popup = new maplibregl.Popup({ closeButton: true, maxWidth: '240px', offset: 12 })
         .setLngLat(coords)
         .setHTML(html)
@@ -602,7 +603,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
             if (!props?.slug) return;
             new maplibregl.Popup({ closeButton: true, maxWidth: '240px' })
               .setLngLat(e.lngLat)
-              .setHTML(`<div class="text-sm font-medium">${props.name ?? props.slug}</div><div class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${props.obs_count ?? 0} obs</div><a href="${placeBase}${props.slug}" class="text-xs text-emerald-600 underline decoration-emerald-300 underline-offset-2 mt-1 block">${isEs ? 'Ver lugar →' : 'View place →'}</a>`)
+              .setHTML(`<div class="text-sm font-medium">${escapeHtml(props.name ?? props.slug)}</div><div class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${props.obs_count ?? 0} obs</div><a href="${placeBase}${encodeURIComponent(props.slug)}" class="text-xs text-emerald-600 underline decoration-emerald-300 underline-offset-2 mt-1 block">${isEs ? 'Ver lugar →' : 'View place →'}</a>`)
               .addTo(map);
           });
           map.on('mouseenter', 'places-fill', () => { map.getCanvas().style.cursor = 'pointer'; });

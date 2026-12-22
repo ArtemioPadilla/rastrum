@@ -3345,6 +3345,23 @@ $$;
 GRANT EXECUTE ON FUNCTION public.can_see_facets(uuid, text[], uuid)
   TO anon, authenticated;
 
+-- A member's display name, as far as the caller may see it: NULL unless the
+-- member's own `real_name` setting allows it (signed-in people by default).
+-- Use this, not users.display_name, wherever a view or RPC that signed-out
+-- visitors can read returns a name.
+CREATE OR REPLACE FUNCTION public.member_name(p_user_id uuid)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT u.display_name
+    FROM public.users u
+   WHERE u.id = p_user_id
+     AND public.can_see_facet(u.id, 'real_name', auth.uid());
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_name(uuid) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_name(uuid) TO anon, authenticated, service_role;
+
 -- Owner-only updates of the matrix.
 DROP POLICY IF EXISTS "users_update_self_privacy" ON public.users;
 CREATE POLICY "users_update_self_privacy" ON public.users
@@ -5542,7 +5559,7 @@ GRANT EXECUTE ON FUNCTION public.normalize_country_code(text) TO anon, authentic
 -- breaks db-apply on databases with the previous view definition.
 CREATE OR REPLACE VIEW public.community_observers AS
 SELECT
-  id, username, display_name, avatar_url, country_code,
+  id, username, public.member_name(id) AS display_name, avatar_url, country_code,
   expert_taxa, is_expert,
   observation_count, species_count, obs_count_7d, obs_count_30d,
   last_observation_at, joined_at,
@@ -5571,7 +5588,7 @@ GRANT SELECT ON public.community_observers TO anon, authenticated;
 -- community_observers above.
 CREATE OR REPLACE VIEW public.community_observers_with_centroid AS
 SELECT
-  id, username, display_name, avatar_url, country_code,
+  id, username, public.member_name(id) AS display_name, avatar_url, country_code,
   expert_taxa, is_expert,
   observation_count, species_count, obs_count_7d, obs_count_30d,
   centroid_geog, last_observation_at, joined_at,
@@ -8723,7 +8740,8 @@ RETURNS TABLE (
 )
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
 AS $$
-  SELECT u.id, u.display_name, u.avatar_url, COUNT(*) AS obs_count
+  -- The name only where the caller may see it; the username otherwise.
+  SELECT u.id, COALESCE(public.member_name(u.id), u.username), u.avatar_url, COUNT(*) AS obs_count
   FROM public.observations o
   JOIN public.users u ON u.id = o.observer_id
   -- Public rows only. place_id is already assigned at public precision
@@ -8731,7 +8749,7 @@ AS $$
   -- place's size.
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
     AND NOT o.hidden AND o.obscure_level <> 'full'
-  GROUP BY u.id, u.display_name, u.avatar_url
+  GROUP BY u.id, u.username, u.avatar_url
   ORDER BY obs_count DESC
   LIMIT p_limit;
 $$;

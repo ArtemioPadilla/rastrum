@@ -85,7 +85,8 @@ column grant is the only gate. The authoritative list is the
 
 | Column(s) | Needed by (signed out) |
 |---|---|
-| `id`, `username`, `display_name`, `avatar_url` | Every surface that names an observer: profile, explore, discover, share/obs, comments, followers/following, og-card |
+| `id`, `username`, `avatar_url` | Every surface that names an observer: profile, explore, discover, share/obs, comments, followers/following, og-card |
+| `display_name` | Nothing in the current code. Kept until installed apps from before 2026-12-22 have updated, then removed. Signed-out code reads names through `member_name()`, which follows the owner's `real_name` setting |
 | `bio`, `region_primary`, `joined_at`, `credentialed_researcher`, `follower_count`, `following_count` | Public profile header |
 | `karma_total`, `karma_updated_at` | Profile karma, comments, explore, `profile_karma` view |
 | `country_code`, `expert_taxa`, `is_expert`, `observation_count`, `species_count`, `obs_count_7d`, `obs_count_30d`, `last_observation_at`, `hide_from_leaderboards` | `community_observers` view, home recent strip, active-observers / region-pool RPCs |

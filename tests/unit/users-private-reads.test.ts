@@ -32,6 +32,8 @@ function files(dir: string): string[] {
 
 /** Private columns a file reads from the users table (select or embed). */
 function privateReads(src: string, named: Record<string, string>): string[] {
+  // `${nameCol}` is ', display_name' or nothing (src/lib/member-name.ts).
+  src = src.replaceAll('${nameCol}', ', display_name');
   const out = new Set<string>();
   for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)([\s\S]{0,200}?)\.(select|update|insert|upsert|delete)\(\s*(?:(['"`])([^'"`]*)\3|([A-Z_]+)\b)?/g)) {
     if (m[2] !== 'select') continue;

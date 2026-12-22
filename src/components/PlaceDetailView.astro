@@ -293,7 +293,7 @@ const { lang } = Astro.props;
       `<li class="flex items-center justify-between py-1.5 border-b border-zinc-100 dark:border-zinc-800 last:border-0">
         <a href="${speciesBase}${encodeURIComponent(s.slug)}" class="text-sm text-zinc-800 dark:text-zinc-200 hover:text-emerald-600">
           <span class="text-zinc-400 mr-2">${i + 1}.</span>
-          <em>${s.scientific_name}</em>${s.common_name_es ? ` — ${s.common_name_es}` : ''}
+          <em>${escapeHtml(s.scientific_name ?? '')}</em>${s.common_name_es ? ` — ${escapeHtml(s.common_name_es)}` : ''}
         </a>
         <span class="text-xs text-zinc-400">${tr.obs_label(Number(s.obs_count))}</span>
       </li>`
@@ -308,8 +308,8 @@ const { lang } = Astro.props;
     list.innerHTML = data.map((u: { avatar_url: string; display_name: string; obs_count: number }, i: number) =>
       `<li class="flex items-center gap-3 py-1.5 border-b border-zinc-100 dark:border-zinc-800 last:border-0">
         <span class="text-zinc-400 text-sm w-5 text-right">${i + 1}.</span>
-        ${u.avatar_url ? `<img src="${u.avatar_url}" class="w-7 h-7 rounded-full object-cover">` : '<div class="w-7 h-7 rounded-full bg-zinc-200 dark:bg-zinc-700"></div>'}
-        <span class="flex-1 text-sm text-zinc-800 dark:text-zinc-200">${u.display_name ?? '—'}</span>
+        ${u.avatar_url ? `<img src="${escapeHtml(u.avatar_url)}" alt="" loading="lazy" class="w-7 h-7 rounded-full object-cover">` : '<div class="w-7 h-7 rounded-full bg-zinc-200 dark:bg-zinc-700"></div>'}
+        <span class="flex-1 text-sm text-zinc-800 dark:text-zinc-200">${escapeHtml(u.display_name ?? '—')}</span>
         <span class="text-xs text-zinc-400">${tr.obs_label(Number(u.obs_count))}</span>
       </li>`
     ).join('');
@@ -331,7 +331,7 @@ const { lang } = Astro.props;
     const base = lang === 'es' ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     list.innerHTML = places.map((p: { slug: string; name: string; obs_count: number }) =>
       `<a href="${base}${encodeURIComponent(p.slug)}" class="flex items-center justify-between py-2 border-b border-zinc-100 dark:border-zinc-800 last:border-0 hover:text-emerald-600">
-        <span class="text-sm">📍 ${p.name}</span>
+        <span class="text-sm">📍 ${escapeHtml(p.name)}</span>
         <span class="text-xs text-zinc-400">${tr.obs_label(p.obs_count)}</span>
       </a>`
     ).join('');
