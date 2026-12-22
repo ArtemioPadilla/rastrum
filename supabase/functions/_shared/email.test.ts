@@ -1,4 +1,4 @@
-import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { assertEquals } from '@std/assert';
 
 Deno.test('sendEmail without RESEND_API_KEY logs the subject, never the address', async () => {
   Deno.env.delete('RESEND_API_KEY');
