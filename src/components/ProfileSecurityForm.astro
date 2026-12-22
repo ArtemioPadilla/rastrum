@@ -9,7 +9,7 @@ const tr = t(lang);
 const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding;
 ---
 
-<div class="max-w-2xl mx-auto">
+<div class="max-w-2xl mx-auto" id="security-form" data-action-error={tr.common.action_error}>
   <h1 class="text-2xl font-bold tracking-tight mb-6">{tr.auth.security}</h1>
 
   <!-- ── Sign-in methods (identity linking, issue #286) ── -->
@@ -68,7 +68,13 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
 </div>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { errorCode } from '../lib/load-error';
+
+  /** One plain sentence for a failed action; the error is logged by code only. */
+  function actionFailed(what: string, err: unknown): string {
+    console.warn(`[rastrum] ${what} failed (${errorCode(err)})`);
+    return document.getElementById('security-form')?.dataset.actionError ?? '';
+  }
   import { escapeHtml } from '../lib/escape';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   const isEsLang = document.documentElement.lang === 'es';
@@ -113,8 +119,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
       }
     } catch (err) {
       if (pkMsg) {
-        const m = errorMessage(err);
-        pkMsg.textContent = (isEsLang ? 'No se pudo registrar la passkey: ' : 'Couldn\'t register passkey: ') + m;
+        pkMsg.textContent = (isEsLang ? 'No se pudo registrar la passkey. ' : 'Couldn\'t register passkey. ') + actionFailed('passkey', err);
         pkMsg.className = 'text-sm text-red-600 dark:text-red-400';
         pkMsg.classList.remove('hidden');
       }
@@ -136,6 +141,11 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
       cancelLabel: isEsLang ? 'Cancelar' : 'Cancel',
     });
     if (!soOk) return;
+    // This device too: observations not uploaded yet are said first.
+    const goAhead = await import('../lib/unsynced')
+      .then((m) => m.confirmSignOutWithUnsynced(isEsLang ? 'es' : 'en'))
+      .catch(() => true);
+    if (!goAhead) return;
     soBtn.disabled = true;
     soLabel.textContent = SO_BUSY;
     const { signOutEverywhere } = await import('../lib/auth');
@@ -196,7 +206,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
       await linkIdentity(provider);
       await renderIdentities();
     } catch (err) {
-      setIdentityStatus((err as Error).message, true);
+      setIdentityStatus(actionFailed('sign-in method link', err), true);
     }
   }
 
@@ -219,7 +229,7 @@ const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding
         cannot_remove_last_identity: 'You must keep at least one sign-in method.',
         identity_not_linked: 'This method is not linked to your account.',
       };
-      setIdentityStatus(friendly[msg] ?? msg, true);
+      setIdentityStatus(friendly[msg] ?? actionFailed('sign-in method unlink', err), true);
       (btn as HTMLButtonElement).disabled = false;
     }
   });

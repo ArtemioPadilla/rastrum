@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   cleanPrTitle,
+  lastStoredBackup,
   latestRun,
   countRuns,
   digestTitle,
@@ -23,6 +24,8 @@ import {
   parseGcSection,
   planIssues,
   previousIsoWeekStart,
+  parsePlantnetSection,
+  plantnetLine,
   renderDigest,
   type DigestInput,
 } from '../../scripts/lib/maintainer-digest';
@@ -57,7 +60,12 @@ const FULL: DigestInput = {
   failed_runs: [{ workflow: 'Nightly Smoke Test', n: 3 }],
   heartbeat: { success: 27, failure: 1, other: 0 },
   schema_drift: { conclusion: 'failure', date: '2026-12-21' },
+  backup: '2026-12-20',
   gc: { run_date: '2026-12-20', mode: 'delete', moved: 4, purged: 2, errors: 0 },
+  plantnet: {
+    measured: { run_date: '2026-12-21', age_days: 1, reason: null, n: 35, unavailable: 0, top1_species: 28, top1_genus: 31, top5_species: 33, no_answer: 1, median_conf_right: 0.82, median_conf_wrong: 0.3 },
+    latest: { run_date: '2026-12-21', status: 'measured', reason: null },
+  },
   pages_deploys: { success: 5, failure: 0, other: 1 },
   owner_prs: [{ number: 1280, title: 'feat: something', age_days: 3 }],
   claude_prs: [{ number: 1296, title: 'fix(ops): lane work', age_days: 1 }],
@@ -75,8 +83,9 @@ const NONE: DigestInput = {
   ops_alerts: null,
   failed_runs: null,
   heartbeat: null,
-  schema_drift: null,
+  schema_drift: null, backup: null,
   gc: null,
+  plantnet: null,
   pages_deploys: null,
   owner_prs: null,
   claude_prs: null,
@@ -111,6 +120,7 @@ describe('renderDigest', () => {
     expect(body).toContain('  - Nightly Smoke Test: 3');
     expect(body).toContain('Ops heartbeat runs: 27 succeeded, 1 failed, 0 other');
     expect(body).toContain('- Schema drift: last report failure, 2026-12-21');
+    expect(body).toContain('- Backup: last stored 2026-12-20');
     expect(body).toContain('(2026-12-20, delete): 4 moved to trash, 2 purged, 0 errors');
     expect(body).toContain('GitHub Pages deploys: 5 succeeded, 0 failed, 1 other');
     expect(body).toContain("- Owner's open PRs (1):\n  - #1280 feat: something (3 d)");
@@ -138,6 +148,7 @@ describe('renderDigest', () => {
     expect(body).toContain(`- Failed workflow runs on main: ${NO_DATA}`);
     expect(body).toContain(`- Ops heartbeat runs: ${NO_DATA}`);
     expect(body).toContain(`- Schema drift: ${NO_DATA}`);
+    expect(body).toContain(`- Backup: ${NO_DATA}`);
     expect(body).toContain(`- gc-orphan-media, last report: ${NO_DATA}`);
     expect(body).toContain(`- GitHub Pages deploys: ${NO_DATA}`);
     expect(body).toContain(`- Owner's open PRs: ${NO_DATA}`);
@@ -293,6 +304,15 @@ describe('parsers keep only aggregates', () => {
     expect(latestRun([{ event: 'schedule', status: 'completed', conclusion: 'a@b.co', updated_at: '2026-12-21T00:00:00Z' }]))
       .toEqual({ conclusion: 'other', date: '2026-12-21' });
     expect(renderDigest({ ...FULL, schema_drift: 'none' }).body).toContain('- Schema drift: no report yet');
+  });
+
+  it('counts a backup only when its `stored` job succeeded, whatever the run says', () => {
+    const run = (updated_at: string, conclusion: string | null, name = 'stored') => ({ updated_at, jobs: [{ name: 'backup', conclusion: 'success' }, { name, conclusion }] });
+    expect(lastStoredBackup([])).toBe('none');
+    // Settings missing, or a rehearsal: the run is green and `stored` skipped.
+    expect(lastStoredBackup([run('2026-12-27T05:30:00Z', 'skipped'), run('2026-12-20T05:30:00Z', 'success', 'selftest')])).toBe('none');
+    expect(lastStoredBackup([run('2026-12-27T05:30:00Z', 'skipped'), run('2026-12-13T05:30:00Z', 'success'), run('2026-12-20T05:30:00Z', 'success')])).toBe('2026-12-20');
+    expect(renderDigest({ ...FULL, backup: 'none' }).body).toContain('- Backup: none stored in the last runs');
   });
 
   it('counts ops-alert issues opened and closed inside the week only', () => {
@@ -456,6 +476,8 @@ describe('collectGitHub', () => {
         return new Response(JSON.stringify({ workflow_runs: runs }), { status: 200 });
       }
       if (u.pathname.endsWith('/pulls')) return new Response('down', { status: 502 });
+      if (u.pathname.endsWith('/actions/workflows/backup.yml/runs')) return new Response(JSON.stringify({ workflow_runs: [{ id: 7, updated_at: '2026-12-20T05:40:00Z' }] }), { status: 200 });
+      if (u.pathname.endsWith('/actions/runs/7/jobs')) return new Response(JSON.stringify({ jobs: [{ name: 'stored', conclusion: 'success' }] }), { status: 200 });
       if (u.pathname.includes('/actions/workflows/')) return new Response(JSON.stringify({ workflow_runs: [{ conclusion: 'success' }] }), { status: 200 });
       return new Response('[]', { status: 200 });
     }) as unknown as typeof fetch;
@@ -465,6 +487,7 @@ describe('collectGitHub', () => {
     expect(paths.some((p) => p.includes('status=timed_out') && p.includes('created=2026-12-14T00:00:00Z..2026-12-20T23:59:59Z'))).toBe(true);
     expect(g.heartbeat).toEqual({ success: 1, failure: 0, other: 0 });
     expect(g.alerts).toEqual({ opened: 0, closed: 0, open_now: 0 });
+    expect(g.backup).toBe('2026-12-20');
     expect(g.prs).toBeNull();
     expect(failed).toEqual(['open PRs']);
   });
@@ -488,5 +511,47 @@ describe('maintainer-digest.yml', () => {
 
   it('has the label it files under', () => {
     expect(readFileSync(join(ROOT, '.github/labels.yml'), 'utf8')).toMatch(/^- name: weekly-digest$/m);
+  });
+});
+
+describe('maintainer digest: PlantNet benchmark line', () => {
+  const measured = { run_date: '2026-12-21', age_days: 1, reason: null, n: 35, unavailable: 0, top1_species: 28, top1_genus: 31, top5_species: 33, no_answer: 1, median_conf_right: 0.82, median_conf_wrong: 0.3 };
+
+  it('gives the counts and the age of the latest measured run', () => {
+    expect(plantnetLine({ measured, latest: { run_date: '2026-12-21', status: 'measured', reason: null } })).toBe(
+      '- PlantNet benchmark (labelled plant photos, 2026-12-21, 1 d ago): top-1 species 28/35, genus 31/35, top-5 33/35, no answer 1; median confidence right 0.82 / wrong 0.30',
+    );
+    expect(renderDigest(FULL).body).toContain('- PlantNet benchmark (labelled plant photos, 2026-12-21, 1 d ago)');
+  });
+
+  it('says plainly when nothing was measured for 3 weeks or more, whatever the reason', () => {
+    const old = { ...measured, run_date: '2026-11-23', age_days: 29 };
+    expect(plantnetLine({ measured: old, latest: { run_date: '2026-12-21', status: 'skipped', reason: 'quota_low' } })).toBe(
+      '- PlantNet benchmark: no run in the last 4 weeks (last measured 2026-11-23); latest run 2026-12-21: skipped (quota_low)',
+    );
+    // A disabled workflow leaves no newer row at all.
+    expect(plantnetLine({ measured: { ...measured, age_days: 21 }, latest: { run_date: measured.run_date, status: 'measured', reason: null } }))
+      .toMatch(/^- PlantNet benchmark: no run in the last 3 weeks/);
+    expect(plantnetLine({ measured: { ...measured, age_days: 20 }, latest: null })).toMatch(/20 d ago/);
+  });
+
+  it('tells no run yet, a failure and unreadable data apart', () => {
+    expect(plantnetLine({ measured: null, latest: null })).toBe('- PlantNet benchmark: no measured run yet');
+    expect(plantnetLine({ measured: null, latest: { run_date: '2026-12-28', status: 'skipped', reason: 'no_key' } }))
+      .toBe('- PlantNet benchmark: no measured run yet; latest run 2026-12-28: skipped (no_key)');
+    expect(plantnetLine({ measured: null, latest: { run_date: '2026-12-21', status: 'failed', reason: 'plantnet_key_rejected' } }))
+      .toBe('- PlantNet benchmark: no measured run yet; latest run 2026-12-21: failed (plantnet_key_rejected)');
+    expect(plantnetLine({ measured: { ...measured, unavailable: 6, reason: 'photos_unavailable' }, latest: null }))
+      .toContain('; 6 photos unavailable; failed: photos_unavailable');
+    expect(plantnetLine(null)).toBe('- PlantNet benchmark: no data');
+    expect(renderDigest(NONE).body).toContain('- PlantNet benchmark: no data');
+  });
+
+  it('parses only clean documents', () => {
+    expect(parsePlantnetSection({ measured: null, latest: null })).toEqual({ measured: null, latest: null });
+    expect(parsePlantnetSection({})).toBeNull();
+    expect(parsePlantnetSection({ measured: { ...measured, top1_species: 99 }, latest: null })).toBeNull();
+    expect(parsePlantnetSection({ measured: null, latest: { run_date: '2026-12-21', status: 'measured', reason: '<b>x</b>' } }))
+      .toEqual({ measured: null, latest: { run_date: '2026-12-21', status: 'measured', reason: null } });
   });
 });

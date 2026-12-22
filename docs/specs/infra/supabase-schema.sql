@@ -11027,6 +11027,72 @@ CREATE INDEX IF NOT EXISTS idx_taxon_traits_lang
 
 COMMENT ON TABLE public.taxon_traits IS
   'Curated field marks per taxon, surfaced in the "Why this species?" panel under AI cascade results (issue #736). One row per (taxon_id, lang). Read-public, expert-write only.';
+
+-- The curated marks by scientific name, as taxon-traits-seed.sql writes
+-- them. A taxon often has no taxa row yet when the seed runs (the cascade
+-- creates taxa lazily), so the seed fills this table and
+-- link_curated_taxon_traits() copies each entry into taxon_traits once its
+-- taxon exists: right away for existing taxa, and from the trigger below
+-- for taxa created later. Server-only: RLS on, no policy.
+CREATE TABLE IF NOT EXISTS public.taxon_traits_curated (
+  scientific_name text NOT NULL,
+  lang            text NOT NULL CHECK (lang IN ('en', 'es')),
+  trait_marks     text[] NOT NULL,
+  source_url      text,
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (scientific_name, lang)
+);
+ALTER TABLE public.taxon_traits_curated ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.taxon_traits_curated FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.taxon_traits_curated TO service_role;
+
+-- Copies curated marks into taxon_traits for one taxon (or all, when NULL).
+-- A row an expert edited (updated_by set) is left as it is.
+CREATE OR REPLACE FUNCTION public.link_curated_taxon_traits(p_taxon_id uuid DEFAULT NULL)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_rows integer;
+BEGIN
+  INSERT INTO public.taxon_traits (taxon_id, lang, trait_marks, source_url, updated_at)
+  SELECT t.id, c.lang, c.trait_marks, c.source_url, now()
+    FROM public.taxon_traits_curated c
+    JOIN public.taxa t ON t.scientific_name = c.scientific_name
+   WHERE p_taxon_id IS NULL OR t.id = p_taxon_id
+  ON CONFLICT (taxon_id, lang) DO UPDATE
+     SET trait_marks = EXCLUDED.trait_marks,
+         source_url  = EXCLUDED.source_url,
+         updated_at  = now()
+   WHERE public.taxon_traits.updated_by IS NULL
+     AND (public.taxon_traits.trait_marks, public.taxon_traits.source_url)
+         IS DISTINCT FROM (EXCLUDED.trait_marks, EXCLUDED.source_url);
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RETURN v_rows;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.link_curated_taxon_traits(uuid) FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.link_curated_taxon_traits(uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.taxa_link_curated_traits()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  PERFORM public.link_curated_taxon_traits(NEW.id);
+  RETURN NULL;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.taxa_link_curated_traits() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS taxa_link_curated_traits_trigger ON public.taxa;
+CREATE TRIGGER taxa_link_curated_traits_trigger
+  AFTER INSERT OR UPDATE OF scientific_name ON public.taxa
+  FOR EACH ROW EXECUTE FUNCTION public.taxa_link_curated_traits();
 -- M22-range — taxon range index (issue #742)
 -- =====================================================================
 -- Polite "outlier alert" at submit time: when the user's location is far
@@ -12048,8 +12114,10 @@ ALTER TABLE public.kairos_subscriptions
   ADD CONSTRAINT kairos_subscriptions_kind_check
   CHECK (kind IN ('golden_hour', 'after_rain', 'migration_window', 'lunar_event', 'day3_nudge'));
 
--- weather_snapshots: one row per (geohash5, hour-bucket).
--- Populated by enrich-environment; consumed by kairos-fire (after_rain).
+-- weather_snapshots: kairos-fire's 1-hour cache of Open-Meteo rainfall. One
+-- row per fetch: the geohash5 column holds the coarse cell key
+-- (rainCellKey in _shared/weather.ts) and precipitation_mm the 12-hour total
+-- at recorded_at. kairos-fire deletes rows older than 48 hours.
 CREATE TABLE IF NOT EXISTS public.weather_snapshots (
   id               bigserial PRIMARY KEY,
   geohash5         text        NOT NULL,
@@ -12066,21 +12134,40 @@ ALTER TABLE public.weather_snapshots ENABLE ROW LEVEL SECURITY;
 -- Only service_role can write snapshots; no direct user access.
 GRANT SELECT ON public.weather_snapshots TO service_role;
 GRANT INSERT ON public.weather_snapshots TO service_role;
+GRANT DELETE ON public.weather_snapshots TO service_role;
 
--- recent_rainfall_12h: total precipitation in the last 12 h per geohash5.
+-- recent_rainfall_12h: the latest 12-hour total per cell (each row is already
+-- a 12-hour total, so rows are not summed). For operators; nothing reads it.
 -- SECURITY INVOKER so RLS on weather_snapshots applies to the caller.
 DROP VIEW IF EXISTS public.recent_rainfall_12h;
 CREATE VIEW public.recent_rainfall_12h
   WITH (security_invoker = true) AS
-SELECT
+SELECT DISTINCT ON (geohash5)
   geohash5,
-  SUM(precipitation_mm) AS total_mm,
-  MAX(recorded_at)      AS latest_at
+  precipitation_mm AS total_mm,
+  recorded_at      AS latest_at
 FROM public.weather_snapshots
 WHERE recorded_at >= (now() - INTERVAL '12 hours')
-GROUP BY geohash5;
+ORDER BY geohash5, recorded_at DESC;
 
 GRANT SELECT ON public.recent_rainfall_12h TO service_role;
+
+-- kairos-fire: each subscriber's latest located observation, one row per
+-- user however many observations there are (idx_obs_observer). The precise
+-- point stays server-side: kairos-fire only sends the coarse cell out.
+CREATE OR REPLACE FUNCTION public.kairos_last_points(p_user_ids uuid[])
+RETURNS TABLE (observer_id uuid, location geography)
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT ON (o.observer_id) o.observer_id, o.location
+    FROM public.observations o
+   WHERE o.observer_id = ANY(p_user_ids)
+     AND o.location IS NOT NULL
+   ORDER BY o.observer_id, o.observed_at DESC, o.id DESC;
+$$;
+REVOKE EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.kairos_last_points(uuid[]) TO service_role;
 
 
 -- migration_windows: catalog of seasonal windows when notable taxa migrate.
@@ -12135,6 +12222,136 @@ VALUES
    NULL)
 ON CONFLICT DO NOTHING;
 -- =======================================
+
+-- ====================================================================
+-- enrich-environment nightly backfill
+-- One row per observation the batch has tried: a row that keeps failing is
+-- tried after the rest and dropped from the queue after 5 attempts, so it
+-- cannot hold the queue. Service role only.
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.environment_enrichment_attempts (
+  observation_id  uuid        PRIMARY KEY REFERENCES public.observations(id) ON DELETE CASCADE,
+  attempts        integer     NOT NULL DEFAULT 0,
+  last_attempt_at timestamptz NOT NULL DEFAULT now(),
+  last_outcome    text
+);
+ALTER TABLE public.environment_enrichment_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.environment_enrichment_attempts FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.environment_enrichment_attempts TO service_role;
+
+-- Synced observations with a location and no moon data or no weather,
+-- least-tried first, then oldest observed first. A material edit (place or
+-- date moved) after the last attempt starts the count again.
+CREATE OR REPLACE FUNCTION public.environment_backfill_queue(p_limit integer DEFAULT 50)
+RETURNS TABLE (id uuid, observed_at timestamptz, location geography, attempts integer, needs_weather boolean)
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT q.id, q.observed_at, q.location, q.attempts, q.needs_weather
+    FROM (
+      SELECT o.id, o.observed_at, o.location,
+             CASE WHEN a.observation_id IS NULL
+                    OR o.last_material_edit_at > a.last_attempt_at THEN 0
+                  ELSE a.attempts END AS attempts,
+             (o.precipitation_24h_mm IS NULL AND o.temp_celsius IS NULL) AS needs_weather
+        FROM public.observations o
+        LEFT JOIN public.environment_enrichment_attempts a ON a.observation_id = o.id
+       WHERE o.location IS NOT NULL
+         AND o.sync_status = 'synced'
+         AND (o.moon_phase IS NULL OR (o.precipitation_24h_mm IS NULL AND o.temp_celsius IS NULL))
+    ) q
+   WHERE q.attempts < 5
+   ORDER BY q.attempts, q.observed_at, q.id
+   LIMIT LEAST(GREATEST(p_limit, 0), 50);
+$$;
+REVOKE EXECUTE ON FUNCTION public.environment_backfill_queue(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.environment_backfill_queue(integer) TO service_role;
+
+-- ====================================================================
+-- Each side watches the other (docs/runbooks/ops-alerts.md).
+-- One row per watched job: the last time it ran and did its work. Written
+-- by enrich-environment-nightly (pg_cron) and by ops-heartbeat.yml (GitHub's
+-- scheduler); read by the GitHub heartbeat (heartbeat-stale-artefacts.sql)
+-- and by check_github_scheduler_heartbeat() below (pg_cron). detail holds
+-- counts only. alerted_at: when admins were told this row went stale.
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS public.job_heartbeats (
+  job         text        PRIMARY KEY,
+  last_ok_at  timestamptz NOT NULL,
+  detail      jsonb       NOT NULL DEFAULT '{}',
+  alerted_at  timestamptz
+);
+ALTER TABLE public.job_heartbeats ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.job_heartbeats FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.job_heartbeats TO service_role;
+-- The first apply starts each watched job's clock, so the heartbeat does not
+-- report a job that simply has not had its first run yet; a job that never
+-- writes is reported one window later. Later applies change nothing.
+INSERT INTO public.job_heartbeats (job, last_ok_at)
+VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now())
+ON CONFLICT (job) DO NOTHING;
+
+-- Daily, from pg_cron (plain SQL, no Edge Function): is GitHub's scheduler
+-- still running ops-heartbeat? When its row is older than p_max_age, every
+-- active admin gets one 'ops_watch_stale' notification (the header bell,
+-- on every page), once per outage. When the row is fresh again those
+-- notifications are marked read. A missing row starts the clock, so a
+-- heartbeat that never reports alerts p_max_age later. Raises when there
+-- is no admin to tell, so the cron run fails instead of passing silently.
+-- Returns what it did: ok | started | alerted:<n> | already_told | cleared.
+CREATE OR REPLACE FUNCTION public.check_github_scheduler_heartbeat(p_max_age interval DEFAULT interval '24 hours')
+RETURNS text
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r       public.job_heartbeats%ROWTYPE;
+  v_told  integer;
+  v_out   text;
+BEGIN
+  SELECT * INTO r FROM public.job_heartbeats WHERE job = 'ops-heartbeat' FOR UPDATE;
+  IF NOT FOUND THEN
+    INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+    VALUES ('ops-heartbeat', now(), '{"started_by":"pg_cron"}')
+    ON CONFLICT (job) DO NOTHING;
+    v_out := 'started';
+  ELSIF r.last_ok_at >= now() - p_max_age THEN
+    IF r.alerted_at IS NOT NULL THEN
+      UPDATE public.notifications SET read_at = now()
+       WHERE kind = 'ops_watch_stale' AND read_at IS NULL;
+      UPDATE public.job_heartbeats SET alerted_at = NULL WHERE job = 'ops-heartbeat';
+      v_out := 'cleared';
+    ELSE
+      v_out := 'ok';
+    END IF;
+  ELSIF r.alerted_at IS NOT NULL THEN
+    v_out := 'already_told';
+  ELSE
+    INSERT INTO public.notifications (user_id, kind, payload)
+    SELECT DISTINCT ur.user_id, 'ops_watch_stale',
+           jsonb_build_object('job', 'ops-heartbeat', 'last_ok_at', r.last_ok_at)
+      FROM public.user_roles ur
+     WHERE ur.role = 'admin'
+       AND (ur.revoked_at IS NULL OR ur.revoked_at > now())
+       AND (ur.expires_at IS NULL OR ur.expires_at > now());
+    GET DIAGNOSTICS v_told = ROW_COUNT;
+    IF v_told = 0 THEN
+      RAISE EXCEPTION 'check_github_scheduler_heartbeat: ops-heartbeat is stale and there is no admin to tell';
+    END IF;
+    UPDATE public.job_heartbeats SET alerted_at = now() WHERE job = 'ops-heartbeat';
+    v_out := 'alerted:' || v_told;
+  END IF;
+
+  -- The watcher's own row, so the GitHub side can see pg_cron running it.
+  INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+  VALUES ('github-scheduler-watch', now(), jsonb_build_object('outcome', split_part(v_out, ':', 1)))
+  ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
+  RETURN v_out;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.check_github_scheduler_heartbeat(interval) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_github_scheduler_heartbeat(interval) TO service_role;
 
 -- ====================================================================
 -- #852 — daily_challenge_for_user RPC
@@ -13993,7 +14210,8 @@ ALTER TABLE public.notifications
     'identification','badge','digest',
     'vertex_token_expiring',
     'ban_received','ban_lifted','appeal_rejected',
-    'expert_id_lottery_win'
+    'expert_id_lottery_win',
+    'ops_watch_stale'
   ));
 
 -- One lottery winner per ISO week, enforced by the database: the EF's own
@@ -14517,6 +14735,38 @@ CREATE TABLE IF NOT EXISTS public.ai_accuracy_weekly (
 ALTER TABLE public.ai_accuracy_weekly ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.ai_accuracy_weekly FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_accuracy_weekly TO service_role;
+
+-- Weekly PlantNet benchmark over the labelled plant photos of
+-- src/data/species-mx.json (.github/workflows/plantnet-benchmark.yml,
+-- docs/runbooks/plantnet-benchmark.md). One row per run, counts only.
+-- sample_hash names the exact photos, so a drop is only judged against
+-- earlier runs over the same ones. Server-only: RLS on, no policy.
+CREATE TABLE IF NOT EXISTS public.plantnet_benchmark_runs (
+  id                       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  run_at                   timestamptz NOT NULL DEFAULT now(),
+  status                   text NOT NULL CHECK (status IN ('measured', 'skipped', 'failed')),
+  reason                   text CHECK (reason ~ '^[a-z0-9_]{1,40}$'),
+  chunk                    smallint NOT NULL CHECK (chunk BETWEEN 0 AND 15),
+  sample_hash              text NOT NULL CHECK (sample_hash ~ '^[0-9a-f]{16}$'),
+  quota_remaining          integer CHECK (quota_remaining >= 0),
+  n                        integer CHECK (n >= 0),
+  unavailable              integer CHECK (unavailable >= 0),
+  errors                   integer CHECK (errors >= 0),
+  top1_species             integer CHECK (top1_species >= 0 AND top1_species <= n),
+  top1_genus               integer CHECK (top1_genus >= 0 AND top1_genus <= n),
+  top5_species             integer CHECK (top5_species >= top1_species AND top5_species <= n),
+  no_answer                integer CHECK (no_answer >= 0 AND no_answer <= n),
+  median_conf_right        numeric(4,3) CHECK (median_conf_right BETWEEN 0 AND 1),
+  median_conf_wrong        numeric(4,3) CHECK (median_conf_wrong BETWEEN 0 AND 1),
+  wrong_at_or_above_floor  integer CHECK (wrong_at_or_above_floor >= 0),
+  right_below_floor        integer CHECK (right_below_floor >= 0),
+  CHECK (status <> 'measured' OR (n IS NOT NULL AND top1_species IS NOT NULL AND top1_genus IS NOT NULL
+                                  AND top5_species IS NOT NULL AND no_answer IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS plantnet_benchmark_runs_run_at ON public.plantnet_benchmark_runs (run_at DESC);
+ALTER TABLE public.plantnet_benchmark_runs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.plantnet_benchmark_runs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.plantnet_benchmark_runs TO service_role;
 
 -- Public per-source totals for /metrics/ (autonomy plan 2.8). Only sources
 -- with n >= 50 (MIN_N_THRESHOLD in src/lib/peer-norms.ts) are ever written,

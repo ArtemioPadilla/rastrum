@@ -4,6 +4,12 @@
  *
  * Adjust budgets here if a regression is intentional. Be honest about it.
  */
+// The accessibility floor is a ratchet: tests/ratchets.json
+// (lighthouse-accessibility), checked again after the run by
+// scripts/ratchet.mjs so a better score is recorded too.
+const { ratchets } = require('./tests/ratchets.json');
+const A11Y_MIN = ratchets['lighthouse-accessibility'].value;
+
 module.exports = {
   ci: {
     collect: {
@@ -40,7 +46,7 @@ module.exports = {
         // select-name / link-in-text-block / heading-order patterns flagged in
         // tests/e2e/a11y.spec.ts. Aligns with performance threshold.
         // Bump back up once those patterns are fixed.
-        'categories:accessibility':   ['error', { minScore: 0.85 }],
+        'categories:accessibility':   ['error', { minScore: A11Y_MIN }],
         'categories:best-practices':  ['warn',  { minScore: 0.90 }],
         'categories:seo':             ['warn',  { minScore: 0.95 }],
 

@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures/auth';
+import { seedOutbox } from './fixtures/outbox';
 
 // My observations: a failed read is not "no observations yet", and what is
 // still waiting on this device is listed even when the server can't be read
@@ -23,16 +24,7 @@ test('a failed read keeps the observations waiting on this device, and "Try agai
 
   // Put one unsynced observation in the device's outbox.
   await page.goto('/en/profile/observations/');
-  await page.evaluate((id) => new Promise<void>((resolve, reject) => {
-    const open = indexedDB.open('rastrum-v1');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const tx = open.result.transaction('observations', 'readwrite');
-      tx.objectStore('observations').put({ id, observer_kind: 'user', sync_status: 'pending', created_at: '2026-05-01T00:00:00Z', data: {} });
-      tx.oncomplete = () => { open.result.close(); resolve(); };
-      tx.onerror = () => reject(tx.error);
-    };
-  }), LOCAL_ID);
+  await seedOutbox(page, { observations: [{ id: LOCAL_ID, observer_kind: 'user', sync_status: 'pending', created_at: '2026-05-01T00:00:00Z', data: {} }] });
   await page.reload();
 
   const block = page.locator('#mo-load-error');

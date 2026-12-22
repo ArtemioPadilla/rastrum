@@ -32,6 +32,7 @@ The helper covers UX-state flags that fit a single user-journey model:
 | `obs2OnboardingShown` | boolean | `rastrum.obs2.onboarding_shown` |
 | `firstObsCelebrated` | boolean | `rastrum.firstObservationCelebrated` |
 | `firstObsSyncedAt` | ISO string \| null | `rastrum.obs.firstSyncedAt` (#1186) |
+| `firstObsWelcomes` | `{ [userId]: { obs, at, shown } }` | none (new): the first-observation welcome, per account. Written by `sync.ts` after an account's first observation fully syncs; read by `FirstObservationCelebration.astro`, which shows it once, within 7 days, after the server confirms that observation is the account's first and recent. Merged with storage on every write, so another tab cannot drop an entry or undo `shown`. |
 | `privacyPreset` | enum \| null | `rastrum.onboarding.privacyPreset` |
 | `visitCount` | number | `rastrum.visitCount` |
 | `installHintDismissed` | boolean | `rastrum.installHintDismissed` |
@@ -114,7 +115,7 @@ Recommended migration order (one PR each, no rush):
 
 1. `InstallDiscoveryHint.astro` — visitCount + installHintDismissed
 2. `ConsoleOnboarding.astro` — consoleOnboardingDone
-3. `FirstObservationCelebration.astro` — firstObsCelebrated
+3. `FirstObservationCelebration.astro` — firstObsWelcomes (per account; the legacy firstObsCelebrated flag is no longer read)
 4. `ObserveView2.astro` — obs2OnboardingShown (also identifyModeNotice)
 5. `OnboardingTour.astro` — tourCompletedAt + privacyPreset
 6. `JourneySpotlight.astro` + `journey-guides.ts` — guidesSeen map

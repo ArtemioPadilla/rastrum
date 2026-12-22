@@ -52,8 +52,10 @@ jobs:
 
       - name: Coverage floor (#1174)
         # Re-runs the unit suite with v8 coverage, parses
-        # coverage/coverage-summary.json, compares against
-        # tests/coverage-floor.txt, fails when current < floor.
+        # coverage/coverage-summary.json and checks it against the
+        # coverage-lines ratchet in tests/ratchets.json (scripts/ratchet.mjs):
+        # fails when lower, and when higher by more than the margin, with
+        # the new value to record.
         # The json-summary reporter is wired into vitest.config.ts's
         # coverage.reporter array — do NOT pass --reporter=json-summary
         # to vitest itself (that's the *test* reporter, not the
@@ -62,18 +64,8 @@ jobs:
           set -euo pipefail
           npm run test:coverage 2>&1 | tail -5
           CURRENT=$(jq -r '.total.lines.pct' coverage/coverage-summary.json)
-          FLOOR=$(grep -v '^#' tests/coverage-floor.txt | tail -n1)
-          DELTA=$(awk -v c="$CURRENT" -v f="$FLOOR" 'BEGIN{printf "%.2f", c-f}')
-          {
-            echo "## Coverage report"
-            echo ""
-            echo "Lines coverage: ${CURRENT}% (floor: ${FLOOR}%, delta: ${DELTA}%)"
-            echo ""
-            echo "| current | floor | delta |"
-            echo "|---:|---:|---:|"
-            echo "| ${CURRENT}% | ${FLOOR}% | ${DELTA}% |"
-          } >> "$GITHUB_STEP_SUMMARY"
-          awk -v c="$CURRENT" -v f="$FLOOR" 'BEGIN{exit (c<f)?1:0}'
+          echo "## Coverage report" >> "$GITHUB_STEP_SUMMARY"
+          node scripts/ratchet.mjs value coverage-lines "$CURRENT"
 
       - name: Setup Deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
@@ -187,7 +179,10 @@ jobs:
           fi
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "_See [\`.size-limit.md\`](../blob/main/.size-limit.md) for per-route rationale and override convention._" >> $GITHUB_STEP_SUMMARY
-          exit "$gate_status"
+          if [ "$gate_status" -ne 0 ]; then exit "$gate_status"; fi
+          # A bundle well under its budget fails too, with the new budget to
+          # record in tests/ratchets.json, so the saving is kept.
+          node scripts/ratchet.mjs size-limit size-limit.json
 
   workflow-lint:
     # actionlint blocks (a broken workflow is a silent failure waiting to
@@ -258,6 +253,13 @@ jobs:
         env:
           NO_COLOR: '1'
         run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
+
+      - name: deno test enrich-environment
+        # The nightly batch against a fake PostgREST and Open-Meteo: one
+        # request per (cell, date), attempts, 502 on outage.
+        env:
+          NO_COLOR: '1'
+        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-net --allow-read supabase/functions/enrich-environment/index.test.ts
 
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2

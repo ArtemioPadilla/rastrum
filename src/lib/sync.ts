@@ -23,11 +23,15 @@ import { saveOwnObservation } from './observation-write';
 import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
 import { oneAtATime } from './one-at-a-time';
+import { errorCode as errorCodeOf } from './load-error';
+import { isOtherAccount, pruneOrphanBlobs } from './unsynced';
 
 export interface SyncResult {
   synced: number;
   failed: number;
   skipped_guest: number;
+  /** Rows saved by another account on this device: skipped, not failed. */
+  other_account?: number;
   /**
    * The most recent failure's error message + the offending stage. Lets
    * the form surface the real reason ("R2 upload 401", "PostgREST 403",
@@ -37,7 +41,60 @@ export interface SyncResult {
   last_error: string | null;
 }
 
+/** How many flushes retry the person's own identification before the server cascade takes over. */
+export const CLIENT_ID_RETRIES = 5;
+
+/**
+ * After the identification the person saved (their own name, or an
+ * on-device result such as BirdNET for audio, which no server identifier
+ * covers) failed to reach the server: keep the row in the outbox and retry,
+ * or, once the retries are spent, let the server cascade identify it.
+ */
+export function afterClientIdFailure(attempts: number): 'retry' | 'cascade' {
+  return attempts < CLIENT_ID_RETRIES ? 'retry' : 'cascade';
+}
+
+/**
+ * Nothing else tells the person a file didn't upload (it stays on this
+ * device). Called once syncOne has finished for the observation: one notice
+ * for the files not yet mentioned, read from the stored refusal, so a
+ * refusal on an earlier, failed flush is still said.
+ */
+async function notifyRejectedFiles(observationId: string): Promise<void> {
+  const db = getDB();
+  const blobs = await db.mediaBlobs.where('observation_id').equals(observationId).toArray();
+  const unsaid = blobs.filter((b) => b.upload_rejected && !b.rejection_notified);
+  if (!unsaid.length) return;
+  for (const b of unsaid) await db.mediaBlobs.update(b.id, { rejection_notified: true });
+  const reason = unsaid.some((b) => b.upload_rejected === 'too_large') ? 'too_large' : 'unsupported_type';
+  const { notifyMediaRejected } = await import('./sync-notices');
+  await notifyMediaRejected(reason);
+}
+
+type FirstCount = { count: Promise<number | null>; userId: string; obsId: string };
+
 async function syncOne(record: ObservationRecord): Promise<void> {
+  let first: FirstCount | null = null;
+  await syncOneSteps(record, (f) => { first = f; });
+  // Only once every step went through (media, the identification): the
+  // welcome then reads a complete observation. The count is the server's,
+  // for the account, so a new device does not make an old one "first".
+  const f = first as FirstCount | null;
+  if (f && (await f.count) === 1) void announceFirstObservation(f.userId, f.obsId);
+}
+
+/** The account's first observation reached the server: record it for the welcome and say so. */
+async function announceFirstObservation(userId: string, obsId: string): Promise<void> {
+  try {
+    const { recordFirstObservation } = await import('./onboarding-state');
+    recordFirstObservation(userId, obsId);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('rastrum:first-observation-synced', { detail: { obsId } }));
+    }
+  } catch { /* storage disabled: no welcome, nothing else changes */ }
+}
+
+async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) => void): Promise<void> {
   const db = getDB();
   const supabase = getSupabase();
 
@@ -168,29 +225,39 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —
   // the count query uses a HEAD request so it's cheap.
+  // Only count observations that have been fully synced to the server
+  // (sync_status='synced'). Drafts or locally-pending rows don't count.
+  // select('id'), not '*': observations has column-level SELECT grants
+  // (precise `location` is owner-RPC-only) and PostgREST expands '*'
+  // to every column, which now fails with permission denied.
+  // An unread count is null: no first-observation event, no welcome.
+  const syncedCount = (async (): Promise<number | null> => {
+    const { count, error } = await supabase
+      .from('observations')
+      .select('id', { count: 'exact', head: true })
+      .eq('observer_id', observerRef.id)
+      .eq('sync_status', 'synced');
+    return error ? null : count;
+  })().catch(() => null);
+  // The welcome (per account) is announced by syncOne once every step is done.
+  onFirst({ count: syncedCount, userId: observerRef.id, obsId: serverRow.id });
   void (async () => {
     try {
-      // Only count observations that have been fully synced to the server
-      // (sync_status='synced'). Drafts or locally-pending rows don't count.
-      // select('id'), not '*': observations has column-level SELECT grants
-      // (precise `location` is owner-RPC-only) and PostgREST expands '*'
-      // to every column, which now fails with permission denied.
-      const { count } = await supabase
-        .from('observations')
-        .select('id', { count: 'exact', head: true })
-        .eq('observer_id', observerRef.id)
-        .eq('sync_status', 'synced');
+      const count = await syncedCount;
       if (count === 1) {
-        // This was the first synced observation.
-        // Mark the moment so InstallDiscoveryHint can defer the PWA install
+        // This was the first synced observation.        // Mark the moment so InstallDiscoveryHint can defer the PWA install
         // prompt until after the value has been demonstrated. Idempotent —
         // a later sync with count!==1 won't overwrite the timestamp.
+        // A retried sync of the same first observation (the identification
+        // write failed) must not count it twice.
+        let alreadyCounted = false;
         try {
-          if (typeof localStorage !== 'undefined'
-              && !localStorage.getItem('rastrum.obs.firstSyncedAt')) {
-            localStorage.setItem('rastrum.obs.firstSyncedAt', new Date().toISOString());
+          if (typeof localStorage !== 'undefined') {
+            alreadyCounted = !!localStorage.getItem('rastrum.obs.firstSyncedAt');
+            if (!alreadyCounted) localStorage.setItem('rastrum.obs.firstSyncedAt', new Date().toISOString());
           }
         } catch { /* private mode / storage disabled — non-fatal */ }
+        if (alreadyCounted) return;
         // created_at is not a public users column: read through get_my_profile()
         // (the observer here is the signed-in user).
         const { getMyProfile } = await import('./my-profile');
@@ -332,8 +399,19 @@ async function syncOne(record: ObservationRecord): Promise<void> {
       clientIdErr = err;
     }
     if (clientIdErr) {
-      console.warn('[rastrum] client identification persist failed', clientIdErr);
-      // Fall through to server cascade as a backstop.
+      console.warn(`[rastrum] client identification persist failed (${errorCodeOf(clientIdErr)})`);
+      // The observation is on the server, the identification isn't: falling
+      // through would replace the person's name with a machine guess (or, for
+      // audio, leave it unidentified for good). The row goes back to the
+      // outbox; every earlier step is idempotent on the retry.
+      const idAttempts = record.client_id_attempts ?? 0;
+      if (afterClientIdFailure(idAttempts) === 'retry') {
+        // Its own counter: upload or network failures on earlier flushes
+        // must not use up the identification's retries.
+        await db.observations.update(record.id, { client_id_attempts: idAttempts + 1 });
+        throw new Error('identification not saved yet');
+      }
+      // Retries spent: the server cascade is the backstop.
     } else if (isCappedSource(resolvedSource)) {
       // A capped on-device guess is persisted as the provisional primary, but
       // it can never pass the research-grade floor, so the server cascade
@@ -632,15 +710,23 @@ async function syncOutboxInner(): Promise<SyncResult> {
     return noAuth;
   }
 
+  // Files left by a save that wrote them but not their observation.
+  await pruneOrphanBlobs().catch(() => { /* housekeeping only */ });
+
   // Pending AND error rows both belong in the queue. An 'error' row is one
   // that previously failed (e.g. CORS, network blip); we want manual retry
   // and the auto-retry-on-mount to re-attempt them, not just the never-tried
   // 'pending' rows.
-  const queued = await db.observations
+  const waiting = await db.observations
     .where('sync_status').anyOf('pending', 'error')
     .toArray();
+  // Saved by another account on this device: this session can't write them
+  // (RLS refuses), so they wait here, untouched, for that account instead of
+  // turning into errors.
+  const queued = waiting.filter((rec) => !isOtherAccount(rec, session.user.id));
+  const other_account = waiting.length - queued.length;
   if (!queued.length) {
-    const empty: SyncResult = { synced: 0, failed: 0, skipped_guest: 0, last_error: null };
+    const empty: SyncResult = { synced: 0, failed: 0, skipped_guest: 0, other_account, last_error: null };
     emit<SyncDoneDetail>(SYNC_EVENTS.done, empty);
     await announcePendingCount();
     return empty;
@@ -677,6 +763,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
               synced++;
               emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
               maybeFireSurprise(rec.id);
+              void notifyRejectedFiles(rec.id).catch(() => {});
             } catch (err) {
               failed++;
               const msg = errorMessage(err);
@@ -701,6 +788,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
       synced++;
       emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
       maybeFireSurprise(rec.id);
+      void notifyRejectedFiles(rec.id).catch(() => {});
     } catch (err) {
       failed++;
       const msg = errorMessage(err);
@@ -729,7 +817,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
   // the queue is empty; bounded when it isn't.
   await processIdQueue().catch(err => console.warn('[rastrum] idQueue worker failed', err));
 
-  const result: SyncResult = { synced, failed, skipped_guest, last_error };
+  const result: SyncResult = { synced, failed, skipped_guest, other_account, last_error };
   emit<SyncDoneDetail>(SYNC_EVENTS.done, result);
   await announcePendingCount();
   return result;

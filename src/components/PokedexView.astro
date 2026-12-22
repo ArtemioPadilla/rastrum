@@ -2,6 +2,7 @@
 import type { Locale } from '../i18n/utils';
 import { t } from '../i18n/utils';
 import WhyAmISeeingThis from './WhyAmISeeingThis.astro';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: Locale;
@@ -109,6 +110,8 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
     <p id="pokedex-error" class="hidden text-sm text-red-700 dark:text-red-400 text-center py-8 rounded-lg border border-red-300 dark:border-red-800">{visitorLoadError}</p>
   )}
 
+  <LoadError id="pokedex-load-error" lang={lang} class="my-8" />
+
   <div id="pokedex-hero" class="hidden"></div>
   <div id="pokedex-pills" class="hidden"></div>
 
@@ -148,6 +151,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { escAttr } from '../lib/karma';
   import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
   import {
@@ -264,12 +268,14 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
   }
 
   async function loadFallback(supabase: ReturnType<typeof getSupabase>, userId: string): Promise<DexRow[]> {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('observations')
       .select('observed_at, identifications!inner(scientific_name, taxon_id, is_primary)')
       .eq('observer_id', userId)
       .eq('identifications.is_primary', true)
       .order('observed_at', { ascending: false });
+    // Not an empty dex: the caller says the read failed.
+    if (error) throw error;
     const rows = (data ?? []) as Array<{
       observed_at: string;
       identifications: Array<{ scientific_name: string; taxon_id: string | null; is_primary: boolean }>;
@@ -287,8 +293,10 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
     const taxonIds = Array.from(bySpecies.values()).map(v => v.taxonId).filter((id): id is string => id != null);
     const rarityMap = new Map<string, number>();
     if (taxonIds.length) {
-      const { data: rarity } = await supabase
+      const { data: rarity, error: rarityErr } = await supabase
         .from('taxon_rarity').select('taxon_id, bucket').in('taxon_id', taxonIds);
+      // Species still list, as common, without their rarity.
+      if (rarityErr) logLoadFailure('rarity', rarityErr);
       for (const r of (rarity ?? []) as Array<{ taxon_id: string; bucket: number }>) {
         rarityMap.set(r.taxon_id, r.bucket ?? 1);
       }
@@ -311,7 +319,8 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 
   async function loadSuggestion(supabase: ReturnType<typeof getSupabase>, viewerId: string): Promise<SuggestRow | null> {
     try {
-      const { data } = await supabase.rpc('suggest_pokedex_target', { viewer_id: viewerId });
+      const { data, error } = await supabase.rpc('suggest_pokedex_target', { viewer_id: viewerId });
+      if (error) { logLoadFailure('dex suggestion', error); return null; }
       if (Array.isArray(data) && data.length > 0) return data[0] as SuggestRow;
     } catch { /* swallow — tile 3 hides */ }
     return null;
@@ -351,15 +360,17 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
       // to the fallback copy ("N species observed").
       let regionPoolSize: number | null = null;
       try {
-        const { data: profileRow } = await supabase
+        const { data: profileRow, error: ccErr } = await supabase
           .from('users')
           .select('country_code')
           .eq('id', userId)
           .maybeSingle<{ country_code: string | null }>();
+        if (ccErr) logLoadFailure('dex region', ccErr);
         const cc = profileRow?.country_code ?? null;
         if (cc) {
-          const { data: poolSize } = await supabase
+          const { data: poolSize, error: poolErr } = await supabase
             .rpc('region_species_pool_size', { p_region_country: cc });
+          if (poolErr) logLoadFailure('region species pool', poolErr);
           if (typeof poolSize === 'number') regionPoolSize = poolSize;
         }
       } catch { /* swallow — denominator hidden */ }
@@ -867,11 +878,13 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
     applyVisitorChrome(profile.username ?? username);
     const isOwner = viewer?.id === profile.id;
     if (!isOwner) {
-      const { data: facetData } = await supabase.rpc('can_see_facet', {
+      const { data: facetData, error: facetErr } = await supabase.rpc('can_see_facet', {
         target: profile.id,
         facet: 'pokedex',
         viewer: viewer?.id ?? null,
       });
+      // Unknown is not "private": the catch below says the read failed.
+      if (facetErr) throw facetErr;
       const canSee = facetData === true;
       if (!canSee) {
         loading?.classList.add('hidden');
@@ -884,15 +897,13 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
     renderAll(rows, null, true);
   }
 
-  if (mode === 'visitor') {
-    runVisitor().catch(() => {
-      loading?.classList.add('hidden');
-      errorEl?.classList.remove('hidden');
-    });
-  } else {
-    runOwner().catch(() => {
-      loading?.classList.add('hidden');
-      emptyEl?.classList.remove('hidden');
-    });
-  }
+  // A load that threw is not an empty dex. "Try again" starts over: the
+  // renderers paint once per page.
+  const failed = (err: unknown) => {
+    logLoadFailure('dex', err);
+    loading?.classList.add('hidden');
+    showLoadError(document.getElementById('pokedex-load-error'), () => location.reload());
+  };
+  if (mode === 'visitor') runVisitor().catch(failed);
+  else runOwner().catch(failed);
 </script>

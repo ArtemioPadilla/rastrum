@@ -368,6 +368,7 @@ import {
   pipelineCanResume, skipPipeline,
 } from '../lib/pipeline-engine';
 import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
+import { identifyFailedMessage, saveFailedMessage } from '../lib/sync-notices';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
 import { SYNC_EVENTS, type SyncRowDetail } from '../lib/sync-events';
 import { getObservationDefaults, setObservationDefaults } from '../lib/observation-defaults';
@@ -1105,7 +1106,8 @@ async function runPipeline(state: PipelineState) {
         }
       }
     } catch (err) {
-      setNodeState(state, node.id, 'failed', undefined, (err as Error).message);
+      // The stepper shows this under the node: a plain sentence, not the error.
+      setNodeState(state, node.id, 'failed', undefined, identifyFailedMessage(err));
     }
   }
 
@@ -1555,7 +1557,8 @@ postForm?.addEventListener('submit', async (e) => {
     setTimeout(() => { toastEl.style.opacity = '0'; setTimeout(() => toastEl.remove(), 300); }, 3000);
   } catch (err) {
     if (errorEl) {
-      errorEl.textContent = (err as Error).message ?? (isEs ? 'Error al guardar' : 'Error saving');
+      // The form keeps everything entered; the sentence says why when it can.
+      errorEl.textContent = saveFailedMessage(err);
       errorEl.classList.remove('hidden');
     }
     if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }

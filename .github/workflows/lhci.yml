@@ -60,10 +60,18 @@ jobs:
           # called workflow, github.event_name is the caller's event.
           LHCI_RUNS: ${{ github.event_name == 'schedule' && '3' || '1' }}
 
+      - name: Accessibility ratchet
+        # The lowest accessibility score over the audited pages against
+        # tests/ratchets.json; a clearly better score fails with the new
+        # value to record.
+        run: node scripts/ratchet.mjs lighthouse .lighthouseci
+
       - name: Upload LHCI artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lighthouseci
           path: .lighthouseci/
+          # The folder name starts with a dot; without this nothing uploads.
+          include-hidden-files: true
           retention-days: 14

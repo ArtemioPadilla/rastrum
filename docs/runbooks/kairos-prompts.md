@@ -234,11 +234,40 @@ DELETE FROM public.push_subscriptions;
 
 ## v1.1 follow-ups (separate issues)
 
-- After-rain trigger.
 - Migration window trigger.
 - Lunar event trigger.
 - Per-place copy in the encrypted payload.
 
 ## After-rain trigger — operator notes
+
+- **Place.** Each subscriber's latest located observation, from
+  `kairos_last_points()` (one row per user; service role only). Golden hour
+  uses it too, with Mexico City as the fallback.
+- **Source.** kairos-fire asks Open-Meteo's forecast API (`past_hours=12`,
+  hourly `precipitation`) for the coarse cell of each after-rain
+  subscriber's last observation (`coarsePoint`, 0.2°; the key is
+  `rainCellKey` in `_shared/weather.ts`). Only subscribers with a push
+  endpoint, a located observation, and no prompt yet today are counted. A
+  prompt goes out at ≥ 5 mm.
+- **Cache.** Each answer is a row in `weather_snapshots` (key in the
+  `geohash5` column, 12-hour total in `precipitation_mm`), reused for an
+  hour. Every run deletes rows older than 48 hours.
+- **Cap.** At most `MAX_RAIN_CELLS_PER_RUN` (40) cells are fetched per
+  run, 20 coordinates per request; the rest wait, each run starting at a
+  different place in the list, and the run logs `rain_cells_capped`.
+- **Failure.** A request that times out, fails on the network or gets a
+  429 or 5xx is retried once after 2 s. A cell still without an answer is
+  unknown, not dry:
+  nothing is cached, its users get no rain prompt that run (golden hour and
+  lunar prompts still go out), the run answers **502**, and a
+  `weather_fetch_failed` row lands in `function_errors`. The response
+  counts `rain_cells`, `rain_cached`, `rain_fetched`, `rain_failed`,
+  `rain_capped`, `rain_unknown`.
+- **Toggle first.** A subscriber's after-rain toggle is read before the
+  rain. Someone who turned it off is not asked about and doesn't count
+  toward the cap (`pref_off`); the answer is reused for their push, so
+  the toggle is read once per run.
+- **Attribution.** Weather data by Open-Meteo.com (CC BY 4.0). The push
+  text shows no figures.
 
 > **RLS caveat:** La vista `recent_rainfall_12h` solo es accesible por `service_role`. Si se hace query directamente como `authenticated` devolverá 0 filas silenciosamente por RLS en `weather_snapshots`.

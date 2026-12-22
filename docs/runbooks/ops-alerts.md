@@ -82,10 +82,36 @@ workflows through the API.
   timer (the approach `keepalive-workflow` uses in API mode). Even if
   GitHub changed that, the job also re-enables anything already disabled,
   so the worst case is a gap of up to 15 days, not a permanent stop.
-- Everything rides on GitHub's own scheduler. If GitHub drops scheduled
-  runs (it throttles them under load), the reconcile and the heartbeat
-  run late too. An external clock (a Cloudflare Worker cron that
-  dispatches an allowlist, as Watchboard does) is the next step; see the
-  audit, section 8.
+- **Each side watches the other.** GitHub's scheduler and Supabase's
+  pg_cron are independent clocks, and each checks a row the other writes
+  in `job_heartbeats` (service role only; no HTTP, no third clock).
+  - GitHub watches Supabase: `ops-heartbeat.yml` reports a
+    `job_heartbeats` row older than 26 h, for `enrich-environment-nightly`
+    and for the pg_cron watcher itself (`github-scheduler-watch`), through
+    `scripts/sql/heartbeat-stale-artefacts.sql`. That is besides its checks
+    on cron runs and pg_net responses.
+  - Supabase watches GitHub: `ops-heartbeat.yml` writes its own row
+    (`ops-heartbeat`) at the end of every run that completed its checks,
+    whatever they found. The row means "GitHub's scheduler ran", not
+    "all is well". The daily pg_cron job `github-scheduler-watch-daily`
+    (plain SQL, `check_github_scheduler_heartbeat()`) alerts when that row
+    is older than 24 h.
+  - How the alert arrives: every current admin gets one in-app
+    notification, the header bell, which shows on every page while signed
+    in. It comes once per outage, not daily. When the row is fresh again,
+    those notifications are marked read. If there is no admin to tell, the
+    cron run fails. Tested in `tests/sql/job-heartbeats.sql`.
+  - Why the bell: e-mail would add a provider and a budget, push needs an
+    Edge Function (plain SQL can't sign one), and the console's anomalies
+    are only seen by someone who opens the console.
+- **Still not covered:**
+  - **Supabase and GitHub both down at once.** Neither side can tell
+    anyone. An external clock (a Cloudflare Worker cron, see the audit,
+    section 8) would be the third watcher.
+  - **An admin who doesn't open the app.** The bell only shows while
+    signed in; nothing reaches e-mail or a phone.
+  - **Late, not stopped.** If GitHub runs the heartbeat late but within
+    24 h, nothing alerts. The reconcile and the heartbeat just run late
+    too.
 - `pg_net` keeps responses for about 6 hours, so the heartbeat's 6-hour
   cadence is the most it can be stretched to without missing rows.

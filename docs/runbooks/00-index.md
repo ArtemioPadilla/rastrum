@@ -90,6 +90,7 @@ high-level system view.
 
 | Runbook | Covers |
 |---|---|
+| [`environment-enrichment.md`](environment-enrichment.md) | `enrich-environment`: moon + Open-Meteo weather per observation, nightly batch of 50 with attempts, 502 on outage, CC BY credit rule. |
 | [`kairos-prompts.md`](kairos-prompts.md) | M34 — golden-hour push, `kairos-fire` 15-min cron, hard 1-per-day cap, manual fire instructions, VAPID prod-deploy checklist. |
 | [`vapid-keys-deploy.md`](vapid-keys-deploy.md) | VAPID keys standalone runbook — what they are, one-time setup (4 steps), key rotation, SW registration, failure modes, secrets inventory. Closes #815. |
 | [`weekly-digest.md`](weekly-digest.md) | `weekly-digest` + `email-unsubscribe` Edge Functions — Monday digest schedule, opt-out flow, secrets (#868). |
@@ -117,11 +118,14 @@ high-level system view.
 | [`species-guide.md`](species-guide.md) | The static species pages: refreshing `species-mx.json`, where names and NOM-059 marks come from, and how a species page hands its species to the observe page. |
 | [`ci-smoke-checks.md`](ci-smoke-checks.md) | `infra/smoke-model-assets.sh` post-deploy + nightly probe. |
 | [`ops-alerts.md`](ops-alerts.md) | Keepalive for scheduled workflows, `ops-alert` issues on unattended-job failure, Dependabot + auto-merge setup. |
+| [`backups.md`](backups.md) | The weekly encrypted copy of the database, photos and audio: what it holds, the four settings that turn it on, and how to restore into a new project. |
 | [`rollback.md`](rollback.md) | Going back after a bad merge: site, Edge Functions (revert, or a branch deploy of one function), schema (forward-fix only; never replay an older schema file), with the rehearsals done and what was not run. |
 | [`schema-drift.md`](schema-drift.md) | Production objects missing from `supabase-schema.sql` (the hand-applied #867 migration, adopted 2026-12-21), how drift broke db-apply, the db-validate drift simulation and sentinel guards, and how to find drift. |
 | [`ef-serving-layer-recovery.md`](ef-serving-layer-recovery.md) | Edge Function 404 despite ACTIVE — Supabase serving-layer drop, the CLI `No change found` no-op trap, bundle-hash-bust recovery + post-deploy runtime gate. |
 | [`edge-function-deps.md`](edge-function-deps.md) | Edge Function packages: deno.json, the npm packages built into `supabase/functions/_vendor/`, the lock, the CI checks, and how to change a version. |
 | [`badges.md`](badges.md) | Badge catalogue: how `seed-badges.sql` reaches production (db-apply + key check), adding a badge, hidden easter eggs, and how to change a rule (the seed never overwrites `rule_json`). |
+| [`seeds.md`](seeds.md) | Seed files next to the schema (badges, taxon traits): how db-apply applies and checks them, the db-validate double apply, adding a seed, and how taxon traits reach taxa created later. |
+| [`plantnet-benchmark.md`](plantnet-benchmark.md) | Weekly PlantNet accuracy on the labelled plant photos: the sample, the metrics and the 0.4 floor, quota skips, the drop threshold, failure reasons, the training-data caveat, adding a billed model. |
 | [`sw-cache.md`](sw-cache.md) | Service-worker cache layout, invalidation, debugging stale assets. |
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails. |
 | [`rotate-secret.md`](rotate-secret.md) | Secret rotation playbook — Supabase, R2, sponsor pool credentials. |
