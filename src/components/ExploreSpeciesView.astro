@@ -35,6 +35,8 @@ const eh = (tr as unknown as { explore_species_hero: Record<string, string> }).e
 // Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
 const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/`;
+const guideUrl = lang === 'es' ? '/es/especies/' : '/en/species/';
+const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
 ---
 
 <section
@@ -45,7 +47,6 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   data-label-search-placeholder={page.search_placeholder}
   data-label-back={page.back_to_index}
   data-label-empty={page.empty}
-  data-label-detail-empty={page.detail_empty}
   data-label-error={page.error}
   data-label-obs-count-one={page.obs_count_one}
   data-label-obs-count-other={page.obs_count_other}
@@ -78,6 +79,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   <EspeciesHero lang={lang} featured={null} stats={{ totalSpecies: null, totalObservers: null, totalObs: null, newSpeciesThisWeek: null }} />
   <FilterChips lang={lang} />
   <div id="es-hero-data" class="hidden" data-loaded="false"></div>
+  <p class="mb-4 text-sm"><a href={guideUrl} class="inline-block py-1 text-emerald-800 dark:text-emerald-400 underline">{page.guide_link}</a></p>
     <!-- M34: View switcher tabs -->
     <div id="es-view-tabs" class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800 mb-4" role="tablist">
       <button id="es-tab-grid" data-view="grid" role="tab" aria-selected="true"
@@ -232,6 +234,15 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       </section>
     </article>
 
+    <div class="es-d-empty hidden mt-4 rounded-lg border border-zinc-200 dark:border-zinc-700 p-6 text-center">
+      <p class="text-zinc-800 dark:text-zinc-200"><i class="es-d-empty-sci"></i></p>
+      <p class="mt-1 text-sm text-zinc-700 dark:text-zinc-300">{page.detail_empty}</p>
+      <div class="mt-4 flex flex-wrap justify-center gap-3">
+        <a href={observeBase} class="es-d-empty-observe inline-flex min-h-[40px] items-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800">{page.detail_empty_cta}</a>
+        <a href={guideUrl} class="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-300 dark:border-zinc-600 px-4 py-2 text-sm text-zinc-900 dark:text-zinc-100">{page.guide_link}</a>
+      </div>
+    </div>
+
     <p class="es-d-error hidden mt-4 rounded-lg border border-red-300 dark:border-red-800 p-4 text-center text-sm text-red-700 dark:text-red-400"></p>
     <LoadError id="es-d-load-error" lang={lang} class="mt-4" />
   </div>
@@ -249,6 +260,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { logLoadFailure, waitForRetry } from '../lib/load-error';
+  import { parseSuggestedSpecies } from '../lib/observe-species-param';
   import { renderSpeciesCard, type CardLabels } from '../lib/species-card-html';
   import { parseChips, parseSort, buildSpeciesUrl, type ChipsState, type SortMode } from '../lib/species-filters';
   import { deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, type TaxonNode } from '../lib/species-display';
@@ -1399,11 +1411,14 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     }
 
     if (!taxon) {
-      const detailEmpty = root.dataset.labelDetailEmpty ?? 'Species not found.';
-      if (errEl) {
-        errEl.textContent = detailEmpty;
-        errEl.classList.remove('hidden');
+      root.querySelector('.es-detail article')?.classList.add('hidden');
+      const sci = root.querySelector<HTMLElement>('.es-d-empty-sci');
+      if (sci) sci.textContent = slug;
+      const observe = root.querySelector<HTMLAnchorElement>('.es-d-empty-observe');
+      if (observe && parseSuggestedSpecies(`?${new URLSearchParams({ species: slug })}`)) {
+        observe.href += `?${new URLSearchParams({ species: slug })}`;
       }
+      root.querySelector('.es-d-empty')?.classList.remove('hidden');
       return;
     }
 

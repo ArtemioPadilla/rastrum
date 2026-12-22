@@ -1,58 +1,100 @@
 ---
 import { t } from '../i18n/utils';
-import { countryName, fill, isIndexable, speciesPath, snapshot, type Lang, type SpeciesEntry } from '../data/species';
+import {
+  countryName, fill, snapshot, speciesGroup, speciesPath,
+  type Lang, type SpeciesEntry, type SpeciesGroup,
+} from '../data/species';
 
 interface Props { lang: Lang }
 const { lang } = Astro.props;
 const sp = t(lang).species_page as Record<string, string>;
 const country = countryName(lang);
 const collator = new Intl.Collator(lang);
+const seenUrl = lang === 'es' ? '/es/explorar/especies/' : '/en/explore/species/';
 
-const named = snapshot.species.filter((s) => isIndexable(s, lang));
-const unnamed = snapshot.species
-  .filter((s) => !isIndexable(s, lang))
-  .sort((a, b) => collator.compare(a.scientificName, b.scientificName));
-
-const groups = new Map<string, SpeciesEntry[]>();
-for (const s of named) {
-  const k = s.class ?? s.kingdom ?? '—';
-  groups.set(k, [...(groups.get(k) ?? []), s]);
-}
-const grouped = [...groups.entries()]
-  .sort((a, b) => b[1].length - a[1].length || collator.compare(a[0], b[0]))
-  .map(([k, list]) => [k, list.sort((a, b) => collator.compare(a.vernacular[lang]!.name, b.vernacular[lang]!.name))] as const);
+const ORDER: SpeciesGroup[] = ['birds', 'mammals', 'reptiles', 'amphibians', 'fish', 'insects', 'arachnids', 'crustaceans', 'plants', 'fungi', 'other'];
+const label = (s: SpeciesEntry) => s.vernacular[lang]?.name ?? s.scientificName;
+const byName = (a: SpeciesEntry, b: SpeciesEntry) =>
+  Number(!a.vernacular[lang]) - Number(!b.vernacular[lang]) || collator.compare(label(a), label(b));
+const groups = ORDER
+  .map((key) => ({ key, title: sp[`group_${key}`], list: snapshot.species.filter((s) => speciesGroup(s) === key).sort(byName) }))
+  .filter((g) => g.list.length > 0);
+const listed = snapshot.species.filter((s) => s.nom059).length;
 ---
 
-<div class="max-w-5xl mx-auto">
+<div class="max-w-5xl mx-auto" id="species-guide">
   <h1 class="text-3xl font-bold text-zinc-900 dark:text-zinc-100 mb-2">{fill(sp.index_title, { country })}</h1>
-  <p class="text-zinc-700 dark:text-zinc-300 mb-6">{fill(sp.index_intro, { n: snapshot.species.length, country })}</p>
+  <p class="text-zinc-700 dark:text-zinc-300">{fill(sp.index_intro, { n: snapshot.species.length, country, listed })}</p>
+  <p class="mt-2 mb-6 text-sm"><a href={seenUrl} class="text-emerald-800 dark:text-emerald-400 underline">{sp.index_seen_link}</a></p>
 
-  {grouped.map(([cls, list]) => (
-    <section class="mb-8">
-      <h2 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{cls} <span class="text-sm font-normal text-zinc-600 dark:text-zinc-300">({list.length})</span></h2>
-      <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-sm">
-        {list.map((s) => (
-          <li>
-            <a href={speciesPath(lang, s.slug)} class="text-emerald-800 dark:text-emerald-400 hover:underline">{s.vernacular[lang]!.name}</a>
-            {' '}<i class="text-zinc-600 dark:text-zinc-300">{s.scientificName}</i>
+  <div id="species-guide-filter" class="hidden mb-4">
+    <label for="species-guide-q" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{sp.index_filter_label}</label>
+    <input id="species-guide-q" type="search" autocomplete="off" placeholder={sp.index_filter_placeholder}
+      class="w-full sm:max-w-md rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-base" />
+    <p id="species-guide-status" role="status" class="mt-1 text-sm text-zinc-600 dark:text-zinc-300" data-count={sp.index_filter_count} data-none={sp.index_filter_none}></p>
+  </div>
+
+  <nav aria-label={sp.index_jump} class="mb-8 flex flex-wrap gap-2 text-sm">
+    {groups.map((g) => (
+      <a href={`#${g.key}`} class="inline-flex min-h-[40px] items-center rounded-full border border-zinc-300 dark:border-zinc-600 px-3 text-zinc-800 dark:text-zinc-200 hover:border-emerald-700 dark:hover:border-emerald-400">{g.title}&nbsp;<span class="text-zinc-600 dark:text-zinc-300">{g.list.length}</span></a>
+    ))}
+  </nav>
+
+  {groups.map((g) => (
+    <section id={g.key} class="mb-8 scroll-mt-20" data-species-group>
+      <h2 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{g.title} <span class="text-sm font-normal text-zinc-600 dark:text-zinc-300">({g.list.length})</span></h2>
+      <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 text-sm">
+        {g.list.map((s) => (
+          <li data-other={lang === 'es' ? s.otherNamesEs?.join(' ') || undefined : undefined}>
+            <a href={speciesPath(lang, s.slug)} class="group block py-1.5">
+              {s.vernacular[lang] && <><span class="text-emerald-800 dark:text-emerald-400 group-hover:underline">{label(s)}</span>{' '}</>}
+              <i class="text-zinc-600 dark:text-zinc-300">{s.scientificName}</i>
+              {s.nom059 && <span class="ml-1 whitespace-nowrap rounded bg-amber-100 dark:bg-amber-900/60 px-1.5 py-0.5 text-xs text-amber-900 dark:text-amber-200">{sp[`nom059_${s.nom059}`]}</span>}
+            </a>
           </li>
         ))}
       </ul>
     </section>
   ))}
 
-  {unnamed.length > 0 && (
-    <section class="mb-8">
-      <h2 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{sp.no_common_name_heading} <span class="text-sm font-normal text-zinc-600 dark:text-zinc-300">({unnamed.length})</span></h2>
-      <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-sm">
-        {unnamed.map((s) => (
-          <li><a href={speciesPath(lang, s.slug)} class="text-emerald-800 dark:text-emerald-400 hover:underline"><i>{s.scientificName}</i></a></li>
-        ))}
-      </ul>
-    </section>
-  )}
-
   <p class="text-xs text-zinc-600 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-700 pt-4">
     GBIF — <a href={snapshot.source.licenceUrl} rel="license noopener" class="underline">{snapshot.source.licence}</a>
+    {lang === 'es' && <> · {fill(sp.name_source_local, { country })}</>}
   </p>
 </div>
+
+<script>
+  import { foldForSearch } from '../lib/species-guide-filter';
+
+  const root = document.getElementById('species-guide');
+  const input = document.getElementById('species-guide-q') as HTMLInputElement | null;
+  const status = document.getElementById('species-guide-status');
+  if (root && input && status) {
+    const groups = [...root.querySelectorAll<HTMLElement>('[data-species-group]')].map((el) => ({
+      el,
+      items: [...el.querySelectorAll<HTMLLIElement>('li')].map((li) => ({
+        li, text: foldForSearch(`${li.textContent ?? ''} ${li.dataset.other ?? ''}`),
+      })),
+    }));
+    const apply = () => {
+      const q = foldForSearch(input.value);
+      let shown = 0;
+      for (const g of groups) {
+        let inGroup = 0;
+        for (const it of g.items) {
+          const hit = it.text.includes(q);
+          it.li.classList.toggle('hidden', !hit);
+          if (hit) inGroup++;
+        }
+        g.el.classList.toggle('hidden', inGroup === 0);
+        shown += inGroup;
+      }
+      status.textContent = !q ? '' : shown === 0
+        ? status.dataset.none ?? ''
+        : (status.dataset.count ?? '{n}').replace('{n}', String(shown));
+    };
+    input.addEventListener('input', apply);
+    document.getElementById('species-guide-filter')?.classList.remove('hidden');
+    if (input.value) apply();
+  }
+</script>
