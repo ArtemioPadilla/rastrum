@@ -182,8 +182,8 @@ export interface DeleteKeyChecks {
  * planObservationKeys() plus two checks, run before anything is deleted:
  *  - observations/<observation id>/ is that observation's folder only when no
  *    user has that id (observation ids are client-generated); otherwise those
- *    keys are skipped (not ours). If this check fails or times out, they are
- *    deferred (left for gc) and reference_check is 'skipped'.
+ *    keys are skipped (not ours). If this check fails or times out, it throws
+ *    KeyCheckError and the caller deletes nothing.
  *  - a key something else still points at (see isKeyUsedElsewhere) is kept.
  *    If this check fails or the shared `referenceBudgetMs` (both checks
  *    together) runs out (reference_check: 'skipped'): keys in this
@@ -198,7 +198,7 @@ export async function observationDeleteKeys(
   owner: { observation_id: string; observer_id: string },
   hosts: ReadonlySet<string>,
   checks: DeleteKeyChecks,
-  referenceBudgetMs = 4000,
+  referenceBudgetMs = 5000,
 ): Promise<{ keys: string[]; skipped: number; kept_shared: number; deferred: number; reference_check: 'done' | 'skipped' }> {
   const plan = planObservationKeys(media, owner, hosts);
   // One budget for both checks together.
@@ -207,16 +207,18 @@ export async function observationDeleteKeys(
   let skipped = plan.skipped;
   let deferred = 0;
   let obsFolderOk = true;
-  let userCheckFailed = false;
   if (plan.keys.some((k) => k.via === 'observation')) {
-    try { obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), left())); } catch { obsFolderOk = false; userCheckFailed = true; }
+    try {
+      obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), left()));
+    } catch {
+      // Without an answer the caller must not delete the row: the folder's
+      // objects would then sit unreferenced in what gc takes for a pending
+      // sync. One primary-key lookup, so a retry is cheap.
+      throw new KeyCheckError('user id check failed');
+    }
   }
   const candidates = plan.keys.filter((k) => {
-    if (k.via === 'observation' && !obsFolderOk) {
-      // Not ours if the id is a user's; unknown (left for gc) if the check failed.
-      if (userCheckFailed) deferred++; else skipped++;
-      return false;
-    }
+    if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
     return true;
   });
   // A few keys at a time, so a large observation does not fire every
@@ -233,12 +235,12 @@ export async function observationDeleteKeys(
   if (candidates.length > 0) {
     try { used = await withinTime(lookUp(), left()); } catch { used = null; }
   }
-  const checked = !userCheckFailed && (candidates.length === 0 || used !== null);
+  const checked = candidates.length === 0 || used !== null;
   const keys: string[] = [];
   let keptShared = 0;
   candidates.forEach((k, i) => {
     if (used?.[i]) keptShared++;
-    else if (used === null && candidates.length > 0 && k.via === 'observer') deferred++;
+    else if (!checked && k.via === 'observer') deferred++;
     else keys.push(k.key);
   });
   return { keys, skipped, kept_shared: keptShared, deferred, reference_check: checked ? 'done' : 'skipped' };

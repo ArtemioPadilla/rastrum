@@ -101,17 +101,13 @@ describe('observationDeleteKeys', () => {
     expect(likeContains('a_b%c\\d')).toBe('%a\\_b\\%c\\\\d%');
   });
 
-  it('a failed or slow user-id check skips the observation-folder keys only', async () => {
+  it('a failed or slow user-id check throws, so the caller deletes nothing', async () => {
     const media = [{ url: at(`observations/${OBS}/a.jpg`) }, { url: at(`observations/${ME}/b.jpg`) }];
-    const want = { keys: [`observations/${ME}/b.jpg`], skipped: 0, deferred: 1, reference_check: 'skipped' };
-    const failed = await observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } }));
-    expect(failed).toMatchObject(want);
-    const slow = await observationDeleteKeys(media, owner, hosts,
-      checks({ isUserId: () => new Promise((r) => setTimeout(() => r(false), 200)) }), 20);
-    expect(slow).toMatchObject(want);
-    // Only observation-folder keys: still reported as deferred, not done.
-    const only = await observationDeleteKeys([media[0]], owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } }));
-    expect(only).toEqual({ keys: [], skipped: 0, kept_shared: 0, deferred: 1, reference_check: 'skipped' });
+    await expect(observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } })))
+      .rejects.toBeInstanceOf(KeyCheckError);
+    await expect(observationDeleteKeys(media, owner, hosts,
+      checks({ isUserId: () => new Promise((r) => setTimeout(() => r(false), 200)) }), 20))
+      .rejects.toBeInstanceOf(KeyCheckError);
   });
 
   it('both checks share one time budget', async () => {
@@ -198,7 +194,12 @@ describe('delete-observation wiring', () => {
     expect(src).toContain('observationDeleteKeys(');
     expect(src).toContain('const r2Keys = planned.keys;');
     expect(src).toContain("mediaHosts(env('R2_PUBLIC_URL'), true)");
-    expect(src).toContain('REFERENCE_BUDGET_MS,\n  );');
+    expect(src).toContain('REFERENCE_BUDGET_MS,\n    );');
+    // A failed check answers before anything is deleted.
+    const answer = src.indexOf("return jsonResponse({ ok: false, stage: 'media_check'");
+    expect(answer).toBeGreaterThan(-1);
+    expect(answer).toBeLessThan(src.indexOf('DeleteObjectsCommand({'));
+    expect(answer).toBeLessThan(src.indexOf(".from('observations')\n    .delete()"));
     // References other users control are limited to the observer's own rows.
     expect(src).toContain(".eq('observations.observer_id', user.id)");
     expect(src).toContain("if (table === 'users') q = q.eq('id', user.id);");
