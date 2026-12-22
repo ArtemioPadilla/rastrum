@@ -1,23 +1,15 @@
 /**
- * Unit tests for ConsentBanner (#781) — PostHog DNT + consent gate.
- *
- * Tests cover:
- *   1. Banner hidden when DNT is active
- *   2. Banner hidden when consent already stored
- *   3. Banner shown when no consent stored and DNT off
- *   4. Accept sets localStorage and dispatches event
- *   5. Decline sets localStorage to 'false' and dispatches event
- *
- * These tests run in jsdom via Vitest; they exercise the inline script
- * logic extracted into a pure function for testability.
+ * Consent gate (#781), run as shipped:
+ *   - ConsentBanner.astro's inline script decides whether the banner shows
+ *     and records the reader's choice;
+ *   - posthog.astro's inline script loads PostHog only with consent and
+ *     without Do Not Track.
  */
-
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { runInlineScript } from '../helpers/inline-script';
 
-// Node 22's experimental localStorage shadows happy-dom/jsdom and is
-// missing most of the Storage API (no `.clear()`). Install our own
-// Map-backed shim before any code under test touches it. Same pattern as
-// src/lib/byo-keys.test.ts; documented in CLAUDE.md → known pitfalls.
+// Node 22's experimental localStorage shadows happy-dom's and lacks
+// `.clear()`; see CLAUDE.md → known pitfalls.
 const _store = new Map<string, string>();
 const _shim: Storage = {
   get length() { return _store.size; },
@@ -29,107 +21,113 @@ const _shim: Storage = {
 };
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: _shim });
 
-// ── Consent-gate logic extracted from ConsentBanner.astro ──────────────────
+// The snippet inserts PostHog's <script>; never fetch it.
+Object.assign((window as unknown as { happyDOM: { settings: object } }).happyDOM.settings, {
+  disableJavaScriptFileLoading: true,
+  handleDisabledFileLoadingAsSuccess: true,
+});
+
 const CONSENT_KEY = 'rastrum_analytics_consent';
+const listeners: [string, EventListener][] = [];
 
-/**
- * Returns true if PostHog should be allowed to initialise based on DNT
- * and stored consent.
- */
-function shouldInitPostHog(
-  dnt: string | null,
-  storedConsent: string | null,
-): boolean {
-  const isDnt = dnt === '1';
-  if (isDnt) return false;
-  return storedConsent === 'true';
+function setDnt(value: string | null) {
+  Object.defineProperty(navigator, 'doNotTrack', { configurable: true, get: () => value });
 }
 
-/**
- * Determines whether the banner should be shown.
- */
-function shouldShowBanner(
-  dnt: string | null,
-  storedConsent: string | null,
-): boolean {
-  if (dnt === '1') return false;
-  return storedConsent === null;
-}
-
-// ── Tests ──────────────────────────────────────────────────────────────────
-
-describe('ConsentBanner — shouldShowBanner', () => {
-  it('hides banner when DNT is set', () => {
-    expect(shouldShowBanner('1', null)).toBe(false);
-  });
-
-  it('hides banner when consent is already stored (true)', () => {
-    expect(shouldShowBanner(null, 'true')).toBe(false);
-  });
-
-  it('hides banner when consent is already stored (false)', () => {
-    expect(shouldShowBanner(null, 'false')).toBe(false);
-  });
-
-  it('shows banner when no consent stored and DNT is off', () => {
-    expect(shouldShowBanner(null, null)).toBe(true);
-  });
-
-  it('shows banner when DNT is "0" (not set) and no consent stored', () => {
-    expect(shouldShowBanner('0', null)).toBe(true);
+beforeEach(() => {
+  localStorage.clear();
+  setDnt(null);
+  const add = window.addEventListener.bind(window);
+  vi.spyOn(window, 'addEventListener').mockImplementation((type: string, fn: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
+    listeners.push([type, fn as EventListener]);
+    add(type, fn, opts);
   });
 });
 
-describe('ConsentBanner — shouldInitPostHog', () => {
-  it('blocks init when DNT is set even if consent stored', () => {
-    expect(shouldInitPostHog('1', 'true')).toBe(false);
+afterEach(() => {
+  for (const [type, fn] of listeners.splice(0)) window.removeEventListener(type, fn);
+  vi.restoreAllMocks();
+  document.body.innerHTML = '';
+  delete (window as { posthog?: unknown }).posthog;
+});
+
+describe('ConsentBanner', () => {
+  function mountBanner() {
+    document.body.innerHTML = `
+      <div id="rastrum-consent-banner" class="hidden">
+        <button id="rastrum-consent-decline"></button>
+        <button id="rastrum-consent-accept"></button>
+        <button id="rastrum-consent-toast"></button>
+      </div>`;
+    runInlineScript('src/components/ConsentBanner.astro');
+    return document.getElementById('rastrum-consent-banner')!;
+  }
+
+  it('shows the banner when no choice is stored and DNT is off', () => {
+    expect(mountBanner().classList.contains('hidden')).toBe(false);
   });
 
-  it('blocks init when consent is explicitly false', () => {
-    expect(shouldInitPostHog(null, 'false')).toBe(false);
+  it('shows the banner when DNT is "0"', () => {
+    setDnt('0');
+    expect(mountBanner().classList.contains('hidden')).toBe(false);
   });
 
-  it('blocks init when consent is null (no decision yet)', () => {
-    expect(shouldInitPostHog(null, null)).toBe(false);
+  it('hides the banner when DNT is set', () => {
+    setDnt('1');
+    expect(mountBanner().classList.contains('hidden')).toBe(true);
   });
 
-  it('allows init when DNT is off and consent is true', () => {
-    expect(shouldInitPostHog(null, 'true')).toBe(true);
+  it.each(['true', 'false'])('hides the banner when consent is already stored (%s)', (stored) => {
+    localStorage.setItem(CONSENT_KEY, stored);
+    expect(mountBanner().classList.contains('hidden')).toBe(true);
+  });
+
+  it.each([
+    ['accept', true, 'true'],
+    ['decline', false, 'false'],
+  ])('%s: stores the choice, hides the banner and announces it', (button, accepted, stored) => {
+    const banner = mountBanner();
+    const events: CustomEvent[] = [];
+    window.addEventListener('rastrum:consent-updated', (e) => events.push(e as CustomEvent));
+    document.getElementById(`rastrum-consent-${button}`)!.click();
+    expect(localStorage.getItem(CONSENT_KEY)).toBe(stored);
+    expect(banner.classList.contains('hidden')).toBe(true);
+    expect(events.map((e) => e.detail)).toEqual([{ accepted }]);
   });
 });
 
-describe('ConsentBanner — localStorage interaction', () => {
-  beforeEach(() => {
-    localStorage.clear();
+describe('posthog.astro consent gate', () => {
+  function loadSnippet() {
+    document.head.innerHTML = '<script></script>';
+    runInlineScript('src/components/posthog.astro', {
+      apiKey: 'phc_test', apiHost: 'https://usage.example', uiHost: 'https://us.posthog.com',
+    });
+    return (window as { posthog?: unknown }).posthog;
+  }
+
+  it('does not load without a stored choice', () => {
+    expect(loadSnippet()).toBeUndefined();
   });
 
-  afterEach(() => {
-    localStorage.clear();
-  });
-
-  it('accept: stores true and dispatches rastrum:consent-updated with accepted=true', () => {
-    const events: CustomEvent[] = [];
-    window.addEventListener('rastrum:consent-updated', (e) => events.push(e as CustomEvent));
-
-    // Simulate accept click
-    localStorage.setItem(CONSENT_KEY, 'true');
-    window.dispatchEvent(new CustomEvent('rastrum:consent-updated', { detail: { accepted: true } }));
-
-    expect(localStorage.getItem(CONSENT_KEY)).toBe('true');
-    expect(events).toHaveLength(1);
-    expect(events[0].detail.accepted).toBe(true);
-  });
-
-  it('decline: stores false and dispatches rastrum:consent-updated with accepted=false', () => {
-    const events: CustomEvent[] = [];
-    window.addEventListener('rastrum:consent-updated', (e) => events.push(e as CustomEvent));
-
-    // Simulate decline click
+  it('does not load when consent was declined', () => {
     localStorage.setItem(CONSENT_KEY, 'false');
-    window.dispatchEvent(new CustomEvent('rastrum:consent-updated', { detail: { accepted: false } }));
+    expect(loadSnippet()).toBeUndefined();
+  });
 
-    expect(localStorage.getItem(CONSENT_KEY)).toBe('false');
-    expect(events).toHaveLength(1);
-    expect(events[0].detail.accepted).toBe(false);
+  it('does not load under DNT even with consent', () => {
+    localStorage.setItem(CONSENT_KEY, 'true');
+    setDnt('1');
+    expect(loadSnippet()).toBeUndefined();
+  });
+
+  it('loads when consent is stored and DNT is off', () => {
+    localStorage.setItem(CONSENT_KEY, 'true');
+    expect(loadSnippet()).toBeDefined();
+  });
+
+  it('starts once the reader accepts, without a reload', () => {
+    expect(loadSnippet()).toBeUndefined();
+    window.dispatchEvent(new CustomEvent('rastrum:consent-updated', { detail: { accepted: true } }));
+    expect((window as { posthog?: unknown }).posthog).toBeDefined();
   });
 });

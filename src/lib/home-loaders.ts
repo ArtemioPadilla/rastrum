@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { HeroInputs } from './home-hero';
 import { pickCardImageUrl } from './media-url';
 import { getMyProfile } from './my-profile';
+import { logLoadFailure } from './load-error';
 
 type Client = SupabaseClient;
 
@@ -117,10 +118,12 @@ export async function loadRecent(
   let rows: RecentObs[] = [];
   if (country) {
     try {
-      const { data } = await c.from('observations').select(select)
+      const { data, error } = await c.from('observations').select(select)
         .eq('sync_status', 'synced')
         .eq('observer.country_code', country)
         .order('observed_at', { ascending: false }).limit(3);
+      // The global strip below still answers; only the local scope is lost.
+      if (error) logLoadFailure('recent nearby', error);
       // Strict 3-row threshold: if local has < 3 we fall back to global so
       // the strip stays visually balanced (3 cards) rather than mixing 1-2
       // local with global filler.
@@ -131,13 +134,13 @@ export async function loadRecent(
     } catch { /* fall through */ }
   }
   if (rows.length < 3) {
-    try {
-      const { data } = await c.from('observations').select(select)
-        .eq('sync_status', 'synced')
-        .order('observed_at', { ascending: false }).limit(3);
-      rows = (data as unknown as RawObs[] ?? []).map(toRecent(lang));
-      usedLocalScope = false;
-    } catch { rows = []; }
+    // A failed read throws: the caller says it failed rather than "nothing yet".
+    const { data, error } = await c.from('observations').select(select)
+      .eq('sync_status', 'synced')
+      .order('observed_at', { ascending: false }).limit(3);
+    if (error) throw error;
+    rows = (data as unknown as RawObs[] ?? []).map(toRecent(lang));
+    usedLocalScope = false;
   }
   return { rows, usedLocalScope };
 }

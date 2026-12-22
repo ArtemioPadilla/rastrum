@@ -3,10 +3,12 @@
  *   - supabase/functions/_shared/web-push.ts encrypts (RFC 8291, aes128gcm);
  *   - the RFC 8291 appendix A test vector pins the exact bytes;
  *   - `decryptAes128gcm` below decrypts the way a browser does, written from
- *     RFC 8188 §2 and RFC 8291 §3.4, not from web-push.ts.
+ *     RFC 8188 §2 and RFC 8291 §3.4, not from web-push.ts;
+ *   - public/sw.js's push handler shows the notification.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { buildEncryptedPayload, encryptAes128gcm, sendPushWithPayload } from '../../supabase/functions/_shared/web-push';
+import { loadServiceWorker, fakeClient } from '../helpers/sw-harness';
 
 const enc = new TextEncoder();
 const b64u = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
@@ -141,57 +143,38 @@ describe('sendPushWithPayload', () => {
   });
 });
 
-// ── SW push handler logic tests (inline port) ─────────────────────────────
+describe('public/sw.js push handler', () => {
+  afterEach(() => { vi.useRealTimers(); });
 
-describe('SW push handler — payload extraction', () => {
-  function resolveNotification(eventData: unknown | null, localHour = 14, lang: 'en' | 'es' = 'es') {
-    let payloadTitle: string | null = null;
-    let payloadBody: string | null = null;
-    let payloadUrl: string | null = null;
-
-    try {
-      if (eventData) {
-        const data = eventData as { title?: string; body?: string; url?: string };
-        if (data && data.title) {
-          payloadTitle = data.title;
-          payloadBody = data.body ?? '';
-          payloadUrl = data.url ?? null;
-        }
-      }
-    } catch { /* fallback */ }
-
-    const isKairosWindow = localHour >= 16 && localHour < 21;
-    const COPY = isKairosWindow
-      ? {
-          en: { title: 'Sunset in ~30 min', body: 'Good time for birds and pollinators. 20-min walk?' },
-          es: { title: 'Atardecer en ~30 min', body: 'Buena hora para aves y polinizadores. ¿20 min de caminata?' },
-        }
-      : {
-          en: { title: 'Your streak is 1 day from breaking', body: 'Log one observation today' },
-          es: { title: 'Tu racha está a 1 día de romperse', body: 'Registra una observación hoy' },
-        };
-
-    const fallbackTarget = isKairosWindow
-      ? (lang === 'en' ? '/en/observe/' : '/es/observar/')
-      : (lang === 'en' ? '/en/profile/notifications/' : '/es/perfil/notificaciones/');
-
-    return {
-      title: payloadTitle ?? COPY[lang].title,
-      body: payloadBody ?? COPY[lang].body,
-      target: payloadUrl ?? fallbackTarget,
-    };
+  function at(hourUtc: number) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(Date.UTC(2026, 5, 1, hourUtc, 0, 0)));
   }
 
-  it('uses payload title/body when event.data provides them', () => {
-    const result = resolveNotification({ title: 'Lluvia terminó', body: 'Sal a explorar', url: '/es/observar/' });
-    expect(result.title).toBe('Lluvia terminó');
-    expect(result.body).toBe('Sal a explorar');
-    expect(result.target).toBe('/es/observar/');
+  it('shows the payload title, body and url when the push carries one', async () => {
+    at(10);
+    const sw = loadServiceWorker();
+    await sw.push({ title: 'Lluvia terminó', body: 'Sal a explorar', url: '/es/observar/' });
+    expect(sw.notifications).toHaveLength(1);
+    expect(sw.notifications[0].title).toBe('Lluvia terminó');
+    expect(sw.notifications[0].options.body).toBe('Sal a explorar');
+    expect(sw.notifications[0].options.data).toMatchObject({ target: '/es/observar/' });
   });
 
-  it('falls back to golden-hour heuristic when event.data is null (kairos window)', () => {
-    const result = resolveNotification(null, 17, 'es');
-    expect(result.title).toBe('Atardecer en ~30 min');
-    expect(result.target).toBe('/es/observar/');
+  it('falls back to the golden-hour copy without a payload in the evening', async () => {
+    at(17);
+    const sw = loadServiceWorker();
+    await sw.push();
+    expect(sw.notifications[0].title).toBe('Atardecer en ~30 min');
+    expect(sw.notifications[0].options.data).toMatchObject({ lang: 'es', target: '/es/observar/' });
+  });
+
+  it('falls back to the streak copy in English for an English reader', async () => {
+    at(10);
+    const sw = loadServiceWorker();
+    sw.clients.push(fakeClient('https://rastrum.org/en/explore/'));
+    await sw.push();
+    expect(sw.notifications[0].title).toBe('Your streak is 1 day from breaking');
+    expect(sw.notifications[0].options.data).toMatchObject({ lang: 'en', target: '/en/profile/notifications/' });
   });
 });

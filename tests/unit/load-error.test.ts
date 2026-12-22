@@ -100,6 +100,7 @@ describe('pages show no raw error text', () => {
     'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
     'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
     'src/components/PlaceCompareView.astro',
+    'src/components/home/HomeRecent.astro',
     'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {
@@ -130,6 +131,7 @@ describe('<LoadError> is used where loads can fail', () => {
     'src/components/ExplorePlacesView.astro', 'src/components/PlaceDetailView.astro',
     'src/components/KarmaLeaderboardView.astro', 'src/components/CommunityView.astro',
     'src/components/PlaceCompareView.astro',
+    'src/components/home/HomeRecent.astro',
     'src/components/ChatEntityPicker.astro', 'src/components/PokedexView.astro',
     'src/components/FollowersView.astro', 'src/components/FollowingView.astro',
   ])('%s', (f) => {

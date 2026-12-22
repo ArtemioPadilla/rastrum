@@ -1,40 +1,38 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
-// Pure verification of the backoff math used by processIdQueue (#588).
-// Backoff formula: min(60_000 * 2^attempts, 86_400_000).
+vi.mock('../../src/lib/supabase', () => ({ getSupabase: vi.fn() }));
+vi.mock('../../src/lib/upload', () => ({ uploadMedia: vi.fn(), resizeImage: vi.fn(), r2Enabled: vi.fn(() => false) }));
+vi.mock('../../src/lib/db', () => ({ getDB: vi.fn() }));
 
-const RETRY_BACKOFF_MS_BASE = 60_000;
-const RETRY_BACKOFF_MS_CAP = 86_400_000;
+const { idRetryBackoffMs, idRetryDue } = await import('../../src/lib/sync');
 
-function backoffMs(attempts: number): number {
-  return Math.min(RETRY_BACKOFF_MS_BASE * Math.pow(2, attempts), RETRY_BACKOFF_MS_CAP);
-}
-
+// Backoff used by processIdQueue (#588): min(60_000 * 2^attempts, 86_400_000).
 describe('idQueue retry backoff (#588)', () => {
   it('first retry waits 60s', () => {
-    expect(backoffMs(0)).toBe(60_000);
+    expect(idRetryBackoffMs(0)).toBe(60_000);
   });
   it('second retry waits 120s', () => {
-    expect(backoffMs(1)).toBe(120_000);
+    expect(idRetryBackoffMs(1)).toBe(120_000);
   });
   it('fifth retry waits 32 min', () => {
-    expect(backoffMs(5)).toBe(60_000 * 32);
+    expect(idRetryBackoffMs(5)).toBe(60_000 * 32);
   });
   it('caps at 1 day', () => {
-    expect(backoffMs(20)).toBe(86_400_000);
+    expect(idRetryBackoffMs(20)).toBe(86_400_000);
   });
-  it('skip retry when last_attempt_at is within backoff window', () => {
-    const now = Date.now();
-    const lastAttempt = now - 30_000;
-    const attempts = 0;
-    const ready = now - lastAttempt >= backoffMs(attempts);
-    expect(ready).toBe(false);
+
+  const now = Date.parse('2026-06-01T12:00:00Z');
+  const ago = (ms: number) => new Date(now - ms).toISOString();
+
+  it('skips a retry still inside its backoff window', () => {
+    expect(idRetryDue(0, ago(30_000), now)).toBe(false);
+    expect(idRetryDue(1, ago(119_000), now)).toBe(false);
   });
-  it('allows retry when backoff window elapsed', () => {
-    const now = Date.now();
-    const lastAttempt = now - 120_000;
-    const attempts = 0;
-    const ready = now - lastAttempt >= backoffMs(attempts);
-    expect(ready).toBe(true);
+  it('allows a retry once the window has elapsed', () => {
+    expect(idRetryDue(0, ago(60_000), now)).toBe(true);
+    expect(idRetryDue(1, ago(120_000), now)).toBe(true);
+  });
+  it('retries a row that was never attempted', () => {
+    expect(idRetryDue(0, undefined, now)).toBe(true);
   });
 });
