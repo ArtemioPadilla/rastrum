@@ -24,6 +24,7 @@ const NON_REGISTRY_SOURCES: Record<string, string> = {
   claude_sonnet: 'server cascade and claude plugin model variant',
   onnx_offline: 'legacy on-device source; rows may exist',
   phi_vision: 'legacy id of webllm_phi35_vision; rows may exist',
+  speciesnet_distilled: 'removed on-device plugin; kept so any existing rows stay valid',
   bedrock: 'M32 provider kind (server-side)',
   openai: 'M32 provider kind (server-side)',
   azure_openai: 'M32 provider kind (server-side)',
@@ -64,7 +65,7 @@ const CHECK = new Set(checkList);
 describe('identifications.source parity', () => {
   it('parses the inputs (sanity)', () => {
     expect(checkList.length).toBeGreaterThanOrEqual(10);
-    expect(pluginIds.length).toBeGreaterThanOrEqual(8);
+    expect(pluginIds.length).toBeGreaterThanOrEqual(7);
   });
 
   it('CHECK, CREATE TABLE and the RPC mirror list are the same set', () => {

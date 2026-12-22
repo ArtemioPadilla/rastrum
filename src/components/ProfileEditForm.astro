@@ -29,11 +29,6 @@ const sectionLabels = {
   experimental_warning: pip.experimental_warning,
 };
 
-// SpeciesNet on-device card is only meaningful once the operator hosts the
-// model artifact and points PUBLIC_SPECIESNET_WEIGHTS_URL at it. Until then
-// the plugin returns `model_not_bundled` from isAvailable(); hide the static
-// download card entirely so the AI tab doesn't show an unreachable affordance.
-const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 ---
 
 <div class="max-w-2xl mx-auto" id="profile-edit-root" data-save-error={tr.common.save_error} data-action-error={tr.common.action_error} data-download-cancelled={tr.common.download_cancelled} data-download-no-webgpu={tr.common.download_no_webgpu} data-download-no-storage={tr.common.download_no_storage} data-download-unavailable={tr.common.download_unavailable}>
@@ -1360,103 +1355,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
   refreshOnnxBase().catch(() => {});
 
-  // ── SpeciesNet (on-device species classifier) — same shape as EfficientNet (#585) ──
-  const snDownloadBtn = document.getElementById('speciesnet-download') as HTMLButtonElement | null;
-  const snDeleteBtn   = document.getElementById('speciesnet-delete')   as HTMLButtonElement | null;
-  const snStatus      = document.getElementById('speciesnet-status');
-  const snProgress    = document.getElementById('speciesnet-progress');
-  const snUrlMissing  = document.getElementById('speciesnet-url-missing');
-  const snLabel       = snDownloadBtn?.querySelector('[data-snlabel]') as HTMLElement | null;
-  const SN_DEFAULT_LABEL = snLabel?.textContent ?? '';
-  const SN_REDOWNLOAD_LABEL = isEsLang ? 'Volver a descargar' : 'Re-download';
-
-  let snLib: typeof import('../lib/identifiers/speciesnet-cache') | null = null;
-  async function getSnLib() {
-    if (!snLib) snLib = await import('../lib/identifiers/speciesnet-cache');
-    return snLib;
-  }
-
-  async function refreshSpeciesNet() {
-    if (!snDownloadBtn || !snDeleteBtn || !snStatus || !snLabel) return;
-    const lib = await getSnLib().catch(() => null);
-    if (!lib) return;
-    const baseUrl = lib.getSpeciesNetWeightsUrl();
-    if (!baseUrl) {
-      snUrlMissing?.classList.remove('hidden');
-      snDownloadBtn.disabled = true;
-    } else {
-      snUrlMissing?.classList.add('hidden');
-      snDownloadBtn.disabled = false;
-    }
-    const status = await lib.getSpeciesNetCacheStatus();
-    if (status.modelCached) {
-      snStatus.textContent = `${tr('Cached on this device','Guardado en este dispositivo')} · ${bytesHuman(status.approxBytes)}`;
-      snLabel.textContent = SN_REDOWNLOAD_LABEL;
-      snDeleteBtn.classList.remove('hidden');
-    } else {
-      snStatus.textContent = `${tr('Not downloaded','No descargado')} · ~100 MB`;
-      snLabel.textContent = SN_DEFAULT_LABEL;
-      snDeleteBtn.classList.add('hidden');
-    }
-  }
-
-  snDownloadBtn?.addEventListener('click', async () => {
-    if (!snDownloadBtn) return;
-    const ok = await confirmDialog({
-      title: tr('Download SpeciesNet?','¿Descargar SpeciesNet?'),
-      bodyHtml: `
-        <p><strong>${tr('Size','Tamaño')}:</strong> ~100 MB</p>
-        <ul class="list-disc pl-4 space-y-1 text-zinc-600 dark:text-zinc-400">
-          <li>${tr('Pairs with MegaDetector — detector finds animals, SpeciesNet identifies the species.','Se complementa con MegaDetector — el detector encuentra animales, SpeciesNet identifica la especie.')}</li>
-          <li>${tr('Runs entirely on this device after download.','Se ejecuta totalmente en este dispositivo tras la descarga.')}</li>
-        </ul>
-      `,
-      okLabel: tr('Download','Descargar'),
-    });
-    if (!ok) return;
-    downloadingPlugins.add('speciesnet_distilled');
-    await paintRegistry();
-    try {
-      const lib = await getSnLib();
-      const aiLib = await getLib();
-      const snController = new AbortController();
-      aiLib.registerDownloadController('speciesnet_distilled', snController);
-      await lib.downloadSpeciesNetWeights((p) => {
-        const prog = document.getElementById('speciesnet-progress');
-        if (prog) prog.textContent = `${Math.round((p.progress ?? 0) * 100)}%  ${p.text ?? ''}`;
-      }, snController.signal);
-    } catch (e) {
-      const st = document.getElementById('speciesnet-status');
-      if (st) st.textContent = downloadFailed('model download', e);
-    } finally {
-      downloadingPlugins.delete('speciesnet_distilled');
-      await paintRegistry();
-    }
-  });
-
-  // Cancel button for SpeciesNet — re-bound on each wireOnDeviceControls call; appears in DOM only while downloading.
-  const snCancelBtn = document.getElementById('speciesnet-cancel') as HTMLButtonElement | null;
-  snCancelBtn?.addEventListener('click', async () => {
-    const lib = await getLib();
-    await lib.cancelModelDownload('speciesnet_distilled');
-    downloadingPlugins.delete('speciesnet_distilled');
-    await paintRegistry();
-  });
-
-  snDeleteBtn?.addEventListener('click', async () => {
-    const ok = await confirmDialog({
-      title: tr('Delete SpeciesNet from this device?','¿Borrar SpeciesNet de este dispositivo?'),
-      bodyHtml: `<p>${tr("This frees ~100 MB. You can re-download anytime.","Libera ~100 MB. Puedes volver a descargarlo en cualquier momento.")}</p>`,
-      okLabel: tr('Delete','Borrar'),
-    });
-    if (!ok) return;
-    const lib = await getSnLib();
-    await lib.clearSpeciesNetCache();
-    await refreshSpeciesNet();
-  });
-
-  refreshSpeciesNet().catch(() => {});
-
   // ── Offline maps (pmtiles, Mexico zoom 0–10) ──
   const pmDownloadBtn = document.getElementById('pmtiles-download') as HTMLButtonElement | null;
   const pmDeleteBtn   = document.getElementById('pmtiles-delete')   as HTMLButtonElement | null;
@@ -1642,7 +1540,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       birdnet_lite: 'BirdNET-Lite-v2.4',
       onnx_efficientnet_lite0: 'efficientnet-lite0',
       camera_trap_megadetector: 'megadetector-v5a',
-      speciesnet_distilled: 'speciesnet-v1',
     };
 
     const [availabilities, cacheStatuses, sponsorship] = await Promise.all([
