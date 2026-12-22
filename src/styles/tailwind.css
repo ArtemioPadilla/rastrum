@@ -24,11 +24,15 @@
    */
   .toast-offset {
     bottom: calc(6.5rem + env(safe-area-inset-bottom));
+    /* As wide as its text, up to the cap: centred with left: 50%, an auto
+       width would only get the half of the screen right of the centre. */
+    width: max-content;
     max-width: calc(100vw - 10rem);
   }
   @media (min-width: 640px) {
     .toast-offset {
       bottom: 1rem;
+      width: auto;
       max-width: none;
     }
   }

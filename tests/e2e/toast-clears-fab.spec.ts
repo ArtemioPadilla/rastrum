@@ -36,4 +36,6 @@ test('a long toast stays clear of the round buttons on the right at 390 px', asy
   const box = (await page.locator('#e2e-toast').boundingBox())!;
   // The report and share buttons sit 1rem from the edge and are up to 3.5rem wide.
   expect(box.x + box.width).toBeLessThanOrEqual(390 - 4.5 * 16);
+  // ...and it still gets the whole width up to them (100vw - 10rem), not half the screen.
+  expect(box.width).toBeGreaterThanOrEqual(390 - 10 * 16 - 1);
 });
