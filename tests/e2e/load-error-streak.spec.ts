@@ -2,7 +2,7 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from './fixtures/auth';
 
 // Streak card: a failed read is the load error, not "turn on streaks" or
-// "0 days"; and turning streaks on never writes settings it couldn't read.
+// "0 days"; and turning streaks on changes nothing but that.
 // On the profile page the card sits in a hidden wrapper (its data is used
 // elsewhere), so these check its state, not what is on screen.
 
@@ -56,18 +56,27 @@ test('a failed streak read is not "0 days"', async ({ authedPage: page }) => {
   await expect(card(page).locator('.streak-display')).toHaveClass(/\bhidden\b/);
 });
 
-test('turning streaks on writes nothing when the current settings could not be read', async ({ authedPage: page }) => {
-  const writes: string[] = [];
+test('turning streaks on writes only that, for a person whose profile is private', async ({ authedPage: page }) => {
+  const writes: unknown[] = [];
+  const reads: string[] = [];
   await mock(page, (url, method) => {
     const sel = url.searchParams.get('select') ?? '';
-    if (url.pathname === '/rest/v1/users' && method === 'PATCH') { writes.push(url.search); return []; }
+    if (url.pathname === '/rest/v1/users' && method === 'PATCH') { writes.push('PATCH'); return []; }
+    if (url.pathname === '/rest/v1/users') reads.push(sel);
     if (url.pathname === '/rest/v1/users' && sel === 'gamification_opt_in') return [{ gamification_opt_in: false }];
-    if (url.pathname === '/rest/v1/users' && sel === 'profile_privacy') return 'fail';
+    if (url.pathname === '/rest/v1/users' && sel.includes('profile_privacy')) {
+      return [{ profile_public: false, profile_privacy: { profile: 'private', observation_map: 'private' } }];
+    }
     return [];
   });
+  const patch = page.waitForRequest((r) => r.method() === 'PATCH' && new URL(r.url()).pathname === '/rest/v1/users');
   await page.goto('/en/profile/');
   await expect(card(page).locator('.streak-enable')).toHaveClass(shown);
   await card(page).locator('.streak-enable-btn').evaluate((el: HTMLElement) => el.click());
-  await expect(card(page).locator('.streak-enable-error')).toHaveClass(shown);
-  expect(writes).toEqual([]);
+  expect((await patch).postDataJSON()).toEqual({ gamification_opt_in: true });
+  await expect(card(page).locator('.streak-enable')).toHaveClass(/\bhidden\b/);
+  expect(writes).toHaveLength(1);
+  // The card never reads the privacy settings it has no business changing
+  // (the page's own profile read is a different, wider select).
+  expect(reads).not.toContain('profile_privacy');
 });
