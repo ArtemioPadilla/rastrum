@@ -11,6 +11,7 @@
 import { getDB, type ObservationRecord } from './db';
 import { getSupabase, getCachedSession, getCachedUser } from './supabase';
 import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './upload';
+import { withoutLocation } from './media-location';
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
@@ -56,6 +57,8 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         // Resize failed (older browser?) — fall back to the original blob
       }
     }
+    // The canvas drops all metadata; originals (HEIC, video) keep theirs.
+    if (payload === b.blob) payload = await withoutLocation(b.blob);
     const ext = mime === 'image/jpeg' ? '.jpg' : '';
     const key = `observations/${record.id}/${b.id}${ext}`;
     let url: string;
