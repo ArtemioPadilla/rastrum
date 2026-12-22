@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 // compiler, typescript/ast has the node guards.
 import { API, ScriptKind } from 'typescript/sync';
 import * as is from 'typescript/ast/is';
-import { NodeFlags } from 'typescript/ast';
+import { NodeFlags, SyntaxKind } from 'typescript/ast';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -132,6 +132,31 @@ function stringValue(node, consts) {
   return undefined;
 }
 
+/** Marks a part of a string the source builds at run time. */
+export const HOLE = '\u0001';
+
+/**
+ * A string built from literals, consts, template spans and `+`, with each part
+ * that cannot be read statically replaced by HOLE (so a filter's structure can
+ * be checked even when its values come from the user).
+ */
+function stringWithHoles(node, consts) {
+  if (!node) return HOLE;
+  const known = stringValue(node, consts);
+  if (known !== undefined) return known;
+  if (ts.isParenthesizedExpression(node)) return stringWithHoles(node.expression, consts);
+  if (ts.isAsExpression(node)) return stringWithHoles(node.expression, consts);
+  if (ts.isTemplateExpression(node)) {
+    let out = node.head.text;
+    for (const span of node.templateSpans) out += stringWithHoles(span.expression, consts) + span.literal.text;
+    return out;
+  }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken) {
+    return stringWithHoles(node.left, consts) + stringWithHoles(node.right, consts);
+  }
+  return HOLE;
+}
+
 /**
  * const X = 'a, b' / `a, b` / ['a','b'].join(', ') declared in the same source.
  * Only a `const` whose name is bound nowhere else in the file is folded, so
@@ -227,12 +252,18 @@ export function extractCalls(code, fileName, lineOffset = 1) {
 function extractFrom(sf, lineOffset) {
   const consts = collectConsts(sf);
   const roots = new Map(); // root call node -> record
+  const unlinked = [];
   const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + lineOffset;
 
   const visit = (n) => {
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
       const method = n.expression.name.text;
       const root = rootOf(n);
+      // .or() on a query kept in a variable (q = q.or(...)): its table is not
+      // in this chain, so it is recorded as one that cannot be read.
+      if (!root && method === 'or' && n.arguments.length >= 1) {
+        unlinked.push({ kind: 'table', target: undefined, line: lineOf(n), unresolved: 'or() on a query built elsewhere', ops: [{ method: 'or', line: lineOf(n), expr: HOLE }] });
+      }
       if (root) {
         let rec = roots.get(root);
         if (!rec) {
@@ -275,6 +306,11 @@ function extractFrom(sf, lineOffset) {
             const c = stringValue(n.arguments[0], consts);
             if (c !== undefined) op.column = c;
             if (method === 'order' || method === 'not' || method === 'filter') op.filterKind = method;
+          } else if (method === 'or') {
+            op.expr = stringWithHoles(n.arguments[0], consts);
+            const opts = objectShape(n.arguments[1], consts);
+            const ref = opts?.keys.get('referencedTable') ?? opts?.keys.get('foreignTable');
+            if (opts?.keys.has('referencedTable') || opts?.keys.has('foreignTable')) op.referencedTable = ref ?? HOLE;
           } else if (method === 'match') {
             const shape = objectShape(n.arguments[0], consts);
             if (shape) op.columns = [...shape.keys.keys()];
@@ -290,7 +326,80 @@ function extractFrom(sf, lineOffset) {
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return [...roots.values()].filter(Boolean).map((r) => ({ ...r, ops: r.ops.sort((a, b) => a.line - b.line) }));
+  return [...[...roots.values()].filter(Boolean), ...unlinked].map((r) => ({ ...r, ops: r.ops.sort((a, b) => a.line - b.line) }));
+}
+
+// ─────────────────────────── or() logic trees ───────────────────────────
+
+const OR_OPERATORS = new Set([
+  'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike', 'match', 'imatch', 'is', 'isdistinct', 'in',
+  'cs', 'cd', 'ov', 'sl', 'sr', 'nxr', 'nxl', 'adj', 'fts', 'plfts', 'phfts', 'wfts',
+]);
+
+/** Split at commas outside parentheses, braces and double quotes. */
+function splitLogic(s) {
+  const out = []; let depth = 0, quoted = false, cur = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\' && quoted) { cur += ch + (s[i + 1] ?? ''); i++; continue; }
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && (ch === '(' || ch === '{')) depth++;
+    else if (!quoted && (ch === ')' || ch === '}')) depth--;
+    if (ch === ',' && depth === 0 && !quoted) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return { parts: out, balanced: depth === 0 && !quoted };
+}
+
+/**
+ * Parse a PostgREST logic tree as supabase-js .or() sends it: branches
+ * `column.[not.]operator.value` and nested `[not.]and(...)` / `or(...)`.
+ * Returns the columns named, the errors PostgREST would answer 400 to (a
+ * cast or a malformed branch), and the branches whose column or operator is
+ * built at run time (HOLE) and so cannot be judged.
+ */
+export function parseLogicTree(expr) {
+  const columns = [], errors = [];
+  let unresolved = 0;
+  const walk = (text) => {
+    const { parts, balanced } = splitLogic(text);
+    if (!balanced) { errors.push(`unbalanced parentheses or quotes in "${text}"`); return; }
+    for (const raw of parts) {
+      const part = raw.trim();
+      if (!part) { errors.push('empty branch'); continue; }
+      const nested = /^(?:not\.)?(and|or)\((.*)\)$/s.exec(part);
+      if (nested) { walk(nested[2]); continue; }
+      const dot = part.indexOf('.');
+      if (dot <= 0) { if (part.includes(HOLE)) unresolved++; else errors.push(`branch "${part}" has no operator`); continue; }
+      const column = part.slice(0, dot);
+      let rest = part.slice(dot + 1);
+      if (column.includes(HOLE)) { unresolved++; continue; }
+      if (column.includes('::')) { errors.push(`cast in "${column}": or() filters cannot cast a column`); continue; }
+      if (!/^[A-Za-z_]\w*(->>?[\w'"-]+)*$/.test(column)) { errors.push(`"${column}" is not a column`); continue; }
+      if (rest.startsWith('not.')) rest = rest.slice(4);
+      const opDot = rest.indexOf('.');
+      // like(any)/like(all), fts(english)/plfts(spanish): the modifier is not the operator.
+      const op = (opDot < 0 ? rest : rest.slice(0, opDot)).replace(/\([^)]*\)$/, '');
+      if (op.includes(HOLE)) { unresolved++; continue; }
+      if (!OR_OPERATORS.has(op) || opDot < 0) { errors.push(`"${part}" has no known operator`); continue; }
+      columns.push(column.split(/->>?/)[0]);
+    }
+  };
+  if (expr === HOLE) unresolved++;
+  else walk(expr);
+  return { columns, errors, unresolved };
+}
+
+/** or() expressions in these calls whose structure is built at run time. */
+export function unresolvedOrCount(calls) {
+  let n = 0;
+  for (const c of calls) for (const op of c.ops) {
+    if (op.method !== 'or') continue;
+    if (op.referencedTable === HOLE) { n++; continue; }
+    n += parseLogicTree(op.expr).unresolved;
+  }
+  return n;
 }
 
 // ─────────────────────────── select-list parsing ───────────────────────────
@@ -444,6 +553,21 @@ export function checkCall(call, catalog, file, unresolved = []) {
     }
     for (const c of op.columns ?? []) {
       if (!rel.columns?.[c]) out.push({ ...ctx, code: 'unknown-column', detail: `${call.target}.${c} (match)` });
+    }
+    if (op.method === 'or') {
+      const tree = parseLogicTree(op.expr);
+      for (const e of tree.errors) out.push({ ...ctx, code: 'or-filter', detail: `${call.target}: ${e}` });
+      if (tree.unresolved) unresolved.push(`${file}:${op.line} ${call.target}: or() built at run time`);
+      // On a referenced (embedded) table the columns are that table's.
+      const onRel = op.referencedTable === undefined ? rel : catalog.relations[op.referencedTable];
+      if (op.referencedTable !== undefined && !onRel) {
+        unresolved.push(`${file}:${op.line} ${call.target}: or() on referenced table ${op.referencedTable === HOLE ? '(run time)' : op.referencedTable}`);
+      } else {
+        const name = op.referencedTable ?? call.target;
+        for (const col of tree.columns) {
+          if (!onRel.columns?.[col]) out.push({ ...ctx, code: 'unknown-column', detail: `${name}.${col} (or)` });
+        }
+      }
     }
     if (op.row) {
       if (op.row.spread) unresolved.push(`${file}:${op.line} ${call.target}: ${op.method} row has a spread`);

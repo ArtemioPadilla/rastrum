@@ -96,6 +96,7 @@ const customLabel = tr.console.quick_reason_custom;
 </div>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   type OpenDetail = { id: string; title: string; action: string; payload: unknown };
 
   // PR14: must mirror IRREVERSIBLE_OPS in supabase/functions/admin/_shared/irreversible.ts.
@@ -189,7 +190,7 @@ const customLabel = tr.console.quick_reason_custom;
     const reason = (reasonEl?.value ?? '').trim();
     if (reason.length < 5) {
       if (errorEl) {
-        errorEl.textContent = 'Reason must be at least 5 characters.';
+        errorEl.textContent = consoleText('reasonMinChars');
         errorEl.classList.remove('hidden');
       }
       return;
@@ -231,7 +232,7 @@ const customLabel = tr.console.quick_reason_custom;
       const supabase = getSupabase();
       const session = await getCachedSession();
       if (!session?.access_token) {
-        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: root.id, ok: false, error: 'Session expired.' } }));
+        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: root.id, ok: false, error: consoleText('sessionExpired') } }));
         return;
       }
       // Resolve a stable target descriptor from the underlying payload.
@@ -298,7 +299,7 @@ const customLabel = tr.console.quick_reason_custom;
       root.classList.add('hidden');
     } else {
       if (errorEl) {
-        errorEl.textContent = error ?? 'Action failed.';
+        errorEl.textContent = error ?? consoleText('actionFailed');
         errorEl.classList.remove('hidden');
       }
     }

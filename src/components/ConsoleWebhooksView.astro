@@ -81,6 +81,11 @@ const eventKeys: Array<keyof typeof wEvents> = [
   data-label-deliv-filter-failed={wDelivFilters.failed}
   data-label-deliv-filter-pending={wDelivFilters.pending}
   data-label-deliv-status-pending={wDelivStatusPending}
+  data-label-enabled-on={wNs?.enabledOn as string}
+  data-label-enabled-off={wNs?.enabledOff as string}
+  data-label-deliveries-loading={wNs?.deliveriesLoading as string}
+  data-label-select-event={wNs?.selectEvent as string}
+  data-label-in-flight={wNs?.inFlight as string}
   data-label-deliv-replay-last={wDelivReplayLast}
   data-label-deliv-replay-confirm={wDelivReplayConfirmReason}
   data-label-deliv-replay-done-tmpl={wDelivReplayDoneTmpl}
@@ -156,7 +161,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
 
     <!-- List -->
     <div>
-      <h2 class="text-sm font-semibold mb-2">Webhooks</h2>
+      <h2 class="text-sm font-semibold mb-2">{wNs?.listHeading as string}</h2>
       <div id="webhooks-loading" class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300 italic">
         <svg class="animate-spin h-4 w-4 text-zinc-600 dark:text-zinc-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -246,6 +251,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
 />
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -355,7 +361,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
   function renderDrilldown(webhookId: string): string {
     const state = drilldown.get(webhookId);
     if (!state) {
-      return `<tr id="drilldown-${esc(webhookId)}"><td colspan="6" class="px-3 py-3 bg-zinc-50/60 dark:bg-zinc-900/40 text-xs text-zinc-600 dark:text-zinc-300 italic">Loading deliveries…</td></tr>`;
+      return `<tr id="drilldown-${esc(webhookId)}"><td colspan="6" class="px-3 py-3 bg-zinc-50/60 dark:bg-zinc-900/40 text-xs text-zinc-600 dark:text-zinc-300 italic">${esc(sectionEl?.dataset.labelDeliveriesLoading ?? '')}</td></tr>`;
     }
     const filtered = state.perWebhookRows.filter(d => deliveryMatchesFilter(d, state.filter));
     const hasReplayable = state.perWebhookRows.length > 0;
@@ -450,8 +456,8 @@ const eventKeys: Array<keyof typeof wEvents> = [
     tbody.innerHTML = allWebhooks.map(w => {
       const eventsTxt = w.events.join(', ');
       const enabledPill = w.enabled
-        ? '<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300">on</span>'
-        : '<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">off</span>';
+        ? `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300">${esc(sectionEl?.dataset.labelEnabledOn ?? '')}</span>`
+        : `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">${esc(sectionEl?.dataset.labelEnabledOff ?? '')}</span>`;
       const isExpanded = expanded.has(w.id);
       const deliveriesLabel = isExpanded ? labelHideDeliveries : labelDeliveries;
       const mainRow = `
@@ -574,11 +580,11 @@ const eventKeys: Array<keyof typeof wEvents> = [
     });
     const errEl = document.getElementById('webhook-create-error');
     if (events.length === 0) {
-      if (errEl) { errEl.textContent = 'Select at least one event.'; errEl.classList.remove('hidden'); }
+      if (errEl) { errEl.textContent = sectionEl?.dataset.labelSelectEvent ?? ''; errEl.classList.remove('hidden'); }
       return;
     }
     if (reasonEl.value.trim().length < 5) {
-      if (errEl) { errEl.textContent = 'Reason must be at least 5 characters.'; errEl.classList.remove('hidden'); }
+      if (errEl) { errEl.textContent = consoleText('reasonMinChars'); errEl.classList.remove('hidden'); }
       return;
     }
     if (errEl) errEl.classList.add('hidden');
@@ -765,11 +771,11 @@ const eventKeys: Array<keyof typeof wEvents> = [
     ) return;
 
     if (!jwt) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
     if (reconcileInFlight) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Another action is in flight.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: sectionEl?.dataset.labelInFlight ?? '' } }));
       return;
     }
 

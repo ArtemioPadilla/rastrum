@@ -489,7 +489,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     // Own row, public and private columns (get_my_profile()).
     const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
-    if (!profile) { blockSave(); return; }
+    // Saving writes the name back: an unread name would be blanked.
+    if (!profile || (profile as { display_name_unread?: boolean }).display_name_unread) { blockSave(); return; }
 
     (form.elements.namedItem('username') as HTMLInputElement).value = profile.username ?? '';
     (form.elements.namedItem('display_name') as HTMLInputElement).value = profile.display_name ?? '';

@@ -8,6 +8,8 @@
  * QR codes are generated via https://api.qrserver.com (no npm dep).
  * Schema: public.pits (see docs/specs/infra/supabase-schema.sql)
  */
+import LoadError from './LoadError.astro';
+
 interface Props {
   lang: 'en' | 'es';
 }
@@ -66,6 +68,8 @@ const copy = {
       {copy.createBtn}
     </button>
   </div>
+
+  <LoadError id="pits-load-error" lang={lang} class="mb-4" />
 
   <!-- PITs list -->
   <div
@@ -195,6 +199,7 @@ const copy = {
   import { errorMessage } from '../lib/error-message';
   import {getCachedUser, getSupabase} from '../lib/supabase';
   import { pitLink, qrImageUrl, slugifyPitName } from '../lib/pits';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('pits-view-root')!;
   const lang = root.dataset.lang ?? 'en';
@@ -260,13 +265,17 @@ const copy = {
   // ---- Load PITs ----
   async function loadPits(): Promise<void> {
     const pitsList = document.getElementById('pits-list')!;
+    const loadErr = document.getElementById('pits-load-error');
+    hideLoadError(loadErr);
     try {
       const sb = getSupabase();
-      const { data: pits } = await sb
+      const { data: pits, error } = await sb
         .from('pits')
         .select('id,slug,name,lat,lng,qr_payload,trail_id')
         .order('created_at', { ascending: false })
         .limit(50);
+      // A failed read is not "no PITs yet".
+      if (error) throw error;
 
       document.getElementById('pits-loading')?.remove();
 
@@ -276,8 +285,9 @@ const copy = {
         pitsList.innerHTML = pits.map(makePitCard).join('');
       }
     } catch (err) {
-      console.error('[PITsView] load error', err);
+      logLoadFailure('PITs', err);
       document.getElementById('pits-loading')?.remove();
+      showLoadError(loadErr, loadPits);
     }
   }
 

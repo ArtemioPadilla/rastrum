@@ -135,7 +135,7 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
-  import { withMemberNames } from '../lib/member-name';
+  import { memberNames, withMemberNames } from '../lib/member-name';
   import { getMyProfile } from '../lib/my-profile';
   import { buildGreeting } from '../lib/home-greeting';
   import { loadStreak } from '../lib/home-loaders';
@@ -617,15 +617,20 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
       return;
     }
 
-    const { data: profile, error: profileErr } = await supabase
-      .from('users')
-      .select('display_name, username')
-      .eq('id', user.id)
-      .maybeSingle<{ display_name: string | null; username: string | null }>();
+    // The name from member_name() (a member always gets their own); no
+    // profile row yet: the greeting goes without one.
+    const [{ data: profile, error: profileErr }, names] = await Promise.all([
+      supabase
+        .from('users')
+        .select('username')
+        .eq('id', user.id)
+        .maybeSingle<{ username: string | null }>(),
+      memberNames([user.id]),
+    ]);
     // The greeting just goes without a name.
     if (profileErr) logLoadFailure('greeting name', profileErr);
 
-    const displayName = profile?.display_name ?? profile?.username ?? null;
+    const displayName = names.get(user.id) ?? profile?.username ?? null;
 
     root.classList.remove('hidden');
     const greetingEl = root.querySelector<HTMLElement>('.hw-greeting-text');

@@ -42,11 +42,11 @@ const labels = {
   title={labels.title}
   description={labels.description}
   filters={[
-    { key: 'taxon',  kind: 'text',   label: labels.filterTaxon,  placeholder: 'uuid' },
+    { key: 'taxon',  kind: 'text',   label: labels.filterTaxon,  placeholder: 'id' },
     { key: 'action', kind: 'select', label: labels.filterAction, options: [
       { value: 'taxon_conservation_set', label: labels.actConservation },
     ] },
-    { key: 'actor',  kind: 'text',   label: labels.filterActor, placeholder: 'uuid or @username' },
+    { key: 'actor',  kind: 'text',   label: labels.filterActor, placeholder: 'user' },
     { key: 'from',   kind: 'date',   label: labels.filterFrom },
   ]}
   columns={[
@@ -58,13 +58,14 @@ const labels = {
   ]}
 />
 
-<div id="txc-config" class="hidden" data-lang={lang} data-act-conservation={labels.actConservation}></div>
+<div id="txc-config" class="hidden" data-lang={lang} data-act-conservation={labels.actConservation} data-reason={tr.console.audit_reason_label} data-before={tr.console.audit_before} data-after={tr.console.audit_after}></div>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     renderUserPill,
@@ -113,7 +114,6 @@ const labels = {
   const filters: FilterSpec[] = [
     {
       key: 'taxon',
-      label: 'Taxon',
       kind: 'text',
       apply: (q: SupabaseQuery, v: string): SupabaseQuery | null => {
         return isUuid(v) ? q.eq('target_id', v) : null;
@@ -121,20 +121,18 @@ const labels = {
     },
     {
       key: 'action',
-      label: 'Action',
       kind: 'select',
       apply: filterPredicates.eq('op'),
     },
     {
       key: 'actor',
-      label: 'Actor',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
         return { q: id ? q.eq('actor_id', id) : null };
       },
     },
-    { key: 'from', label: 'From', kind: 'date', apply: filterPredicates.gteDate('created_at') },
+    { key: 'from', kind: 'date', apply: filterPredicates.gteDate('created_at') },
   ];
 
   const ACTION_PILL_COLOURS: Record<string, string> = {
@@ -144,19 +142,16 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'taxon',
-      label: 'Taxon',
       render: (r, ctx: RenderContext) =>
         r.target_id && isUuid(r.target_id) ? renderTaxonPill(r.target_id, null, ctx) : '<span class="text-zinc-600 dark:text-zinc-400">—</span>',
     },
     {
       key: 'op',
-      label: 'Action',
       render: r => {
         const cls = ACTION_PILL_COLOURS[r.op] ?? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
         return `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${cls}">${escapeHtml(r.op)}</span>`;
@@ -164,12 +159,10 @@ const labels = {
     },
     {
       key: 'actor',
-      label: 'Actor',
       render: (r, ctx: RenderContext) => renderUserPill(r.actor_id, ctx),
     },
     {
       key: 'diff',
-      label: 'Diff',
       cellClass: 'max-w-[260px]',
       render: r => {
         const before = r.before ? JSON.stringify(r.before) : '—';
@@ -184,14 +177,14 @@ const labels = {
     const before = r.before ? JSON.stringify(r.before, null, 2) : 'null';
     const after = r.after ? JSON.stringify(r.after, null, 2) : 'null';
     return `<div class="space-y-2 text-[11px]">
-      <p><span class="font-medium text-zinc-700 dark:text-zinc-300">reason:</span> ${escapeHtml(r.reason)}</p>
+      <p><span class="font-medium text-zinc-700 dark:text-zinc-300">${escapeHtml(cfgEl?.dataset.reason ?? '')}</span> ${escapeHtml(r.reason)}</p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">before</p>
+          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">${escapeHtml(cfgEl?.dataset.before ?? '')}</p>
           <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(before)}</pre>
         </div>
         <div>
-          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">after</p>
+          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">${escapeHtml(cfgEl?.dataset.after ?? '')}</p>
           <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(after)}</pre>
         </div>
       </div>
@@ -233,12 +226,5 @@ const labels = {
     await browser.init();
   }
 
-  init().catch(err => {
-    document.getElementById('txc-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('txc-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('txc', err));
 </script>

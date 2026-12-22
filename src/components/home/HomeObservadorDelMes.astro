@@ -8,6 +8,7 @@
  * Issue #748.
  */
 import type { Locale } from '../../i18n/utils';
+import LoadError from '../LoadError.astro';
 
 interface Props {
   lang: Locale;
@@ -69,6 +70,8 @@ const isEs = lang === 'es';
     </div>
   </div>
 
+  <LoadError id="odm-load-error" lang={lang} />
+
   <!-- Empty state (no featured user this month) -->
   <p id="odm-empty" class="hidden text-xs text-zinc-600 dark:text-zinc-400">
     {isEs ? 'Próximamente…' : 'Coming soon…'}
@@ -78,6 +81,7 @@ const isEs = lang === 'es';
 <script>
   import { getSupabase } from '../../lib/supabase';
   import { memberNames } from '../../lib/member-name';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../../lib/load-error';
   import {
     featuredMonthDate, featuredMonthRange, featuredProfileHref, featuredDisplayName,
     featuredObsCountLabel, topSpecies, type FeaturedObsRow,
@@ -100,16 +104,18 @@ const isEs = lang === 'es';
   const content  = document.getElementById('odm-content');
   const empty    = document.getElementById('odm-empty');
   const lang     = section?.dataset.lang ?? 'es';
+  const loadErr  = document.getElementById('odm-load-error');
 
   async function load() {
     if (!section) return;
     const supabase = getSupabase();
+    hideLoadError(loadErr);
 
     // Fetch the current month's featured observer
     const today = new Date();
     const monthDate = featuredMonthDate(today);
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('featured_observers')
       .select(`
         month_date, user_id, headline_es, headline_en,
@@ -117,6 +123,8 @@ const isEs = lang === 'es';
       `)
       .eq('month_date', monthDate)
       .maybeSingle<FeaturedObserver>();
+    // A failed read is not "coming soon".
+    if (error) throw error;
 
     skeleton?.classList.add('hidden');
 
@@ -149,13 +157,15 @@ const isEs = lang === 'es';
     // Fetch obs count + top 3 species this month
     const { start: monthStart, end: monthEnd } = featuredMonthRange(today);
 
-    const { data: obsRows } = await supabase
+    const { data: obsRows, error: obsError } = await supabase
       .from('observations')
       .select('identifications(taxa(common_name_es, common_name_en, scientific_name))')
       .eq('observer_id', data.user_id)
       .eq('sync_status', 'synced')
       .gte('observed_at', monthStart)
       .lte('observed_at', monthEnd);
+    // A failed read is not "0 observations this month".
+    if (obsError) throw obsError;
 
     if (obsCountEl) {
       obsCountEl.textContent = featuredObsCountLabel(obsRows?.length ?? 0, lang);
@@ -163,6 +173,7 @@ const isEs = lang === 'es';
 
     // Build top-3 species chips
     if (speciesEl && obsRows) {
+      speciesEl.replaceChildren();
       for (const sci of topSpecies(obsRows as unknown as FeaturedObsRow[])) {
         const chip = document.createElement('span');
         chip.className = 'inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 font-medium italic';
@@ -175,5 +186,18 @@ const isEs = lang === 'es';
     section.classList.remove('hidden');
   }
 
-  void load().catch(console.error);
+  async function run(): Promise<void> {
+    try {
+      await load();
+    } catch (err) {
+      logLoadFailure('observer of the month', err);
+      skeleton?.classList.add('hidden');
+      content?.classList.add('hidden');
+      empty?.classList.add('hidden');
+      section?.classList.remove('hidden');
+      showLoadError(loadErr, run);
+    }
+  }
+
+  void run();
 </script>

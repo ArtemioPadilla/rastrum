@@ -13,7 +13,17 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-6xl">
+<section
+  class="max-w-6xl"
+  data-obs-labels
+  data-title-hide={tr.console.obs_action_hide}
+  data-title-unhide={tr.console.obs_action_unhide}
+  data-title-obscure={tr.console.obs_action_obscure}
+  data-title-license={tr.console.obs_action_license}
+  data-label-hidden-chip={tr.console.obs_hidden_chip}
+  data-label-hidden-by-admin={tr.console.obs_hidden_by_admin}
+  data-label-visible-public={tr.console.obs_visible_public}
+>
   <div id="obs-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
@@ -164,6 +174,7 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { findMemberIds, memberNames, MIN_SEARCH } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { logLoadFailure } from '../lib/load-error';
@@ -194,6 +205,8 @@ const tr = t(lang);
   function effectiveLicense(o: ObsRow): string {
     return o.license ?? o.users?.observer_license ?? 'CC BY 4.0';
   }
+
+  const obsLabels = document.querySelector<HTMLElement>('section[data-obs-labels]')?.dataset ?? {};
 
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
@@ -312,7 +325,7 @@ const tr = t(lang);
       const uname = o.users?.username ? `@${o.users.username}` : (o.users?.display_name ?? '');
       const isSelected = o.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const hiddenChip = o.hidden
-        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">hidden</span>`
+        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(obsLabels.labelHiddenChip ?? '')}</span>`
         : '';
       const obscureChip = o.obscure_level !== 'none'
         ? `<span class="inline-block text-[9px] rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(o.obscure_level)}</span>`
@@ -356,7 +369,7 @@ const tr = t(lang);
     licenseEl.textContent = effectiveLicense(o);
 
     if (o.hidden) {
-      hiddenEl.textContent = 'Hidden by admin';
+      hiddenEl.textContent = obsLabels.labelHiddenByAdmin ?? '';
       hiddenEl.className = 'font-medium text-red-600 dark:text-red-400';
       hideBtn.classList.add('hidden');
       unhideBtn.classList.remove('hidden');
@@ -367,7 +380,7 @@ const tr = t(lang);
         hiddenReasonRow.classList.add('hidden');
       }
     } else {
-      hiddenEl.textContent = 'Visible to public';
+      hiddenEl.textContent = obsLabels.labelVisiblePublic ?? '';
       hiddenEl.className = 'font-medium text-emerald-700 dark:text-emerald-400';
       hideBtn.classList.remove('hidden');
       unhideBtn.classList.add('hidden');
@@ -391,7 +404,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Hide observation',
+          title: obsLabels.titleHide ?? '',
           action: 'observation.hide',
           payload: { observation_id: selectedId },
         },
@@ -406,7 +419,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Unhide observation',
+          title: obsLabels.titleUnhide ?? '',
           action: 'observation.unhide',
           payload: { observation_id: selectedId },
         },
@@ -424,7 +437,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Change privacy level',
+          title: obsLabels.titleObscure ?? '',
           action: 'observation.obscure',
           payload: { observation_id: selectedId, obscure_level: current },
         },
@@ -443,7 +456,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Override license',
+          title: obsLabels.titleLicense ?? '',
           action: 'observation.license_override',
           payload: { observation_id: selectedId, license: current },
         },
@@ -460,7 +473,7 @@ const tr = t(lang);
 
     const session = await getCachedSession();
     if (!session?.access_token) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
 

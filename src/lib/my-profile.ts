@@ -25,6 +25,11 @@ export const MY_PUBLIC_COLUMNS = [
   'hide_from_leaderboards',
 ].join(', ');
 
+/** What load() reads from the table: the public columns but the name. Names
+ *  are read through member_name(), which always gives a member their own, so
+ *  this keeps working once the name is off the table's column grant. */
+export const MY_TABLE_COLUMNS = MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name').join(', ');
+
 /** Columns get_my_profile() returns (besides id). */
 export const MY_PRIVATE_COLUMNS = [
   'created_at', 'updated_at', 'preferred_lang', 'observer_license',
@@ -40,6 +45,9 @@ export interface MyProfile {
   id: string;
   username: string | null;
   display_name: string | null;
+  /** member_name() failed: display_name is unknown, not empty. A form that
+   *  writes the name back must not save. */
+  display_name_unread?: boolean;
   bio: string | null;
   avatar_url: string | null;
   region_primary: string | null;
@@ -90,16 +98,24 @@ let cache: { uid: string; promise: Promise<MyProfile | null> } | null = null;
 
 async function load(uid: string): Promise<MyProfile | null> {
   const sb = getSupabase();
-  const [pub, priv] = await Promise.all([
-    sb.from('users').select(MY_PUBLIC_COLUMNS).eq('id', uid).maybeSingle(),
+  const [pub, priv, name] = await Promise.all([
+    sb.from('users').select(MY_TABLE_COLUMNS).eq('id', uid).maybeSingle(),
     sb.rpc('get_my_profile').maybeSingle(),
+    sb.rpc('member_name', { p_user_id: uid }),
   ]);
   // authenticated may not read these columns from the table: the RPC is the
   // only path (the schema applies the column grants only after checking it
   // works in that database).
+  // No row yet (a new account) is null too: callers fall back to the
+  // session's email or the username. A failed name read leaves the rest.
   if (pub.error || !pub.data || priv.error || !priv.data) return null;
   const privRow = priv.data as Record<string, unknown>;
-  return { ...(pub.data as unknown as Record<string, unknown>), ...privRow, id: uid } as unknown as MyProfile;
+  return {
+    ...(pub.data as unknown as Record<string, unknown>), ...privRow,
+    display_name: name.error ? null : (name.data as string | null) ?? null,
+    ...(name.error ? { display_name_unread: true } : {}),
+    id: uid,
+  } as unknown as MyProfile;
 }
 
 /** The signed-in user's whole row, or null signed out / on error. */

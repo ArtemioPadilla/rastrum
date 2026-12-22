@@ -13,7 +13,23 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-6xl">
+<section
+  class="max-w-6xl"
+  data-role-admin={tr.console.role_admin}
+  data-role-moderator={tr.console.role_moderator}
+  data-role-expert={tr.console.role_expert}
+  data-role-researcher={tr.console.role_researcher}
+  data-label-revoke={tr.console.role_revoke}
+  data-label-loading={tr.console.loading}
+  data-label-observations={tr.console.observations}
+  data-label-research-grade={tr.console.activity_research_grade}
+  data-label-trust-score={tr.console.activity_trust_score}
+  data-label-email-confirmed={tr.console.users_email_confirmed}
+  data-label-identity-dates={tr.console.users_identity_dates}
+  data-label-identity-unavailable={tr.console.users_identity_unavailable}
+  data-title-grant={tr.console.users_grant_title}
+  data-title-revoke={tr.console.users_revoke_title}
+>
   <div id="users-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
@@ -88,10 +104,10 @@ const tr = t(lang);
     <label class="block">
       <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.users_grant_role_label}</span>
       <select id="slideover-role-select" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
-        <option value="admin">Admin</option>
-        <option value="moderator">Moderator</option>
-        <option value="expert">Expert</option>
-        <option value="researcher">Researcher</option>
+        <option value="admin">{tr.console.role_admin}</option>
+        <option value="moderator">{tr.console.role_moderator}</option>
+        <option value="expert">{tr.console.role_expert}</option>
+        <option value="researcher">{tr.console.role_researcher}</option>
       </select>
     </label>
     <label class="block">
@@ -102,6 +118,7 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { findMemberIds, MIN_SEARCH, withMemberNames } from '../lib/member-name';
@@ -129,6 +146,11 @@ const tr = t(lang);
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+  const userLabels = document.querySelector<HTMLElement>('section[data-role-admin]')?.dataset ?? {};
+  const roleLabel = (role: string): string => userLabels[`role${role[0].toUpperCase()}${role.slice(1)}`] ?? role;
+  const loadingRow = (): string =>
+    `<dt class="text-zinc-600 dark:text-zinc-300 col-span-2 text-xs italic">${escHtml(userLabels.labelLoading ?? '')}</dt>`;
+
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
   }
@@ -269,19 +291,19 @@ const tr = t(lang);
       const held = userRoles.includes(role);
       if (held) {
         return `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-700 text-white">
-          ${escHtml(role)}
-          <button data-revoke-role="${escHtml(role)}" data-revoke-uid="${escHtml(userId)}" class="hover:text-red-300 ml-1 leading-none" title="Revoke">&times;</button>
+          ${escHtml(roleLabel(role))}
+          <button data-revoke-role="${escHtml(role)}" data-revoke-uid="${escHtml(userId)}" class="hover:text-red-300 ml-1 leading-none" title="${escHtml(userLabels.labelRevoke ?? '')}" aria-label="${escHtml(userLabels.labelRevoke ?? '')}">&times;</button>
         </span>`;
       }
       return `<button data-grant-role="${escHtml(role)}" data-grant-uid="${escHtml(userId)}" class="px-2.5 py-1 rounded-full text-xs border border-dashed border-zinc-400 dark:border-zinc-600 text-zinc-600 dark:text-zinc-400 hover:border-emerald-600 hover:text-emerald-700 dark:hover:text-emerald-400">
-        + ${escHtml(role)}
+        + ${escHtml(roleLabel(role))}
       </button>`;
     }).join('');
   }
 
   async function loadActivity(userId: string) {
     const dl = document.getElementById('detail-activity')!;
-    dl.innerHTML = '<dt class="text-zinc-600 dark:text-zinc-300 col-span-2 text-xs italic">Loading…</dt>';
+    dl.innerHTML = loadingRow();
 
     try {
       const [obsResult, rgResult, trustResult] = await Promise.all([
@@ -301,9 +323,9 @@ const tr = t(lang);
       const trust = trustResult.error ? null : (trustResult.data as number | null);
 
       dl.innerHTML = `
-        <dt class="text-zinc-600 dark:text-zinc-300">Observations</dt><dd class="font-medium">${obsCount}</dd>
-        <dt class="text-zinc-600 dark:text-zinc-300">Research grade</dt><dd class="font-medium">${rgCount}</dd>
-        ${trust !== null ? `<dt class="text-zinc-600 dark:text-zinc-300">Trust score</dt><dd class="font-medium tabular-nums">${Number(trust).toFixed(0)}</dd>` : ''}
+        <dt class="text-zinc-600 dark:text-zinc-300">${escHtml(userLabels.labelObservations ?? '')}</dt><dd class="font-medium">${obsCount}</dd>
+        <dt class="text-zinc-600 dark:text-zinc-300">${escHtml(userLabels.labelResearchGrade ?? '')}</dt><dd class="font-medium">${rgCount}</dd>
+        ${trust !== null ? `<dt class="text-zinc-600 dark:text-zinc-300">${escHtml(userLabels.labelTrustScore ?? '')}</dt><dd class="font-medium tabular-nums">${Number(trust).toFixed(0)}</dd>` : ''}
       `;
     } catch (err) {
       console.warn('console: loadActivity failed', err);
@@ -316,7 +338,7 @@ const tr = t(lang);
     const section = document.getElementById('detail-identity-section')!;
     const dl = document.getElementById('detail-identity')!;
     section.classList.add('hidden');
-    dl.innerHTML = '<dt class="text-zinc-600 dark:text-zinc-300 col-span-2 text-xs italic">Loading…</dt>';
+    dl.innerHTML = loadingRow();
 
     const session = await getCachedSession();
     if (!session?.access_token) return;
@@ -327,17 +349,17 @@ const tr = t(lang);
       const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString() : '—';
       const emailRow = `
         <dt class="text-zinc-600 dark:text-zinc-300 text-xs">Email</dt>
-        <dd class="text-xs font-mono">${escHtml(result.email ?? '—')}${result.email_confirmed_at ? ` <span class="text-zinc-600 dark:text-zinc-400">(confirmed ${fmtDate(result.email_confirmed_at)})</span>` : ''}</dd>
+        <dd class="text-xs font-mono">${escHtml(result.email ?? '—')}${result.email_confirmed_at ? ` <span class="text-zinc-600 dark:text-zinc-400">${escHtml((userLabels.labelEmailConfirmed ?? '').replace('{date}', fmtDate(result.email_confirmed_at)))}</span>` : ''}</dd>
       `;
       const idRows = (result.identities ?? []).map(i => `
         <dt class="text-zinc-600 dark:text-zinc-300 text-xs pl-2 border-l-2 border-zinc-200 dark:border-zinc-700">${escHtml(i.provider)}</dt>
-        <dd class="text-xs">${escHtml(i.email ?? '—')} · <span class="text-zinc-600 dark:text-zinc-400">added ${fmtDate(i.created_at)} · last sign-in ${fmtDate(i.last_sign_in_at)}</span></dd>
+        <dd class="text-xs">${escHtml(i.email ?? '—')} · <span class="text-zinc-600 dark:text-zinc-400">${escHtml((userLabels.labelIdentityDates ?? '').replace('{added}', fmtDate(i.created_at)).replace('{last}', fmtDate(i.last_sign_in_at)))}</span></dd>
       `).join('');
       dl.innerHTML = emailRow + idRows;
     } catch (err) {
       console.warn('console: loadIdentityDetail failed', err);
       section.classList.remove('hidden');
-      dl.innerHTML = '<dt class="text-zinc-600 dark:text-zinc-400 text-xs col-span-2 italic">Identity info unavailable</dt>';
+      dl.innerHTML = `<dt class="text-zinc-600 dark:text-zinc-400 text-xs col-span-2 italic">${escHtml(userLabels.labelIdentityUnavailable ?? '')}</dt>`;
     }
   }
 
@@ -354,7 +376,7 @@ const tr = t(lang);
       const expiresInput = document.getElementById('slideover-expires-at') as HTMLInputElement | null;
       if (expiresInput) expiresInput.value = '';
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-users', title: `Grant role to user`, action: 'role.grant', payload: { target_user_id: uid, role } },
+        detail: { id: 'console-slideover-users', title: `${userLabels.titleGrant ?? ''}: ${roleLabel(role)}`, action: 'role.grant', payload: { target_user_id: uid, role } },
       }));
       return;
     }
@@ -364,7 +386,7 @@ const tr = t(lang);
       const role = revokeBtn.dataset.revokeRole;
       const uid = revokeBtn.dataset.revokeUid;
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-users', title: `Revoke ${role}`, action: 'role.revoke', payload: { target_user_id: uid, role } },
+        detail: { id: 'console-slideover-users', title: `${userLabels.titleRevoke ?? ''}: ${roleLabel(role)}`, action: 'role.revoke', payload: { target_user_id: uid, role } },
       }));
     }
   });
@@ -375,7 +397,7 @@ const tr = t(lang);
 
     const session = await getCachedSession();
     if (!session?.access_token) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
 

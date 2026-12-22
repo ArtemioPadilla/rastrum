@@ -3,10 +3,18 @@ import { t } from '../../i18n/utils';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
-const isEs = lang === 'es';
+const ob = t(lang).console.onboarding;
 ---
 
-<div id="console-onboarding" class="hidden fixed inset-0 z-[70] bg-black/50 flex items-center justify-center" role="dialog" aria-modal="true">
+<div
+  id="console-onboarding"
+  class="hidden fixed inset-0 z-[70] bg-black/50 flex items-center justify-center"
+  role="dialog"
+  aria-modal="true"
+  data-steps={JSON.stringify(ob.steps)}
+  data-label-next={ob.next}
+  data-label-start={ob.start}
+>
   <div class="bg-white dark:bg-zinc-950 rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-6 max-w-md w-full mx-4 space-y-4">
     <div id="onboarding-step" class="space-y-3">
       <h2 id="onboarding-title" class="text-lg font-semibold text-zinc-900 dark:text-zinc-100"></h2>
@@ -16,10 +24,10 @@ const isEs = lang === 'es';
       <span id="onboarding-progress" class="text-xs text-zinc-600 dark:text-zinc-400"></span>
       <div class="flex gap-2">
         <button id="onboarding-skip" type="button" class="px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-300 hover:text-zinc-700">
-          {isEs ? 'Omitir' : 'Skip'}
+          {ob.skip}
         </button>
         <button id="onboarding-next" type="button" class="px-4 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium">
-          {isEs ? 'Siguiente' : 'Next'}
+          {ob.next}
         </button>
       </div>
     </div>
@@ -28,23 +36,12 @@ const isEs = lang === 'es';
 
 <script>
   const ONBOARDING_KEY = 'rastrum.console.onboardingDone';
-  const isEs = document.documentElement.lang === 'es';
-
   interface Step { title: string; body: string }
 
-  const steps: Step[] = isEs ? [
-    { title: '¡Bienvenido a la Consola!', body: 'Esta es tu centro de control para administrar Rastrum. Aquí puedes gestionar usuarios, observaciones, badges y más.' },
-    { title: 'Barra lateral', body: 'La barra lateral izquierda muestra todas las secciones disponibles según tu rol (admin, moderador, experto). Haz clic en cualquier tab para navegar.' },
-    { title: 'Roles', body: 'Las píldoras de rol en la parte superior te permiten cambiar entre vistas de admin, moderador y experto. Cada rol tiene sus propios tabs.' },
-    { title: 'Atajos de teclado', body: 'Presiona ? en cualquier momento para ver los atajos de teclado. Usa g + letra para navegar rápidamente (ej: g a → Auditoría).' },
-    { title: '¡Listo!', body: 'Ya puedes explorar la consola. Este tutorial no se mostrará de nuevo, pero puedes acceder a la ayuda con ? en cualquier momento.' },
-  ] : [
-    { title: 'Welcome to the Console!', body: 'This is your control center for managing Rastrum. Here you can manage users, observations, badges, and more.' },
-    { title: 'Sidebar', body: 'The left sidebar shows all available sections based on your role (admin, moderator, expert). Click any tab to navigate.' },
-    { title: 'Roles', body: 'The role pills at the top let you switch between admin, moderator, and expert views. Each role has its own set of tabs.' },
-    { title: 'Keyboard shortcuts', body: 'Press ? at any time to see keyboard shortcuts. Use g + letter to navigate quickly (e.g., g a → Audit).' },
-    { title: 'All set!', body: 'You can now explore the console. This walkthrough won\'t show again, but you can access help with ? at any time.' },
-  ];
+  const overlayData = document.getElementById('console-onboarding')?.dataset ?? {};
+  const steps: Step[] = (() => {
+    try { return JSON.parse(overlayData.steps ?? '[]') as Step[]; } catch { return []; }
+  })();
 
   let currentStep = 0;
 
@@ -58,12 +55,11 @@ const isEs = lang === 'es';
   function render() {
     if (!titleEl || !bodyEl || !progressEl || !nextBtn) return;
     const step = steps[currentStep];
+    if (!step) return;
     titleEl.textContent = step.title;
     bodyEl.textContent = step.body;
     progressEl.textContent = `${currentStep + 1} / ${steps.length}`;
-    nextBtn.textContent = currentStep === steps.length - 1
-      ? (isEs ? 'Empezar' : 'Get started')
-      : (isEs ? 'Siguiente' : 'Next');
+    nextBtn.textContent = (currentStep === steps.length - 1 ? overlayData.labelStart : overlayData.labelNext) ?? '';
   }
 
   function dismiss() {
