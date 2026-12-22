@@ -25,6 +25,9 @@ const SPONS = '33333333-3333-4333-8333-333333333333';
 type Reply = { status: number; body: unknown };
 const ok = (body: unknown = null): Reply => ({ status: 200, body });
 const fail: Reply = { status: 500, body: { code: 'XX000', message: 'boom' } };
+// What PostgREST answers .single() with no row, and with more than one.
+const NO_ROW = { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: 'The result contains 0 rows' };
+const MANY_ROWS = { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned', details: 'The result contains 2 rows' };
 
 /** Routes keyed by "METHOD /path"; every request is recorded. */
 function stub(routes: Record<string, Reply>) {
@@ -109,7 +112,7 @@ Deno.test({ name: 'sponsorships: unpause with an unreadable pause history → 50
 } });
 
 Deno.test({ name: 'sponsorships: a credential that does not exist is still a 404', ...loose, fn: async () => {
-  const s = stub({ 'GET /rest/v1/sponsor_credentials': { status: 406, body: { code: 'PGRST116', message: 'no rows' } } });
+  const s = stub({ 'GET /rest/v1/sponsor_credentials': { status: 406, body: NO_ROW } });
   try {
     const res = await call('DELETE', `/credentials/${CRED}`);
     assertEquals(res.status, 404);
@@ -158,6 +161,18 @@ Deno.test({ name: 'sponsorships: an id that is not a uuid is a 404, not a failur
     const res = await call('DELETE', `/credentials/${'0'.repeat(36)}`);
     assertEquals(res.status, 404);
     await res.body?.cancel();
+  } finally {
+    s.restore();
+  }
+} });
+
+Deno.test({ name: 'sponsorships: more than one matching row is a failed read, not a 404', ...loose, fn: async () => {
+  const s = stub({ 'GET /rest/v1/sponsor_credentials': { status: 406, body: MANY_ROWS } });
+  try {
+    const res = await call('DELETE', `/credentials/${CRED}`);
+    assertEquals(res.status, 500);
+    assertEquals((await res.json()).error, 'credential_read_failed');
+    assertEquals(s.seen.some((k) => k.startsWith('PATCH ')), false);
   } finally {
     s.restore();
   }

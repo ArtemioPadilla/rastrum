@@ -4,6 +4,7 @@ import { detectKind, detectAnyKind, validateAnthropicCredential } from '../_shar
 import { decryptCredential } from '../_shared/sponsorship.ts';
 import { assertValidModel, isAllowedEndpoint, type CredentialKind } from '../_shared/vision-provider.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { isNoRow } from '../_shared/no-row.ts';
 import { defaultClaudeModel } from '../_shared/model-config.ts';
 
 const SUPABASE_URL            = Deno.env.get('SUPABASE_URL')!;
@@ -48,14 +49,15 @@ function withCronToken(req: Request): boolean {
 
 const UUID_RE = /^[0-9a-f-]{36}$/;
 
-type DbError = { message: string; code?: string } | null;
+type DbError = { message: string; code?: string; details?: string | null } | null;
 
 /**
  * .single() reports "no row" as an error, and Postgres rejects an id that is
- * not a uuid (22P02): both are a 404. Anything else is a failure.
+ * not a uuid (22P02): both are a 404. Anything else, more than one row
+ * included, is a failure.
  */
 function readFailed(error: DbError): boolean {
-  return !!error && error.code !== 'PGRST116' && error.code !== '22P02';
+  return !!error && !isNoRow(error) && error.code !== '22P02';
 }
 
 /** The answer depends on this read or write: say it failed (codes only in the log). */

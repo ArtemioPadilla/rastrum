@@ -205,13 +205,19 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 // ─────────────── runner: PlantNet ───────────────
 
+/** Set by callPlantNet when it returns null because PlantNet could not be used, not because it found nothing. */
+type PlantNetFailure = { error?: string };
+
 async function callPlantNet(
   imageBytes: Uint8Array<ArrayBuffer>,
   clientKey?: string,
   signal?: AbortSignal,
+  failure?: PlantNetFailure,
 ): Promise<IDResult | null> {
   const key = clientKey || Deno.env.get('PLANTNET_API_KEY');
   if (!key) {
+    // retry-unidentified reads this exact text as "not configured" (PROVIDER_NO_KEY).
+    if (failure) failure.error = 'no key';
     // Why: a missing key returns null silently, which presents to the user
     // as "no plant suggestion" indistinguishable from "PlantNet found nothing".
     // Surface the misconfig so an operator grepping function logs sees it.
@@ -228,6 +234,11 @@ async function callPlantNet(
     { method: 'POST', body: form, signal },
   );
   if (!res.ok) {
+    // Auth, quota and server errors mean PlantNet could not answer at all; other
+    // 4xx (404 "species not found", a photo it rejects) are about this photo.
+    if (failure && (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500)) {
+      failure.error = `HTTP ${res.status}`;
+    }
     // Why: PlantNet failures (401 revoked key, 403 IP allowlist, 429 quota
     // exhausted, 5xx upstream) previously returned null silently. Log status
     // + body snippet so operators can distinguish the cases. Key itself is
@@ -823,7 +834,9 @@ export async function handler(req: Request): Promise<Response> {
   };
 
   if (body.force_provider === 'plantnet') {
-    result = await callPlantNet(imageBytes, byoPlantnet);
+    const failure: PlantNetFailure = {};
+    result = await callPlantNet(imageBytes, byoPlantnet, undefined, failure);
+    if (failure.error) cascadeAttempts = [{ provider: 'plantnet', confidence: null, error: failure.error }];
   } else if (body.force_provider === 'claude_haiku') {
     const { result: r, winner } = await callClaudeWithFallback(
       imageBytes, mimeType, claudeContext, credChain,
@@ -841,7 +854,13 @@ export async function handler(req: Request): Promise<Response> {
     const allRunners: Record<string, ServerRunner> = {};
     const isPlantLike = isPlantLikeHint(body.user_hint);
     if (isPlantLike) {
-      allRunners.plantnet = (signal) => callPlantNet(imageBytes, byoPlantnet, signal);
+      // A PlantNet that could not answer is an errored attempt, not "nothing found".
+      allRunners.plantnet = async (signal) => {
+        const failure: PlantNetFailure = {};
+        const r = await callPlantNet(imageBytes, byoPlantnet, signal, failure);
+        if (failure.error) throw new Error(failure.error);
+        return r;
+      };
     }
     // Claude runner uses the fallback chain — the signal is forwarded for
     // abort on cascade timeout, but credential fallback is still sequential.
