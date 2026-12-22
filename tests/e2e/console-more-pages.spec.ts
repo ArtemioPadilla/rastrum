@@ -24,12 +24,12 @@ async function mock(page: Page, roles: string[]) {
   });
 }
 
-test('admin: ten pages in the sidebar, the rest under More pages', async ({ adminPage: page }) => {
+test('admin: eleven pages in the sidebar, the rest under More pages', async ({ adminPage: page }) => {
   await mock(page, ['admin']);
   await page.goto('/en/console/');
   const sidebar = page.locator('[data-console-sidebar] ul[data-role="admin"]');
   await expect(sidebar).toBeVisible();
-  await expect(sidebar.locator('a')).toHaveCount(10);
+  await expect(sidebar.locator('a')).toHaveCount(11);
   await expect(sidebar.locator('a[href="/en/console/sync/"]')).toHaveCount(0);
 
   await page.locator('[data-console-sidebar] [data-console-more-open]').click();

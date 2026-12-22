@@ -76,7 +76,7 @@ describe('console-tabs', () => {
   it('the sidebar lists what an operator needs', () => {
     const listed = (role: string) => CONSOLE_TABS.filter(t => t.role === role && isListed(t)).map(t => t.id);
     expect(listed('admin')).toEqual([
-      'overview', 'users', 'experts', 'observations', 'cron', 'flags', 'audit', 'health', 'errors', 'features',
+      'overview', 'users', 'experts', 'observations', 'cron', 'flags', 'audit', 'anomalies', 'health', 'errors', 'features',
     ]);
     expect(listed('moderator')).toEqual(['mod-overview', 'mod-flag-queue', 'mod-comments', 'mod-bans', 'mod-appeals']);
     expect(listed('expert')).toEqual(['exp-overview', 'exp-validation', 'exp-expertise', 'exp-overrides']);

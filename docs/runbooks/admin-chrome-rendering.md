@@ -84,7 +84,9 @@ If you accidentally use `BaseLayout`, you'll see a `console.warn` in
 ## Tabs off the sidebar ("More pages")
 
 The sidebar lists about ten pages per role (admin: overview, users,
-experts, observations, cron, flags, audit, health, errors, features). A
+experts, observations, cron, flags, audit, anomalies, health, errors,
+features; anomalies stays because nothing else shows the hourly
+detector's findings). A
 tab with a `hidden: '<reason>'` field in `console-tabs.ts`, or one that
 belongs to a hidden feature (`feature`, see `src/lib/hidden-features.ts`),
 is off the sidebar but keeps its page, its route and its role check. It
