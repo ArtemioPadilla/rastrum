@@ -3,6 +3,7 @@
 import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import TimeSlider from './TimeSlider.astro';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -22,6 +23,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     </a>
   </p>
   <p class="text-sm text-zinc-600 dark:text-zinc-300 mb-4" id="map-status">{tr.map.loading}</p>
+  <LoadError id="map-load-error" lang={lang} class="mb-4" />
   <div class="relative">
     <div id="map" class="w-full h-[70vh] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900"></div>
     <div id="map-skeleton" class="absolute inset-0 w-full h-full rounded-lg bg-zinc-200 dark:bg-zinc-800 animate-pulse" aria-hidden="true"></div>
@@ -56,6 +58,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import * as maplibregl from '../lib/maplibre';
   import { Protocol } from 'pmtiles';
   import { getSupabase } from '../lib/supabase';
+  import { logLoadFailure, waitForRetry } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
@@ -234,17 +237,19 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     // Join taxa via primary_taxon_id so the cluster colors actually reflect
     // kingdom diversity (Plantae green / Animalia amber / Fungi violet / …).
     // RLS still gates the rows.
-    const { data, error } = await supabase
+    const fetchPoints = () => supabase
       .from('observations')
       .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
       .eq('sync_status', 'synced')
       .limit(500);
-    const sensitiveViewer = await getSensitiveViewer();
-
-    if (error) {
-      if (status) { status.textContent = error.message; status.classList.remove('hidden'); }
-      return;
+    let { data, error } = await fetchPoints();
+    // An empty map would say "no observations here"; say it failed instead.
+    while (error) {
+      logLoadFailure('map observations', error);
+      await waitForRetry(document.getElementById('map-load-error'));
+      ({ data, error } = await fetchPoints());
     }
+    const sensitiveViewer = await getSensitiveViewer();
 
     const features: GeoJSON.Feature[] = [];
     for (const row of data ?? []) {

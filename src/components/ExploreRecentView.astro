@@ -11,6 +11,7 @@
 import { t } from '../i18n/utils';
 import Skeleton from './Skeleton.astro';
 import WhyAmISeeingThis from './WhyAmISeeingThis.astro';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -60,6 +61,7 @@ const distancePage = page as unknown as Record<string, string>;
   data-label-cancel={tr.social.cancel}
   data-label-block-success={sgCards.block_user_success}
   data-label-block-error={sgCards.block_user_error}
+  data-label-action-error={tr.common.action_error}
   data-label-report-aria={sgCards.report_observation_aria}
   data-label-block-observer-aria={sgCards.block_observer_aria}
   data-label-fave-aria-one={(tr as unknown as { socialgraph: { reactions: Record<string, string> } }).socialgraph.reactions.fave_count_aria_one}
@@ -189,6 +191,7 @@ const distancePage = page as unknown as Record<string, string>;
   </p>
 
   <p class="er-error hidden mt-4 rounded-lg border border-red-300 dark:border-red-800 p-4 text-center text-sm text-red-700 dark:text-red-400"></p>
+  <LoadError id="er-load-error" lang={lang} class="mt-4" />
 
   <style>
     .er-list.er-mode-grid {
@@ -221,6 +224,7 @@ const distancePage = page as unknown as Record<string, string>;
 <script>
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
+  import { showLoadError, hideLoadError, logLoadFailure } from '../lib/load-error';
   import { nameColumn } from '../lib/member-name';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredImageHtml, blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
@@ -504,6 +508,7 @@ const distancePage = page as unknown as Record<string, string>;
       cancel: root.dataset.labelCancel ?? 'Cancel',
       blockSuccess: root.dataset.labelBlockSuccess ?? 'Blocked.',
       blockError: root.dataset.labelBlockError ?? 'Could not block.',
+      actionError: root.dataset.labelActionError ?? '',
       reportAria: root.dataset.labelReportAria ?? 'Report this observation',
       blockObserverAria: root.dataset.labelBlockObserverAria ?? 'Block this observer',
       faveAriaOne: root.dataset.labelFaveAriaOne ?? '{{count}} person favorited this',
@@ -521,6 +526,7 @@ const distancePage = page as unknown as Record<string, string>;
     const skeletonEl = root.querySelector('.er-skeleton') as HTMLElement | null;
     const emptyEl = root.querySelector('.er-empty') as HTMLElement | null;
     const errEl = root.querySelector('.er-error') as HTMLElement | null;
+    const loadErrEl = root.querySelector<HTMLElement>('#er-load-error');
     const loadMoreWrap = root.querySelector('.er-load-more-wrap') as HTMLElement | null;
     const loadMoreBtn = root.querySelector('.er-load-more') as HTMLButtonElement | null;
 
@@ -911,11 +917,13 @@ const distancePage = page as unknown as Record<string, string>;
       if (ids.length === 0) return;
       try {
         // Fetch aggregate counts
-        const { data: countRows } = await supabase
+        const { data: countRows, error: countErr } = await supabase
           .from('observation_reaction_summary')
           .select('observation_id, kind, count')
           .in('observation_id', ids)
           .eq('kind', 'fave');
+        // Unknown counts stay hidden rather than showing a false 0.
+        if (countErr) return;
         const byId = new Map<string, number>();
         for (const row of (countRows ?? []) as { observation_id: string; kind: string; count: number }[]) {
           byId.set(row.observation_id, row.count);
@@ -924,12 +932,13 @@ const distancePage = page as unknown as Record<string, string>;
         // Fetch current viewer's faves for this batch
         const myFaved = new Set<string>();
         if (viewerAuthed && viewerId) {
-          const { data: myRows } = await supabase
+          const { data: myRows, error: myErr } = await supabase
             .from('observation_reactions')
             .select('observation_id')
             .in('observation_id', ids)
             .eq('user_id', viewerId)
             .eq('kind', 'fave');
+          if (myErr) return;
           for (const row of (myRows ?? []) as { observation_id: string }[]) {
             myFaved.add(row.observation_id);
           }
@@ -987,6 +996,7 @@ const distancePage = page as unknown as Record<string, string>;
                 icon.setAttribute('stroke', wasOn ? 'none' : 'currentColor');
               }
               if (cntEl) cntEl.textContent = String(Math.max(0, wasOn ? cur + 1 : cur - 1));
+              if (labels.actionError) showToast({ message: labels.actionError, variant: 'error' });
             } finally {
               chip.disabled = false;
             }
@@ -1070,6 +1080,7 @@ const distancePage = page as unknown as Record<string, string>;
       try {
         const page = await fetchPage();
         hideSkeleton();
+        hideLoadError(loadErrEl);
         const renderedIds: string[] = [];
         // Accumulate rows for alternative view modes
         for (const r of page) allRows.push(r);
@@ -1116,10 +1127,8 @@ const distancePage = page as unknown as Record<string, string>;
         paintReactionCounts(renderedIds).catch(() => { /* silent */ });
       } catch (e) {
         hideSkeleton();
-        if (errEl) {
-          errEl.textContent = (e as { message?: string })?.message ?? (lang === 'es' ? 'Error al cargar' : 'Failed to load');
-          errEl.classList.remove('hidden');
-        }
+        logLoadFailure('recent observations', e);
+        showLoadError(loadErrEl, loadMore);
       } finally {
         loadMoreBtn?.removeAttribute('disabled');
         busy = false;
