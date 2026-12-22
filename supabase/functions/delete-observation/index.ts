@@ -29,11 +29,11 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, DeleteObjectsCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import {
-  KeyCheckError, likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES, withinTime,
+  likeContains, mediaHosts, observationDeleteKeys, OTHER_REFERENCES,
 } from '../_shared/r2-media-keys.ts';
 
-/** Time budget for the media ownership and reference checks. */
-const PLAN_BUDGET_MS = 5000;
+/** Time budget for the shared-reference lookups. */
+const REFERENCE_BUDGET_MS = 4000;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -104,65 +104,56 @@ export async function handler(req: Request): Promise<Response> {
     .eq('observation_id', obsId);
   if (mediaErr) return textResponse('Media list failed: ' + mediaErr.message, 500);
   const supaAdmin = createClient(env('SUPABASE_URL')!, env('SUPABASE_SERVICE_ROLE_KEY')!);
-  // The checks get a time budget of their own (the R2 call below has 8 s and
-  // the client gives up at 15 s). If they fail or run out, no media blob is
-  // deleted, the row still is, and the response says r2_cleanup: 'deferred':
-  // the blobs are then unreferenced and gc-orphan-media's orphan sweep
-  // handles them, as it does when the R2 call itself fails.
-  let planned: Awaited<ReturnType<typeof observationDeleteKeys>>;
-  let mediaDeferred = false;
-  try {
-    planned = await withinTime(observationDeleteKeys(
-      (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
-      { observation_id: obsId, observer_id: user.id },
-      mediaHosts(env('R2_PUBLIC_URL'), true),
-      {
-        isUserId: async (id) => {
-          const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
-          if (error) throw new Error('users lookup failed');
-          return !!data;
-        },
-        isKeyUsedElsewhere: async (spellings) => {
-          const count = async (table: string, column: string, pattern: string): Promise<number> => {
-            let q;
-            if (table === 'media_files') {
-              q = supaAdmin.from('media_files')
-                .select('id, observations!inner(observer_id)', { count: 'exact', head: true })
-                .eq('observations.observer_id', user.id)
-                .neq('observation_id', obsId)
-                .like(column, pattern);
-            } else {
-              // Admin-set columns (featured photos, logos, badge art) and the
-              // observer's own avatar keep an object. Rows other users control
-              // (their media rows, their avatars) do not: they cannot stop
-              // someone's delete.
-              q = supaAdmin.from(table).select(column, { count: 'exact', head: true }).like(column, pattern);
-              // users rows are user-controlled: only the observer's own avatar counts.
-              if (table === 'users') q = q.eq('id', user.id);
-            }
-            const { count: n, error } = await q;
-            if (error || typeof n !== 'number') throw new Error('reference lookup failed');
-            return n;
-          };
-          // One spelling at a time; stop at the first reference found.
-          for (const sp of spellings) {
-            const pattern = likeContains(sp);
-            const lookups: Array<Promise<number>> = [
-              count('media_files', 'url', pattern), count('media_files', 'thumbnail_url', pattern),
-            ];
-            for (const { table, column } of OTHER_REFERENCES) lookups.push(count(table, column, pattern));
-            if ((await Promise.all(lookups)).some((n) => n > 0)) return true;
-          }
-          return false;
-        },
+  // The reference lookups have a 4 s budget (the R2 call below has 8 s and
+  // the client gives up at 15 s); see observationDeleteKeys() for what
+  // happens when a check fails.
+  const planned = await observationDeleteKeys(
+    (media ?? []) as Array<{ url: string | null; thumbnail_url: string | null }>,
+    { observation_id: obsId, observer_id: user.id },
+    mediaHosts(env('R2_PUBLIC_URL'), true),
+    {
+      isUserId: async (id) => {
+        const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
+        if (error) throw new Error('users lookup failed');
+        return !!data;
       },
-    ), PLAN_BUDGET_MS);
-  } catch (err) {
-    if (!(err instanceof KeyCheckError)) throw err;
-    console.warn('[delete-observation] media checks did not finish; media cleanup deferred');
-    planned = { keys: [], skipped: 0, kept_shared: 0 };
-    mediaDeferred = true;
-  }
+      isKeyUsedElsewhere: async (spellings) => {
+        const count = async (table: string, column: string, pattern: string): Promise<number> => {
+          let q;
+          if (table === 'media_files') {
+            q = supaAdmin.from('media_files')
+              .select('id, observations!inner(observer_id)', { count: 'exact', head: true })
+              .eq('observations.observer_id', user.id)
+              .neq('observation_id', obsId)
+              .like(column, pattern);
+          } else {
+            // Admin-set columns (featured photos, logos, badge art) and the
+            // observer's own avatar keep an object. Rows other users control
+            // (their media rows, their avatars) do not: they cannot stop
+            // someone's delete.
+            q = supaAdmin.from(table).select(column, { count: 'exact', head: true }).like(column, pattern);
+            // users rows are user-controlled: only the observer's own avatar counts.
+            if (table === 'users') q = q.eq('id', user.id);
+          }
+          const { count: n, error } = await q;
+          if (error || typeof n !== 'number') throw new Error('reference lookup failed');
+          return n;
+        };
+        // One spelling at a time; stop at the first reference found.
+        for (const sp of spellings) {
+          const pattern = likeContains(sp);
+          const lookups: Array<Promise<number>> = [
+            count('media_files', 'url', pattern), count('media_files', 'thumbnail_url', pattern),
+          ];
+          for (const { table, column } of OTHER_REFERENCES) lookups.push(count(table, column, pattern));
+          if ((await Promise.all(lookups)).some((n) => n > 0)) return true;
+        }
+        return false;
+      },
+    },
+    REFERENCE_BUDGET_MS,
+  );
+  if (planned.reference_check === 'skipped') console.warn('[delete-observation] reference check did not finish; owned keys deleted');
   const r2Keys = planned.keys;
   const r2Skipped = planned.skipped;
   if (r2Skipped > 0) console.warn(`[delete-observation] skipped ${r2Skipped} media key(s) not owned by the observation`);
@@ -231,6 +222,7 @@ export async function handler(req: Request): Promise<Response> {
       r2_deleted: r2Deleted,
       r2_skipped: r2Skipped,
       r2_kept_shared: planned.kept_shared,
+      r2_reference_check: planned.reference_check,
       r2_errors: r2Errors,
     }, 500);
   }
@@ -241,8 +233,9 @@ export async function handler(req: Request): Promise<Response> {
     r2_deleted: r2Deleted,
     r2_skipped: r2Skipped,
     r2_kept_shared: planned.kept_shared,
+    r2_reference_check: planned.reference_check,
     r2_errors: r2Errors,
-    r2_cleanup: r2Deferred || mediaDeferred ? 'deferred' : 'done',
+    r2_cleanup: r2Deferred ? 'deferred' : 'done',
   });
 }
 

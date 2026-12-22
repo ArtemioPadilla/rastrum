@@ -72,13 +72,13 @@ describe('observationDeleteKeys', () => {
   it("skips another user's folder, even when the observation id is that user's id", async () => {
     const clash = { observation_id: OTHER_USER, observer_id: ME };
     const plain = await observationDeleteKeys([{ url: at(`observations/${OTHER_USER}/a.jpg`) }], owner, hosts, noUser);
-    expect(plain).toEqual({ keys: [], skipped: 1, kept_shared: 0 });
+    expect(plain).toMatchObject({ keys: [], skipped: 1, kept_shared: 0 });
     const isUser = checks({ isUserId: async (id: string) => id === OTHER_USER });
     const out = await observationDeleteKeys([
       { url: at(`observations/${OTHER_USER}/a.jpg`) },
       { url: at(`observations/${ME}/mine.jpg`) },
     ], clash, hosts, isUser);
-    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0 });
+    expect(out).toEqual({ keys: [`observations/${ME}/mine.jpg`], skipped: 1, kept_shared: 0, reference_check: 'done' });
   });
 
   it('keeps a key something else still points at, asking for every spelling of it', async () => {
@@ -90,7 +90,7 @@ describe('observationDeleteKeys', () => {
     ], owner, hosts, checks({
       isKeyUsedElsewhere: async (sp) => { asked.push(sp); return sp.includes(stored); },
     }));
-    expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1 });
+    expect(out).toEqual({ keys: [`observations/${ME}/only-here.jpg`], skipped: 0, kept_shared: 1, reference_check: 'done' });
     expect(asked[0]).toEqual(expect.arrayContaining([stored, `observations/${ME}/foto%C3%B1.jpg`]));
   });
 
@@ -101,12 +101,23 @@ describe('observationDeleteKeys', () => {
     expect(likeContains('a_b%c\\d')).toBe('%a\\_b\\%c\\\\d%');
   });
 
-  it('throws (so nothing is deleted) when a check fails', async () => {
-    const media = [{ url: at(`observations/${OBS}/a.jpg`) }];
-    await expect(observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } })))
-      .rejects.toBeInstanceOf(KeyCheckError);
-    await expect(observationDeleteKeys(media, owner, hosts, checks({ isKeyUsedElsewhere: async () => { throw new Error('down'); } })))
-      .rejects.toBeInstanceOf(KeyCheckError);
+  it('a failed or slow user-id check skips the observation-folder keys only', async () => {
+    const media = [{ url: at(`observations/${OBS}/a.jpg`) }, { url: at(`observations/${ME}/b.jpg`) }];
+    const failed = await observationDeleteKeys(media, owner, hosts, checks({ isUserId: async () => { throw new Error('down'); } }));
+    expect(failed).toMatchObject({ keys: [`observations/${ME}/b.jpg`], skipped: 1 });
+    const slow = await observationDeleteKeys(media, owner, hosts,
+      checks({ isUserId: () => new Promise((r) => setTimeout(() => r(false), 200)) }), 20);
+    expect(slow).toMatchObject({ keys: [`observations/${ME}/b.jpg`], skipped: 1 });
+  });
+
+  it('a failed or slow reference check still deletes the owned keys (the user asked for it)', async () => {
+    const media = [{ url: at(`observations/${OBS}/a.jpg`) }, { url: at(`observations/${ME}/b.jpg`) }];
+    const all = [`observations/${OBS}/a.jpg`, `observations/${ME}/b.jpg`];
+    const failed = await observationDeleteKeys(media, owner, hosts, checks({ isKeyUsedElsewhere: async () => { throw new Error('down'); } }));
+    expect(failed).toEqual({ keys: all, skipped: 0, kept_shared: 0, reference_check: 'skipped' });
+    const slow = await observationDeleteKeys(media, owner, hosts,
+      checks({ isKeyUsedElsewhere: () => new Promise((r) => setTimeout(() => r(true), 200)) }), 20);
+    expect(slow).toEqual({ keys: all, skipped: 0, kept_shared: 0, reference_check: 'skipped' });
   });
 
   it('does not run the user-id check when only observer-folder keys are present', async () => {
@@ -165,11 +176,7 @@ describe('delete-observation wiring', () => {
     expect(src).toContain('observationDeleteKeys(');
     expect(src).toContain('const r2Keys = planned.keys;');
     expect(src).toContain("mediaHosts(env('R2_PUBLIC_URL'), true)");
-    // A failed or slow check deletes no media blob (only the og card) and
-    // defers cleanup to gc.
-    expect(src).toContain('planned = await withinTime(observationDeleteKeys(');
-    expect(src).toContain("planned = { keys: [], skipped: 0, kept_shared: 0 };");
-    expect(src).toContain("r2_cleanup: r2Deferred || mediaDeferred ? 'deferred' : 'done'");
+    expect(src).toContain('REFERENCE_BUDGET_MS,\n  );');
     // References other users control are limited to the observer's own rows.
     expect(src).toContain(".eq('observations.observer_id', user.id)");
     expect(src).toContain("if (table === 'users') q = q.eq('id', user.id);");

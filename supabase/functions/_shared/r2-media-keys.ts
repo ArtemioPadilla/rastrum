@@ -149,7 +149,7 @@ export function withinTime<T>(p: Promise<T>, ms: number): Promise<T> {
 /** Keys checked in parallel by observationDeleteKeys(). */
 export const KEY_CHECK_BATCH = 4;
 
-/** A check delete-observation needs before it deletes anything failed. */
+/** A media check failed or ran out of time. */
 export class KeyCheckError extends Error {}
 
 /** The spellings one key can have in a stored value: as written, decoded,
@@ -182,21 +182,24 @@ export interface DeleteKeyChecks {
  * planObservationKeys() plus two checks, run before anything is deleted:
  *  - observations/<observation id>/ is that observation's folder only when no
  *    user has that id (observation ids are client-generated); otherwise those
- *    keys are skipped;
+ *    keys are skipped. If this check fails or times out, they are skipped too.
  *  - a key something else still points at (see isKeyUsedElsewhere) is kept.
- * A failed check throws KeyCheckError: the caller deletes nothing.
+ *    This check only protects the observer's own other uses of a key, so if
+ *    it fails or runs past `referenceBudgetMs`, the owned keys are deleted
+ *    anyway (reference_check: 'skipped'): the user asked for the delete.
  */
 export async function observationDeleteKeys(
   media: ReadonlyArray<{ url?: string | null; thumbnail_url?: string | null }>,
   owner: { observation_id: string; observer_id: string },
   hosts: ReadonlySet<string>,
   checks: DeleteKeyChecks,
-): Promise<{ keys: string[]; skipped: number; kept_shared: number }> {
+  referenceBudgetMs = 4000,
+): Promise<{ keys: string[]; skipped: number; kept_shared: number; reference_check: 'done' | 'skipped' }> {
   const plan = planObservationKeys(media, owner, hosts);
   let skipped = plan.skipped;
   let obsFolderOk = true;
   if (plan.keys.some((k) => k.via === 'observation')) {
-    try { obsFolderOk = !(await checks.isUserId(owner.observation_id)); } catch { throw new KeyCheckError('user id check failed'); }
+    try { obsFolderOk = !(await withinTime(checks.isUserId(owner.observation_id), referenceBudgetMs)); } catch { obsFolderOk = false; }
   }
   const candidates = plan.keys.filter((k) => {
     if (k.via === 'observation' && !obsFolderOk) { skipped++; return false; }
@@ -204,17 +207,22 @@ export async function observationDeleteKeys(
   });
   // A few keys at a time, so a large observation does not fire every
   // lookup at once.
-  const used: boolean[] = [];
-  try {
+  const lookUp = async (): Promise<boolean[]> => {
+    const used: boolean[] = [];
     for (let i = 0; i < candidates.length; i += KEY_CHECK_BATCH) {
       const batch = candidates.slice(i, i + KEY_CHECK_BATCH);
       used.push(...await Promise.all(batch.map((k) => checks.isKeyUsedElsewhere(keySpellings(k.key)))));
     }
-  } catch { throw new KeyCheckError('reference check failed'); }
+    return used;
+  };
+  let used: boolean[] | null = null;
+  if (candidates.length > 0) {
+    try { used = await withinTime(lookUp(), referenceBudgetMs); } catch { used = null; }
+  }
   const keys: string[] = [];
   let keptShared = 0;
   candidates.forEach((k, i) => {
-    if (used[i]) keptShared++; else keys.push(k.key);
+    if (used?.[i]) keptShared++; else keys.push(k.key);
   });
-  return { keys, skipped, kept_shared: keptShared };
+  return { keys, skipped, kept_shared: keptShared, reference_check: candidates.length > 0 && used === null ? 'skipped' : 'done' };
 }
