@@ -144,6 +144,55 @@ test.describe('a visitor without an account', () => {
     expect(reads[0].searchParams.get('select')).not.toContain('display_name');
   });
 
+  test.describe('main photo', () => {
+    const FULL = 'https://media.rastrum.org/observations/e2e/coyote.jpg';
+    const SMALL = 'https://media.rastrum.org/cdn-cgi/image/width=640,format=avif,fit=cover,quality=80/observations/e2e/coyote.jpg';
+    const stored = { ...coyote, media_files: [{ ...coyote.media_files[0], url: FULL }] };
+
+    async function photoServer(page: Page, smallStatus = 200) {
+      const asked: string[] = [];
+      await page.route((url) => url.hostname === 'media.rastrum.org', (r) => {
+        const url = r.request().url();
+        asked.push(url);
+        const status = url.includes('/cdn-cgi/') ? smallStatus : 200;
+        return r.fulfill({ status, contentType: 'image/png', body: status === 200 ? PNG : '' });
+      });
+      await backend(page, () => ({ rows: [stored] }));
+      return asked;
+    }
+
+    test('a phone downloads the small copy, and the viewer opens the original', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const asked = await photoServer(page);
+      await open(page);
+      const hero = page.locator('[data-photo-hero] img');
+      await expect(hero).toHaveAttribute('src', SMALL);
+      await expect(hero).toHaveAttribute('alt', 'Coyote'); // the gallery took over
+      await expect(hero).toHaveAttribute('src', SMALL);
+      expect(asked).not.toContain(FULL);
+      await page.locator('[data-photo-hero]').click();
+      await expect(page.locator('[data-photo-lightbox-img]')).toHaveAttribute('src', FULL);
+    });
+
+    test('shows the original when the small copy cannot be made', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await photoServer(page, 503);
+      await open(page);
+      const hero = page.locator('[data-photo-hero] img');
+      await expect(hero).toHaveAttribute('alt', 'Coyote');
+      await expect(hero).toHaveAttribute('src', FULL);
+      await expect.poll(() => hero.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+    });
+
+    test('a wide screen shows the original', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const asked = await photoServer(page);
+      await open(page);
+      await expect(page.locator('[data-photo-hero] img')).toHaveAttribute('src', FULL);
+      expect(asked).not.toContain(SMALL);
+    });
+  });
+
   test('a deleted observation says so and offers somewhere to go', async ({ page }) => {
     await backend(page, () => ({ rows: [] }));
     await open(page);
