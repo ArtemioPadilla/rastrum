@@ -1,4 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { buildCredentialChain, tryCredentialChain } from '../../supabase/functions/identify/credential-chain';
 
 // #655 — `setCredentialPersonal` client wrapper hits the SECURITY
 // DEFINER `set_credential_personal` RPC. The RPC enforces
@@ -59,53 +61,75 @@ describe('setCredentialPersonal', () => {
   });
 });
 
-// #655 — sketch of the cascade priority the identify EF enforces.
-// `resolvePersonalCredential` lives inside the Deno EF and isn't
-// directly importable into Vitest, so we model the resolution
-// order with a stand-in that mirrors the EF logic. If the EF
-// drifts away from this order, the identify EF unit test
-// (Deno-side, future) catches it; this guards the client-side
-// invariant that personal-credential UX state matches the server
-// truth (a personal credential, when set, ALWAYS takes precedence
-// over BYO).
-type Cred = { secret: string; source: 'personal' | 'byo' | 'sponsorship' };
+// #655 — the order the identify Edge Function tries Claude credentials in,
+// from its own module.
+type Cred = { secret: string; source: 'personal' | 'byo' | 'sponsorship' | 'pool' };
+class Unauthorized extends Error {}
 
-function pickCredential(opts: {
-  personal?: { secret: string };
-  byo?: string;
-  sponsorship?: { secret: string };
-}): Cred | null {
-  if (opts.personal) return { secret: opts.personal.secret, source: 'personal' };
-  if (opts.byo)      return { secret: opts.byo,            source: 'byo' };
-  if (opts.sponsorship) return { secret: opts.sponsorship.secret, source: 'sponsorship' };
-  return null;
+function chainOf(opts: { personal?: string; byo?: string; sponsorship?: string; pool?: string }, calls: string[] = []) {
+  return buildCredentialChain<Cred>({
+    personal: opts.personal ? { secret: opts.personal, source: 'personal' } : null,
+    byo: () => { calls.push('byo'); return opts.byo ? { secret: opts.byo, source: 'byo' } : null; },
+    sponsorship: async () => { calls.push('sponsorship'); return opts.sponsorship ? { secret: opts.sponsorship, source: 'sponsorship' } : null; },
+    pool: async () => { calls.push('pool'); return opts.pool ? { secret: opts.pool, source: 'pool' } : null; },
+  });
 }
+const accept = async (c: Cred) => `ok:${c.secret}`;
+const isUnauthorized = (e: unknown) => e instanceof Unauthorized;
 
-describe('identify cascade priority (model)', () => {
-  it('personal credential beats BYO + sponsorship when present', () => {
-    const picked = pickCredential({
-      personal:    { secret: 'sk-ant-personal' },
-      byo:         'sk-ant-byo',
-      sponsorship: { secret: 'sk-ant-sponsor' },
-    });
-    expect(picked?.source).toBe('personal');
-    expect(picked?.secret).toBe('sk-ant-personal');
+describe('identify credential chain (#655)', () => {
+  it('a personal credential beats BYO, sponsorship and pool, and the later suppliers never run', async () => {
+    const calls: string[] = [];
+    const out = await tryCredentialChain(chainOf({ personal: 'p', byo: 'b', sponsorship: 's', pool: 'x' }, calls), accept, isUnauthorized, () => {});
+    expect(out.winner?.source).toBe('personal');
+    expect(out.result).toBe('ok:p');
+    expect(calls).toEqual([]);
   });
 
-  it('falls back to BYO when no personal credential', () => {
-    const picked = pickCredential({
-      byo:         'sk-ant-byo',
-      sponsorship: { secret: 'sk-ant-sponsor' },
-    });
-    expect(picked?.source).toBe('byo');
+  it('then BYO, then sponsorship, then the pool, each only when everything before gave nothing', async () => {
+    const calls: string[] = [];
+    expect((await tryCredentialChain(chainOf({ byo: 'b', sponsorship: 's' }, calls), accept, isUnauthorized, () => {})).winner?.source).toBe('byo');
+    expect(calls).toEqual(['byo']);
+    calls.length = 0;
+    expect((await tryCredentialChain(chainOf({ sponsorship: 's', pool: 'x' }, calls), accept, isUnauthorized, () => {})).winner?.source).toBe('sponsorship');
+    expect(calls).toEqual(['byo', 'sponsorship']);
+    calls.length = 0;
+    expect((await tryCredentialChain(chainOf({ pool: 'x' }, calls), accept, isUnauthorized, () => {})).winner?.source).toBe('pool');
+    expect(calls).toEqual(['byo', 'sponsorship', 'pool']);
   });
 
-  it('falls back to sponsorship when no personal + no BYO', () => {
-    const picked = pickCredential({ sponsorship: { secret: 'sk-ant-sponsor' } });
-    expect(picked?.source).toBe('sponsorship');
+  it('returns nulls when nothing is available', async () => {
+    expect(await tryCredentialChain(chainOf({}), accept, isUnauthorized, () => {})).toEqual({ result: null, winner: null });
   });
 
-  it('returns null when nothing is available', () => {
-    expect(pickCredential({})).toBeNull();
+  it('a credential refused as unauthorized moves on to the next and is reported', async () => {
+    const refused: string[] = [];
+    const out = await tryCredentialChain(
+      chainOf({ personal: 'p', byo: 'b', pool: 'x' }),
+      async (c) => { if (c.source !== 'pool') throw new Unauthorized(); return `ok:${c.secret}`; },
+      isUnauthorized,
+      (c) => refused.push(c.source),
+    );
+    expect(out.winner?.source).toBe('pool');
+    expect(refused).toEqual(['personal', 'byo']);
+  });
+
+  it('any other error stops the walk', async () => {
+    const calls: string[] = [];
+    await expect(tryCredentialChain(
+      chainOf({ personal: 'p', pool: 'x' }, calls),
+      async () => { throw new Error('model overloaded'); },
+      isUnauthorized,
+      () => {},
+    )).rejects.toThrow('model overloaded');
+    expect(calls).toEqual([]);
+  });
+
+  it('identify builds its chain and its fallback from this module', () => {
+    const src = readFileSync('supabase/functions/identify/index.ts', 'utf-8');
+    expect(src).toContain('const credChain = buildCredentialChain<CredentialWithMeta>({');
+    expect(src).toMatch(/personal: personalCred,\s+byo: byoSupplier,\s+sponsorship: sponsorshipSupplier,\s+pool: poolSupplier,/);
+    expect(src).toContain('return tryCredentialChain(');
+    expect(src).toContain('(err) => err instanceof CredentialUnauthorizedError,');
   });
 });
