@@ -32,6 +32,11 @@ BEGIN
   INSERT INTO public.taxa (id, scientific_name) VALUES (t1, 'Quercus rugosa'), (t2, 'Quercus laurina')
     ON CONFLICT (id) DO NOTHING;
 
+  -- A shares exact positions where no level is asked for (the default is
+  -- about 1 km), so a1 stays at its precise point.
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES (a, 'exact')
+    ON CONFLICT (user_id) DO UPDATE SET location_precision = 'exact';
+
   -- A's observations: public point, coarsened point, hidden point; and one
   -- whose client-chosen id is C's user id (its folder is C's, never A's).
   INSERT INTO public.observations (id, observer_id, observed_at, location, accuracy_m, altitude_m,
