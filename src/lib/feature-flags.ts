@@ -11,7 +11,7 @@ export interface FeatureFlag {
   name: string;
   value: boolean;
   description: string;
-  category: 'identification' | 'media' | 'social' | 'admin' | 'pwa';
+  category: 'identification' | 'media' | 'social' | 'admin' | 'pwa' | 'notifications';
 }
 
 export const FEATURE_FLAGS: FeatureFlag[] = [
@@ -63,5 +63,12 @@ export const FEATURE_FLAGS: FeatureFlag[] = [
     value: false,
     description: 'Public listing and participation UI for bioblitz events. Ships when the first organizer requests an event.',
     category: 'admin',
+  },
+  {
+    key: 'weeklyDigest',
+    name: 'Weekly email digest',
+    value: false,
+    description: 'Send the weekly digest email (Monday 14:00 local) to users who opted in and have been inactive for 7 days. Also needs UNSUBSCRIBE_SECRET. Off until the owner turns it on.',
+    category: 'notifications',
   },
 ];

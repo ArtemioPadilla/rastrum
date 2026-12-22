@@ -64,7 +64,7 @@ describe('wiring', () => {
     const fn = read('supabase/functions/email-unsubscribe/index.ts');
     const get = fn.indexOf("if (req.method === 'GET')");
     const post = fn.indexOf("if (req.method !== 'POST')");
-    const update = fn.indexOf(".update({ email_notifications_enabled: false })");
+    const update = fn.indexOf("db.rpc('digest_unsubscribe', { p_uid: uid })");
     expect(get).toBeGreaterThan(-1);
     expect(post).toBeGreaterThan(get);
     expect(update).toBeGreaterThan(post);
