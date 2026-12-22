@@ -16,8 +16,6 @@ const schema = readFileSync(join(__dirname, '../../docs/specs/infra/supabase-sch
 
 /** Existing drops that predate this guard (do not add to this list). */
 const KNOWN = new Set([
-  'resolve_sponsorship',
-  'has_active_sponsorship',
   'chat_find_location',
 ]);
 
