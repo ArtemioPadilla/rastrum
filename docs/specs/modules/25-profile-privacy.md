@@ -441,7 +441,8 @@ both SECURITY DEFINER): the name is returned when
 - `can_see_facet(id, 'real_name', auth.uid())` allows it (`public`: anyone;
   `signed_in`, the default: anyone with an account; `private`: nobody else), or
 - the reader holds the `admin` or `moderator` role (`has_role()`): reports,
-  merges and credentials need to know who someone is.
+  merges and credentials need to know who someone is. Experts do not. The
+  setting's help text and the privacy page say so.
 
 Otherwise it is absent, and the page shows the username. There is no
 `followers_only` level, so a follower reads what any member reads.
@@ -449,10 +450,13 @@ Otherwise it is absent, and the page shows the username. There is no
 
 **Pages** ask `users` (and `karma_leaderboard_30d`) for usernames only, then
 `memberNames(ids)` / `withMemberNames(rows, …)` from `src/lib/member-name.ts`
-for the names: one request per list. A visitor's page asks nothing (usernames
-only). The share page paints usernames first and the names after one more
-request. The console searches by username or name through `find_members(q,
-limit)`, which answers staff only.
+for the names: one request per list, before the list is painted. A visitor's
+page makes no extra request (usernames only). The observation page paints the
+handle first; the name has its own line, reserved for a signed-in reader from
+the first paint, so nothing moves when it arrives. The console searches by
+username or name through `find_members(q, limit)`: staff only (checked in
+the function), at least 3 characters, at most 25 ids. The search text is not
+kept in the address bar.
 
 **Views and RPCs** that return another member's name use `member_name(u.id)`:
 `community_observers(_with_centroid)`, `place_top_observers`,
