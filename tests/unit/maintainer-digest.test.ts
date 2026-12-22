@@ -537,6 +537,8 @@ describe('maintainer digest: PlantNet benchmark line', () => {
 
   it('tells no run yet, a failure and unreadable data apart', () => {
     expect(plantnetLine({ measured: null, latest: null })).toBe('- PlantNet benchmark: no measured run yet');
+    expect(plantnetLine({ measured: null, latest: { run_date: '2026-12-28', status: 'skipped', reason: 'no_key' } }))
+      .toBe('- PlantNet benchmark: no measured run yet; latest run 2026-12-28: skipped (no_key)');
     expect(plantnetLine({ measured: null, latest: { run_date: '2026-12-21', status: 'failed', reason: 'plantnet_key_rejected' } }))
       .toBe('- PlantNet benchmark: no measured run yet; latest run 2026-12-21: failed (plantnet_key_rejected)');
     expect(plantnetLine({ measured: { ...measured, unavailable: 6, reason: 'photos_unavailable' }, latest: null }))

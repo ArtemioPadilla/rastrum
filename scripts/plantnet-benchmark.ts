@@ -8,9 +8,9 @@
  * --out: this run's row, which the workflow inserts. The job summary goes
  * to $GITHUB_STEP_SUMMARY. Reads the key from PLANTNET_API_KEY only.
  *
- * Exit 0: measured and passed, or skipped for lack of quota (said in the
- * summary). Exit 1: failed (key rejected, quota unreadable, too many photos
- * gone or lookups failed) or top-1 dropped beyond noise.
+ * Exit 0: measured and passed, or skipped for lack of quota or of a key
+ * (said in the summary). Exit 1: failed (key rejected, quota unreadable, too
+ * many photos gone or lookups failed) or top-1 dropped beyond noise.
  *
  * Prints counts and reason codes only: never a URL (the PlantNet URL holds
  * the key) or a response body.
@@ -154,7 +154,10 @@ export async function runBenchmark(input: RunInput): Promise<{ row: RunRow; text
   const base: RunRow = { status: 'failed', reason: null, chunk, sample_hash: sampleHash(sample), quota_remaining: null };
   const done = (row: RunRow, d: Parameters<typeof summary>[1], code: number) => ({ row, text: summary(row, d), code });
 
-  if (!key) return done({ ...base, reason: 'no_key' }, null, 1);
+  // No key yet is a known state (the secret is set when the key is
+  // rotated): skip and say so every week instead of failing. A key PlantNet
+  // rejects is still a failure.
+  if (!key) return done({ ...base, status: 'skipped', reason: 'no_key' }, null, 0);
   try {
     const q = await quota(key);
     base.quota_remaining = q.remaining;
@@ -185,7 +188,8 @@ async function main(): Promise<number> {
   const { row, text, code } = await runBenchmark({ key: process.env.PLANTNET_API_KEY ?? '', plants, history, chunk });
   writeFileSync(out, JSON.stringify(row));
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
-  if (row.status === 'skipped') console.log('::notice::PlantNet benchmark skipped: little identify quota left today');
+  if (row.reason === 'no_key') console.log('::warning::PlantNet benchmark skipped: PLANTNET_API_KEY is not set in Actions');
+  else if (row.status === 'skipped') console.log('::notice::PlantNet benchmark skipped: little identify quota left today');
   else if (row.reason) console.log(`::error::PlantNet benchmark: ${row.reason}`);
   console.log(`plantnet-benchmark: chunk ${chunk + 1}/${CHUNKS}, ${row.status}${row.reason ? ` (${row.reason})` : ''}`);
   return code;

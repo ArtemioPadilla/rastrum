@@ -69,6 +69,12 @@ not hidden: the digest line gives the age of the last measured run and,
 after 3 weeks without one, says "no run in the last N weeks", whatever the
 reason (quota, a disabled workflow, failures).
 
+**No key.** Without the `PLANTNET_API_KEY` Actions secret the run makes no
+request, writes a `skipped` row with reason `no_key`, exits 0 and leaves a
+warning, so the digest reads "no measured run yet; latest run …: skipped
+(no_key)" every week until the secret is set ([`rotate-secret.md`](rotate-secret.md)).
+A key PlantNet rejects is different: that fails the run.
+
 **Fails** (exit 1, so `ops-alert` opens an issue; the reason code is in the
 row and the summary):
 
@@ -77,7 +83,6 @@ row and the summary):
 | `plantnet_key_rejected` | 401/403 from PlantNet | the key was rotated, revoked or is wrong: [`rotate-secret.md`](rotate-secret.md) |
 | `plantnet_quota` | 429 during the run | quota ran out mid-run; the next week retries |
 | `quota_unreadable` | the quota answer was not the documented shape | compare with plantnet-monitor, which reads the same endpoint |
-| `no_key` | `PLANTNET_API_KEY` is not set in Actions | set it |
 | `photos_unavailable` | more than 5 photos of the chunk are gone | refresh the photos ([`species-guide.md`](species-guide.md), `--details-only --missing`) |
 | `too_many_errors` | more than 3 lookups failed | look at GBIF and the bucket; the row is `failed` and is never used as a baseline |
 | `top1_drop` | top-1 species fell beyond noise | see below |
