@@ -63,3 +63,33 @@ Deno.test({ name: 'follow: a private profile is followed as pending', ...loose, 
     s.restore();
   }
 } });
+
+for (const action of ['unfollow', 'accept', 'reject']) {
+  Deno.test({ name: `follow: \`${action}\` is never rate-limited, also when the count fails`, ...loose, fn: async () => {
+    const s = stub({ 'HEAD /rest/v1/follows': failR });
+    try {
+      const res = await handler(new Request('http://localhost/', {
+        method: 'POST', headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+        body: JSON.stringify({ action, target_user_id: THEM, follower_id: THEM }),
+      }));
+      assertEquals(res.status === 503 || res.status === 429, false);
+      await res.body?.cancel();
+    } finally {
+      s.restore();
+    }
+  } });
+}
+
+Deno.test({ name: 'follow: a target that is not a user id is a 400, not a failed read', ...loose, fn: async () => {
+  const s = stub({});
+  try {
+    const res = await handler(new Request('http://localhost/', {
+      method: 'POST', headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'follow', target_user_id: 'someone' }),
+    }));
+    assertEquals(res.status, 400);
+    assertEquals((await res.json()).error, 'bad_target');
+  } finally {
+    s.restore();
+  }
+} });

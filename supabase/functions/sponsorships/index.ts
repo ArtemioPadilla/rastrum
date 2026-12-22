@@ -50,9 +50,12 @@ const UUID_RE = /^[0-9a-f-]{36}$/;
 
 type DbError = { message: string; code?: string } | null;
 
-/** .single() reports "no row" as an error: that is a 404, anything else a failure. */
+/**
+ * .single() reports "no row" as an error, and Postgres rejects an id that is
+ * not a uuid (22P02): both are a 404. Anything else is a failure.
+ */
 function readFailed(error: DbError): boolean {
-  return !!error && error.code !== 'PGRST116';
+  return !!error && error.code !== 'PGRST116' && error.code !== '22P02';
 }
 
 /** The answer depends on this read or write: say it failed (codes only in the log). */
@@ -151,6 +154,7 @@ export async function handler(req: Request): Promise<Response> {
     if (staleErr) return dbFailed('heartbeat_read_failed', staleErr);
 
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
+    let writeFailures = 0;
     for (const cred of (stale ?? []) as Array<{ id: string; vault_secret_id: string; kind: 'api_key' | 'oauth_token' }>) {
       try {
         const secret = await decryptCredential(supabase, cred.vault_secret_id);
@@ -159,22 +163,27 @@ export async function handler(req: Request): Promise<Response> {
           const { error: markErr } = await supabase.from('sponsor_credentials')
             .update({ validated_at: new Date().toISOString() })
             .eq('id', cred.id);
+          await noteFailedWrite('mark_validated_failed', markErr, null);
+          if (markErr) writeFailures++;
           results.push(markErr ? { id: cred.id, ok: false, error: 'mark_validated_failed' } : { id: cred.id, ok: true });
         } else {
-          const { error: revokeErr } = await supabase.from('sponsor_credentials')
-            .update({ revoked_at: new Date().toISOString() })
-            .eq('id', cred.id);
+          // Pause first: a revoked credential is not picked up again, so it is
+          // revoked only once its sponsorships are paused.
           const { error: pauseErr } = await supabase.from('sponsorships').update({
             status: 'paused', paused_reason: 'cred:invalid', paused_at: new Date().toISOString(),
           }).eq('credential_id', cred.id);
-          await noteFailedWrite('heartbeat_revoke_failed', revokeErr ?? pauseErr, null);
-          results.push({ id: cred.id, ok: false, error: revokeErr || pauseErr ? 'revoke_failed' : result.error });
+          const { error: revokeErr } = pauseErr ? { error: null } : await supabase.from('sponsor_credentials')
+            .update({ revoked_at: new Date().toISOString() })
+            .eq('id', cred.id);
+          await noteFailedWrite('heartbeat_revoke_failed', pauseErr ?? revokeErr, null);
+          if (pauseErr || revokeErr) writeFailures++;
+          results.push({ id: cred.id, ok: false, error: pauseErr || revokeErr ? 'revoke_failed' : result.error });
         }
       } catch (e) {
         results.push({ id: cred.id, ok: false, error: (e as Error).message });
       }
     }
-    return jsonResponse(200, { processed: results.length, results });
+    return jsonResponse(writeFailures > 0 ? 500 : 200, { processed: results.length, results, write_failures: writeFailures });
   }
 
   // ───────────── User-gated endpoints ─────────────
@@ -412,13 +421,15 @@ export async function handler(req: Request): Promise<Response> {
       const { error: oldSecretErr } = await supabase.rpc('delete_vault_secret', { p_secret_id: (cred as { vault_secret_id: string }).vault_secret_id });
       await noteFailedWrite('old_vault_secret_delete_failed', oldSecretErr, ctx.userId);
 
+      // The rotation is done; sponsorships paused for the old key stay
+      // paused if this fails, and the sponsor can unpause them.
       const { error: resumeErr } = await supabase
         .from('sponsorships')
         .update({ status: 'active', paused_reason: null, paused_at: null, updated_at: new Date().toISOString() })
         .eq('credential_id', credId)
         .eq('status', 'paused')
         .eq('paused_reason', 'cred:invalid');
-      if (resumeErr) return dbFailed('resume_sponsorships_failed', resumeErr);
+      await noteFailedWrite('resume_sponsorships_failed', resumeErr, ctx.userId);
 
       await writeAudit(supabase, {
         actor_id:    ctx.userId,

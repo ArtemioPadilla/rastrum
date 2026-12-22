@@ -86,3 +86,18 @@ Deno.test({ name: 'admin two-person rule: an unreadable flag is not an off flag 
     stub.restore();
   }
 } });
+
+Deno.test({ name: 'admin two-person rule: an unreadable flag does not block actions the gate does not cover', ...loose, fn: async () => {
+  const stub = stubSupabase('error');
+  try {
+    const res = await handler(new Request(ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN_JWT}` },
+      body: JSON.stringify({ action: 'comment.unhide', reason: 'restoring a comment', payload: { comment_id: '33333333-3333-4333-8333-333333333333' } }),
+    }));
+    assertEquals(res.status === 503, false);
+    await res.body?.cancel();
+  } finally {
+    stub.restore();
+  }
+} });

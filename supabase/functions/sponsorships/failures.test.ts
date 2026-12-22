@@ -5,13 +5,17 @@
  *   - deleting a credential answers 204 only after its sponsorships are
  *     paused, it is marked revoked and its Vault secret is deleted;
  *   - revoking a sponsorship answers 204 only once it is revoked;
- *   - unpausing needs the pause history: an unreadable one is not "no pauses".
+ *   - unpausing needs the pause history: an unreadable one is not "no pauses";
+ *   - the heartbeat revokes an invalid credential only once its
+ *     sponsorships are paused (a revoked one is not picked up again), and
+ *     a run with a failed write is not a 200.
  */
 import { assertEquals } from '@std/assert';
 
 // ./index.ts reads its env when imported: set it first.
 Deno.env.set('SUPABASE_URL', 'https://example.supabase.co');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test-service-role-key');
+Deno.env.set('SPONSORSHIPS_CRON_TOKEN', 'cron-token');
 const { handler } = await import('./index.ts');
 
 const ME = '22222222-2222-4222-8222-222222222222';
@@ -30,6 +34,7 @@ function stub(routes: Record<string, Reply>) {
     const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const key = `${init?.method ?? 'GET'} ${u.pathname}`;
     seen.push(key);
+    if (u.origin === 'https://api.anthropic.com') return new Response('{}', { status: 401 });
     const r = u.pathname === '/auth/v1/user' ? ok({ id: ME, aud: 'authenticated', role: 'authenticated' }) : routes[key] ?? ok([]);
     return new Response(JSON.stringify(r.body), { status: r.status, headers: { 'content-type': 'application/json' } });
   }) as typeof fetch;
@@ -107,6 +112,50 @@ Deno.test({ name: 'sponsorships: a credential that does not exist is still a 404
   const s = stub({ 'GET /rest/v1/sponsor_credentials': { status: 406, body: { code: 'PGRST116', message: 'no rows' } } });
   try {
     const res = await call('DELETE', `/credentials/${CRED}`);
+    assertEquals(res.status, 404);
+    await res.body?.cancel();
+  } finally {
+    s.restore();
+  }
+} });
+
+Deno.test({ name: 'sponsorships heartbeat: an invalid key whose sponsorships cannot be paused is not revoked, and the run is a 500', ...loose, fn: async () => {
+  const s = stub({
+    'GET /rest/v1/sponsor_credentials': ok([{ id: CRED, vault_secret_id: 'vault-1', kind: 'api_key' }]),
+    'POST /rest/v1/rpc/read_vault_secret': ok('sk-ant-api03-' + 'x'.repeat(90)),
+    'PATCH /rest/v1/sponsorships': fail,
+  });
+  try {
+    const res = await handler(new Request('http://localhost/sponsorships/heartbeat', { method: 'POST', headers: { authorization: 'Bearer cron-token' } }));
+    assertEquals(res.status, 500);
+    const body = await res.json();
+    assertEquals(body.write_failures, 1);
+    assertEquals(s.seen.includes('PATCH /rest/v1/sponsor_credentials'), false);
+  } finally {
+    s.restore();
+  }
+} });
+
+Deno.test({ name: 'sponsorships heartbeat: an invalid key is paused, then revoked, and the run is a 200', ...loose, fn: async () => {
+  const s = stub({
+    'GET /rest/v1/sponsor_credentials': ok([{ id: CRED, vault_secret_id: 'vault-1', kind: 'api_key' }]),
+    'POST /rest/v1/rpc/read_vault_secret': ok('sk-ant-api03-' + 'x'.repeat(90)),
+  });
+  try {
+    const res = await handler(new Request('http://localhost/sponsorships/heartbeat', { method: 'POST', headers: { authorization: 'Bearer cron-token' } }));
+    assertEquals(res.status, 200);
+    await res.body?.cancel();
+    const writes = s.seen.filter((k) => k.startsWith('PATCH '));
+    assertEquals(writes, ['PATCH /rest/v1/sponsorships', 'PATCH /rest/v1/sponsor_credentials']);
+  } finally {
+    s.restore();
+  }
+} });
+
+Deno.test({ name: 'sponsorships: an id that is not a uuid is a 404, not a failure', ...loose, fn: async () => {
+  const s = stub({ 'GET /rest/v1/sponsor_credentials': { status: 400, body: { code: '22P02', message: 'invalid input syntax for type uuid' } } });
+  try {
+    const res = await call('DELETE', `/credentials/${'0'.repeat(36)}`);
     assertEquals(res.status, 404);
     await res.body?.cancel();
   } finally {

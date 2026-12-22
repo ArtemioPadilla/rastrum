@@ -41,6 +41,7 @@ export async function handler(req: Request): Promise<Response> {
   const obsId = url.searchParams.get('obs_id') ?? url.searchParams.get('id');
   const format = url.searchParams.get('format') ?? 'html';   // html | svg
   if (!obsId) return new Response('Missing obs_id', { status: 400, headers: CORS_HEADERS });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(obsId)) return new Response('Not found', { status: 404, headers: CORS_HEADERS });
 
   const sUrl = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');

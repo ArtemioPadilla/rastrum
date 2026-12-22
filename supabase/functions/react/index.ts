@@ -53,7 +53,7 @@ export async function handler(req: Request): Promise<Response> {
 
   if (!(target in TARGETS)) return json({ error: 'bad_target' }, 400);
   if (!KIND_BY_TARGET[target].includes(kind)) return json({ error: 'bad_kind' }, 400);
-  if (!targetId) return json({ error: 'bad_target_id' }, 400);
+  if (!targetId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetId)) return json({ error: 'bad_target_id' }, 400);
 
   const { table, col } = TARGETS[target];
 

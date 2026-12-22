@@ -47,11 +47,11 @@ export async function handler(req: Request): Promise<Response> {
     .select('*', { count: 'exact', head: true })
     .eq('follower_id', userId)
     .gte('requested_at', new Date(Date.now() - 3600_000).toISOString());
-  // An unknown count is not zero: the limit fails closed.
-  if (hourErr) return json({ error: 'rate_check_failed' }, 503);
-
   // Only new follows are limited; answering or withdrawing one never is.
-  if ((hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR && action !== 'unfollow' && action !== 'accept' && action !== 'reject') {
+  // For those, an unknown count is not zero: the limit fails closed.
+  const limited = action !== 'unfollow' && action !== 'accept' && action !== 'reject';
+  if (limited && hourErr) return json({ error: 'rate_check_failed' }, 503);
+  if (limited && (hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR) {
     return json({ error: 'rate_limited', retry_after_s: 3600 }, 429);
   }
 
@@ -59,6 +59,8 @@ export async function handler(req: Request): Promise<Response> {
     const target = String(body.target_user_id ?? '');
     const tier = (body.tier === 'collaborator' ? 'collaborator' : 'follower') as 'follower' | 'collaborator';
     if (!target || target === userId) return json({ error: 'bad_target' }, 400);
+    // Not a user id: answer it here, not as a failed read.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)) return json({ error: 'bad_target' }, 400);
 
     if (tier === 'collaborator') {
       const { count: dayCount, error: dayErr } = await supabase

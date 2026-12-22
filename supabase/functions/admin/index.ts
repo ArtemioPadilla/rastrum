@@ -20,6 +20,7 @@ import {
   checkIrreversibleEnforcement,
   stripViaProposal,
 } from './_shared/irreversible-enforcement.ts';
+import { isIrreversibleOp } from './_shared/irreversible.ts';
 import { HANDLERS } from './handlers/index.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
@@ -121,8 +122,11 @@ export async function handler(req: Request): Promise<Response> {
       .select('value')
       .eq('key', 'enforce_two_person_irreversible')
       .maybeSingle();
-    // An unknown flag is not an off flag: the gate fails closed.
-    if (flagErr) return json({ error: 'could not read enforce_two_person_irreversible' }, 503, req);
+    // An unknown flag is not an off flag: the gate fails closed, for the
+    // actions it covers; the others do not depend on it.
+    if (flagErr && isIrreversibleOp(action)) {
+      return json({ error: 'could not read enforce_two_person_irreversible' }, 503, req);
+    }
     const flagEnabled = Boolean((flagRow as { value?: boolean } | null)?.value);
     // A request from the console is never the second leg of a proposal
     // (proposal.approve runs the inner handler itself), so a client-sent
