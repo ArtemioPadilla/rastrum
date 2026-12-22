@@ -114,6 +114,7 @@ high-level system view.
 | [`onboarding-events.md`](onboarding-events.md) | DOM events + Anthropic-key probe + first-run telemetry. |
 | [`posthog.md`](posthog.md) | PostHog snippet wiring, captured events, reverse-proxy verification, token rotation. |
 | [`themes.md`](themes.md) | Seasonal + regional theme variants (`monarca` / `lluvias` / `secas` / `default`) — auto-resolution, manual override, and how to add a new season. |
+| [`species-guide.md`](species-guide.md) | The static species pages: refreshing `species-mx.json`, where names and NOM-059 marks come from, and how a species page hands its species to the observe page. |
 | [`ci-smoke-checks.md`](ci-smoke-checks.md) | `infra/smoke-model-assets.sh` post-deploy + nightly probe. |
 | [`ops-alerts.md`](ops-alerts.md) | Keepalive for scheduled workflows, `ops-alert` issues on unattended-job failure, Dependabot + auto-merge setup. |
 | [`rollback.md`](rollback.md) | Going back after a bad merge: site, Edge Functions (revert, or a branch deploy of one function), schema (forward-fix only; never replay an older schema file), with the rehearsals done and what was not run. |
