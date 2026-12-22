@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   deriveCardState,
   runStorageMigration,
@@ -8,14 +8,15 @@ import {
 // localStorage shim (matches the byo-keys.test.ts pattern)
 beforeEach(() => {
   const store = new Map<string, string>();
-  globalThis.localStorage = {
-    getItem: (k) => (store.has(k) ? store.get(k)! : null),
-    setItem: (k, v) => store.set(k, v),
-    removeItem: (k) => store.delete(k),
+  // stubGlobal: the DOM window exposes localStorage as a getter only.
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => { store.set(k, v); },
+    removeItem: (k: string) => { store.delete(k); },
     clear: () => store.clear(),
     length: 0,
     key: () => null,
-  } as Storage;
+  } satisfies Storage);
 });
 
 function input(overrides: Partial<DerivedStateInput> = {}): DerivedStateInput {
