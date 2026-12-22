@@ -1913,6 +1913,8 @@
     "apply_taxa_required": "Selecciona al menos un área de experiencia.",
     "apply_credentials_required": "Cuéntanos un poco sobre tu trayectoria.",
     "apply_orcid_invalid": "El ORCID debería verse como 0000-0000-0000-0000.",
+    "apply_karma_required": "Para aplicar se necesitan {{min}} de karma; tienes {{have}}. El karma viene de tus observaciones y de las identificaciones que la comunidad confirma.",
+    "apply_failed": "No se pudo enviar tu solicitud. Inténtalo de nuevo.",
     "apply_taxa": {
       "Aves": "Aves",
       "Mammalia": "Mamíferos (Mammalia)",
@@ -1932,7 +1934,7 @@
   "admin": {
     "experts": {
       "title": "Solicitudes de experto",
-      "subtitle": "Revisa las solicitudes pendientes. Aprobar activa users.is_expert y asigna expert_taxa.",
+      "subtitle": "Revisa las solicitudes pendientes. Al aprobar, la persona queda marcada como experta.",
       "not_authorized": "No tienes acceso a esta página de administración.",
       "loading": "Cargando solicitudes…",
       "empty": "No hay solicitudes pendientes.",
@@ -1950,7 +1952,9 @@
       "approved": "Aprobada",
       "rejected": "Rechazada",
       "error_generic": "Algo salió mal — inténtalo de nuevo.",
-      "back_to_profile": "Volver al perfil"
+      "back_to_profile": "Volver al perfil",
+      "reviewer_note_label": "Motivo del rechazo",
+      "reviewer_note_required": "Escribe un motivo antes de rechazar."
     }
   },
   "profile_streak_push": {
