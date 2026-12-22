@@ -3,8 +3,9 @@
  * ExpertApplyView — form for users to apply for expert validator status.
  *
  * Inserts into public.expert_applications (RLS: own row, and the
- * 'expert_application' karma threshold). A user below the threshold sees
- * the requirement instead of the form; a pending application shows its
+ * 'expert_application' karma threshold, 0 by default: no minimum). If an
+ * operator raises it, a user below it sees the requirement instead of the
+ * form; a pending application shows its
  * status; a recognised expert (users.is_expert) sees a thank-you. Review
  * happens in the console through the admin Edge Function
  * (expert_app.approve / expert_app.reject).

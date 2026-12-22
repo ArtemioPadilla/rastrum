@@ -14031,7 +14031,7 @@ INSERT INTO public.karma_thresholds (privilege, min_karma, description_en, descr
 VALUES
   ('validation_suggest', 0,    'Suggest species IDs on others'' observations',
                                 'Sugerir identificaciones de especie en observaciones ajenas'),
-  ('expert_application', 1000, 'Apply for expert status in a taxon group',
+  ('expert_application', 0,    'Apply for expert status in a taxon group',
                                 'Solicitar estatus de experto en un grupo taxonómico')
 ON CONFLICT (privilege) DO NOTHING;
 
@@ -14039,11 +14039,18 @@ ON CONFLICT (privilege) DO NOTHING;
 -- Only the old seed value moves; any other value an operator sets stays.
 UPDATE public.karma_thresholds SET min_karma = 0
  WHERE privilege = 'validation_suggest' AND min_karma = 100;
+-- Applying to be an expert needs no karma: the owner reviews every
+-- application. As above, only the old seed value moves.
+UPDATE public.karma_thresholds SET min_karma = 0
+ WHERE privilege = 'expert_application' AND min_karma = 1000;
 -- Reporting is a safety feature and is never gated on karma (see
 -- reports_owner_write below), so it has no threshold.
 DELETE FROM public.karma_thresholds WHERE privilege = 'observation_flag';
 
 -- Helper function: check if a user has a privilege by karma.
+-- A threshold of 0 means no karma gate at all: karma can go below zero
+-- (identifications the community overturns take it back), and that must
+-- not lock anyone out of a privilege that has no minimum.
 CREATE OR REPLACE FUNCTION public.has_karma_privilege(
   p_uid       uuid,
   p_privilege text
@@ -14051,7 +14058,7 @@ CREATE OR REPLACE FUNCTION public.has_karma_privilege(
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp AS $$
   SELECT COALESCE((
-    SELECT u.karma_total >= kt.min_karma
+    SELECT kt.min_karma <= 0 OR u.karma_total >= kt.min_karma
       FROM public.users u
       JOIN public.karma_thresholds kt ON kt.privilege = p_privilege
      WHERE u.id = p_uid
