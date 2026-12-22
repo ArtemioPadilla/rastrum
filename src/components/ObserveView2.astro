@@ -876,14 +876,10 @@ async function showPhotoPraise(files: PipelineFile[]): Promise<void> {
   const run = praiseRun;
   const first = files.find((f) => f.kind === 'photo');
   if (!praiseEl || !first) return;
-  try {
-    const [{ parse }, { pickPraise }] = await Promise.all([import('exifr'), import('../lib/photo-praise')]);
-    const key = pickPraise(await parse(first.file, { tiff: true, exif: true }) as Record<string, unknown> | undefined);
-    const label = key ? tr.upload.praise[key] : '';
-    if (run !== praiseRun || !label) return;
-    praiseEl.textContent = label;
-    praiseEl.classList.remove('hidden');
-  } catch { /* unreadable EXIF: say nothing */ }
+  const key = await import('../lib/observe-photo-praise').then((m) => m.praiseForPhoto(first.file)).catch(() => null);
+  if (run !== praiseRun || !key) return;
+  praiseEl.textContent = tr.upload.praise[key];
+  praiseEl.classList.remove('hidden');
 }
 
 document.addEventListener('rastrum:files-dropped', async (e: Event) => {
@@ -1444,33 +1440,18 @@ postForm?.addEventListener('submit', async (e) => {
     const savedAsDraft = !location;
 
     // Far outside the species' known range (#742): ask once, never block.
-    // "Review" keeps the form as it is. Offline, a slow lookup (2.5 s), a
-    // failed one or a missing dialog all say nothing and save.
-    let isRangeExtension = false;
+    // "Review" keeps the form as it is; offline, nothing is asked.
     const loc = location;
-    if (identifiedSpecies && loc && navigator.onLine && document.getElementById('rastrum-confirm-dialog')) {
-      const lookup = import('../lib/outlier-alert')
-        .then(async (m) => ({ verdict: await m.checkOutlier({ scientificName: identifiedSpecies, lat: loc.lat, lng: loc.lng }), km: m.formatDistanceKm }));
-      const outlier = await Promise.race([lookup, new Promise<null>((r) => setTimeout(() => r(null), 2500))])
-        .catch(() => null);
-      if (outlier?.verdict.kind === 'outlier') {
-        const km = outlier.km(outlier.verdict.distanceKm);
-        const o = tr.observe.outlier;
-        const confirmed = await import('../lib/confirm-dialog')
-          .then((m) => m.openConfirmDialog({
-            title: o.title.replace('{km}', km),
-            message: o.message.replace('{km}', km),
-            confirmLabel: o.confirm,
-            cancelLabel: o.review,
-          }))
-          .catch(() => true);
-        if (!confirmed) {
-          if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
-          return;
-        }
-        isRangeExtension = true;
-      }
+    const range = identifiedSpecies && loc && navigator.onLine
+      ? await import('../lib/observe-range-check')
+        .then((m) => m.checkRangeBeforeSave(identifiedSpecies, loc.lat, loc.lng, tr.observe.outlier))
+        .catch(() => 'save')
+      : 'save';
+    if (range === 'review') {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
+      return;
     }
+    const isRangeExtension = range === 'extension';
 
     const obs = await saveObservationToOutbox({
       observerRef,
