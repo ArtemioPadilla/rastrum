@@ -96,3 +96,18 @@ describe('explore pages show no raw error text', () => {
     expect(src).toMatch(/<LoadError /);
   });
 });
+
+// classList.add/remove throw on a token with a space, which stopped the
+// reaction strip from ever wiring its buttons.
+describe('ReactionStrip class lists hold single tokens', () => {
+  it('PRESSED_CLASSES and IDLE_CLASSES', () => {
+    const src = readFileSync('src/components/ReactionStrip.astro', 'utf8');
+    for (const name of ['PRESSED_CLASSES', 'IDLE_CLASSES']) {
+      const body = src.match(new RegExp(`const ${name} = \\[([^\\]]*)\\]`))?.[1];
+      expect(body, name).toBeTruthy();
+      const tokens = [...body!.matchAll(/'([^']*)'/g)].map((m) => m[1]);
+      expect(tokens.length, name).toBeGreaterThan(0);
+      expect(tokens.filter((t) => /\s/.test(t)), name).toEqual([]);
+    }
+  });
+});
