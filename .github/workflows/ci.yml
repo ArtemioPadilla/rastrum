@@ -41,6 +41,12 @@ jobs:
         # pitfall" and PR #825.
         run: npm run check:define-vars
 
+      - name: Static pages do not read the request
+        # The site is built static: Astro.url.searchParams, Astro.request and
+        # Astro.cookies are empty at build time. Read ?params in the browser
+        # (src/lib/page-params.ts).
+        run: npm run check:static-request-reads
+
       - name: Unit tests (Vitest)
         run: npm test
 
