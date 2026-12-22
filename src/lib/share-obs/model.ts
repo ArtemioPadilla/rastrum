@@ -184,3 +184,27 @@ export function signInPath(id: string, lang: Lang, suggest = false): string {
   const next = `/share/obs/${lang === 'en' ? 'en/' : ''}?id=${encodeURIComponent(id)}${suggest ? '&suggest=1' : ''}`;
   return `${lang === 'es' ? '/es/ingresar/' : '/en/sign-in/'}?next=${encodeURIComponent(next)}`;
 }
+
+/** A point as the page passes it around: GeoJSON order, [lng, lat]. */
+export interface Point { coordinates: [number, number] }
+
+/**
+ * Where an owner's observation is shown, and what the manage panel may
+ * edit. The exact point comes from an owner-only RPC; when that read fails
+ * the public point is still right to show, but it must not be offered as
+ * the exact one to edit: saving it unchanged would replace the exact point
+ * with the coarsened one.
+ */
+export function ownerLocation(
+  publicPoint: Point | null,
+  rpc: { data: unknown; error: unknown },
+): { shown: Point | null; precise: boolean; editable: Point | null; unavailable: boolean } {
+  if (rpc.error) return { shown: publicPoint, precise: false, editable: null, unavailable: true };
+  const own = Array.isArray(rpc.data) ? (rpc.data[0] as { lat?: unknown; lng?: unknown } | undefined) : undefined;
+  if (own && typeof own.lat === 'number' && typeof own.lng === 'number' && Number.isFinite(own.lat) && Number.isFinite(own.lng)) {
+    const exact: Point = { coordinates: [own.lng, own.lat] };
+    return { shown: exact, precise: true, editable: exact, unavailable: false };
+  }
+  // The RPC answered: the observation has no exact point of its own.
+  return { shown: publicPoint, precise: false, editable: publicPoint, unavailable: false };
+}

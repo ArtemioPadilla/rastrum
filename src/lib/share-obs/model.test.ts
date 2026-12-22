@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  audio, coordinatesText, invite, namedPlace, names, observer, photos, primaryIdentification, signInPath,
+  audio, coordinatesText, invite, namedPlace, names, observer, ownerLocation, photos, primaryIdentification, signInPath,
   speciesPath, status, suggestions, type IdentificationRow, type MediaRow, type ObservationRow,
 } from './model';
 import { observationRestUrl, observationSelect } from './query';
@@ -127,5 +127,28 @@ describe('the request', () => {
   it('ends ready for the id', () => {
     const url = observationRestUrl('https://db.test', false);
     expect(url).toMatch(/^https:\/\/db\.test\/rest\/v1\/observations\?select=.*&media_files\.deleted_at=is\.null&media_files\.order=is_primary.*&id=eq\.$/);
+  });
+});
+
+describe('ownerLocation', () => {
+  const pub = { coordinates: [-99.2, 19.4] as [number, number] };
+
+  it('uses the exact point when the owner RPC answers with one', () => {
+    expect(ownerLocation(pub, { data: [{ lat: 19.4321, lng: -99.1332 }], error: null })).toEqual({
+      shown: { coordinates: [-99.1332, 19.4321] }, precise: true,
+      editable: { coordinates: [-99.1332, 19.4321] }, unavailable: false,
+    });
+  });
+
+  it('when the RPC fails, shows the public point but offers nothing to edit', () => {
+    // An unchanged save would otherwise replace the exact point with the coarse one.
+    expect(ownerLocation(pub, { data: null, error: { code: 'PGRST301' } })).toEqual({
+      shown: pub, precise: false, editable: null, unavailable: true,
+    });
+  });
+
+  it('when the observation has no exact point, keeps the public one (or none)', () => {
+    expect(ownerLocation(pub, { data: [], error: null })).toEqual({ shown: pub, precise: false, editable: pub, unavailable: false });
+    expect(ownerLocation(null, { data: [{ lat: null, lng: null }], error: null }).editable).toBeNull();
   });
 });

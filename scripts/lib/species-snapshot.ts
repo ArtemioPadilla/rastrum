@@ -25,7 +25,15 @@ export interface SpeciesEntry {
   /** GBIF occurrence records for the snapshot country at retrieval time. */
   occurrences: number;
   vernacular: Record<Lang, VernacularPick | null>;
+  /** iNaturalist taxon id, kept so a refresh can ask for names in batches. */
+  inatId?: number | null;
+  /** Other Spanish names, shown after the one used in the snapshot country. */
+  otherNamesEs?: string[];
+  /** Category in NOM-059-SEMARNAT-2010 (2019 list), when the whole species is listed. */
+  nom059?: Nom059Category | null;
 }
+
+export type Nom059Category = 'E' | 'P' | 'A' | 'Pr';
 
 export interface SpeciesSnapshot {
   generatedAt: string;
@@ -114,9 +122,128 @@ export function pickVernacular(
   return { name, sources: [...best.sources].sort() };
 }
 
+/**
+ * Words that keep their capital inside a Spanish common name. Checklists
+ * write bird names in Title Case; Spanish sentence case lowers every other
+ * word. Add a name here when a refresh brings a new person or place.
+ */
+const PROPER_NOUNS = new Set([
+  'Alaska', 'Altamira', 'América', 'Arizona', 'Atlántico', 'Audubon', 'Baja', 'Balsas', 'Baltimore', 'Bell',
+  'Blas', 'Bonaparte', 'Botta', 'Botteri', 'Brandt', 'Brewer', 'Cabo', 'California', 'Caribe', 'Carolina',
+  'Caspio', 'Cassin', 'Chiapas', 'Clark', 'Coues', 'Cozumel', 'Delaware', 'Diogenes', 'Durango', 'Eloísa',
+  'Florida', 'Forster', 'Franklin', 'Frantzius', 'Gambel', 'Golfo', 'Guatemala', 'Hammond', 'Hermes',
+  'Jalisco', 'José', 'Julia', 'Laysan', 'Lilian', 'Lincoln', 'Madre', 'Malinche', 'María', 'Maza', 'Mazatlán',
+  'Merriam', 'México', 'Misisipi', 'Mississippi', 'Moctezuma', 'Monterrey', 'Nelson', 'Nutting', 'Oaxaca',
+  'Pacífico', 'Panamá', 'Popocatépetl', 'Ridgway', 'San', 'Sandwich', 'Sclater', 'Sierra', 'Sinaloa', 'Sonora',
+  'Stauffer', 'Swainson', 'Tamaulipas', 'Tlalpan', 'Tolmie', 'Townsend', 'Vaux', 'Veracruz', 'Virginia',
+  'Wagler', 'Wilson', 'Xantus', 'Yarrow', 'Yucatán',
+]);
+
+/**
+ * "Calandria Dorso Negro Mayor" → "Calandria dorso negro mayor". Proper nouns
+ * from the list keep their capital; with `trustCase`, so does everything in a
+ * name that is already in sentence case ("Sapo gigante de Veracruz").
+ */
+export function tidySpanishName(raw: string, trustCase = false): string {
+  const words = raw.replace(/\u00ad/g, '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').trim().split(/\s+/);
+  const sentenceCase = trustCase && words.slice(1).some((w) => w.length > 3 && w === w.toLocaleLowerCase('es'));
+  const out = words.map((w) => (sentenceCase ? w : w.split('-')
+    .map((p) => (PROPER_NOUNS.has(p) ? p : p.toLocaleLowerCase('es'))).join('-'))).join(' ');
+  return out.charAt(0).toLocaleUpperCase('es') + out.slice(1);
+}
+
+/** Same name apart from accents, hyphens, spacing, case or a plural. */
+export function sameSpanishName(a: string, b: string): boolean {
+  const fold = (n: string) => n.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .split(/[^a-z]+/).map((w) => w.replace(/s$/, '')).join('');
+  return fold(a) === fold(b);
+}
+
+export interface InatTaxon { id: number; name: string; is_active?: boolean; matched_term?: string; preferred_common_name?: string }
+
+/**
+ * The one active taxon a name search points to: same name, or an older name
+ * of it that keeps the epithet (Bubulcus ibis → Ardea ibis). Null when unsure.
+ */
+export function matchInatTaxon(scientificName: string, results: InatTaxon[]): InatTaxon | null {
+  const epithet = (n: string) => (n.split(' ')[1] ?? '').slice(0, 5);
+  const active = results.filter((t) => t.is_active !== false);
+  const exact = active.filter((t) => t.name === scientificName);
+  const renamed = active.filter((t) => t.matched_term === scientificName && epithet(t.name) === epithet(scientificName));
+  const hits = exact.length > 0 ? exact : renamed;
+  return hits.length === 1 ? hits[0] : null;
+}
+
+/**
+ * Puts the name iNaturalist shows for the snapshot country first and keeps
+ * the GBIF pick as another name. GBIF merges checklists from every
+ * Spanish-speaking country, so its most repeated name is often not the one
+ * used here (Panthera onca came out as "Otorongo").
+ */
+export function applyLocalName(entry: SpeciesEntry, taxon: InatTaxon | null | undefined): SpeciesEntry {
+  const local = tidySpanishName(taxon?.preferred_common_name ?? '');
+  if (local.length < 2) {
+    const es = entry.vernacular.es;
+    return es ? { ...entry, vernacular: { ...entry.vernacular, es: { ...es, name: tidySpanishName(es.name, true) } } } : entry;
+  }
+  const others: string[] = [];
+  for (const raw of [entry.vernacular.es?.name, ...(entry.otherNamesEs ?? [])]) {
+    const n = raw ? tidySpanishName(raw, true) : '';
+    if (n.length >= 2 && ![local, ...others].some((x) => sameSpanishName(x, n))) others.push(n);
+  }
+  return {
+    ...entry,
+    vernacular: { ...entry.vernacular, es: { name: local, sources: ['iNaturalist'] } },
+    otherNamesEs: others,
+  };
+}
+
+/** GBIF key → category, from docs/specs/infra/reference/nom059-anexo-iii-2019.csv. */
+export function parseNom059(csv: string): Map<number, Nom059Category> {
+  const out = new Map<number, Nom059Category>();
+  const rows = csv.split('\n').filter((l) => l && !l.startsWith('#')).map(splitCsvLine);
+  const head = rows.shift() ?? [];
+  const key = head.indexOf('gbif_key');
+  const cat = head.indexOf('category');
+  const infra = head.indexOf('infra_name');
+  if (key < 0 || cat < 0 || infra < 0) throw new Error('NOM-059 CSV: expected columns are missing');
+  for (const r of rows) {
+    if (r[key] && !r[infra] && /^(E|P|A|Pr)$/.test(r[cat])) out.set(Number(r[key]), r[cat] as Nom059Category);
+  }
+  return out;
+}
+
+function splitCsvLine(line: string): string[] {
+  return [...line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g)].map((m) => (m[1]?.replace(/""/g, '"') ?? m[2] ?? '').trim());
+}
+
 /** A page is indexable in a locale only when it has a common name there (thin-content guard). */
 export function isIndexable(entry: Pick<SpeciesEntry, 'vernacular'>, lang: Lang): boolean {
   return entry.vernacular[lang] !== null;
+}
+
+export type SpeciesGroup = 'birds' | 'mammals' | 'reptiles' | 'amphibians' | 'fish' | 'insects'
+  | 'arachnids' | 'crustaceans' | 'plants' | 'fungi' | 'other';
+
+const CLASS_GROUP: Record<string, SpeciesGroup> = {
+  Aves: 'birds', Mammalia: 'mammals', Squamata: 'reptiles', Testudines: 'reptiles', Crocodylia: 'reptiles',
+  Amphibia: 'amphibians', Insecta: 'insects', Arachnida: 'arachnids', Malacostraca: 'crustaceans',
+};
+
+/** The everyday group a species belongs to. GBIF leaves `class` empty for bony fish. */
+export function speciesGroup(s: Pick<SpeciesEntry, 'kingdom' | 'phylum' | 'class'>): SpeciesGroup {
+  if (s.kingdom === 'Plantae') return 'plants';
+  if (s.kingdom === 'Fungi') return 'fungi';
+  if (s.class && CLASS_GROUP[s.class]) return CLASS_GROUP[s.class];
+  return s.phylum === 'Chordata' && !s.class ? 'fish' : 'other';
+}
+
+/** `?species=…&name=…` for the observe page, read back by src/lib/observe-species-param.ts. */
+export function observeSpeciesQuery(entry: Pick<SpeciesEntry, 'scientificName' | 'vernacular'>, lang: Lang): string {
+  const q = new URLSearchParams({ species: entry.scientificName });
+  const name = entry.vernacular[lang]?.name;
+  if (name) q.set('name', name);
+  return `?${q.toString()}`;
 }
 
 export const SPECIES_ROUTE: Record<Lang, string> = { en: '/en/species/', es: '/es/especies/' };
