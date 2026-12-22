@@ -272,9 +272,18 @@ describe('schema-drift-report.yml', () => {
     expect(wf).not.toMatch(/echo[^\n]*\$\{?SUPABASE_DB_URL/);
   });
 
+  it('db-validate applies the same stub, then its own default privileges, then the schema', () => {
+    const dv = readFileSync(join(ROOT, '.github/workflows/db-validate.yml'), 'utf8');
+    const order = [...dv.matchAll(/-f (scripts\/sql\/ci-[a-z-]+\.sql|docs\/specs\/infra\/supabase-schema\.sql)/g)].map((m) => m[1]);
+    const stub = 'scripts/sql/ci-supabase-stub.sql';
+    const privileges = 'scripts/sql/ci-default-privileges.sql';
+    const jobs = order.flatMap((f, i) => (f === stub ? [order.slice(i, i + 3)] : []));
+    expect(jobs).toEqual([1, 2].map(() => [stub, privileges, 'docs/specs/infra/supabase-schema.sql']));
+  });
+
   it('does not touch db-validate and builds its own fresh database with production\'s default privileges', () => {
     expect(wf).not.toContain('db-validate.yml');
-    const boot = wf.indexOf('-f scripts/sql/schema-drift-bootstrap.sql');
+    const boot = wf.indexOf('-f scripts/sql/ci-supabase-stub.sql');
     const acl = wf.indexOf('-f "$RUNNER_TEMP/default-acl.sql"');
     const schema = wf.indexOf('-f docs/specs/infra/supabase-schema.sql');
     expect(wf.indexOf('bash scripts/schema-drift-default-acl.sh')).toBeLessThan(acl);
@@ -283,7 +292,7 @@ describe('schema-drift-report.yml', () => {
     expect(schema).toBeGreaterThan(acl);
     // two passes, as production is the result of many applies
     expect(wf.split('-f docs/specs/infra/supabase-schema.sql').length - 1).toBe(2);
-    expect(readFileSync(join(ROOT, 'scripts/sql/schema-drift-bootstrap.sql'), 'utf8')).not.toMatch(/^\s*ALTER DEFAULT PRIVILEGES/m);
+    expect(readFileSync(join(ROOT, 'scripts/sql/ci-supabase-stub.sql'), 'utf8')).not.toMatch(/^\s*ALTER DEFAULT PRIVILEGES/m);
   });
 
   it('fingerprints and explains schema public only', () => {
