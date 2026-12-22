@@ -17,6 +17,7 @@
  */
 
 import { parseServiceAccount, getAccessToken } from './vertex-token.ts';
+import { defaultBedrockModel, extraModelsEnv, readEnvList } from './model-config.ts';
 
 export type CredentialKind =
   | 'api_key'              // Anthropic direct
@@ -60,6 +61,61 @@ export interface VisionInput {
    *  When set, providers append a focus instruction to the system prompt
    *  so the model concentrates on the detected animal region. */
   crop_bbox?: [number, number, number, number];
+  /** Called when the provider answers that the model does not exist or was
+   *  retired. The provider still returns null (the cascade's fallback is
+   *  unchanged); the callback only makes the failure visible. Must not
+   *  throw; errors from it are swallowed. */
+  onModelUnavailable?: (info: ModelUnavailableInfo) => void | Promise<void>;
+}
+
+export type ModelUnavailableReason = 'model_not_found' | 'model_retired';
+
+export interface ModelUnavailableInfo {
+  kind: CredentialKind;
+  model: string;
+  status: number;
+  reason: ModelUnavailableReason;
+}
+
+const RETIRED_RE = /deprecat|retire|decommission|end[- ]of[- ](its[- ])?life|no longer (available|supported)|has been (shut ?down|discontinued)/i;
+const NOT_FOUND_RE = /not[ _-]?found|does not exist|doesn't exist|model_not_found|DeploymentNotFound|invalid model|model identifier is invalid|unknown model|unsupported model/i;
+const MODELISH_RE = /model|deployment/i;
+
+/**
+ * Pure: does this failed provider response mean "the model id is gone"?
+ * Covers Anthropic (404 not_found_error "model: …"), OpenAI
+ * (404 model_not_found / "has been deprecated"), Gemini and Vertex
+ * (404 "models/… is not found"), Bedrock (400 ValidationException "The
+ * provided model identifier is invalid" / end-of-life) and Azure
+ * (404 DeploymentNotFound). Auth (401/403) and rate limits (429) are never
+ * classified here.
+ */
+export function classifyModelUnavailable(status: number, body: string): ModelUnavailableReason | null {
+  if (status !== 400 && status !== 404 && status !== 410) return null;
+  if (!MODELISH_RE.test(body)) return null;
+  if (RETIRED_RE.test(body)) return 'model_retired';
+  if (status === 410 || NOT_FOUND_RE.test(body)) return 'model_not_found';
+  return null;
+}
+
+/** On a non-OK response, read the body (only when someone listens) and fire
+ *  onModelUnavailable if it says the model is gone. Always resolves null so
+ *  the caller's `return null` fallback stays exactly as before. */
+async function failedResponse(
+  res: Response,
+  input: VisionInput,
+  kind: CredentialKind,
+  model: string,
+): Promise<null> {
+  if (!input.onModelUnavailable) return null;
+  try {
+    const body = (await res.text()).slice(0, 4000);
+    const reason = classifyModelUnavailable(res.status, body);
+    if (reason) await input.onModelUnavailable({ kind, model, status: res.status, reason });
+  } catch {
+    // Reporting must never change the provider's result.
+  }
+  return null;
 }
 
 /** Build the bbox focus instruction appended to the system prompt when
@@ -162,6 +218,18 @@ export const SKIP_MODEL_VALIDATION: ReadonlySet<CredentialKind> = new Set([
   'vertex_ai',
 ]);
 
+/**
+ * VALID_MODELS[kind] plus the ids an operator added through
+ * `VISION_EXTRA_MODELS_<KIND>` (comma-separated), so a provider's new model
+ * can be accepted without a code change. Undefined for unvalidated kinds.
+ */
+export function validModelsFor(kind: CredentialKind): readonly string[] | undefined {
+  const base = VALID_MODELS[kind as keyof typeof VALID_MODELS];
+  if (!base) return undefined;
+  const extra = readEnvList(extraModelsEnv(kind)).filter((m) => !base.includes(m));
+  return extra.length > 0 ? [...base, ...extra] : base;
+}
+
 /** Bedrock pre-prefixed regional id, e.g. `us.anthropic.claude-haiku-4-5-v1:0`. */
 function isAcceptedBedrockId(model: string): boolean {
   return model.includes(':') || /^(us|eu|apac)\./.test(model);
@@ -182,7 +250,7 @@ export function assertValidModel(kind: CredentialKind, model: string | null | un
   if (model === null || model === undefined || model === '') return;
   if (SKIP_MODEL_VALIDATION.has(kind)) return;
   if (kind === 'bedrock' && isAcceptedBedrockId(model)) return;
-  const valid = VALID_MODELS[kind as keyof typeof VALID_MODELS];
+  const valid = validModelsFor(kind);
   if (!valid || !valid.includes(model)) {
     const err = new Error(`invalid_model: ${model} not valid for ${kind}`) as Error & { valid?: readonly string[] };
     err.valid = valid ?? [];
@@ -195,7 +263,34 @@ export function assertValidModel(kind: CredentialKind, model: string | null | un
  * NOT touch network. Throws on unknown kinds so the cascade fails
  * fast instead of silently dropping a sponsorship credential.
  */
+/**
+ * Where a credential's `endpoint` may send photos, per kind. Bedrock and
+ * Vertex take a region that is spliced into the official hostname, so only
+ * a bare region name is accepted; OpenAI and Azure take a full https URL on
+ * the provider's own domain; the other kinds ignore the field, so it must be
+ * empty. Mirrors public.ai_endpoint_allowed() in supabase-schema.sql: keep
+ * the two in step (tests/unit/vision-endpoint-allowlist.test.ts).
+ */
+export const ENDPOINT_PATTERNS: Record<CredentialKind, RegExp | null> = {
+  api_key:        null,
+  oauth_token:    null,
+  gemini_api_key: null,
+  bedrock:        /^[a-z]{2}(-gov)?-[a-z]+-[0-9]{1,2}$/,
+  vertex_ai:      /^[a-z]+-[a-z]+[0-9]{1,2}$/,
+  openai_api_key: /^https:\/\/api\.openai\.com\/v1\/[A-Za-z0-9\/_.-]*$/,
+  azure_openai:   /^https:\/\/[a-z0-9][a-z0-9-]{0,62}\.(openai\.azure\.com|cognitiveservices\.azure\.com)\/[A-Za-z0-9\/_.~%=&?-]*$/,
+};
+
+export function isAllowedEndpoint(kind: CredentialKind, endpoint: string | null | undefined): boolean {
+  if (endpoint == null || endpoint === '') return true;
+  const pattern = ENDPOINT_PATTERNS[kind];
+  return pattern !== null && pattern !== undefined && pattern.test(endpoint);
+}
+
 export function buildProvider(credential: ResolvedCredential): VisionProvider {
+  if (!isAllowedEndpoint(credential.kind, credential.endpoint)) {
+    throw new Error(`endpoint not allowed for credential kind ${credential.kind}`);
+  }
   switch (credential.kind) {
     case 'api_key':
     case 'oauth_token':     return new AnthropicProvider(credential);
@@ -303,7 +398,7 @@ class AnthropicProvider implements VisionProvider {
       method: 'POST', headers, body: JSON.stringify(body), signal: input.signal,
     });
     if (res.status === 401) throw new CredentialUnauthorizedError(this.cred.kind);
-    if (!res.ok) return null;
+    if (!res.ok) return await failedResponse(res, input, this.cred.kind, this.cred.model);
     const json = await res.json() as { content: Array<{ type: string; text?: string }> };
     const text = json.content?.find(c => c.type === 'text')?.text;
     if (!text) return null;
@@ -350,7 +445,7 @@ class BedrockProvider implements VisionProvider {
     });
     const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: input.signal });
     if (res.status === 401 || res.status === 403) throw new CredentialUnauthorizedError(this.cred.kind);
-    if (!res.ok) return null;
+    if (!res.ok) return await failedResponse(res, input, this.cred.kind, modelId);
     const json = await res.json() as { content?: Array<{ type: string; text?: string }> };
     const text = json.content?.find(c => c.type === 'text')?.text;
     if (!text) return null;
@@ -373,7 +468,7 @@ interface BedrockSecret {
  * Pure helper — exported for unit testing.
  */
 export function bedrockModelId(model: string): string {
-  if (!model) return 'us.anthropic.claude-haiku-4-5-v1:0';
+  if (!model) return defaultBedrockModel();
   if (model.includes(':')) return model;                   // already a Bedrock ID
   if (/^(us|eu|apac)\./.test(model)) return model;         // already prefixed
   // Map a small set of known Anthropic shorthands → Bedrock equivalents.
@@ -531,7 +626,7 @@ async function callOpenAICompatible(
   };
   const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: input.signal });
   if (res.status === 401) throw new CredentialUnauthorizedError(kind);
-  if (!res.ok) return null;
+  if (!res.ok) return await failedResponse(res, input, kind, model);
   const json = await res.json() as { choices?: Array<{ message?: { content?: string } }> };
   const text = json.choices?.[0]?.message?.content;
   if (!text) return null;
@@ -544,7 +639,7 @@ class GeminiProvider implements VisionProvider {
 
   async identify(input: VisionInput): Promise<VisionResult | null> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.cred.model)}:generateContent?key=${encodeURIComponent(this.cred.secret)}`;
-    return await callGeminiCompatible(url, {}, input, this.cred.kind, 'gemini');
+    return await callGeminiCompatible(url, {}, input, this.cred.kind, 'gemini', this.cred.model);
   }
 }
 
@@ -567,7 +662,7 @@ class VertexAIProvider implements VisionProvider {
       'Authorization': `Bearer ${accessToken}`,
       'Content-Type':  'application/json',
     };
-    return await callGeminiCompatible(url, headers, input, this.cred.kind, 'vertex_ai');
+    return await callGeminiCompatible(url, headers, input, this.cred.kind, 'vertex_ai', this.cred.model);
   }
 
   private async resolveAccessToken(): Promise<string | null> {
@@ -592,6 +687,7 @@ async function callGeminiCompatible(
   input: VisionInput,
   kind: CredentialKind,
   source: string,
+  model: string,
 ): Promise<VisionResult | null> {
   const body = {
     systemInstruction: { parts: [{ text: effectiveSystemPrompt(input) }] },
@@ -611,7 +707,7 @@ async function callGeminiCompatible(
     signal: input.signal,
   });
   if (res.status === 401 || res.status === 403) throw new CredentialUnauthorizedError(kind);
-  if (!res.ok) return null;
+  if (!res.ok) return await failedResponse(res, input, kind, model);
   const json = await res.json() as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };

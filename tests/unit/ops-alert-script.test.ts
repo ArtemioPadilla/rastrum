@@ -228,6 +228,20 @@ describe('ops-alert watched list', () => {
     const safe = src.match(/RERUN_SAFE='([^']+)'/)?.[1].split('\n') ?? [];
     expect(safe.length).toBeGreaterThan(0);
     expect(safe.filter((s) => !watched.includes(s))).toEqual([]);
-    expect(safe.filter((s) => /deploy|db-apply|vision|wdpa|enrich|heartbeat/i.test(s))).toEqual([]);
+    // Never anything that deploys, writes, mails or bills. Ops heartbeat may
+    // be re-run: its jobs are SELECT-only queries (scripts/sql/heartbeat-*),
+    // GET/OPTIONS probes and RDAP lookups, and a real failure fails again
+    // on the re-run, so the alert is delayed by one attempt, never lost.
+    expect(safe.filter((s) => /deploy|db-apply|vision|wdpa|enrich/i.test(s))).toEqual([]);
+  });
+
+  it('the runbook names the same re-run-safe workflows as the script', () => {
+    const src = readFileSync(join(ROOT, 'scripts/ops-alert.sh'), 'utf8');
+    const safe = src.match(/RERUN_SAFE='([^']+)'/)?.[1].split('\n') ?? [];
+    const runbook = readFileSync(join(ROOT, 'docs/runbooks/ops-alerts.md'), 'utf8');
+    const listed = runbook.match(/`RERUN_SAFE` in the script: ([^\n]+?)\) first get/)?.[1] ?? '';
+    expect(safe).toContain('Ops heartbeat');
+    for (const name of safe) expect(listed, name).toContain(name);
+    expect(listed.split(', ').length).toBe(safe.length);
   });
 });

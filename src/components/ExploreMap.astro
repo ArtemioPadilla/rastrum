@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import TimeSlider from './TimeSlider.astro';
 
@@ -23,10 +25,13 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   <div class="relative">
     <div id="map" class="w-full h-[70vh] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900"></div>
     <div id="map-skeleton" class="absolute inset-0 w-full h-full rounded-lg bg-zinc-200 dark:bg-zinc-800 animate-pulse" aria-hidden="true"></div>
-    <!-- Places layer toggle -->
+    <!-- Places layer toggle. Mounted into MapLibre's top-right control stack
+         on load (below the zoom buttons); absolute positioning here covered "+".
+         The `!` backgrounds beat MapLibre's `.maplibregl-ctrl button:hover/:active`
+         tint, which would otherwise turn the button see-through. -->
     <button
       id="places-layer-toggle"
-      class="hidden absolute top-3 right-3 z-10 flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-sm hover:border-emerald-400 transition-colors"
+      class="hidden flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg !bg-white dark:!bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-sm hover:border-emerald-400 transition-colors"
       data-active="false"
     >
       <span>🗺️</span>
@@ -41,16 +46,18 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
-  import maplibregl from 'maplibre-gl';
+  import * as maplibregl from '../lib/maplibre';
   import { Protocol } from 'pmtiles';
   import { getSupabase } from '../lib/supabase';
+  import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
   import {
     decideTileSource,
@@ -228,9 +235,10 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     // RLS still gates the rows.
     const { data, error } = await supabase
       .from('observations')
-      .select('id, location_public, obscure_level, observed_at, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
+      .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
       .eq('sync_status', 'synced')
       .limit(500);
+    const sensitiveViewer = await getSensitiveViewer();
 
     if (error) {
       if (status) { status.textContent = error.message; status.classList.remove('hidden'); }
@@ -271,6 +279,10 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           kingdom,
           species,
           thumb,
+          // #1221: '' or the reason this viewer must not see the photo yet.
+          sensitive: shouldBlur(row as { observer_id?: string; content_sensitive?: boolean; vital_status?: string }, sensitiveViewer)
+            ? (sensitiveReason(row as { content_sensitive?: boolean; vital_status?: string }) ?? 'graphic')
+            : '',
           audioUrl,
           videoUrl,
           date: dateStr,
@@ -463,8 +475,24 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
       const hasPhoto = !!thumbUrl;
       const hasVideo = !hasPhoto && !!obsVideoUrl;
       const hasAudio = !hasPhoto && !hasVideo && !!obsAudioUrl;
-      const mediaHtml = hasPhoto
+      const sensitive = typeof props.sensitive === 'string' ? props.sensitive : '';
+      const blurred = hasPhoto && sensitive
+        ? blurredImageHtml(
+            { content_sensitive: sensitive === 'graphic', vital_status: sensitive === 'dead' ? 'dead' : null },
+            { id: null, alwaysShow: false },
+            { src: String(thumbUrl), imgClass: 'w-full h-[120px] object-cover rounded-t-md block' },
+          )
+        : null;
+      const mediaHtml = blurred
+        ? blurred
+        : hasPhoto
         ? `<img src="${thumbUrl}" alt="" style="width:100%;height:120px;object-fit:cover;border-radius:6px 6px 0 0;display:block" loading="lazy"/>`
+        : hasVideo && sensitive
+          ? (blurredImageHtml(
+              { content_sensitive: sensitive === 'graphic', vital_status: sensitive === 'dead' ? 'dead' : null },
+              { id: null, alwaysShow: false },
+              { src: String(obsVideoUrl), imgClass: 'w-full h-[140px] rounded-t-md', variant: 'compact' },
+            ) ?? '')
         : hasVideo
           ? `<div id="map-media-thumb-${obsId}" data-media-kind="video" style="width:100%;height:140px;border-radius:6px 6px 0 0;overflow:hidden"></div>`
           : hasAudio
@@ -521,7 +549,19 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     const placeBase = isEs ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     let placesLoaded = false;
 
-    // Show toggle button once map is ready
+    // Show toggle button once map is ready, stacked under the zoom control in
+    // MapLibre's own corner container so neither covers the other.
+    if (toggleBtn) {
+      map.addControl({
+        onAdd: () => {
+          const wrap = document.createElement('div');
+          wrap.className = 'maplibregl-ctrl';
+          wrap.appendChild(toggleBtn);
+          return wrap;
+        },
+        onRemove: () => {},
+      }, 'top-right');
+    }
     toggleBtn?.classList.remove('hidden');
 
     toggleBtn?.addEventListener('click', async () => {

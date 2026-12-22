@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 import BaseLayout from '../../../../../layouts/BaseLayout.astro';
 ---
 <BaseLayout title="Comparar Lugares — Rastrum" description="Compara la biodiversidad entre dos lugares." lang="es">
@@ -42,11 +44,11 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
 <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 <script>
   import { getSupabase } from '../../../../../lib/supabase';
   const params = new URLSearchParams(window.location.search);
@@ -89,7 +91,7 @@ import BaseLayout from '../../../../../layouts/BaseLayout.astro';
     };
     renderSp(spA ?? [], 'species-a'); renderSp(spB ?? [], 'species-b');
     results.classList.remove('hidden');
-    const maplibregl = await import('maplibre-gl');
+    const maplibregl = await import('../../../../../lib/maplibre');
     document.getElementById('compare-map')!.innerHTML = '';
     const map = new maplibregl.Map({ container: document.getElementById('compare-map') as HTMLElement, style: 'https://tiles.openfreemap.org/styles/liberty', center: placeA.centroid_geojson?.coordinates ?? [0,0], zoom: 7, attributionControl: false });
     map.on('load', () => {

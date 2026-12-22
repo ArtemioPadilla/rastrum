@@ -38,6 +38,7 @@ import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.658.1';
 import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 type Body = {
   key: string;          // e.g. 'observations/<obs-id>/<blob-id>.jpg'
@@ -197,7 +198,7 @@ export async function handler(req: Request): Promise<Response> {
   return jsonResponse({ uploadUrl: signedUrl, publicUrl, expiresIn: 300 });
 }
 
-serve(handler);
+serve(withErrorReporting('get-upload-url', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

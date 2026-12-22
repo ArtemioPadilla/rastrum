@@ -112,15 +112,21 @@ const tr = t(lang);
     passkeySupported,
   } from '../lib/auth';
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { safeReturnPath } from '../lib/safe-return-path';
+
+  // ?next= (e.g. from chat's "Sign in to attach…" link): where to land after
+  // signing in. Validated here and again by /auth/callback/; anything else
+  // falls back to the language home.
+  const nextPath = safeReturnPath(new URLSearchParams(window.location.search).get('next'));
+  function afterSignIn(): string {
+    return nextPath ?? (window.location.pathname.startsWith('/es/') ? '/es/' : '/en/');
+  }
 
   // If the user already has a valid session, skip the form entirely.
   (async () => {
     try {
       const user = await getCachedUser();
-      if (user) {
-        const isEsPath = window.location.pathname.startsWith('/es/');
-        window.location.replace(isEsPath ? '/es/' : '/en/');
-      }
+      if (user) window.location.replace(afterSignIn());
     } catch { /* env not set or storage unavailable — show the form */ }
   })();
 
@@ -202,7 +208,7 @@ const tr = t(lang);
   googleBtn?.addEventListener('click', async () => {
     googleBtn.disabled = true;
     window.posthog?.capture('sign_in_initiated', { method: 'google' });
-    const { error } = await signInWithGoogle();
+    const { error } = await signInWithGoogle(nextPath);
     if (error) {
       googleBtn.disabled = false;
       window.posthog?.capture('sign_in_failed', { method: 'google', error: error.message });
@@ -212,7 +218,7 @@ const tr = t(lang);
   githubBtn?.addEventListener('click', async () => {
     githubBtn.disabled = true;
     window.posthog?.capture('sign_in_initiated', { method: 'github' });
-    const { error } = await signInWithGitHub();
+    const { error } = await signInWithGitHub(nextPath);
     if (error) {
       githubBtn.disabled = false;
       window.posthog?.capture('sign_in_failed', { method: 'github', error: error.message });
@@ -232,7 +238,7 @@ const tr = t(lang);
       return;
     }
     window.posthog?.capture('sign_in_completed', { method: 'passkey' });
-    window.location.replace(window.location.pathname.startsWith('/es/') ? '/es/' : '/en/');
+    window.location.replace(afterSignIn());
   });
 
   // ── Email OTP request ──
@@ -246,7 +252,7 @@ const tr = t(lang);
     sendLabel.textContent = isEs ? 'Enviando…' : 'Sending…';
     window.posthog?.capture('sign_in_initiated', { method: 'email_otp' });
 
-    const { error } = await requestEmailOtp(email);
+    const { error } = await requestEmailOtp(email, nextPath);
     if (error) {
       sendBtn.disabled = false;
       sendLabel.textContent = isEs ? 'Enviar código' : 'Send code';
@@ -272,7 +278,7 @@ const tr = t(lang);
     resendLabel.textContent = isEs ? 'Enviando…' : 'Sending…';
     codeErr?.classList.add('hidden');
     window.posthog?.capture('sign_in_initiated', { method: 'email_otp_resend' });
-    const { error } = await requestEmailOtp(pendingEmail);
+    const { error } = await requestEmailOtp(pendingEmail, nextPath);
     resendLabel.textContent = originalLabel;
     if (error) {
       resendBtn.disabled = false;
@@ -297,7 +303,7 @@ const tr = t(lang);
     verifyBtn.disabled = true;
     verifyLabel.textContent = isEs ? 'Verificando…' : 'Verifying…';
 
-    const { error, data } = await verifyEmailOtp(pendingEmail, code);
+    const { error } = await verifyEmailOtp(pendingEmail, code);
     verifyBtn.disabled = false;
     verifyLabel.textContent = isEs ? 'Verificar' : 'Verify';
     if (error) {
@@ -305,10 +311,9 @@ const tr = t(lang);
       if (codeErr) { codeErr.textContent = error.message; codeErr.classList.remove('hidden'); }
       return;
     }
-    const userId = data?.user?.id;
-    if (userId) window.posthog?.identify(userId);
+    // Analytics stay anonymous (privacy page): no identify().
     window.posthog?.capture('sign_in_completed', { method: 'email_otp' });
-    window.location.replace(isEs ? '/es/' : '/en/');
+    window.location.replace(afterSignIn());
   });
 
   backBtn?.addEventListener('click', () => {

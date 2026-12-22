@@ -48,7 +48,7 @@ const weathers = WEATHERS;
     <span class="text-sm font-semibold text-emerald-900 dark:text-emerald-100 flex-1">
       {tr.observe.demo.banner_completed}
     </span>
-    <a id="obs2-demo-try-own" href={lang === 'es' ? '/observar/' : '/observe/'}
+    <a id="obs2-demo-try-own" href={`/${lang}${lang === 'es' ? '/observar/' : '/observe/'}`}
        class="min-h-[40px] inline-flex items-center rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white">
       {tr.observe.demo.cta_try_own} →
     </a>
@@ -75,23 +75,39 @@ const weathers = WEATHERS;
        Single-select; tapping the same chip deselects. Primes the cascade
        runner filter so e.g. Bird skips PlantNet. (#ux-quick-taxon-chips) -->
   <div id="obs2-taxon-chips" class="flex flex-wrap gap-2">
-    <button type="button" data-hint="Plantae"
+    <button type="button" aria-pressed="false" data-hint="Plantae"
       class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
       🌿 {isEs ? 'Planta' : 'Plant'}
     </button>
-    <button type="button" data-hint="Animalia.Aves"
+    <button type="button" aria-pressed="false" data-hint="Animalia.Aves"
       class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
       🐦 {isEs ? 'Ave' : 'Bird'}
     </button>
-    <button type="button" data-hint="Animalia.Mammalia"
+    <button type="button" aria-pressed="false" data-hint="Animalia.Mammalia"
       class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
       🐾 {isEs ? 'Mamífero' : 'Mammal'}
     </button>
-    <button type="button" data-hint="Animalia.Insecta"
+    <button type="button" aria-pressed="false" data-hint="Animalia.Reptilia"
+      class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
+      🦎 {isEs ? 'Reptil' : 'Reptile'}
+    </button>
+    <button type="button" aria-pressed="false" data-hint="Animalia.Amphibia"
+      class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
+      🐸 {isEs ? 'Anfibio' : 'Amphibian'}
+    </button>
+    <button type="button" aria-pressed="false" data-hint="Animalia.Insecta"
       class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
       🐛 {isEs ? 'Insecto' : 'Insect'}
     </button>
-    <button type="button" data-hint="Fungi"
+    <button type="button" aria-pressed="false" data-hint="Animalia.Arachnida"
+      class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
+      🕷️ {isEs ? 'Arácnido' : 'Arachnid'}
+    </button>
+    <button type="button" aria-pressed="false" data-hint="Animalia.Actinopterygii"
+      class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
+      🐟 {isEs ? 'Pez' : 'Fish'}
+    </button>
+    <button type="button" aria-pressed="false" data-hint="Fungi"
       class="obs2-taxon-chip flex items-center gap-1.5 rounded-full border border-zinc-300 dark:border-zinc-600 px-3 py-1 text-sm text-zinc-600 dark:text-zinc-400 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-400">
       🍄 {isEs ? 'Hongo' : 'Fungus'}
     </button>
@@ -371,7 +387,7 @@ let reviewRequested = false;
 
 const cardStrings: CardStrings = {
   analyzing: tr.observe.card.analyzing,
-  savedPrefix: tr.observe.card.saved,
+  identifiedPrefix: tr.observe.card.identified,
   bestGuess: tr.observe.card.best_guess,
   lowConfidence: tr.observe.card.low_confidence,
   improvedByCloud: tr.observe.card.improved_by_cloud,
@@ -496,9 +512,15 @@ taxonChips.forEach(chip => {
 function applyChipStyles(active: TaxonHint | null): void {
   taxonChips.forEach(chip => {
     const isActive = chip.dataset.hint === active;
-    chip.classList.toggle('bg-emerald-600', isActive);
+    chip.setAttribute('aria-pressed', String(isActive));
+    // emerald-700: white on emerald-600 is 3.76:1, under AA.
+    chip.classList.toggle('bg-emerald-700', isActive);
     chip.classList.toggle('text-white', isActive);
-    chip.classList.toggle('border-emerald-600', isActive);
+    chip.classList.toggle('border-emerald-700', isActive);
+    // Hover recolours the text emerald, which is invisible on the active fill.
+    chip.classList.toggle('hover:text-emerald-700', !isActive);
+    chip.classList.toggle('dark:hover:text-emerald-400', !isActive);
+    chip.classList.toggle('hover:border-emerald-500', !isActive);
     chip.classList.toggle('border-zinc-300', !isActive);
     chip.classList.toggle('dark:border-zinc-600', !isActive);
     chip.classList.toggle('text-zinc-600', !isActive);
@@ -575,19 +597,6 @@ function showModeToast(msg: string): void {
     modeButtons.forEach(btn => btn.addEventListener('click', () => { if (btn.disabled) return; writeAiMode(btn.dataset.mode as AiMode); applyModeStyles(btn.dataset.mode as AiMode); }));
   } catch { /* selector stays hidden */ }
 })();
-
-// ── First-time onboarding toast (#274) ────────────────────────────────────
-const ONBOARDING_KEY = 'rastrum.obs2.onboarding_shown';
-if (!localStorage.getItem(ONBOARDING_KEY)) {
-  localStorage.setItem(ONBOARDING_KEY, '1');
-  const toast = document.createElement('div');
-  toast.className = 'fixed top-4 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 px-5 py-3 text-sm shadow-lg max-w-[340px] text-center pointer-events-none';
-  toast.textContent = isEs
-    ? 'Rastrum identifica especies automáticamente. Configura tus modelos de IA en Perfil → Ajustes IA para mejores resultados.'
-    : 'Rastrum identifies species automatically. Set up your AI models in Profile → AI Settings for best results.';
-  document.body.appendChild(toast);
-  setTimeout(() => toast.remove(), 5000);
-}
 
 // ── Capability caption (#274 → #942 PR5 redo) ─────────────────────────────
 // Single positive line: lists only providers that ARE ready, plus a
@@ -684,7 +693,7 @@ document.addEventListener('rastrum:files-dropped', (e: Event) => {
   } else if (hasVideo) {
     hint = isEs ? 'Se extraerán fotogramas del video para identificación.' : 'Frames will be extracted from the video for identification.';
   } else if (hasPhoto) {
-    hint = isEs ? 'PlantNet identificará plantas y hongos. Agrega una llave de Claude para animales.' : 'PlantNet will identify plants and fungi. Add a Claude key for animals.';
+    hint = isEs ? 'PlantNet reconoce plantas. Los animales y hongos puedes guardarlos sin identificar.' : 'PlantNet recognizes plants. You can save animals and fungi without an ID.';
   }
 
   if (hint) {
@@ -721,11 +730,11 @@ if (demoMode) {
 
 async function loadDemoImage(): Promise<void> {
   try {
-    const url = '/rastrum-logo-512.png';
+    const url = '/demo/dahlia-coccinea.jpg';
     const res = await fetch(url);
     if (!res.ok) return;
     const blob = await res.blob();
-    const file = new File([blob], 'rastrum-demo-leaf.png', { type: blob.type || 'image/png' });
+    const file = new File([blob], 'rastrum-demo-dahlia.jpg', { type: 'image/jpeg' });
     document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [file] } }));
   } catch {
     // Sample asset missing — silently drop demo mode (the lesson banner
@@ -733,22 +742,6 @@ async function loadDemoImage(): Promise<void> {
   }
 }
 
-// ── One-shot migration notice for users who used "Just identify, don't save" (#942 PR7) ──
-// Shows once per device after the skip-save button was removed. Directs them to ?mode=identify.
-const SKIP_SAVE_MIGRATION_KEY = 'rastrum_identify_mode_notice_v1';
-if (!localStorage.getItem(SKIP_SAVE_MIGRATION_KEY) && !identifyMode) {
-  localStorage.setItem(SKIP_SAVE_MIGRATION_KEY, '1');
-  const identifyUrl = window.location.pathname + '?mode=identify';
-  const notice = document.createElement('div');
-  notice.setAttribute('role', 'status');
-  notice.setAttribute('aria-live', 'polite');
-  notice.className = 'fixed bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg px-5 py-3 text-sm max-w-[340px] text-center space-y-2';
-  notice.innerHTML = isEs
-    ? `<p class="text-zinc-700 dark:text-zinc-300">El botón <em>"Solo identificar"</em> se movió.</p><a href="${identifyUrl}" class="text-emerald-600 dark:text-emerald-400 underline text-xs">Identificar sin guardar →</a>`
-    : `<p class="text-zinc-700 dark:text-zinc-300"><em>"Just identify"</em> moved to a dedicated URL.</p><a href="${identifyUrl}" class="text-emerald-600 dark:text-emerald-400 underline text-xs">Identify without saving →</a>`;
-  document.body.appendChild(notice);
-  setTimeout(() => { notice.style.opacity = '0'; notice.style.transition = 'opacity 0.3s'; setTimeout(() => notice.remove(), 350); }, 6000);
-}
 const idCard          = document.getElementById('obs2-id-card');
 
 // ── Resume banner ──────────────────────────────────────────────────────────
@@ -829,6 +822,7 @@ document.addEventListener('rastrum:files-dropped', async (e: Event) => {
   await savePipelineState(pipelineState).catch(() => {});
 
   // Show pipeline section
+  document.body.dataset.observing = '1';
   pipelineSection?.classList.remove('hidden');
   updatePipelineUI();
 
@@ -880,15 +874,13 @@ async function pluginReady(pluginId: string): Promise<boolean> {
 // ── Available runners detection ────────────────────────────────────────────
 async function detectRunners() {
   const { getBirdNETCacheStatus, getBirdNETWeightsBaseUrl } = await import('../lib/identifiers/birdnet-cache');
-  const { resolvePlantNetKey } = await import('../lib/identify-runners');
   const { hasAnthropicKey } = await import('../lib/anthropic-key');
   const { getClaudeEligibility } = await import('../lib/sponsorships');
 
-  const [birdnetStatus, plantnetKey, claudeKey, eligibility] = await Promise.all([
+  const [birdnetStatus, claudeKey, eligibility] = await Promise.all([
     getBirdNETWeightsBaseUrl()
       ? getBirdNETCacheStatus().then(s => s.modelCached && s.labelsCached).catch(() => false)
       : Promise.resolve(false),
-    resolvePlantNetKey().then(k => !!k).catch(() => false),
     hasAnthropicKey().catch(() => false),
     // Server-side: active beneficiary sponsorship OR any active pool with
     // capacity unlocks Claude even without a BYO key. Silently fall back
@@ -916,7 +908,9 @@ async function detectRunners() {
     gemma = await pluginReady('onnx_gemma4_vision');
   } catch { /* unavailable */ }
 
-  return { plantnet: plantnetKey, birdnet: birdnetStatus, claude: claudeAvailable, phi, gemma, efficientNet };
+  // PlantNet runs on the operator's key inside the `identify` Edge Function, so
+  // it needs a connection, never a user key. Guests are rate-limited there.
+  return { plantnet: navigator.onLine, birdnet: birdnetStatus, claude: claudeAvailable, phi, gemma, efficientNet };
 }
 
 // ── Pipeline runner ────────────────────────────────────────────────────────
@@ -971,7 +965,7 @@ async function runPipeline(state: PipelineState) {
           chosen = resolveRunnerSet({ aiMode, mediaKind: 'photo', available: avail });
         }
         const runners: Record<string, import('../lib/identify-cascade-client').IdentifierRunner> = {};
-        if (chosen.includes('plantnet')) runners.plantnet = makePlantNetRunner(lang as 'en' | 'es');
+        if (chosen.includes('plantnet')) runners.plantnet = makePlantNetRunner(lang as 'en' | 'es', { noMatch: tr.observe.plantnet_no_match });
         if (chosen.includes('claude')) runners.claude_haiku = makeClaudeRunner(lang as 'en' | 'es');
         if (chosen.includes('phi')) {
           try { runners.webllm_phi35_vision = makePhiRunner(lang as 'en' | 'es'); } catch { /* WebLLM unavailable, skip */ }
@@ -1006,12 +1000,12 @@ async function runPipeline(state: PipelineState) {
             const r = out.result;
             setNodeState(state, node.id, 'done', {
               scientific_name: r.scientific_name,
-              common_name_en: r.common_name_en,
+              common_name_en: r.common_name,
               confidence: r.confidence,
               source: r.source,
             });
             if (!bestResult || r.confidence > (bestResult.confidence ?? 0)) {
-              bestResult = { scientific_name: r.scientific_name, common_name_en: r.common_name_en ?? null, confidence: r.confidence, source: r.source };
+              bestResult = { scientific_name: r.scientific_name, common_name_en: r.common_name ?? null, confidence: r.confidence, source: r.source };
             }
           } else {
             // Surface the actual reason (e.g. unsupported photo format,
@@ -1087,6 +1081,8 @@ async function runPipeline(state: PipelineState) {
     }, { once: true });
   } else if (allSkipped) {
     noRunnersEl?.classList.remove('hidden');
+    document.getElementById('obs2-no-runners-offline')?.classList.toggle('hidden', navigator.onLine);
+    document.getElementById('obs2-no-runners-setup')?.classList.toggle('hidden', !navigator.onLine);
     audioWarnEl?.classList.add('hidden');
     document.getElementById('obs2-no-runners-continue')?.addEventListener('click', () => {
       noRunnersEl?.classList.add('hidden');
@@ -1149,7 +1145,8 @@ function updatePipelineUI() {
   // graph nodes. The 3-step stepper is the phase indicator; this is the
   // per-file tally, so the denominator matches what the user uploaded
   // instead of the internal node count (which read e.g. "2/5" for 1 photo).
-  const running = pipelineState.nodes.filter(n => n.state === 'running').length;
+  // A pending GPS fix is not file processing.
+  const running = pipelineState.nodes.filter(n => n.state === 'running' && n.kind !== 'location').length;
   const total   = pipelineState.nodes.filter(n => n.kind === 'input').length;
   const done    = pipelineState.nodes.filter(
     n => n.kind === 'identify' && (n.state === 'done' || n.state === 'skipped'),
@@ -1419,7 +1416,22 @@ postForm?.addEventListener('submit', async (e) => {
     postForm?.classList.add('hidden');
     successEl?.classList.remove('hidden');
     const linkEl = document.getElementById('obs2-success-link');
-    if (linkEl && savedAsDraft) {
+    const isGuest = observerRef.kind !== 'user';
+    if (linkEl && isGuest) {
+      // Guest rows never sync: no "Syncing…", which would wait forever.
+      const msg = document.createElement('p');
+      msg.className = 'text-zinc-600 dark:text-zinc-300 text-sm';
+      // Without a location it is also a draft: signing in alone won't publish it.
+      msg.textContent = savedAsDraft
+        ? `${tr.observe.draft_saved_offline} ${tr.observe.guest_saved_local}`
+        : tr.observe.guest_saved_local;
+      const cta = document.createElement('a');
+      const next = isEs ? '/es/perfil/observaciones/' : '/en/profile/observations/';
+      cta.href = `${isEs ? '/es/ingresar/' : '/en/sign-in/'}?next=${encodeURIComponent(next)}`;
+      cta.className = 'mt-3 inline-flex min-h-[44px] items-center rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 text-sm font-semibold text-white';
+      cta.textContent = tr.observe.guest_saved_cta;
+      linkEl.replaceChildren(msg, cta);
+    } else if (linkEl && savedAsDraft) {
       // Drafts never sync, so the "View observation" link (and its
       // "Syncing…" gate) would dead-end. Tell the truth instead.
       const draftMsg = document.createElement('span');
@@ -1545,3 +1557,12 @@ async function resumePipeline(state: PipelineState) {
   }
 }
 </script>
+
+<style is:global>
+  /* On a phone the floating help and feedback buttons sit on top of the
+     result and the form fields, so they wait while an observation is open. */
+  @media (max-width: 639px) {
+    body[data-observing] #journey-replay-btn,
+    body[data-observing] div:has(> #report-issue-btn) { display: none; }
+  }
+</style>

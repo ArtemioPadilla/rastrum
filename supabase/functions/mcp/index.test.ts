@@ -6,7 +6,7 @@ import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 Deno.env.set('SUPABASE_URL', 'http://localhost:54321');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test-anon-key');
 
-const { handler } = await import('./index.ts');
+const { handler, TOOLS } = await import('./index.ts');
 
 const URL = 'http://localhost/functions/v1/mcp';
 
@@ -75,3 +75,133 @@ Deno.test({
 // user_api_tokens — covered by mcp e2e probes once a real fixture
 // exists. Out of scope for Tier 1a.
 Deno.test.ignore('mcp: POST tools/call identify_species → 200', () => {});
+
+// identify answers 400 without an observation_id; the tool used to send
+// none and always failed. It must ask for a no-write cascade.
+Deno.test({
+  name: 'mcp: identify_species sends a cascade-only request for the token user',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const { TOOLS } = await import('./index.ts');
+    const tool = TOOLS.find((t) => t.name === 'identify_species')!;
+    const sent: Array<Record<string, unknown>> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      sent.push(await req.json());
+      return new Response(JSON.stringify({ scientific_name: 'X' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    try {
+      // deno-lint-ignore no-explicit-any
+      const out = await tool.handler({ image_url: 'https://media.rastrum.org/x.jpg' }, { user_id: 'token-user' } as any);
+      assertEquals((out as { scientific_name: string }).scientific_name, 'X');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assertEquals(sent[0].observation_id, 'cascade-only');
+    assertEquals(sent[0].actor_user_id, 'token-user');
+  },
+});
+
+Deno.test({
+  name: 'mcp: an authenticated call sends the last_used_at PATCH',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const patches: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      const u = new globalThis.URL(req.url);
+      if (u.pathname === '/rest/v1/user_api_tokens' && req.method === 'GET') {
+        return new Response(JSON.stringify([{ id: 'tok-9', user_id: 'token-user', scopes: ['identify'], expires_at: null }]),
+          { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.pathname === '/rest/v1/user_api_tokens' && req.method === 'PATCH') {
+        patches.push(u.search);
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected fetch ${req.method} ${u.href}`);
+    };
+    try {
+      const res = await handler(new Request(URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer rst_testtoken' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      }));
+      assertEquals(res.status, 200);
+      await res.body?.cancel();
+      await new Promise((r) => setTimeout(r, 10));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assertEquals(patches.length, 1);
+    assertEquals(patches[0].includes('id=eq.tok-9'), true);
+  },
+});
+
+// ── submit_observation: real columns, failures reported ──
+
+const SCHEMA = Deno.readTextFileSync(new globalThis.URL('../../../docs/specs/infra/supabase-schema.sql', import.meta.url));
+function tableColumns(name: string): Set<string> {
+  const cols = new Set<string>();
+  const body = SCHEMA.match(new RegExp(`CREATE TABLE IF NOT EXISTS public\\.${name}\\s*\\(([\\s\\S]*?)\\n\\);`))?.[1] ?? '';
+  for (const m of body.matchAll(/^\s+([a-z_][a-z0-9_]*)\s+[a-z]/gm)) cols.add(m[1]);
+  for (const m of SCHEMA.matchAll(new RegExp(`ALTER TABLE (?:IF EXISTS )?public\\.${name}\\b([^;]*);`, 'g'))) {
+    for (const c of m[1].matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_][a-z0-9_]*)/g)) cols.add(c[1]);
+  }
+  return cols;
+}
+
+function fakeSupabase(fail: Record<string, string> = {}) {
+  const inserts: Array<{ table: string; row: Record<string, unknown>; error: { message: string } | null }> = [];
+  const known: Record<string, Set<string>> = {
+    identifications: tableColumns('identifications'),
+    media_files: tableColumns('media_files'),
+  };
+  const client = {
+    from(table: string) {
+      return {
+        insert(row: Record<string, unknown>) {
+          const unknown = known[table] ? Object.keys(row).filter((k) => !known[table].has(k)) : [];
+          const error = unknown.length
+            ? { code: 'PGRST204', message: `Could not find the '${unknown[0]}' column of '${table}' in the schema cache` }
+            : fail[table] ? { message: fail[table] } : null;
+          inserts.push({ table, row, error });
+          const done = Promise.resolve({ data: null, error });
+          return Object.assign(done, {
+            select: () => ({ single: () => Promise.resolve({ data: { id: 'obs-1', observed_at: 't', created_at: 't' }, error: null }) }),
+          });
+        },
+      };
+    },
+  };
+  return { client, inserts };
+}
+
+const submit = TOOLS.find((t) => t.name === 'submit_observation')!;
+
+Deno.test('mcp submit_observation: the identification uses real columns and is saved', async () => {
+  assertEquals(tableColumns('identifications').has('scientific_name'), true);
+  const { client, inserts } = fakeSupabase();
+  const out = await submit.handler(
+    { lat: 19.4, lng: -99.1, scientific_name: 'Quercus rugosa', photo_url: 'https://media.rastrum.org/x.jpg' },
+    { supabase: client as never, user_id: 'u1' },
+  ) as Record<string, unknown>;
+  assertEquals(out.warnings, undefined);
+  assertEquals(inserts.map((i) => [i.table, i.error]), [['observations', null], ['identifications', null], ['media_files', null]]);
+  const id = inserts.find((i) => i.table === 'identifications')!;
+  assertEquals(id.row.scientific_name, 'Quercus rugosa');
+  assertEquals(id.row.source, 'human');
+});
+
+Deno.test('mcp submit_observation: a failed identification or photo is reported, not dropped', async () => {
+  const { client } = fakeSupabase({ identifications: 'boom', media_files: 'nope' });
+  const out = await submit.handler(
+    { lat: 19.4, lng: -99.1, scientific_name: 'Quercus rugosa', photo_url: 'https://media.rastrum.org/x.jpg' },
+    { supabase: client as never, user_id: 'u1' },
+  ) as Record<string, unknown>;
+  assertEquals(out.id, 'obs-1');
+  assertEquals(out.warnings, ['identification not saved: boom', 'photo not attached: nope']);
+});

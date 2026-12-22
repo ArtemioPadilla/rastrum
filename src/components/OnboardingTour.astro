@@ -318,6 +318,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
 
 <script>
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
+  import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
   import { resolveFirstVisible } from '../lib/onboarding-target';
   import { pickDemoSpecies, formatDemoSpeciesLabel } from '../lib/onboarding-demo-species';
   import { computeTooltipPosition } from '../lib/tour-position';
@@ -468,6 +469,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       const session = await getCachedSession();
       if (!session) return;
       await sb.from('users').update({ onboarding_completed_at: new Date().toISOString() }).eq('id', session.user.id);
+      invalidateMyProfile();
     } catch { /* env not configured / column missing — fail closed */ }
   }
 
@@ -596,6 +598,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       const session = await getCachedSession();
       if (!session) return;
       await sb.from('users').update({ profile_privacy: PRESET_DEFS[preset] }).eq('id', session.user.id);
+      invalidateMyProfile();
       persistOnboardingDone().catch(() => { /* env not configured */ });
     } catch { /* env not configured / column missing — fail closed */ }
   }
@@ -720,7 +723,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
     // re-pop on the destination page; the navigation acts as the
     // step's "completed" outcome.
     const demoLang = document.documentElement.lang === 'es' ? 'es' : 'en';
-    const demoHref = demoLang === 'es' ? '/observar/?onb=demo' : '/observe/?onb=demo';
+    const demoHref = demoLang === 'es' ? '/es/observar/?onb=demo' : '/en/observe/?onb=demo';
     const cta = document.createElement('a');
     cta.href = demoHref;
     cta.className = 'mt-3 inline-flex items-center text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline';
@@ -933,11 +936,8 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
     // as proof the tour ran before and skip — otherwise users hit it every
     // time their localStorage is cleared (incognito, ITP, new device).
     try {
-      const { data: profile } = await sb
-        .from('users')
-        .select('onboarding_completed_at')
-        .eq('id', user.id)
-        .maybeSingle<{ onboarding_completed_at: string | null }>();
+      // Not a public users column: read through get_my_profile().
+      const profile = await getMyProfile();
       if (profile?.onboarding_completed_at) {
         markSeen();
         return;

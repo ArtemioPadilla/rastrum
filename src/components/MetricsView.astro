@@ -1,0 +1,93 @@
+---
+/**
+ * Public /metrics/ (autonomy plan 2.8, W5). Numbers are fetched at build time
+ * (scripts/lib/public-metrics.ts). Aggregates only; missing values render
+ * "no data", never 0; AI accuracy only for n >= MIN_N_THRESHOLD.
+ */
+import { t, getDocPath } from '../i18n/utils';
+import {
+  formatCount, formatPercent, getPublicMetrics, publishableAccuracy, researchGradeShare,
+} from '../../scripts/lib/public-metrics';
+import { MIN_N_THRESHOLD } from '../lib/peer-norms';
+
+interface Props { lang: 'en' | 'es' }
+const { lang } = Astro.props;
+const mp = (t(lang) as unknown as { metrics_page: Record<string, string> }).metrics_page;
+const fill = (s: string, vars: Record<string, string | number>) => s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+
+// Fetched at build time with the anon key, once for both locales.
+const m = await getPublicMetrics(
+  import.meta.env.PUBLIC_SUPABASE_URL as string | undefined,
+  import.meta.env.PUBLIC_SUPABASE_ANON_KEY as string | undefined,
+);
+
+const dateFmt = (iso: string) => new Intl.DateTimeFormat(lang === 'es' ? 'es-MX' : 'en-US', {
+  year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC',
+}).format(new Date(iso));
+const updated = m.generated_at ? fill(mp.updated, { date: dateFmt(m.generated_at) }) : null;
+
+const tiles = [
+  { label: mp.observations, value: formatCount(m.observations, lang) },
+  { label: mp.species, value: formatCount(m.species, lang) },
+  { label: mp.observers, value: formatCount(m.observers, lang) },
+  { label: mp.research_grade, value: formatPercent(researchGradeShare(m), lang), hint: mp.research_grade_hint },
+  { label: mp.countries, value: formatCount(m.countries, lang) },
+];
+const accuracy = publishableAccuracy(m.ai_accuracy ?? []);
+const algorithmsHref = getDocPath(lang, 'algorithms');
+---
+
+<div class="max-w-4xl mx-auto" data-metrics-page>
+  <h1 class="text-3xl font-bold text-zinc-900 dark:text-zinc-100 mb-2">{mp.title}</h1>
+  <p class="text-zinc-700 dark:text-zinc-300 mb-2 max-w-3xl">{mp.lede}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300 mb-8" data-metrics-updated>{updated ?? mp.no_build_data}</p>
+
+  <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-12">
+    {tiles.map((tile) => (
+      <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5">
+        <dt class="text-xs uppercase tracking-wider text-zinc-600 dark:text-zinc-300">{tile.label}</dt>
+        <dd class:list={['mt-2 tabular-nums', tile.value ? 'text-3xl font-bold text-emerald-700 dark:text-emerald-400' : 'text-lg font-medium text-zinc-600 dark:text-zinc-300']} data-metric-value>
+          {tile.value ?? mp.no_data}
+        </dd>
+        {tile.hint && <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{tile.hint}</p>}
+      </div>
+    ))}
+  </dl>
+
+  <section class="mb-12" aria-labelledby="metrics-ai-title">
+    <h2 id="metrics-ai-title" class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{mp.ai_title}</h2>
+    <p class="text-sm text-zinc-700 dark:text-zinc-300 mb-4 max-w-3xl">{fill(mp.ai_lede, { min: MIN_N_THRESHOLD })}</p>
+    {accuracy.length > 0 ? (
+      <>
+        <table class="w-full text-sm border-collapse" data-metrics-ai>
+          <thead>
+            <tr class="text-left border-b border-zinc-200 dark:border-zinc-800">
+              <th scope="col" class="py-2 pr-4 font-medium text-zinc-700 dark:text-zinc-300">{mp.ai_source}</th>
+              <th scope="col" class="py-2 pr-4 font-medium text-zinc-700 dark:text-zinc-300 text-right">{mp.ai_rate}</th>
+              <th scope="col" class="py-2 font-medium text-zinc-700 dark:text-zinc-300 text-right">{mp.ai_n}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {accuracy.map((r) => (
+              <tr class="border-b border-zinc-100 dark:border-zinc-800/60">
+                <td class="py-2 pr-4 font-mono text-zinc-900 dark:text-zinc-100">{r.source}</td>
+                <td class="py-2 pr-4 text-right tabular-nums text-zinc-900 dark:text-zinc-100">{formatPercent(r.exact_rate, lang) ?? mp.no_data}</td>
+                <td class="py-2 text-right tabular-nums text-zinc-700 dark:text-zinc-300">{formatCount(r.n, lang)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {m.ai_accuracy_week && <p class="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{fill(mp.ai_week, { date: dateFmt(m.ai_accuracy_week) })}</p>}
+      </>
+    ) : (
+      <p class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 text-sm text-zinc-700 dark:text-zinc-300" data-metrics-ai-empty>
+        {fill(mp.ai_not_enough, { min: MIN_N_THRESHOLD })}
+      </p>
+    )}
+  </section>
+
+  <section class="text-sm text-zinc-700 dark:text-zinc-300">
+    <h2 class="text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-1">{mp.method}</h2>
+    <p>{mp.method_body} <a href={algorithmsHref} class="underline hover:text-emerald-700 dark:hover:text-emerald-400">{mp.algorithms_link}</a></p>
+  </section>
+</div>

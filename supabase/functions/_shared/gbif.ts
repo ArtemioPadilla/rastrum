@@ -63,7 +63,53 @@ export type LookupOpts = {
   timeoutMs?: number;
 };
 
+// The accepted GBIF usage key for a match, or null when it is not safe to
+// store: only EXACT / FUZZY matches with confidence >= 90; for a synonym the
+// accepted name's key, for an accepted name its own key, anything else
+// (doubtful, higher-rank, low confidence) null.
+export const GBIF_KEY_MIN_CONFIDENCE = 90;
+
+export function parseGbifAcceptedKey(json: unknown): number | null {
+  if (!json || typeof json !== 'object') return null;
+  const j = json as Record<string, unknown>;
+  if (j.matchType !== 'EXACT' && j.matchType !== 'FUZZY') return null;
+  if (typeof j.confidence !== 'number' || j.confidence < GBIF_KEY_MIN_CONFIDENCE) return null;
+  const status = typeof j.status === 'string' ? j.status : '';
+  if (status === 'ACCEPTED' && typeof j.usageKey === 'number') return j.usageKey;
+  if ((status === 'SYNONYM' || status.endsWith('_SYNONYM') || j.synonym === true)
+      && typeof j.acceptedUsageKey === 'number') {
+    return j.acceptedUsageKey;
+  }
+  return null;
+}
+
+export type GbifMatch = {
+  lineage: Lineage | null;
+  acceptedKey: number | null;
+  /** The name matched a synonym: acceptedKey belongs to another name. */
+  isSynonym: boolean;
+};
+
+function isSynonymMatch(json: unknown): boolean {
+  if (!json || typeof json !== 'object') return false;
+  const j = json as Record<string, unknown>;
+  const status = typeof j.status === 'string' ? j.status : '';
+  return status === 'SYNONYM' || status.endsWith('_SYNONYM') || j.synonym === true;
+}
+
+// One /species/match request, parsed both ways.
+export async function lookupGbifMatch(scientificName: string, opts: LookupOpts = {}): Promise<GbifMatch | null> {
+  const json = await fetchMatchJson(scientificName, opts);
+  if (json === null) return null;
+  return { lineage: parseGbifMatch(json), acceptedKey: parseGbifAcceptedKey(json), isSynonym: isSynonymMatch(json) };
+}
+
 export async function lookupGbif(scientificName: string, opts: LookupOpts = {}): Promise<Lineage | null> {
+  const json = await fetchMatchJson(scientificName, opts);
+  return json === null ? null : parseGbifMatch(json);
+}
+
+async function fetchMatchJson(scientificName: string, opts: LookupOpts): Promise<unknown | null> {
   const fetcher = opts.fetcher ?? fetch;
   const timeoutMs = opts.timeoutMs ?? 8_000;
 
@@ -82,8 +128,7 @@ export async function lookupGbif(scientificName: string, opts: LookupOpts = {}):
       signal: ctrl.signal,
     });
     if (!res.ok) return null;
-    const json = await res.json();
-    return parseGbifMatch(json);
+    return await res.json();
   } catch {
     return null;
   } finally {

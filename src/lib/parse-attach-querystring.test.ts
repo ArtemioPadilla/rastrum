@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { parseAttachQuerystring } from './parse-attach-querystring';
+import { ENTITY_KINDS } from './chat-entities/types';
 
 describe('parseAttachQuerystring', () => {
-  const KINDS = ['observation', 'species', 'project', 'camera_station', 'observer', 'self_profile'];
+  const KINDS = ENTITY_KINDS;
 
   it('returns null for empty input', () => {
     expect(parseAttachQuerystring(null)).toBeNull();
@@ -32,5 +33,12 @@ describe('parseAttachQuerystring', () => {
     for (const k of KINDS) {
       expect(parseAttachQuerystring(`${k}:x`)?.kind).toBe(k);
     }
+  });
+
+  it('accepts a location slug', () => {
+    expect(parseAttachQuerystring('location:reserva-tehuacan')).toEqual({
+      kind: 'location',
+      id: 'reserva-tehuacan',
+    });
   });
 });

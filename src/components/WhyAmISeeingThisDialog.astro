@@ -8,7 +8,7 @@
  * The body is template-driven from `src/lib/algorithms.ts` so adding a
  * new ranking is one entry, never a new modal.
  */
-import { ALGORITHMS, type AlgorithmId } from '../lib/algorithms';
+import { ALGORITHMS, settingsHref, type AlgorithmId } from '../lib/algorithms';
 
 interface Props {
   lang: 'en' | 'es';
@@ -61,7 +61,7 @@ const ids = Object.keys(ALGORITHMS) as AlgorithmId[];
             data-window-es={entry.copy.es.window}
             data-settings-label-en={entry.copy.en.settings_label}
             data-settings-label-es={entry.copy.es.settings_label}
-            data-settings-path={lang === 'es' ? entry.settings_path.es : entry.settings_path.en}
+            data-settings-path={settingsHref(id, lang)}
           >
             <div>
               <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-400 mb-1.5">

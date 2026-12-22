@@ -6,6 +6,7 @@
  */
 import { resolveCardState, type IdResult, type CardState } from './observe-card-state';
 import { resolveSovereignty, type SovereigntyAction } from './observe-sovereignty';
+import { display } from './cascade-trace';
 import { buildAuditTrace, type IdAttempt, type TraceEntry } from './observe-audit-trace';
 
 export interface CardVmInput {
@@ -25,12 +26,14 @@ export interface CardViewModel {
   trace: TraceEntry[];
   /** Scientific name the card displays, or null when nothing resolved. */
   headline: string | null;
+  /** Common name in the reader's language, or null when the source gave none. */
+  commonName?: string | null;
   /** Data label "source · NN%", or null when nothing resolved. */
   sourceLabel: string | null;
 }
 
 function labelFor(r: IdResult): string {
-  return `${r.source} · ${Math.round(r.confidence * 100)}%`;
+  return `${display(r.source).name} · ${Math.round(r.confidence * 100)}%`;
 }
 
 export function buildCardViewModel(input: CardVmInput): CardViewModel {
@@ -58,6 +61,7 @@ export function buildCardViewModel(input: CardVmInput): CardViewModel {
     reviewRequested: input.reviewRequested,
     trace,
     headline: primary ? primary.scientificName : null,
+    commonName: primary?.commonName ?? null,
     sourceLabel: primary ? labelFor(primary) : null,
   };
 }

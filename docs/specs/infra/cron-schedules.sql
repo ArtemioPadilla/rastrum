@@ -36,6 +36,31 @@
 --   v10 (2026-05-08): added 'refresh-taxon-ranges-weekly' (Sundays 04:00 UTC)
 --                     for #742 — rebuilds the per-taxon convex-hull range
 --                     index used by the submit-time outlier alert.
+--   v11 (2026-12-20): added 'recompute-taxa-cache-nightly' (03:20 UTC). The
+--                     EF and its schema comment always said nightly, but no
+--                     job existed, so probable_taxa_cache never refreshed.
+--                     Added 'ai-accuracy-weekly' (Mondays 09:30 UTC), plain
+--                     SQL, snapshots public.ai_accuracy (plan 2.7).
+--   v12 (2026-12-20): every cron net.http_post passes timeout_milliseconds
+--                     := 120000. pg_net's default (5 s) cut off slow EFs and
+--                     the first ops heartbeat counted 17 timeouts in 6 h.
+--                     120 s stays under the Edge Function wall-clock limit.
+--                     Guarded by tests/unit/cron-http-timeout.test.ts.
+--   v13 (2026-12-20): added 'sync-gbif-regional-baseline-nightly' (05:10 UTC):
+--                     ~30 GBIF requests 200 ms apart (~10 s), upserts on
+--                     (region_code, kingdom). 05:10 sits between the 03:xx /
+--                     04:30 maintenance jobs and the 06:00 enrich-taxa GBIF run.
+--   v14 (2026-12-21): added 'weekly-validator-thanks' (Mondays 06:17 UTC):
+--                     the weekly-expert-lottery EF draws one active validator
+--                     and sends a thank-you note. Recognition only, no prize.
+--                     Runbook: docs/runbooks/weekly-validator-thanks.md.
+--   v15 (2026-12-22): 'plantnet-quota-daily' runs hourly at :55 (was 23:55
+--                     UTC). PlantNet's day label did not match the UTC date
+--                     at 23:55; the function now stores each count under
+--                     PlantNet's day and alerts once per day.
+--   v16 (2026-12-22): added 'research-grade-recheck-daily' (04:41 UTC), plain
+--                     SQL: promotions held back by the validator account-age
+--                     bar happen once the account comes of age.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -51,7 +76,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/recompute-streaks'));
 
@@ -61,32 +87,44 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/award-badges'));
 
-  -- 3. plantnet-quota-daily — 23:55 UTC
-  --    Probes PlantNet's /v2/usage endpoint and upserts api_usage. Optional
-  --    Slack/Discord webhook fires inside the function when usage > 80%.
+  -- 3. plantnet-quota-daily — hourly at :55
+  --    Reads PlantNet's /v2/quota/daily (identify) and upserts api_usage under
+  --    the day PlantNet names. Hourly, not once at 23:55 UTC: PlantNet's day
+  --    label did not match the UTC date at 23:55, so no single time of day is
+  --    safe; each run overwrites that day's row and the last one before
+  --    PlantNet's day turns leaves its near-final count. Alerts (warn row,
+  --    optional webhook at >= 80%) fire once per day inside the function. The
+  --    name keeps "daily" (it tracks the daily quota) and keeps its history.
   PERFORM cron.unschedule('plantnet-quota-daily') FROM cron.job WHERE jobname = 'plantnet-quota-daily';
-  PERFORM cron.schedule('plantnet-quota-daily', '55 23 * * *', format($body$
+  PERFORM cron.schedule('plantnet-quota-daily', '55 * * * *', format($body$
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/plantnet-monitor'));
 
-  -- 4. streak-push-nightly — 01:55 UTC (≈ 19:55 America/Mexico_City UTC-6)
-  --    v1.0.x scope: single timezone fixed to America/Mexico_City. When
-  --    we add a per-user `tz` column the EF will branch off it instead;
-  --    keep the cron at 01:55 UTC so it fires once before the 8 PM bell.
+  -- 4. streak-push-nightly — hourly at :55; the EF sends to each push
+  --    subscription in the run where its own local time is 19:55
+  --    (push_subscriptions.tz), so every timezone gets the reminder once,
+  --    before the 8 PM bell and outside the default 22–07 quiet hours.
+  --    Body {"mode":"hourly"} selects that per-timezone filter (without it
+  --    the EF sends to every subscription, the old once-a-day behaviour).
+  --    (2026-12-21: was 01:55 UTC, i.e. 22:55 in UTC-3, inside quiet hours.)
+  --    The name stays for run history; the heartbeat matches by URL.
   PERFORM cron.unschedule('streak-push-nightly') FROM cron.job WHERE jobname = 'streak-push-nightly';
-  PERFORM cron.schedule('streak-push-nightly', '55 1 * * *', format($body$
+  PERFORM cron.schedule('streak-push-nightly', '55 * * * *', format($body$
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{"mode":"hourly"}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/streak-push'));
 
@@ -113,7 +151,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/recompute-user-stats'));
 
@@ -191,7 +230,8 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/refresh-taxon-ranges'));
 
@@ -206,9 +246,80 @@ BEGIN
     SELECT net.http_post(
       url     := %L,
       headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-      body    := '{}'::jsonb
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
     );
   $body$, v_base || '/kairos-fire'));
+
+  -- 14. recompute-taxa-cache-nightly — 03:20 UTC (#803)
+  --     Rebuilds probable_taxa_cache per geohash5 cell via the
+  --     recompute_probable_taxa_cache() RPC. 03:20 keeps it clear of the
+  --     03:00 rarity refresh and the 03:45 rarity-tier recompute.
+  PERFORM cron.unschedule('recompute-taxa-cache-nightly')
+    FROM cron.job WHERE jobname = 'recompute-taxa-cache-nightly';
+  PERFORM cron.schedule('recompute-taxa-cache-nightly', '20 3 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/recompute-taxa-cache'));
+
+  -- 16. sync-gbif-regional-baseline-nightly — 05:10 UTC (#802)
+  --     Refreshes regional_taxa_baseline (per-country, per-kingdom GBIF
+  --     occurrence counts) for falta-dex. Idempotent upserts; GBIF is polite-
+  --     rate-limited inside the EF.
+  PERFORM cron.unschedule('sync-gbif-regional-baseline-nightly')
+    FROM cron.job WHERE jobname = 'sync-gbif-regional-baseline-nightly';
+  PERFORM cron.schedule('sync-gbif-regional-baseline-nightly', '10 5 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/sync-gbif-regional-baseline'));
+
+  -- 15. ai-accuracy-weekly — Mondays 09:30 UTC (plan 2.7)
+  --     Plain SQL, no Edge Function: snapshot_ai_accuracy() replaces the
+  --     current ISO week's rows in ai_accuracy_weekly, so a re-run is safe.
+  PERFORM cron.unschedule('ai-accuracy-weekly')
+    FROM cron.job WHERE jobname = 'ai-accuracy-weekly';
+  PERFORM cron.schedule(
+    'ai-accuracy-weekly',
+    '30 9 * * 1',
+    $$ SELECT public.snapshot_ai_accuracy(); $$
+  );
+
+  -- 16. weekly-validator-thanks — Mondays 06:17 UTC
+  --     weekly-expert-lottery: one random validator among those with ≥3
+  --     accepted IDs in the 7 days before the run gets a thank-you note
+  --     (recognition only). One per ISO week (unique index), so a re-run
+  --     the same week awards nobody new. Low-traffic slot, off the hour.
+  PERFORM cron.unschedule('weekly-validator-thanks')
+    FROM cron.job WHERE jobname = 'weekly-validator-thanks';
+  PERFORM cron.schedule('weekly-validator-thanks', '17 6 * * 1', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/weekly-expert-lottery'));
+
+  -- 17. research-grade-recheck-daily — 04:41 UTC
+  --     Plain SQL: re-runs recompute_consensus for observations whose
+  --     promotion waited on a validator's account age (supabase-schema.sql,
+  --     "Research grade needs established validators"). Idempotent; a
+  --     re-run promotes nothing new and pays nothing twice.
+  PERFORM cron.unschedule('research-grade-recheck-daily')
+    FROM cron.job WHERE jobname = 'research-grade-recheck-daily';
+  PERFORM cron.schedule(
+    'research-grade-recheck-daily',
+    '41 4 * * *',
+    $$ SELECT public.recheck_pending_research_grade(); $$
+  );
 
   RAISE NOTICE '✓ Cron schedules applied';
 END
@@ -223,7 +334,11 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'auto-revoke-expired-roles-daily', 'expire-stale-proposals-hourly',
                   'reconcile-webhook-deliveries',
                   'kairos-fire-15min',
-                  'refresh-taxon-ranges-weekly')
+                  'refresh-taxon-ranges-weekly',
+                  'recompute-taxa-cache-nightly',
+                  'ai-accuracy-weekly',
+                  'sync-gbif-regional-baseline-nightly',
+                  'weekly-validator-thanks', 'research-grade-recheck-daily')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
@@ -264,7 +379,8 @@ SELECT cron.unschedule('ai_credentials_heartbeat')
 SELECT cron.schedule('ai_credentials_heartbeat', '0 4 * * 0',
   $$SELECT net.http_post(
     url := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/sponsorships/heartbeat',
-    headers := jsonb_build_object('Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'sponsorships_cron_token' LIMIT 1))
+    headers := jsonb_build_object('Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'sponsorships_cron_token' LIMIT 1)),
+    timeout_milliseconds := 120000
   )$$);
 
 SELECT cron.unschedule('ai_notifications_monthly_reset')
@@ -343,17 +459,21 @@ SELECT cron.schedule('vertex_token_expiry_monitor', '*/10 * * * *',
 -- ─────────────────────────────────────────────────────────────────
 SELECT cron.unschedule('gc_orphan_media')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'gc_orphan_media');
+-- 2026-12-20: the EF checks X-Cron-Secret, but this job sent a Bearer
+--   token, so every run got 403 since v9 and deleted photos stayed public
+--   on R2 (audit 1.6 / S4). Same header as the other jobs.
+-- 2026-12-20 (step 2): body {"mode":"delete"} turns deleting on. "Delete"
+--   is reversible: objects are copied to trash/<date>/<random>/<key> and
+--   the original is removed only after a confirmed copy; trash/ is purged
+--   after 30 days. At most 50 objects per run (GC_MAX_DELETES). Restore:
+--   docs/runbooks/gc-orphan-media-trash.md. To go back to counting only,
+--   set the EF secret GC_DRY_RUN=true (wins over this body).
 SELECT cron.schedule('gc_orphan_media', '30 4 * * 0',
   $$SELECT net.http_post(
-    url := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/gc-orphan-media',
-    headers := jsonb_build_object(
-      'Authorization', 'Bearer ' || (
-        SELECT decrypted_secret
-          FROM vault.decrypted_secrets
-         WHERE name = 'gc_orphan_media_cron_token'
-         LIMIT 1
-      )
-    )
+    url     := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/gc-orphan-media',
+    headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+    body    := '{"mode":"delete"}'::jsonb,
+    timeout_milliseconds := 120000
   )$$);
 
 -- ─────────────────────────────────────────────────────────────────
@@ -375,7 +495,8 @@ SELECT cron.schedule('retry-unidentified', '*/30 * * * *',
   $$SELECT net.http_post(
     url     := 'https://reppvlqejgoqvitturxp.supabase.co/functions/v1/retry-unidentified',
     headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
-    body    := '{}'::jsonb
+    body    := '{}'::jsonb,
+    timeout_milliseconds := 120000
   )$$);
 
 -- ─────────────────────────────────────────────────────────────────

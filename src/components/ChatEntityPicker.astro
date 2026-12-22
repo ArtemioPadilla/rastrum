@@ -1,8 +1,8 @@
 ---
 /**
  * ChatEntityPicker — popover triggered by ChatComposer's "Attach context"
- * button (event: rastrum:chat-open-entity-picker). Tabs across the 6
- * EntityKinds. Each tab queries one chat_find_* RPC.
+ * button (event: rastrum:chat-open-entity-picker). One tab per EntityKind
+ * (ENTITY_KINDS). Each tab queries one chat_find_* RPC.
  *
  * Selecting a row dispatches `rastrum:chat-attach-entity` with
  * { kind, id } — ChatView handles the fetchCard + chip render.
@@ -24,6 +24,7 @@ const labels = {
     camera_station: lang === 'es' ? 'Estaciones' : 'Stations',
     observer: lang === 'es' ? 'Observadores' : 'Observers',
     self_profile: lang === 'es' ? 'Yo' : 'Me',
+    location: lang === 'es' ? 'Lugares' : 'Places',
   },
 };
 ---
@@ -41,6 +42,7 @@ const labels = {
       <button data-pkr-tab="camera_station" role="tab" aria-selected="false" class="chat-pkr-tab">{labels.tabs.camera_station}</button>
       <button data-pkr-tab="observer"       role="tab" aria-selected="false" class="chat-pkr-tab">{labels.tabs.observer}</button>
       <button data-pkr-tab="self_profile"   role="tab" aria-selected="false" class="chat-pkr-tab">{labels.tabs.self_profile}</button>
+      <button data-pkr-tab="location"       role="tab" aria-selected="false" class="chat-pkr-tab">{labels.tabs.location}</button>
     </div>
     <div class="p-3">
       <input id="chat-entity-picker-search" type="search" placeholder={labels.search} class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3 py-2 text-sm" />
@@ -55,6 +57,7 @@ const labels = {
 </style>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { bootstrapChatEntities, registry } from '../lib/chat-entities';
   import type { EntityKind } from '../lib/chat-entities/types';
@@ -103,6 +106,10 @@ const labels = {
       } else if (activeTab === 'observer') {
         const { data } = await sb.rpc('chat_find_observers', { p_query: q || ' ', p_limit: 20 });
         rows = (data ?? []).map((r: { id: string; display_name?: string; username?: string }) => ({ id: r.id, label: r.display_name ?? r.username ?? r.id }));
+      } else if (activeTab === 'location') {
+        // The card is fetched by slug, the id the place pages use too.
+        const { data } = await sb.rpc('chat_find_location', { p_query: q, p_limit: 20 });
+        rows = (data ?? []).map((r: { slug: string; name: string }) => ({ id: r.slug, label: r.name }));
       } else if (activeTab === 'self_profile') {
         const me = await getCachedUser();
         if (me) rows = [{ id: me.id, label: isEs ? 'Yo' : 'Me' }];
@@ -111,7 +118,7 @@ const labels = {
         return;
       }
     } catch (e) {
-      list.innerHTML = `<li class="text-xs text-red-600 dark:text-red-400">${escapeHtml(e instanceof Error ? e.message : String(e))}</li>`;
+      list.innerHTML = `<li class="text-xs text-red-600 dark:text-red-400">${escapeHtml(errorMessage(e))}</li>`;
       return;
     }
 

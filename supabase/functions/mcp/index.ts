@@ -42,6 +42,8 @@
  * Tokens are issued at https://rastrum.org/profile/tokens.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -74,7 +76,7 @@ interface ToolCtx {
   user_id: string;
 }
 
-const TOOLS: Tool[] = [
+export const TOOLS: Tool[] = [
   {
     name: 'identify_species',
     description:
@@ -100,6 +102,10 @@ const TOOLS: Tool[] = [
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
+            // identify requires an observation_id and answers 400 without
+            // one, so this tool always failed. It writes nothing:
+            // 'cascade-only' returns the result without touching any row.
+            observation_id: 'cascade-only',
             image_url: args.image_url,
             location: args.lat != null ? { lat: args.lat, lng: args.lng } : undefined,
             user_hint: args.user_hint,
@@ -149,25 +155,32 @@ const TOOLS: Tool[] = [
 
       if (error || !obs) throw new Error(error?.message ?? 'insert failed');
 
+      // The observation is committed; a failure to attach the
+      // identification or photo is reported as a warning, as the REST API
+      // does, instead of being dropped.
+      const warnings: string[] = [];
       if (args.scientific_name) {
-        await ctx.supabase.from('identifications').insert({
+        // identifications has no identifier column: the identifier is the
+        // observation's observer (ctx.user_id, set above).
+        const { error: idErr } = await ctx.supabase.from('identifications').insert({
           observation_id:   obs.id,
-          identifier_id:    ctx.user_id,
           scientific_name:  args.scientific_name,
           source:           'human',
           is_primary:       true,
           confidence:       1.0,
         });
+        if (idErr) warnings.push(`identification not saved: ${idErr.message}`);
       }
       if (args.photo_url) {
-        await ctx.supabase.from('media_files').insert({
+        const { error: mediaErr } = await ctx.supabase.from('media_files').insert({
           observation_id: obs.id,
           url:            args.photo_url,
           media_type:     'photo',
           is_primary:     true,
         });
+        if (mediaErr) warnings.push(`photo not attached: ${mediaErr.message}`);
       }
-      return obs;
+      return warnings.length ? { ...obs, warnings } : obs;
     },
   },
 
@@ -341,10 +354,8 @@ async function verifyToken(
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || data.scopes.length === 0) return null;
 
-  // Fire-and-forget last_used_at update
-  supabase.from('user_api_tokens')
-    .update({ last_used_at: new Date().toISOString() })
-    .eq('id', data.id);
+  // Not awaited: the response does not wait on it (see _shared/token-usage.ts).
+  void touchTokenLastUsed(supabase, String(data.id), 'mcp');
 
   return { user_id: data.user_id, scopes: data.scopes };
 }
@@ -514,7 +525,7 @@ export async function handler(req: Request): Promise<Response> {
   return rpcError(body.id, -32601, `Method not found: ${body.method}`);
 }
 
-Deno.serve(handler);
+Deno.serve(withErrorReporting('mcp', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

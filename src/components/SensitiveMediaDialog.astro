@@ -1,0 +1,47 @@
+---
+/**
+ * Global (i) dialog for sensitive photos (#1221), mounted once in BaseLayout.
+ * Its data-label-* attributes also feed the localized placeholder strings
+ * that client scripts build (src/lib/sensitive-media-client.ts).
+ */
+import { t, getLocalizedPath, routes } from '../i18n/utils';
+
+interface Props { lang: 'en' | 'es' }
+const { lang } = Astro.props;
+const sm = (t(lang) as unknown as { sensitive_media: Record<string, string> }).sensitive_media;
+const settingsHref = getLocalizedPath(lang, routes.profileSettingsPreferences[lang] + '/');
+---
+
+<dialog
+  id="rastrum-sensitive-dialog"
+  aria-labelledby="rastrum-sensitive-dialog-title"
+  data-label-title={sm.title}
+  data-label-show={sm.show}
+  data-label-info={sm.info}
+  data-label-reason-graphic={sm.reason_graphic}
+  data-label-reason-dead={sm.reason_dead}
+  data-label-reason-unknown={sm.reason_unknown}
+  data-label-reveal-first={sm.reveal_first}
+  class="max-w-md w-[calc(100%-2rem)] rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 p-0 backdrop:bg-black/60"
+>
+  <form method="dialog" class="p-5 space-y-3">
+    <h2 id="rastrum-sensitive-dialog-title" class="text-base font-semibold">{sm.dialog_title}</h2>
+    <p class="text-sm text-zinc-700 dark:text-zinc-300">{sm.dialog_body}</p>
+    <p class="text-sm text-zinc-700 dark:text-zinc-300">
+      <span class="font-medium">{sm.dialog_reason_label}</span> <span data-sensitive-dialog-reason></span>
+    </p>
+    <p class="text-xs text-zinc-600 dark:text-zinc-300">
+      <a href={settingsHref} class="underline hover:text-emerald-700 dark:hover:text-emerald-400">{sm.dialog_settings}</a>
+    </p>
+    <div class="flex justify-end">
+      <button type="submit" class="rounded-md bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-sm font-medium" autofocus>{sm.close}</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  import { initSensitiveMedia } from '../lib/sensitive-media-client';
+  initSensitiveMedia();
+  const dlg = document.getElementById('rastrum-sensitive-dialog') as HTMLDialogElement | null;
+  dlg?.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+</script>

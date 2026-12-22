@@ -2,8 +2,9 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Wired into .github/workflows/db-validate.yml. Run against the ephemeral
 -- Postgres after the schema has been applied (and the second-pass idempotency
--- check has succeeded). Three checks; each emits a NOTICE on pass, a fatal
--- error with the offending list on fail.
+-- check has succeeded). Four checks; each emits a NOTICE on pass, a fatal
+-- error with the offending list on fail. Run psql from the repo root: check 4
+-- reads tests/sql/definer-exec-allowlist.txt by relative path.
 --
 -- Rationale lives in docs/specs/infra/supabase-schema.sql under the
 -- "Security Advisor remediation — 2026-05-08" section, and in CLAUDE.md
@@ -127,3 +128,70 @@ BEGIN
   RAISE NOTICE 'check3: all pl* functions pin search_path ✓';
 END
 $check3$;
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- Check 4: SECURITY DEFINER functions that anon/authenticated can EXECUTE
+--          must be on tests/sql/definer-exec-allowlist.txt
+-- ─────────────────────────────────────────────────────────────────────────
+-- The schema re-runs `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO
+-- authenticated` in its remediation block, so a definer function that only
+-- revokes from PUBLIC (check 2) is still callable by every signed-in user,
+-- with the owner's privileges. That must be a deliberate, listed choice.
+-- Trigger functions (not callable via rpc) and extension functions are
+-- exempt. The list only shrinks: an entry that no longer exists or is no
+-- longer executable fails too. Signatures are regprocedure text rendered
+-- with search_path = pg_catalog (fully qualified).
+CREATE TEMP TABLE IF NOT EXISTS _definer_exec_allowlist (line text);
+TRUNCATE pg_temp._definer_exec_allowlist;
+\copy pg_temp._definer_exec_allowlist (line) FROM 'tests/sql/definer-exec-allowlist.txt' WITH (FORMAT csv, DELIMITER E'\x1f', QUOTE E'\x1e')
+
+DO $check4$
+DECLARE
+  unlisted text;
+  stale    text;
+  n_listed int;
+BEGIN
+  PERFORM set_config('search_path', 'pg_catalog', true);
+
+  CREATE TEMP TABLE _definer_exec_actual ON COMMIT DROP AS
+  SELECT p.oid::regprocedure::text AS sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public'
+     AND p.prosecdef
+     AND p.prokind IN ('f', 'p')
+     AND p.prorettype <> 'pg_catalog.trigger'::regtype
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_depend d
+        WHERE d.objid = p.oid AND d.deptype = 'e'
+     )
+     AND (has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          OR has_function_privilege('anon', p.oid, 'EXECUTE'));
+
+  CREATE TEMP TABLE _definer_exec_listed ON COMMIT DROP AS
+  SELECT DISTINCT btrim(split_part(COALESCE(line, ''), '#', 1)) AS sig
+    FROM pg_temp._definer_exec_allowlist
+   WHERE btrim(split_part(COALESCE(line, ''), '#', 1)) <> '';
+
+  SELECT count(*) INTO n_listed FROM pg_temp._definer_exec_listed;
+  IF n_listed = 0 THEN
+    RAISE EXCEPTION 'check4: tests/sql/definer-exec-allowlist.txt is empty or was not read (run psql from the repo root)';
+  END IF;
+
+  SELECT string_agg(a.sig, E'\n  - ' ORDER BY a.sig) INTO unlisted
+    FROM pg_temp._definer_exec_actual a
+   WHERE a.sig NOT IN (SELECT sig FROM pg_temp._definer_exec_listed);
+
+  SELECT string_agg(l.sig, E'\n  - ' ORDER BY l.sig) INTO stale
+    FROM pg_temp._definer_exec_listed l
+   WHERE l.sig NOT IN (SELECT sig FROM pg_temp._definer_exec_actual);
+
+  IF unlisted IS NOT NULL THEN
+    RAISE EXCEPTION E'check4: SECURITY DEFINER functions executable by anon/authenticated but not in tests/sql/definer-exec-allowlist.txt:\n  - %\n\nFix: if signed-in users must not call it, `REVOKE EXECUTE ON FUNCTION <sig> FROM PUBLIC, anon, authenticated;` placed AFTER the blanket `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated` in supabase-schema.sql (next to the merge_user_accounts revoke); a revoke beside the definition is undone by that grant on every apply. Otherwise add the signature to the allowlist with a `# justification`.', unlisted;
+  END IF;
+  IF stale IS NOT NULL THEN
+    RAISE EXCEPTION E'check4: stale entries in tests/sql/definer-exec-allowlist.txt (function gone, renamed, or no longer executable by anon/authenticated):\n  - %\n\nFix: delete these lines. The list only shrinks.', stale;
+  END IF;
+  RAISE NOTICE 'check4: % definer functions callable by anon/authenticated, all on the allowlist ✓', n_listed;
+END
+$check4$;

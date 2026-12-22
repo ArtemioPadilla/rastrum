@@ -32,6 +32,9 @@ on:
       - WDPA Import
       - Keepalive (re-enable scheduled workflows)
       - Ops heartbeat
+      - Triage issue
+      - Weekly maintainer digest
+      - Schema drift report
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'
@@ -58,7 +61,7 @@ jobs:
       cancel-in-progress: false
     steps:
       # Default branch, never the triggering run's head: no untrusted code.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: scripts/ops-alert.sh
@@ -88,7 +91,7 @@ jobs:
       group: ops-alert-reconcile
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |

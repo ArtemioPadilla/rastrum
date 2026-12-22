@@ -31,6 +31,8 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
   <script>
     import { exchangeCode } from '../../lib/auth';
     import { getSupabase, getCachedUser } from '../../lib/supabase';
+    import { getMyProfile } from '../../lib/my-profile';
+    import { safeReturnPath } from '../../lib/safe-return-path';
 
     function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
       return new Promise<T>((resolve) => {
@@ -53,6 +55,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
     // Guard: prevent run() from executing more than once (SW cache + network
     // race, or detectSessionInUrl triggering a re-render).
     let hasRun = false;
+    let nextPath: string | null = null;
 
     async function run() {
       if (hasRun) return;
@@ -66,6 +69,9 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
       const errorCode        = query.get('error')             || hash.get('error');
       const errorDescription = query.get('error_description') || hash.get('error_description');
       const code             = query.get('code');
+      // Where sign-in started from (SignInForm put it on this URL); checked
+      // again here because anyone can craft a callback link.
+      nextPath               = safeReturnPath(query.get('next'));
       const accessToken      = hash.get('access_token');
       const refreshToken     = hash.get('refresh_token');
 
@@ -131,15 +137,8 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
         const supabase = getSupabase();
         const user = await getCachedUser();
         if (user) {
-          const { data: profile } = await withTimeout(
-            supabase
-              .from('users')
-              .select('preferred_lang, created_at')
-              .eq('id', user.id)
-              .maybeSingle(),
-            3000,
-            { data: null } as { data: { preferred_lang?: string | null; created_at?: string | null } | null },
-          );
+          // preferred_lang and created_at are not public users columns.
+          const profile = await withTimeout(getMyProfile({ fresh: true }), 3000, null);
           const pl = profile?.preferred_lang;
           if (pl === 'es' || pl === 'en') {
             lang = pl;
@@ -155,7 +154,6 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
                 .posthog?.capture('onboarding:signed_up', {
                   days_since_signup: 0,
                   cohort_week: cohortWeek(),
-                  $set: { onboarded_at: new Date().toISOString() },
                 });
             }
           }
@@ -163,7 +161,7 @@ import BaseLayout from '../../layouts/BaseLayout.astro';
       } catch {
         // Profile fetch failures are non-fatal — just redirect to default.
       }
-      window.location.replace(`/${lang}/`);
+      window.location.replace(nextPath ?? `/${lang}/`);
     }
 
     // Timeout: if the callback hasn't resolved in 8 seconds, show an

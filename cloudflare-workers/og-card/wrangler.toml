@@ -1,44 +1,45 @@
-# Cloudflare Worker for dynamic Open Graph images.
+# Rastrum share-card + external-clock Worker.
 #
-# Routes:
-#   GET https://og.rastrum.org/obs/<id>.svg          → observation OG card
-#   GET https://og.rastrum.org/obs/<id>.svg?w=800    → constrained width variant
-#   GET https://og.rastrum.org/u/<username>.svg      → profile OG card
-#   GET https://og.rastrum.org/health                → liveness
+# Routes (all GET; no route dispatches anything):
+#   /o/<observation-uuid>       crawlers: HTML with OG/Twitter meta
+#                               people:   302 to rastrum.org/share/obs/?id=
+#   /o/<observation-uuid>.png   1200x630 PNG card (scrapers don't render SVG)
+#   /health                     JSON: build sha + last dispatch per workflow
 #
-# Why a separate subdomain instead of /og/* on rastrum.org:
-#   The rastrum.org apex is served straight from GitHub Pages today
-#   (no Cloudflare proxy). Routing /og/* through Cloudflare would
-#   require flipping the apex DNS to "proxied" and regression-testing
-#   the whole site. og.rastrum.org is purely Cloudflare-orange-cloud,
-#   isolated, and can be deployed independently.
+# Cron: every 15 minutes the scheduled() handler dispatches a fixed
+# allowlist of GitHub workflows, each at its own cadence (src/clock.ts).
 #
-# Deploy:
-#   cd cloudflare-workers/og-card
-#   npx wrangler deploy
+# Deployed by .github/workflows/og-card-worker.yml (never by hand from a
+# laptop). That workflow passes SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY and
+# BUILD_SHA with --var: the URL and publishable key are the same public
+# values the PWA bundle ships, and reads go through RLS like any visitor.
 #
-# Bindings: SUPABASE_URL + SUPABASE_ANON_KEY are set as Worker secrets
-# (NOT plain vars — they sit on the public RLS surface but treating
-# them as secrets keeps them out of `wrangler.toml` and out of git).
-#
-#   npx wrangler secret put SUPABASE_URL
-#   npx wrangler secret put SUPABASE_ANON_KEY
+# The only Worker secret is GITHUB_DISPATCH_TOKEN (fine-grained PAT,
+# Actions: read and write, this repository only). Without it the clock
+# logs a warning and stays idle; /health reports configured=false.
+#   npx wrangler secret put GITHUB_DISPATCH_TOKEN
 
 name = "rastrum-og-card"
 main = "src/index.ts"
-compatibility_date = "2026-04-27"
-compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2026-12-01"
+workers_dev = true
 
-# Custom domain. Add a CNAME `og.rastrum.org → workers.dev` once the
-# Worker is deployed; Cloudflare auto-sets up the route.
-[[routes]]
-pattern = "og.rastrum.org/*"
-custom_domain = true
+# Custom domain: the owner attaches og.rastrum.org in the dashboard
+# (Workers & Pages -> rastrum-og-card -> Settings -> Domains & Routes).
+# Kept out of this file so a deploy never creates or changes DNS.
 
-# Public R2 host — used to embed observation photos directly in the OG
-# card without re-fetching them through the Worker.
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Clock state: one small JSON record per workflow, written only after a
+# dispatch (at most ~9 writes a day, far below the free plan's 1,000).
+# No id on purpose: wrangler >= 4.45 provisions the namespace on the first
+# deploy and keeps it linked on later deploys.
+[[kv_namespaces]]
+binding = "CLOCK"
+
 [vars]
-PUBLIC_R2_MEDIA_URL = "https://media.rastrum.org"
+SITE_URL = "https://rastrum.org"
 
-# Static assets are not needed for this Worker — everything is generated
-# inline from the request URL.
+[observability]
+enabled = true

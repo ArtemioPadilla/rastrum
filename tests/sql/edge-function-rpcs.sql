@@ -1,0 +1,423 @@
+-- tests/sql/edge-function-rpcs.sql
+--
+-- Regression tests for RPCs Edge Functions call that once did not exist
+-- (tests/unit/edge-function-rpcs-exist.test.ts):
+--   badge_eligible_country_diversity  (award-badges, Globetrotter #867)
+--   refresh_materialized_view_safely  (recompute-user-stats, #713)
+-- and for observations.country_code (#867, adopted): country_code_at() and
+-- the fill_observation_country_code trigger.
+--
+-- Run in db-validate.yml after schema apply. Plain DO blocks with ASSERT,
+-- inside one transaction that is rolled back.
+
+\set ON_ERROR_STOP on
+\timing off
+
+BEGIN;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Fixtures. Two countries (one stored lowercase), a second place in the first
+-- country, a place with no country, and a country-less custom place nested
+-- inside a larger MX place (assign_observation_place() assigns the smaller).
+--   traveller: MX + GT                      -> 2 countries
+--   local:     two places in MX             -> 1 country
+--   nowhere:   place without code           -> 0 countries
+--   pending:   MX + GT, unsynced            -> 0 countries
+--   nested:    nested place (in MX) + GT    -> 2 countries
+--   h3only:    MX + a point in no place     -> 1 country (H3 cell has none)
+--   forger:    MX, inside its own user-drawn "GT" place and a system place
+--              with a malformed code       -> 1 country (neither counts)
+--   border:    one sighting where an MX and a GT place overlap
+--                                          -> 1 country (one per observation)
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u_traveller CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000001';
+  u_local     CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000002';
+  u_nowhere   CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000003';
+  u_pending   CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000004';
+  u_nested    CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000005';
+  u_h3only    CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000006';
+  u_forger    CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000007';
+  u_border    CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000008';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (u_traveller, 'traveller@test.rastrum'), (u_local, 'local@test.rastrum'),
+    (u_nowhere, 'nowhere@test.rastrum'), (u_pending, 'pending@test.rastrum'),
+    (u_nested, 'nested@test.rastrum'), (u_h3only, 'h3only@test.rastrum'),
+    (u_forger, 'forger@test.rastrum'), (u_border, 'border@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (u_traveller, 'efr_traveller', 'Traveller'), (u_local, 'efr_local', 'Local'),
+    (u_nowhere, 'efr_nowhere', 'Nowhere'), (u_pending, 'efr_pending', 'Pending'),
+    (u_nested, 'efr_nested', 'Nested'), (u_h3only, 'efr_h3only', 'H3 only'),
+    (u_forger, 'efr_forger', 'Forger'), (u_border, 'efr_border', 'Border')
+  ON CONFLICT (id) DO NOTHING;
+
+  -- Small squares far from any real fixture so the smallest-area rule in
+  -- assign_observation_place() picks exactly these.
+  INSERT INTO public.places (slug, name, place_type, geometry, source, country_code) VALUES
+    ('efr-mx-a', 'MX A', 'custom', ST_GeogFromText('POLYGON((-100.01 20.99,-99.99 20.99,-99.99 21.01,-100.01 21.01,-100.01 20.99))'), 'user', 'MX'),
+    ('efr-mx-b', 'MX B', 'custom', ST_GeogFromText('POLYGON((-101.01 20.99,-100.99 20.99,-100.99 21.01,-101.01 21.01,-101.01 20.99))'), 'user', ' mx '),
+    ('efr-gt',   'GT',   'custom', ST_GeogFromText('POLYGON((-91.01 14.99,-90.99 14.99,-90.99 15.01,-91.01 15.01,-91.01 14.99))'), 'user', 'GT'),
+    ('efr-none', 'None', 'custom', ST_GeogFromText('POLYGON((-80.01 9.99,-79.99 9.99,-79.99 10.01,-80.01 10.01,-80.01 9.99))'), 'user', NULL),
+    ('efr-mx-big', 'MX big', 'protected_area', ST_GeogFromText('POLYGON((-103.1 19.9,-102.9 19.9,-102.9 20.1,-103.1 20.1,-103.1 19.9))'), 'wdpa', 'MX'),
+    ('efr-nested', 'Nested', 'community', ST_GeogFromText('POLYGON((-103.01 19.99,-102.99 19.99,-102.99 20.01,-103.01 20.01,-103.01 19.99))'), 'user', NULL),
+    ('efr-border-mx', 'Border MX', 'protected_area', ST_GeogFromText('POLYGON((-92.03 16.99,-91.99 16.99,-91.99 17.01,-92.03 17.01,-92.03 16.99))'), 'wdpa', 'MX'),
+    ('efr-border-gt', 'Border GT', 'protected_area', ST_GeogFromText('POLYGON((-92.01 16.99,-91.97 16.99,-91.97 17.01,-92.01 17.01,-92.01 16.99))'), 'wdpa', 'GT'),
+    ('efr-bad', 'Malformed code', 'protected_area', ST_GeogFromText('POLYGON((-100.01 20.99,-99.99 20.99,-99.99 21.01,-100.01 21.01,-100.01 20.99))'), 'wdpa', 'GTM');
+  -- A user's own place, relabelled to look imported: still created_by them.
+  INSERT INTO public.places (slug, name, place_type, geometry, source, country_code, created_by) VALUES
+    ('efr-forged', 'Forged GT', 'protected_area', ST_GeogFromText('POLYGON((-100.002 20.998,-99.998 20.998,-99.998 21.002,-100.002 21.002,-100.002 20.998))'), 'wdpa', 'GT', u_forger);
+
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
+    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced'),
+    (u_local,     now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
+    (u_local,     now(), ST_SetSRID(ST_MakePoint(-101.0, 21.0), 4326), 'synced'),
+    (u_nowhere,   now(), ST_SetSRID(ST_MakePoint(-80.0, 10.0), 4326), 'synced'),
+    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'pending'),
+    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'pending'),
+    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326), 'synced'),
+    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced'),
+    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
+    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326), 'synced'),
+    (u_forger,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
+    (u_border,    now(), ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326), 'synced');
+
+  ASSERT (SELECT p.slug FROM public.observations o JOIN public.places p ON p.id = o.place_id
+           WHERE o.observer_id = u_nested AND p.slug LIKE 'efr-n%') = 'efr-nested',
+    'fixture: the nested observation is assigned to the country-less nested place';
+  ASSERT (SELECT p.place_type FROM public.observations o JOIN public.places p ON p.id = o.place_id
+           WHERE o.observer_id = u_h3only AND ST_X(o.location::geometry) = -60) = 'h3_cell',
+    'fixture: a point in no place falls back to an H3 cell';
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 1. badge_eligible_country_diversity
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  got uuid[];
+BEGIN
+  SELECT array_agg(u ORDER BY u) INTO got
+    FROM public.badge_eligible_country_diversity(2) u
+   WHERE u::text LIKE 'ed9e0001-%';
+  ASSERT got = ARRAY['ed9e0001-0000-0000-0000-000000000001'::uuid, 'ed9e0001-0000-0000-0000-000000000005'::uuid],
+    format('country_diversity(2): traveller, and nested via the enclosing MX place; got %s', got);
+
+  SELECT array_agg(u ORDER BY u) INTO got
+    FROM public.badge_eligible_country_diversity(1) u
+   WHERE u::text LIKE 'ed9e0001-%';
+  ASSERT got = ARRAY['ed9e0001-0000-0000-0000-000000000001'::uuid, 'ed9e0001-0000-0000-0000-000000000002'::uuid,
+                     'ed9e0001-0000-0000-0000-000000000005'::uuid, 'ed9e0001-0000-0000-0000-000000000006'::uuid,
+                     'ed9e0001-0000-0000-0000-000000000007'::uuid, 'ed9e0001-0000-0000-0000-000000000008'::uuid],
+    format('country_diversity(1): local (" mx " counts once with MX), h3only (its H3 point adds none), forger (its own "GT" and the "GTM" place add none) and border (one sighting, one country) have one; got %s', got);
+
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_country_diversity(3) u WHERE u::text LIKE 'ed9e0001-%'),
+    'country_diversity(3): nobody has three countries';
+
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_country_diversity(0) u WHERE u::text LIKE 'ed9e0001-%')
+       = (SELECT array_agg(u) FROM public.badge_eligible_country_diversity(1) u WHERE u::text LIKE 'ed9e0001-%'),
+    'country_diversity(0) is clamped to 1: no award without any country';
+
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_country_diversity(NULL)),
+    'country_diversity(NULL): a missing threshold awards nobody';
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 2. refresh_materialized_view_safely
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  before_total bigint;
+  after_total  bigint;
+BEGIN
+  SELECT total INTO before_total FROM public.mv_user_observation_counts
+   WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000001';
+  ASSERT before_total IS NULL, 'fixture rows are not in the MV before a refresh';
+END $$;
+
+SET LOCAL ROLE service_role;
+SELECT public.refresh_materialized_view_safely('mv_user_observation_counts');
+SELECT public.refresh_materialized_view_safely('mv_recent_species');
+RESET ROLE;
+
+DO $$
+BEGIN
+  ASSERT (SELECT total FROM public.mv_user_observation_counts
+           WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000001') = 2,
+    'service_role refresh (non-owner, via DEFINER) picked up the new rows';
+END $$;
+
+-- Names off the fixed list are refused before any SQL runs, including
+-- ones that would be dangerous if interpolated.
+DO $$
+DECLARE
+  bad text;
+  caught text;
+BEGIN
+  FOREACH bad IN ARRAY ARRAY[
+    'karma_leaderboard_30d',
+    'public.mv_recent_species',
+    'mv_recent_species; DROP TABLE public.users',
+    ''
+  ] LOOP
+    caught := NULL;
+    BEGIN
+      PERFORM public.refresh_materialized_view_safely(bad);
+    EXCEPTION WHEN insufficient_privilege THEN
+      caught := SQLSTATE;
+    END;
+    ASSERT caught = '42501', format('refresh_materialized_view_safely(%L) must be refused', bad);
+  END LOOP;
+
+  caught := NULL;
+  BEGIN
+    PERFORM public.refresh_materialized_view_safely(NULL);
+  EXCEPTION WHEN insufficient_privilege THEN
+    caught := SQLSTATE;
+  END;
+  ASSERT caught = '42501', 'NULL view name must be refused';
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 3. Who may call them (service_role only) and read the refreshed MVs (no client).
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  fn text;
+  r  text;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY[
+    'public.badge_eligible_country_diversity(integer)',
+    'public.refresh_materialized_view_safely(text)'
+  ] LOOP
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      ASSERT NOT has_function_privilege(r, fn, 'EXECUTE'), format('%s must not be executable by %s', fn, r);
+    END LOOP;
+    ASSERT has_function_privilege('service_role', fn, 'EXECUTE'), format('%s must be executable by service_role', fn);
+  END LOOP;
+
+  -- The refreshed MVs have no RLS and ignore privacy settings: no client reads.
+  FOREACH fn IN ARRAY ARRAY['public.mv_user_observation_counts', 'public.mv_recent_species'] LOOP
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      ASSERT NOT has_table_privilege(r, fn, 'SELECT'), format('%s must not be readable by %s', fn, r);
+    END LOOP;
+  END LOOP;
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 4. observations.country_code: country_code_at() + fill trigger
+--    Uses the section-0 places: efr-mx-a (system MX) at -100,21, overlapped
+--    there by efr-bad (system "GTM") and efr-forged (a user's own "GT"
+--    labelled wdpa, the smallest); efr-gt (system GT) at -91,15; efr-nested
+--    (country-less community place) inside efr-mx-big (system MX) at -103,20;
+--    the MX/GT overlap at -92,17; nothing at -60,-30.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u   CONSTANT uuid := 'ed9e0001-0000-0000-0000-000000000001';
+  mx  CONSTANT geography := ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326)::geography;
+  gt  CONSTANT geography := ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326)::geography;
+  sea CONSTANT geography := ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326)::geography;
+  obs_id uuid;
+  edited timestamptz;
+  cc  text;
+BEGIN
+  ASSERT public.country_code_at(mx) = 'MX', 'MX point: system MX wins over the user''s GT and the malformed GTM';
+  ASSERT public.country_code_at(gt) = 'GT', 'GT point';
+  ASSERT public.country_code_at(sea) IS NULL, 'point in no coded system place';
+  ASSERT public.country_code_at(NULL) IS NULL, 'NULL location';
+  ASSERT public.country_code_at(ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326)::geography) = 'MX',
+    'nested in a country-less place, inside a system MX place';
+  ASSERT public.country_code_at(ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326)::geography) IN ('MX', 'GT')
+     AND public.country_code_at(ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326)::geography)
+       = public.country_code_at(ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326)::geography),
+    'overlap: one deterministic country';
+
+  -- INSERT fills it, and a client-supplied value is not kept.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, country_code)
+  VALUES (u, now(), mx, 'synced', 'ZZ') RETURNING id INTO obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc = 'MX', format('insert inside MX stores MX (client sent ZZ), got %s', cc);
+
+  -- Moving the location recomputes it, including to NULL.
+  UPDATE public.observations SET location = gt WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc = 'GT', format('moved into GT, got %s', cc);
+  UPDATE public.observations SET location = sea WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc IS NULL, format('moved outside every coded place, got %s', cc);
+  UPDATE public.observations SET location = NULL WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc IS NULL, 'location cleared';
+
+  -- Writing country_code alone is recomputed from the location.
+  UPDATE public.observations SET location = mx WHERE id = obs_id;
+  UPDATE public.observations SET country_code = 'GT' WHERE id = obs_id;
+  SELECT country_code INTO cc FROM public.observations WHERE id = obs_id;
+  ASSERT cc = 'MX', format('a direct country_code write is overridden, got %s', cc);
+
+  -- Unrelated updates leave it (and last_material_edit_at) alone.
+  SELECT last_material_edit_at INTO edited FROM public.observations WHERE id = obs_id;
+  UPDATE public.observations SET notes = 'unrelated' WHERE id = obs_id;
+  ASSERT (SELECT country_code = 'MX' AND last_material_edit_at IS NOT DISTINCT FROM edited
+            FROM public.observations WHERE id = obs_id),
+    'an unrelated update changes neither country_code nor last_material_edit_at';
+
+  -- Every section-0 fixture row agrees with the rule.
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM public.observations o
+     WHERE o.observer_id::text LIKE 'ed9e0001-%'
+       AND o.country_code IS DISTINCT FROM public.country_code_at(o.location)),
+    'stored country_code = country_code_at(location) for every fixture row';
+END $$;
+
+-- The schema's backfill converges stored values: rows that predate the
+-- trigger, rows coded by another rule, and codes whose place is gone.
+-- (Trigger disabled to fake those rows.)
+ALTER TABLE public.observations DISABLE TRIGGER fill_observation_country_code_trigger;
+UPDATE public.observations SET country_code = NULL WHERE observer_id::text LIKE 'ed9e0001-%';
+UPDATE public.observations SET country_code = 'GT'
+ WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000002';            -- old rule: wrong
+UPDATE public.observations SET country_code = 'MX'
+ WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000003';            -- coded, but no place
+ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
+UPDATE public.observations o
+   SET country_code = c.code
+  FROM (
+    SELECT x.id, public.country_code_at(x.location) AS code
+      FROM public.observations x
+     WHERE x.location IS NOT NULL OR x.country_code IS NOT NULL
+  ) c
+ WHERE o.id = c.id
+   AND o.country_code IS DISTINCT FROM c.code;
+DO $$
+BEGIN
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM public.observations o
+     WHERE o.observer_id::text LIKE 'ed9e0001-%'
+       AND o.country_code IS DISTINCT FROM public.country_code_at(o.location)),
+    'backfill converges every fixture row to the rule (NULL, wrong and orphaned codes)';
+  ASSERT (SELECT count(*) FROM public.observations o
+           WHERE o.observer_id::text LIKE 'ed9e0001-%' AND o.country_code IS NULL AND o.location IS NOT NULL) > 0,
+    'rows in no coded place end NULL';
+END $$;
+
+-- A user-created place never counts, even after its owner relabels it.
+DO $$
+BEGIN
+  UPDATE public.places SET place_type = 'protected_area', source = 'wdpa', country_code = 'GT'
+   WHERE slug = 'efr-forged';
+  ASSERT public.country_code_at(ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326)::geography) = 'MX',
+    'user place relabelled as an imported GT area is still ignored';
+END $$;
+
+DO $$
+BEGIN
+  ASSERT NOT has_function_privilege('anon', 'public.country_code_at(geography)', 'EXECUTE'),
+    'anon cannot call country_code_at';
+  ASSERT has_function_privilege('authenticated', 'public.country_code_at(geography)', 'EXECUTE'),
+    'authenticated (whose inserts fire the trigger) can';
+END $$;
+
+-- The badge predicate applies the rule as a set-based join; it must agree
+-- with country_code_at() (the trigger's rule) on every threshold.
+DO $$
+DECLARE
+  k int;
+BEGIN
+  FOR k IN 1..3 LOOP
+    ASSERT (SELECT coalesce(array_agg(u ORDER BY u), '{}') FROM public.badge_eligible_country_diversity(k) u)
+         = (SELECT coalesce(array_agg(observer_id ORDER BY observer_id), '{}') FROM (
+              SELECT o.observer_id
+                FROM public.observations o
+               WHERE o.sync_status = 'synced' AND public.country_code_at(o.location) IS NOT NULL
+               GROUP BY o.observer_id
+              HAVING count(DISTINCT public.country_code_at(o.location)) >= k) t),
+      format('badge predicate and country_code_at disagree at threshold %s', k);
+  END LOOP;
+END $$;
+
+-- observations_country_code_check: a value that bypasses the trigger must
+-- still be two upper-case letters (or NULL).
+ALTER TABLE public.observations DISABLE TRIGGER fill_observation_country_code_trigger;
+DO $$
+DECLARE
+  bad text;
+  caught text;
+BEGIN
+  FOREACH bad IN ARRAY ARRAY['mx', 'GTM', 'M1', ''] LOOP
+    caught := NULL;
+    BEGIN
+      UPDATE public.observations SET country_code = bad
+       WHERE observer_id = 'ed9e0001-0000-0000-0000-000000000002';
+    EXCEPTION WHEN check_violation THEN
+      caught := SQLSTATE;
+    END;
+    ASSERT caught = '23514', format('CHECK rejects %L', bad);
+  END LOOP;
+END $$;
+ALTER TABLE public.observations ENABLE TRIGGER fill_observation_country_code_trigger;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- kairos-fire records the one-time day-3 nudge as kind 'day3_nudge' before it
+-- sends it. The kind CHECK once rejected that row (the error was ignored and
+-- the nudge went out again every 15 minutes).
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  uid CONSTANT uuid := 'dddddddd-0000-0000-0000-000000000003';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (uid, 'day3@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES (uid, 'day3_nudge_test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in, last_sent_at)
+  VALUES (uid, 'day3_nudge', false, now())
+  ON CONFLICT (user_id, kind) DO UPDATE SET last_sent_at = EXCLUDED.last_sent_at;
+  ASSERT (SELECT count(*) FROM public.kairos_subscriptions WHERE user_id = uid AND kind = 'day3_nudge') = 1,
+    'day3_nudge row should be accepted by kairos_subscriptions_kind_check';
+  BEGIN
+    INSERT INTO public.kairos_subscriptions (user_id, kind) VALUES (uid, 'not_a_kind');
+    RAISE EXCEPTION 'kairos_subscriptions accepted an unknown kind';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- peer_norm_pct(): its OUT parameter `n` once made every bare `n` in the
+-- function ambiguous (42702), so each call failed and the peer-norm bars
+-- never showed. The client hides a bar when n < 50; the function returns n.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  r record;
+  i int;
+BEGIN
+  -- An empty view still runs the aggregate: this alone raised 42702 before.
+  SELECT * INTO r FROM public.peer_norm_pct('license', 'MX', 'CC-BY-4.0');
+  ASSERT r.n = 0 AND r.total = 0 AND r.pct = 0, 'empty license_norm should give zeros';
+  SELECT * INTO r FROM public.peer_norm_pct('nonsense', NULL, 'x');
+  ASSERT r.n = 0, 'unknown scope should give zeros';
+
+  FOR i IN 1..3 LOOP
+    INSERT INTO auth.users (id, email)
+    VALUES (('ffffffff-0000-0000-0000-00000000000' || i)::uuid, 'peer' || i || '@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username) VALUES (('ffffffff-0000-0000-0000-00000000000' || i)::uuid, 'peer_norm_' || i)
+    ON CONFLICT (id) DO NOTHING;
+    UPDATE public.users
+       SET country_code = 'MX',
+           profile_privacy = jsonb_build_object('profile', CASE WHEN i = 1 THEN 'private' ELSE 'public' END)
+     WHERE id = ('ffffffff-0000-0000-0000-00000000000' || i)::uuid;
+  END LOOP;
+  REFRESH MATERIALIZED VIEW public.privacy_norm;
+
+  SELECT * INTO r FROM public.peer_norm_pct('privacy:profile', 'mx', 'public');
+  ASSERT r.n = 2 AND r.total = 3, format('privacy:profile MX public: expected 2/3, got %s/%s', r.n, r.total);
+  ASSERT r.pct = 66.7, format('expected 66.7%%, got %s', r.pct);
+END $$;
+
+ROLLBACK;
+
+\echo 'edge-function-rpcs.sql: all assertions passed'

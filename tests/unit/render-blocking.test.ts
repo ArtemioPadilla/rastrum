@@ -37,7 +37,8 @@ function read(rel: string): string {
 
 /**
  * Files that historically imported `maplibre-gl.css` from unpkg as a
- * render-blocking `<link>` and should now ship the deferred pattern.
+ * render-blocking `<link>` and now ship it self-hosted (`?url` import)
+ * with the deferred pattern.
  * Adding a new map-using component? Append the path here AND apply the
  * pattern at the component's link site.
  */
@@ -87,28 +88,25 @@ describe('PBI 5.4 — render-blocking resources budget', () => {
       it(`${rel} uses the media="print" onload pattern for maplibre-gl.css`, () => {
         const src = read(rel);
 
-        // 1. The href is present (we still ship the stylesheet).
-        expect(src).toMatch(/href="https:\/\/unpkg\.com\/maplibre-gl@[^"]+\/dist\/maplibre-gl\.css"/);
+        // 1. The stylesheet ships self-hosted from the installed package, so
+        //    it can never drift from the JS version (unpkg @4 did, under @5).
+        expect(src).toMatch(/import\s+maplibreCssUrl\s+from\s+'maplibre-gl\/dist\/maplibre-gl\.css\?url';/);
+        expect(src).not.toMatch(/maplibre-gl@\d/); // version-pinned CDN URL
 
         // 2. At least one occurrence uses the deferred pattern.
         const deferredPattern =
-          /<link\s+rel="stylesheet"\s+href="https:\/\/unpkg\.com\/maplibre-gl@[^"]+\/dist\/maplibre-gl\.css"\s+media="print"\s+onload="this\.media='all'/;
+          /<link\s+rel="stylesheet"\s+href=\{maplibreCssUrl\}\s+media="print"\s+onload="this\.media='all'/;
         expect(src).toMatch(deferredPattern);
 
         // 3. There's a <noscript> fallback so users with JS disabled still
         //    get the stylesheet.
-        expect(src).toMatch(/<noscript><link rel="stylesheet" href="https:\/\/unpkg\.com\/maplibre-gl@[^"]+\/dist\/maplibre-gl\.css" \/><\/noscript>/);
+        expect(src).toMatch(/<noscript><link rel="stylesheet" href=\{maplibreCssUrl\} \/><\/noscript>/);
 
-        // 4. No bare render-blocking <link> for maplibre-gl.css remains.
-        //    (Filter out the deferred + noscript lines, then assert.)
-        const lines = src.split('\n');
-        const bareBlockingLinks = lines.filter((line) => {
-          if (!line.includes('maplibre-gl.css')) return false;
-          if (line.includes('media="print"')) return false; // deferred
-          if (line.includes('<noscript>')) return false;    // fallback
-          if (!line.includes('rel="stylesheet"')) return false;
-          return true;
-        });
+        // 4. No bare render-blocking <link> for the stylesheet remains.
+        //    (Tags span lines, so match whole tags and drop the noscript one.)
+        const tags = src.replace(/<noscript>[\s\S]*?<\/noscript>/g, '').match(/<link\b[^>]*>/g) ?? [];
+        const bareBlockingLinks = tags.filter((tag) =>
+          tag.includes('maplibreCssUrl') && !tag.includes('media="print"'));
         expect(bareBlockingLinks).toEqual([]);
       });
     }

@@ -17,8 +17,9 @@ The SW handles three kinds of request:
 
 - **HTML navigations** (`mode === 'navigate'` or `Accept: text/html`):
   **network-first**. We always fetch fresh HTML so the latest JS-hash
-  references land. If the network fails, we serve the most recent
-  cached HTML for the same URL, falling back to the root document.
+  references land. If the network fails, or takes more than 4 s and we
+  have a copy, we serve the cached HTML for the same path (the query is
+  not part of the key), falling back to the home page in that language.
   This is why a deploy reaches users immediately when they're online —
   the next click pulls fresh HTML, which references new hashed JS, and
   the rest happens automatically.
@@ -26,9 +27,20 @@ The SW handles three kinds of request:
   hash before the extension): **cache-first**. These URLs are
   content-addressed; the bundle hash is in the filename. Once cached,
   serve forever — different content gets a different URL.
+  They live in `rastrum-assets-v1`, which survives updates; `activate`
+  keeps what this version needs plus the 300 newest others.
 - **Everything else** (manifest, favicon, sw.js itself, top-level
   unhashed paths): **stale-while-revalidate**. Serve from cache
   immediately, refresh in the background.
+
+**Field screens work offline from the first visit.** After the build,
+`scripts/sw-precache.mjs` lists the home, observe and my-observations
+pages with every file they load (large lazy chunks such as the map
+renderer excluded) and writes the list into `dist/sw.js`. The worker
+stores all of it while installing; if one file fails, the install is
+retried on the next visit and resumes where it stopped. The build fails
+over 700 KB gzip. `tests/e2e/offline-shell.spec.ts` opens the form with
+the server gone, before and after an update.
 
 Third-party hosts (Supabase, Anthropic, PlantNet, OpenFreeMap) and
 most paths under `media.rastrum.org` are explicitly **not**

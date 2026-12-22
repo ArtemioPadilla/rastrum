@@ -5,10 +5,10 @@
 # green (typecheck, unit, e2e, build + size budgets, db-validate, CodeQL,
 # GitGuardian). Majors arrive as individual PRs and wait for a human.
 #
-# Dependabot-triggered workflows cannot read Actions secrets. CI's build
-# step needs the four PUBLIC_* values (they ship in the public bundle
-# anyway), so copy them into Settings → Secrets → Dependabot once, or the
-# e2e job will fail and nothing will auto-merge. See docs/runbooks/ops-alerts.md.
+# Dependabot-triggered workflows cannot read Actions secrets. The PR
+# workflows (ci.yml, e2e.yml, lhci.yml) fall back to the public build values
+# (Supabase URL, publishable key, media URL), which already ship in the site's
+# JS bundle, so no secret has to be copied for Dependabot.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -23,6 +23,12 @@ updates:
     commit-message:
       prefix: chore(deps)
     groups:
+      # Pairs that only install together: a major of one alone is an
+      # ERESOLVE, so its PR could never go green.
+      vitest:
+        patterns: [vitest, '@vitest/*']
+      size-limit:
+        patterns: [size-limit, '@size-limit/*']
       npm-minor-patch:
         update-types: [minor, patch]
 

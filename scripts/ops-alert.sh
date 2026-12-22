@@ -27,7 +27,9 @@ RERUN_SAFE='Nightly Smoke Test
 CodeQL
 Scheduled scans
 db-advisor-smoke
-Keepalive (re-enable scheduled workflows)'
+Keepalive (re-enable scheduled workflows)
+Schema drift report
+Ops heartbeat'
 
 # Runs younger than this belong to the event path (it may be re-running
 # them right now); reconcile leaves them alone.

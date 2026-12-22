@@ -17,8 +17,8 @@ admin override. Full context: [`../autonomy-audit-2026-12-19.md`](../autonomy-au
 | File | What it does |
 |---|---|
 | `.github/workflows/keepalive.yml` | 1st and 15th of each month: calls `PUT /actions/workflows/{id}/enable` on every workflow not disabled *manually*. Resets the 60-day timer and revives anything already disabled for inactivity. Revivals show as `::warning::` lines in the run. |
-| `.github/workflows/ops-alert.yml` + `scripts/ops-alert.sh` | `workflow_run` listener for every unattended workflow (schedules + deploys on `main`). Failure → opens **one** issue per workflow titled `ops-alert: <workflow name>`, labelled `ops-alert`; repeat failures add a comment with a running count; the next green run comments and closes it. Read-only, flake-prone workflows (`RERUN_SAFE` in the script) first get **one** `rerun-failed-jobs`, and only while no alert is open for them. A second job **reconciles every 6 hours** from the latest run of each watched workflow, so a missed event still opens or closes the issue. GitHub's own notifications (email / mobile) deliver the alert. |
-| `.github/workflows/ops-heartbeat.yml` | Every 6 hours. Job 1 (needs `SUPABASE_DB_URL`): failed pg_cron runs, non-2xx `net._http_response` rows (cron → Edge Function calls), `function_errors` bursts, daily cron jobs that stopped. Job 2 (no secret): rastrum.org must serve a `build-sha` that is `main`, or at most 8 days behind it. A failure opens an `ops-alert` issue like any other. |
+| `.github/workflows/ops-alert.yml` + `scripts/ops-alert.sh` | `workflow_run` listener for every unattended workflow (schedules + deploys on `main`). Failure → opens **one** issue per workflow titled `ops-alert: <workflow name>`, labelled `ops-alert`; repeat failures add a comment with a running count; the next green run comments and closes it. Read-only, flake-prone workflows (`RERUN_SAFE` in the script: Nightly Smoke Test, CodeQL, Scheduled scans, db-advisor-smoke, Keepalive (re-enable scheduled workflows), Schema drift report, Ops heartbeat) first get **one** `rerun-failed-jobs`, and only while no alert is open for them. A second job **reconciles every 6 hours** from the latest run of each watched workflow, so a missed event still opens or closes the issue. GitHub's own notifications (email / mobile) deliver the alert. |
+| `.github/workflows/ops-heartbeat.yml` | Every 6 hours. Job 1 (needs `SUPABASE_DB_URL`): failed pg_cron runs, non-2xx `net._http_response` rows (cron → Edge Function calls), `function_errors`: any unacknowledged row in the last 24 h with `context.severity = 'error'` or a monitored code (`plantnet_quota_low`, `plantnet_usage_failed`, `plantnet_usage_unparsed`, `resend_daily_budget_exceeded`, `operator_email_failed`, `digest_send_failed`; list in `scripts/sql/heartbeat-fn-errors-single.sql`), and bursts of ≥ 5 of anything else; daily cron jobs that stopped. Acknowledging a row in Console → Errors stops it alerting. Job 2 (no secret): rastrum.org must serve a `build-sha` that is `main`, or at most 8 days behind it. Job 3 (no secret): every function directory under `supabase/functions/` must answer an `OPTIONS` preflight with something other than 404/5xx (`scripts/check-ef-serving.sh`; a 404 means Supabase stopped serving it, see `ef-serving-layer-recovery.md`), and rastrum.org must not expire within 60 days per RDAP (`scripts/check-domain-expiry.sh`; renew or confirm auto-renew). A failure opens an `ops-alert` issue like any other. |
 | `.github/dependabot.yml` | Weekly grouped minor+patch PR for the PWA, monthly for `cli/` and GitHub Actions. Majors come as separate PRs. |
 | `.github/workflows/dependabot-automerge.yml` | Arms GitHub auto-merge on non-major Dependabot PRs. The merge happens only when every required check on `main` is green. |
 
@@ -34,12 +34,12 @@ commits.
 2. **Run Keepalive once by hand** (Actions → Keepalive → Run workflow) to
    revive the workflows that are disabled today. Expect warnings listing
    each one it revived.
-3. **Dependabot secrets.** Dependabot-triggered runs cannot read Actions
-   secrets. Copy `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_ANON_KEY`,
-   `PUBLIC_R2_MEDIA_URL` and `PUBLIC_R2_TILES_URL` into Settings → Secrets
-   and variables → Dependabot (same names). They already ship in the public
-   bundle, so nothing new is exposed. Without them the build/e2e jobs fail
-   on Dependabot PRs and nothing auto-merges.
+3. **Dependabot secrets: nothing to do.** Dependabot-triggered runs cannot
+   read Actions secrets, so the PR workflows (`ci.yml`, `e2e.yml`,
+   `lhci.yml`) fall back to the public build values (Supabase URL,
+   publishable key, media URL). They already ship in the site's JS bundle,
+   so nothing new is exposed. Guarded by
+   `tests/unit/ci-public-env-fallback.test.ts`.
 4. **Notifications.** Make sure GitHub notifications for this repo reach a
    channel you read (Watch → Custom → Issues, plus the GitHub mobile app).
    `ops-alert` issues are only as loud as that channel.

@@ -22,6 +22,13 @@ describe('buildAuditTrace', () => {
     expect(t.find(e => e.source === 'onnx_efficientnet_lite0')?.capped).toBe(true);
     expect(t.find(e => e.source === 'plantnet')?.capped).toBe(false);
   });
+  it('flags the ids Phi-3.5 and SpeciesNet actually write as capped', () => {
+    const t = buildAuditTrace([
+      { source: 'webllm_phi35_vision', where: 'device', scientificName: 'Quercus sp.', confidence: 0.35, isPrimary: true, createdAt: '2026-05-16T10:02:02Z' },
+      { source: 'speciesnet_distilled', where: 'device', scientificName: 'Puma concolor', confidence: 0.35, isPrimary: false, createdAt: '2026-05-16T10:02:03Z' },
+    ]);
+    expect(t.every(e => e.capped)).toBe(true);
+  });
   it('returns [] for no attempts', () => {
     expect(buildAuditTrace([])).toEqual([]);
   });

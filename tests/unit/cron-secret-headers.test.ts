@@ -26,11 +26,7 @@ const SQL_FILES = [
 // Known violations that wait on an explicit decision. Each entry must still
 // be a violation (the last test enforces that), so fixing one forces its
 // removal here.
-const ALLOWLIST: Record<string, string> = {
-  'gc-orphan-media':
-    'Fixing the header makes the first real run delete R2 blobs irreversibly; '
-    + 'enable only after a GC_DRY_RUN=true pass (docs/autonomy-audit-2026-12-19.md).',
-};
+const ALLOWLIST: Record<string, string> = {};
 
 interface ScheduledCall {
   file: string;

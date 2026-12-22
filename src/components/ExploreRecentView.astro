@@ -20,8 +20,8 @@ const { lang } = Astro.props;
 const tr = t(lang);
 const page = tr.explore_pages.recent;
 const profileBase = `/${lang}/u/`;
-// Share route is locale-neutral: src/pages/share/obs/index.astro is the
-// only file. Building it as `/${lang}/share/obs/` 404s in production.
+// Observation links are locale-neutral (the page picks the language itself).
+// Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
 const validation = (tr as unknown as { validation?: Record<string, string> }).validation ?? {};
 const rgLabel = validation.research_grade        ?? (lang === 'es' ? 'Grado investigación' : 'Research grade');
@@ -222,6 +222,11 @@ const distancePage = page as unknown as Record<string, string>;
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
   import { pickCardImageUrl } from '../lib/media-url';
+  import { blurredImageHtml, blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import type { SensitiveViewer } from '../lib/sensitive-media';
+
+  // #1221: resolved once in wire(); card builders read it synchronously.
+  let sensitiveViewer: SensitiveViewer = { id: null, alwaysShow: false };
   import { buildImageVariants, EXPLORE_CARD_SIZES } from '../lib/image-variants';
   import { formatTimeAgo } from '../lib/social';
   import { wireOverflowMenu } from '../lib/overflow-menu';
@@ -261,6 +266,8 @@ const distancePage = page as unknown as Record<string, string>;
     observed_at: string;
     state_province: string | null;
     observer_id: string;
+    content_sensitive?: boolean | null;
+    vital_status?: string | null;
     identifications: Ident[] | Ident | null;
     media_files: Media[];
     users: Observer | Observer[] | null;
@@ -421,7 +428,15 @@ const distancePage = page as unknown as Record<string, string>;
     // URL is on a Cloudflare resizing host we also emit AVIF sized variants
     // via <picture> (AVIF-only post-incident — see image-variants.ts).
     let photoHtml = '';
-    if (photo) {
+    const blurPair = photo
+      ? blurredOverlayHtml(r, sensitiveViewer, {
+          src: photo, alt: sci, imgClass: 'w-full h-full object-cover', key: r.id,
+          overlayClass: 'absolute inset-x-px top-px aspect-square rounded-t-xl overflow-hidden',
+        })
+      : null;
+    if (blurPair) {
+      photoHtml = blurPair.slot;
+    } else if (photo) {
       const v = buildImageVariants(photo);
       const loadAttrs = isLCPCandidate
         ? 'loading="eager" fetchpriority="high"'
@@ -446,7 +461,8 @@ const distancePage = page as unknown as Record<string, string>;
             : hasAudioOnly
               ? `<div class="w-full h-full media-player-mount" data-media-url="${escapeText(firstAudioUrl)}" data-media-kind="audio"></div>`
               : hasVideoOnly
-                ? `<div class="w-full h-full media-player-mount" data-media-url="${escapeText(firstVideoUrl)}" data-media-kind="video"></div>`
+                ? (blurredImageHtml(r, sensitiveViewer, { src: firstVideoUrl, alt: sci, imgClass: 'w-full h-full', variant: 'compact' })
+                  ?? `<div class="w-full h-full media-player-mount" data-media-url="${escapeText(firstVideoUrl)}" data-media-kind="video"></div>`)
                 : audioMedia.length > 0
                   ? `<div class="w-full h-full flex items-center justify-center text-zinc-400 dark:text-zinc-300" role="img" aria-label="Audio observation"><svg class="w-12 h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></div>`
                   : `<div class="w-full h-full flex items-center justify-center text-zinc-400 dark:text-zinc-300" role="img" aria-label="No photo"><svg class="w-12 h-12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4.97 0 9-4.03 9-9 0-3.5-2-6.5-5-8 .5 3-1.5 4.5-3.5 6S9 14 9.5 17C7.5 16 6 13.5 6 11c0 0-2 2-2 5 0 3.31 3.58 6 8 6z"/></svg></div>`}
@@ -464,6 +480,7 @@ const distancePage = page as unknown as Record<string, string>;
           <p class="text-xs text-zinc-600 dark:text-zinc-400 truncate flex items-center gap-1.5">${observerHtml}</p>
         </div>
       </a>
+      ${blurPair ? blurPair.overlay : ''}
     </li>`;
   }
 
@@ -678,7 +695,12 @@ const distancePage = page as unknown as Record<string, string>;
       // quota). Lazy + auto priority for every list row since none of
       // them are the page's LCP element.
       let listThumbHtml = '';
-      if (photo) {
+      const listBlur = photo
+        ? blurredImageHtml(r, sensitiveViewer, { src: photo, alt: sciText, imgClass: 'w-full h-full', variant: 'compact' })
+        : null;
+      if (listBlur) {
+        listThumbHtml = `<div class="relative w-14 h-14 shrink-0 overflow-hidden rounded-lg">${listBlur}</div>`;
+      } else if (photo) {
         const v = buildImageVariants(photo, [80, 160]);
         const imgAttrs = `src="${escapeText(v.fallback)}" alt="${escapeText(sciText)}" loading="lazy" decoding="async" class="w-full h-full object-cover"`;
         const picture = v.hasVariants
@@ -749,7 +771,7 @@ const distancePage = page as unknown as Record<string, string>;
 
     async function initMap(_rows: Row[]) {
       if (!mapBlockEl) return;
-      const { default: maplibregl } = await import('maplibre-gl' as string) as unknown as { default: {
+      const maplibregl = await import('../lib/maplibre') as unknown as {
         Map: new (o: Record<string, unknown>) => {
           on: (e: string, cb: () => void) => void;
           resize: () => void;
@@ -758,7 +780,7 @@ const distancePage = page as unknown as Record<string, string>;
         Marker: new (o?: Record<string, unknown>) => { setLngLat: (c: [number,number]) => { addTo: (m: unknown) => unknown } };
         NavigationControl: new () => unknown;
         Popup: new (o?: Record<string, unknown>) => { setHTML: (h: string) => { setLngLat: (c: [number,number]) => { addTo: (m: unknown) => unknown } } };
-      }};
+      };
 
       // Collect rows with coordinates (stored as lat/lng in state_province — fallback CDMX)
       // Note: observations don't have lat/lng directly exposed in the Row type here,
@@ -862,12 +884,13 @@ const distancePage = page as unknown as Record<string, string>;
       viewerAuthed = !!_cachedUser;
       viewerId = _cachedUser?.id ?? null;
     } catch { viewerAuthed = false; viewerId = null; }
+    sensitiveViewer = await getSensitiveViewer();
 
     async function fetchPage(): Promise<Row[]> {
       const { data, error } = await supabase
         .from('observations')
         .select(`
-          id, observed_at, state_province, observer_id,
+          id, observed_at, state_province, observer_id, content_sensitive, vital_status,
           identifications(scientific_name, is_primary, is_research_grade, confidence, taxa(common_name_es, common_name_en)),
           media_files(url, thumbnail_url, is_primary, media_type, deleted_at),
           users:observer_id(id, username, display_name, profile_public, profile_privacy, avatar_url, karma_total)

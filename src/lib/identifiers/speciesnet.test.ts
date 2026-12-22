@@ -34,7 +34,7 @@ describe('speciesnet plugin (on-device)', () => {
     expect(cap.taxa).toContain('Animalia');
     expect(cap.runtime).toBe('client');
     expect(cap.license).toBe('free');
-    expect(cap.confidence_ceiling).toBe(0.85);
+    expect(cap.confidence_ceiling).toBe(0.35);
     expect(cap.cost_per_id_usd).toBe(0);
   });
 

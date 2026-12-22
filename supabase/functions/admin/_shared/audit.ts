@@ -36,7 +36,9 @@ export type AuditOp =
   | 'error_acknowledge'
   | 'error_acknowledge_bulk'
   | 'expert_app_approve'
-  | 'expert_app_reject';
+  | 'expert_app_reject'
+  | 'taxon_conservation_set'
+  | 'pool_approve';
 
 export interface AuditRow {
   actor_id: string;

@@ -1,0 +1,58 @@
+---
+import { t } from '../i18n/utils';
+import { countryName, fill, isIndexable, speciesPath, snapshot, type Lang, type SpeciesEntry } from '../data/species';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const sp = t(lang).species_page as Record<string, string>;
+const country = countryName(lang);
+const collator = new Intl.Collator(lang);
+
+const named = snapshot.species.filter((s) => isIndexable(s, lang));
+const unnamed = snapshot.species
+  .filter((s) => !isIndexable(s, lang))
+  .sort((a, b) => collator.compare(a.scientificName, b.scientificName));
+
+const groups = new Map<string, SpeciesEntry[]>();
+for (const s of named) {
+  const k = s.class ?? s.kingdom ?? '—';
+  groups.set(k, [...(groups.get(k) ?? []), s]);
+}
+const grouped = [...groups.entries()]
+  .sort((a, b) => b[1].length - a[1].length || collator.compare(a[0], b[0]))
+  .map(([k, list]) => [k, list.sort((a, b) => collator.compare(a.vernacular[lang]!.name, b.vernacular[lang]!.name))] as const);
+---
+
+<div class="max-w-5xl mx-auto">
+  <h1 class="text-3xl font-bold text-zinc-900 dark:text-zinc-100 mb-2">{fill(sp.index_title, { country })}</h1>
+  <p class="text-zinc-700 dark:text-zinc-300 mb-6">{fill(sp.index_intro, { n: snapshot.species.length, country })}</p>
+
+  {grouped.map(([cls, list]) => (
+    <section class="mb-8">
+      <h2 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{cls} <span class="text-sm font-normal text-zinc-600 dark:text-zinc-300">({list.length})</span></h2>
+      <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-sm">
+        {list.map((s) => (
+          <li>
+            <a href={speciesPath(lang, s.slug)} class="text-emerald-800 dark:text-emerald-400 hover:underline">{s.vernacular[lang]!.name}</a>
+            {' '}<i class="text-zinc-600 dark:text-zinc-300">{s.scientificName}</i>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+
+  {unnamed.length > 0 && (
+    <section class="mb-8">
+      <h2 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100 mb-2">{sp.no_common_name_heading} <span class="text-sm font-normal text-zinc-600 dark:text-zinc-300">({unnamed.length})</span></h2>
+      <ul class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1 text-sm">
+        {unnamed.map((s) => (
+          <li><a href={speciesPath(lang, s.slug)} class="text-emerald-800 dark:text-emerald-400 hover:underline"><i>{s.scientificName}</i></a></li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  <p class="text-xs text-zinc-600 dark:text-zinc-300 border-t border-zinc-200 dark:border-zinc-700 pt-4">
+    GBIF — <a href={snapshot.source.licenceUrl} rel="license noopener" class="underline">{snapshot.source.licence}</a>
+  </p>
+</div>

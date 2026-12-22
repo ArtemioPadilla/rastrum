@@ -22,12 +22,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
 
       - name: Install dependencies
@@ -38,10 +38,15 @@ jobs:
         # Lighthouse loads shouldn't fire pageview events into prod analytics.
         # Only deploy.yml gets them. See docs/runbooks/posthog.md.
         run: npm run build
+        # These values ship in every page's JS bundle (the publishable key is
+        # public by design; RLS guards the data). The literals are fallbacks
+        # because Dependabot-triggered runs receive no Actions secrets, and an
+        # empty PUBLIC_SUPABASE_URL fails the build ("supabaseUrl is required").
+        # Keep in sync: tests/unit/ci-public-env-fallback.test.ts.
         env:
-          PUBLIC_SUPABASE_URL:       ${{ secrets.PUBLIC_SUPABASE_URL }}
-          PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY }}
-          PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL }}
+          PUBLIC_SUPABASE_URL:       ${{ secrets.PUBLIC_SUPABASE_URL || 'https://reppvlqejgoqvitturxp.supabase.co' }}
+          PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_fvnpAoHKBhQc-hYMzUTXjA_qQIewXpZ' }}
+          PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL || 'https://media.rastrum.org' }}
           PUBLIC_R2_TILES_URL:       ${{ secrets.PUBLIC_R2_TILES_URL }}
 
       - name: Run Lighthouse CI
@@ -53,7 +58,7 @@ jobs:
 
       - name: Upload LHCI artifacts
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lighthouseci
           path: .lighthouseci/

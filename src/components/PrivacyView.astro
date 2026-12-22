@@ -1,4 +1,5 @@
 ---
+import AnalyticsConsentSettings from './AnalyticsConsentSettings.astro';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const isEs = lang === 'es';
@@ -12,7 +13,7 @@ const isEs = lang === 'es';
       : 'This is a plain-language description of what we do with your data, not a legally reviewed document. Consult a lawyer before treating this as a binding agreement.'}
   </blockquote>
 
-  <p class="text-sm text-zinc-600 dark:text-zinc-300">{isEs ? 'Última actualización: 2026-04-25.' : 'Last updated: 2026-04-25.'}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>
 
   <p>
     {isEs
@@ -38,10 +39,22 @@ const isEs = lang === 'es';
     <li><strong>{isEs ? 'Dirección IP y user agent' : 'IP address and user agent'}</strong>{isEs ? ' — capturados por los logs de auth/access de Supabase y los logs de borde de Cloudflare R2 al servir solicitudes.' : ' — captured by Supabase auth/access logs and Cloudflare\'s R2 edge logs in the normal course of serving requests.'}</li>
     <li><strong>{isEs ? 'Telemetría del service worker' : 'Service-worker telemetry'}</strong>{isEs ? ' — tu navegador nos dice indirectamente (vía fallos de fetch, cache misses) cuándo corre la ruta offline. No la asociamos a tu cuenta.' : ' — your browser tells us indirectly (via fetch failures, cache misses) when the offline path runs. We do not pair this with your account.'}</li>
   </ul>
+  <h3>{isEs ? 'Analíticas de uso (opcionales)' : 'Usage analytics (optional)'}</h3>
   <p>
     {isEs
-      ? 'No corremos analíticas de terceros, redes publicitarias, librerías de fingerprinting ni herramientas de session replay. No hay píxel de tracking de Rastrum.'
-      : 'We do not run third-party analytics, ad networks, fingerprinting libraries, or session-replay tools. There is no Rastrum tracking pixel.'}
+      ? 'Solo si las aceptas (están desactivadas hasta que digas que sí, y nunca corren si tu navegador tiene Do Not Track activado), usamos PostHog para contar visitas a páginas y uso de funciones. Son anónimas: no se vinculan a tu cuenta, a tu correo ni a tu nombre de usuario, y no se crea un perfil de persona. No grabamos sesiones (no hay session replay) y los campos de los formularios no se capturan. PostHog guarda un identificador aleatorio en localStorage, no en cookies.'
+      : 'Only if you accept them (they are off until you say yes, and never run when your browser has Do Not Track on), we use PostHog to count page views and feature use. They are anonymous: not linked to your account, email or username, and no person profile is created. We do not record sessions (no session replay) and form fields are not captured. PostHog keeps a random identifier in localStorage, not in cookies.'}
+  </p>
+  <p>
+    {isEs
+      ? 'Puedes retirar el consentimiento cuando quieras aquí abajo o en Ajustes → Privacidad; al hacerlo dejamos de enviar eventos y se borra el identificador de PostHog de este navegador.'
+      : 'You can withdraw consent at any time below or in Settings → Privacy; doing so stops all events and deletes PostHog\'s identifier from this browser.'}
+  </p>
+  <AnalyticsConsentSettings lang={lang} />
+  <p>
+    {isEs
+      ? 'No usamos redes publicitarias, librerías de fingerprinting ni herramientas de session replay. No hay píxel de tracking de Rastrum.'
+      : 'We do not use ad networks, fingerprinting libraries, or session-replay tools. There is no Rastrum tracking pixel.'}
   </p>
 
   <h2>{isEs ? 'A dónde van' : 'Where it goes'}</h2>
@@ -73,6 +86,11 @@ const isEs = lang === 'es';
         <td>{isEs ? 'App shell del service worker' : 'Service-worker app shell'}</td>
         <td>{isEs ? 'Solo en tu dispositivo' : 'Your device only'}</td>
         <td>{isEs ? 'Para que Rastrum funcione offline.' : 'So Rastrum works offline.'}</td>
+      </tr>
+      <tr>
+        <td>{isEs ? 'Analíticas de uso anónimas (solo con tu consentimiento)' : 'Anonymous usage analytics (only with your consent)'}</td>
+        <td>PostHog</td>
+        <td>{isEs ? 'Para saber qué partes de Rastrum se usan y mejorarlas.' : 'To learn which parts of Rastrum are used, so we can improve them.'}</td>
       </tr>
       <tr>
         <td>{isEs ? 'Outbox (observaciones pendientes)' : 'Outbox (pending observations)'}</td>
@@ -165,6 +183,7 @@ const isEs = lang === 'es';
     <li>{isEs ? 'Tus claves API propias (BYO) para PlantNet y Anthropic, si las configuras. Guardadas bajo la clave ' : 'Your bring-your-own (BYO) API keys for PlantNet and Anthropic, if you set them. Stored under the '}<code>rastrum.byoKeys</code>{isEs ? '. Solo se borran al cerrar sesión si también las limpias vía la UI; ' : ' key. Cleared on sign-out only if you also clear them via the UI; '}<code>localStorage</code>{isEs ? ' sobrevive al sign-out por defecto.' : ' survives sign-out by default.'}</li>
     <li>{isEs ? 'Preferencia de tema (claro/oscuro).' : 'Theme preference (light/dark).'}</li>
     <li>{isEs ? 'Preferencia de idioma (EN/ES).' : 'Locale preference (EN/ES).'}</li>
+    <li>{isEs ? 'Tu respuesta sobre analíticas (' : 'Your analytics choice ('}<code>rastrum_analytics_consent</code>{isEs ? ') y, solo si las aceptaste, el identificador aleatorio de PostHog.' : ') and, only if you accepted, PostHog\'s random identifier.'}</li>
   </ul>
   <p>{isEs ? 'El service worker mantiene un caché offline del shell del sitio estático. Puedes limpiarlo desde "configuración del sitio → borrar datos" en tu navegador, o desregistrando el service worker en DevTools.' : 'The service worker maintains an offline cache of the static site shell. You can clear it via your browser\'s "site settings → clear data" or by unregistering the service worker in DevTools.'}</p>
 
@@ -180,5 +199,5 @@ const isEs = lang === 'es';
     <li>{isEs ? 'Abre un issue en ' : 'Open an issue at '}<a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">github.com/ArtemioPadilla/rastrum/issues</a>{isEs ? ' — issues públicos para preguntas generales, advisories de seguridad para temas sensibles (usa el enlace "Report a vulnerability" en la pestaña Security del repo).' : ' — public issues for general questions, security advisories for sensitive matters (use the "Report a vulnerability" link in that repo\'s Security tab).'}</li>
     <li>{isEs ? 'Para preguntas urgentes de privacidad, menciona ' : 'For urgent privacy questions, mention '}<code>@ArtemioPadilla</code>{isEs ? ' directamente en un issue.' : ' directly in an issue.'}</li>
   </ul>
-  <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-04-25.' : 'Last updated: 2026-04-25.'}</p>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">{isEs ? 'Última actualización: 2026-12-22.' : 'Last updated: 2026-12-22.'}</p>
 </article>

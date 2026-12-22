@@ -6,6 +6,7 @@ type Store = Record<string, unknown>;
 let store: Store;
 let updateCalls: { table: string; patch: Record<string, unknown>; id: string }[];
 let mockedUser: { id: string } | null;
+let profileFails: boolean;
 
 vi.mock('../../src/lib/supabase', () => ({
   getCachedUser: () => Promise.resolve(mockedUser),
@@ -29,12 +30,20 @@ vi.mock('../../src/lib/supabase', () => ({
   }),
 }));
 
+// Own-row reads go through getMyProfile() (get_my_profile()); writes still
+// hit the table.
+vi.mock('../../src/lib/my-profile', () => ({
+  getMyProfile: () => Promise.resolve(mockedUser && !profileFails ? { id: mockedUser.id, last_observation_defaults: { ...store } } : null),
+  invalidateMyProfile: () => {},
+}));
+
 import { getObservationDefaults, setObservationDefaults } from '../../src/lib/observation-defaults';
 
 beforeEach(() => {
   store = {};
   updateCalls = [];
   mockedUser = { id: 'user-123' };
+  profileFails = false;
 });
 
 describe('getObservationDefaults', () => {
@@ -95,6 +104,14 @@ describe('setObservationDefaults', () => {
     const written = updateCalls[0]!.patch.last_observation_defaults as Record<string, string>;
     expect(written.habitat).toBeUndefined();
     expect(written.weather).toBe('sunny');
+  });
+
+  it('skips the write when the stored defaults cannot be read (would drop them)', async () => {
+    store = { habitat: 'forest_pine', weather: 'sunny' };
+    profileFails = true;
+    await setObservationDefaults({ licenseCode: 'CC0' });
+    expect(updateCalls).toHaveLength(0);
+    expect(store).toEqual({ habitat: 'forest_pine', weather: 'sunny' });
   });
 
   it('skips DB hit when no user is signed in', async () => {

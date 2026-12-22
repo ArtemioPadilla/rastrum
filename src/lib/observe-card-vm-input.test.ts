@@ -8,12 +8,12 @@ describe('attemptsToCardVmInput', () => {
   it('picks best on-device as provisional and best cloud as cloud', () => {
     const attempts: IdentifyAttempt[] = [
       { source: 'onnx_efficientnet_lite0', scientific_name: 'Quercus sp.', confidence: 0.31 },
-      { source: 'plantnet', scientific_name: 'Quercus rugosa', confidence: 0.94 },
+      { source: 'plantnet', scientific_name: 'Quercus rugosa', common_name: 'encino', confidence: 0.94 },
       { source: 'claude_haiku', scientific_name: 'Quercus sp.', confidence: 0.6 },
     ];
     const vm = attemptsToCardVmInput(attempts, ctx);
-    expect(vm.provisional).toEqual({ scientificName: 'Quercus sp.', confidence: 0.31, source: 'onnx_efficientnet_lite0', confidenceCeiling: 0.4 });
-    expect(vm.cloud).toEqual({ scientificName: 'Quercus rugosa', confidence: 0.94, source: 'plantnet', confidenceCeiling: 1 });
+    expect(vm.provisional).toEqual({ scientificName: 'Quercus sp.', commonName: null, confidence: 0.31, source: 'onnx_efficientnet_lite0', confidenceCeiling: 0.4 });
+    expect(vm.cloud).toEqual({ scientificName: 'Quercus rugosa', commonName: 'encino', confidence: 0.94, source: 'plantnet', confidenceCeiling: 1 });
     expect(vm.observerAffirmed).toBe(false);
     expect(vm.online).toBe(true);
     expect(vm.hasOnDeviceModel).toBe(true);
@@ -61,6 +61,6 @@ describe('attemptsToCardVmInput', () => {
       { source: 'speciesnet', scientific_name: 'B', confidence: 0.8 },
     ];
     const vm = attemptsToCardVmInput(attempts, ctx);
-    expect(vm.provisional).toEqual({ scientificName: 'B', confidence: 0.8, source: 'speciesnet', confidenceCeiling: 0.85 });
+    expect(vm.provisional).toEqual({ scientificName: 'B', commonName: null, confidence: 0.8, source: 'speciesnet', confidenceCeiling: 0.35 });
   });
 });

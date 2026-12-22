@@ -5,13 +5,15 @@
  * to `users.last_observation_defaults` (jsonb) so subsequent opens pre-fill
  * the advanced fields, raising Fogg "ability" at zero UX cost.
  *
- * Privacy: this field is read only by the owning user (existing RLS on
- * `public.users`). It is never served to third parties.
+ * Privacy: this field is read only by the owning user, through
+ * getMyProfile() (get_my_profile(): not a public users column). It is never
+ * served to third parties.
  *
  * Part of #942 PR3/7 — Observation form redesign.
  */
 
 import { getSupabase, getCachedUser, getCachedSession } from './supabase';
+import { getMyProfile, invalidateMyProfile } from './my-profile';
 
 export interface ObservationDefaults {
   habitat?: string;
@@ -28,16 +30,10 @@ export async function getObservationDefaults(): Promise<ObservationDefaults> {
     const user = await getCachedUser();
     if (!user) return {};
 
-    const supabase = getSupabase();
-    const { data, error } = await supabase
-      .from('users')
-      .select('last_observation_defaults')
-      .eq('id', user.id)
-      .single();
+    const me = await getMyProfile();
+    if (!me?.last_observation_defaults) return {};
 
-    if (error || !data?.last_observation_defaults) return {};
-
-    const raw = data.last_observation_defaults as Record<string, unknown>;
+    const raw = me.last_observation_defaults;
     return {
       habitat: typeof raw['habitat'] === 'string' ? raw['habitat'] : undefined,
       weather: typeof raw['weather'] === 'string' ? raw['weather'] : undefined,
@@ -95,13 +91,10 @@ export async function setObservationDefaults(
     //
     // For simplicity and safety we do a read-merge-write cycle, which
     // is acceptable given this runs only after a save (not in a hot path).
-    const { data: existing } = await supabase
-      .from('users')
-      .select('last_observation_defaults')
-      .eq('id', user.id)
-      .single();
-
-    const current = (existing?.last_observation_defaults as Record<string, unknown>) ?? {};
+    const existing = await getMyProfile({ fresh: true });
+    // Without the stored defaults the merge would drop them: skip the write.
+    if (!existing) return;
+    const current = existing.last_observation_defaults ?? {};
     const merged: Record<string, string> = {};
 
     // Carry forward existing keys.
@@ -121,6 +114,7 @@ export async function setObservationDefaults(
       .from('users')
       .update({ last_observation_defaults: merged })
       .eq('id', user.id);
+    invalidateMyProfile();
   } catch {
     // Non-fatal — defaults are a convenience feature, not a correctness
     // requirement. Silently swallow errors.

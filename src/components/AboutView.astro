@@ -1,5 +1,5 @@
 ---
-import { t, getDocPath } from '../i18n/utils';
+import { t, getDocPath, getLocalizedPath, routes } from '../i18n/utils';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,6 +102,8 @@ const dateFmt = new Intl.DateTimeFormat(isEs ? 'es-MX' : 'en-US', {
   year: 'numeric', month: 'short', day: 'numeric',
 });
 const generatedDate = new Date(stats.generated_at);
+const metricsHref = getLocalizedPath(lang, routes.metrics[lang] + '/');
+const metricsLinkLabel = (tr as unknown as { metrics_page: { about_link: string } }).metrics_page.about_link;
 const generatedLabel = isNaN(generatedDate.getTime()) ? '' : dateFmt.format(generatedDate);
 
 const contributeHref = getDocPath(lang, 'contribute');
@@ -267,6 +269,7 @@ const licenseHref = 'https://github.com/ArtemioPadilla/rastrum/blob/main/LICENSE
       {statsTr.unavailable}
     </div>
   )}
+  <p class="mt-4 text-sm"><a href={metricsHref} class="text-emerald-700 dark:text-emerald-400 underline hover:no-underline">{metricsLinkLabel} →</a></p>
 </section>
 
 <!-- How It Works -->

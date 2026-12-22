@@ -1,20 +1,19 @@
-<!--
+---
+/*
   PipelineStepper.astro — Linear 3-step stepper for Observe 2.0 pipeline visualization.
 
   Listens for the `rastrum:pipeline-update` CustomEvent and maps the 5-node graph
   to 3 human-readable steps:
 
-    photo     = input node(s)
-    identify  = identify + merge nodes (derived: any running → active, any failed → failed)
-    save      = save node
+  photo     = input node(s)
+  identify  = identify + merge nodes (derived: any running → active, any failed → failed)
+  save      = save node
 
   The location node is omitted from the stepper visual but its state is included
   in the "Guardar" step detail tooltip (tap to expand).
 
   Part of #942 PR4/7 — Observation form redesign (Fogg facilitator).
--->
-
----
+*/
 interface Props {
   lang: 'en' | 'es';
 }
@@ -280,7 +279,9 @@ const labels = {
       statusLine.textContent = isEs
         ? `${STEP_LABELS[runningStep]}…`
         : `${STEP_LABELS[runningStep]}…`;
-    } else if (Object.values(steps).every(s => s.state === 'done')) {
+    } else if (steps.save.state === 'done') {
+      statusLine.textContent = isEs ? 'Guardada' : 'Saved';
+    } else if (steps.photo.state === 'done' && (steps.identify.state === 'done' || steps.identify.state === 'skipped')) {
       statusLine.textContent = isEs ? '¡Listo para guardar!' : 'Ready to save!';
     } else {
       statusLine.textContent = '';

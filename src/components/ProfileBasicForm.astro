@@ -158,12 +158,25 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
   import type { UserProfile } from '../lib/types';
+  import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
 
   const form = document.getElementById('edit-form') as HTMLFormElement | null;
   const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
   const btnLabel = saveBtn?.querySelector('[data-label]') as HTMLElement | null;
   const status = document.getElementById('save-status');
   const err = document.getElementById('form-error') as HTMLParagraphElement | null;
+  // Saving sends every field, so never save a form that was not filled from
+  // the stored profile: blank fields would overwrite it.
+  let hydrated = false;
+  function blockSave() {
+    if (saveBtn) saveBtn.disabled = true;
+    if (err) {
+      err.textContent = document.documentElement.lang === 'es'
+        ? 'No se pudo cargar tu perfil. Recarga la página antes de guardar.'
+        : "Couldn't load your profile. Reload the page before saving.";
+      err.classList.remove('hidden');
+    }
+  }
 
   const ORIGINAL = btnLabel?.textContent ?? 'Save';
   const SAVING = btnLabel?.textContent?.trim() === 'Guardar' ? 'Guardando…' : 'Saving…';
@@ -222,13 +235,10 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
       window.location.replace(`${window.location.pathname.startsWith('/es/') ? '/es/ingresar/' : '/en/sign-in/'}`);
       return;
     }
-    const { data: profile } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle<UserProfile>();
+    // Own row, public and private columns (get_my_profile()).
+    const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
-    if (!profile) return;
+    if (!profile) { blockSave(); return; }
 
     (form.elements.namedItem('username') as HTMLInputElement).value = profile.username ?? '';
     (form.elements.namedItem('display_name') as HTMLInputElement).value = profile.display_name ?? '';
@@ -243,6 +253,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     (form.elements.namedItem('streak_digest_opt_in') as HTMLInputElement).checked = profile.streak_digest_opt_in;
     (form.elements.namedItem('community_visible') as HTMLInputElement).checked = !profile.hide_from_leaderboards;
 
+    hydrated = true;
     await populateCountryOptions(supabase, profile.country_code ?? null);
 
     const inferredBadge = document.getElementById('country-inferred-badge');
@@ -262,6 +273,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form || !saveBtn || !btnLabel) return;
+    if (!hydrated) { blockSave(); return; }
 
     err?.classList.add('hidden');
     status?.classList.add('hidden');
@@ -295,6 +307,7 @@ const privacyTr = (tr as unknown as { privacy: { manage_in_tab_note: string } })
     if (!user) return;
 
     const { error } = await supabase.from('users').update(payload).eq('id', user.id);
+    invalidateMyProfile();
 
     saveBtn.disabled = false;
     btnLabel.textContent = ORIGINAL;

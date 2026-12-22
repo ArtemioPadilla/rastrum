@@ -67,145 +67,199 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/rastrum_test
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Stub Supabase auth schema and helpers
         # The schema references auth.uid() and auth.users (Supabase managed).
         # Locally we stub both so the schema can apply.
         run: |
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE SCHEMA IF NOT EXISTS auth;
-
-          -- Minimal stub of auth.users with the columns the rastrum schema reads.
-          -- raw_user_meta_data is the JSONB Supabase populates from the
-          -- OAuth provider's identity payload (name, avatar_url, picture, etc.).
-          CREATE TABLE IF NOT EXISTS auth.users (
-            id                 uuid PRIMARY KEY,
-            email              text,
-            phone              text,
-            raw_user_meta_data jsonb,
-            raw_app_meta_data  jsonb,
-            created_at         timestamptz DEFAULT now(),
-            updated_at         timestamptz DEFAULT now()
-          );
-
-          -- auth.uid() returns the calling user's UUID; null in this validate context.
-          CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid
-          LANGUAGE sql STABLE AS $$ SELECT NULLIF(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-
-          -- auth.role() and auth.email() are referenced by some policies.
-          CREATE OR REPLACE FUNCTION auth.role() RETURNS text
-          LANGUAGE sql STABLE AS $$ SELECT COALESCE(current_setting('request.jwt.claim.role', true), 'anon') $$;
-          CREATE OR REPLACE FUNCTION auth.email() RETURNS text
-          LANGUAGE sql STABLE AS $$ SELECT current_setting('request.jwt.claim.email', true) $$;
-
-          -- Roles Supabase defines on a real project.
-          DO $$ BEGIN CREATE ROLE anon          NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-          DO $$ BEGIN CREATE ROLE authenticated NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-          DO $$ BEGIN CREATE ROLE service_role  NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-
-          GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
-
-          -- Storage stubs (Supabase manages these on real projects).
-          CREATE SCHEMA IF NOT EXISTS storage;
-
-          CREATE TABLE IF NOT EXISTS storage.buckets (
-            id                 text PRIMARY KEY,
-            name               text NOT NULL,
-            public             boolean DEFAULT false,
-            file_size_limit    bigint,
-            allowed_mime_types text[],
-            created_at         timestamptz DEFAULT now(),
-            updated_at         timestamptz DEFAULT now()
-          );
-
-          CREATE TABLE IF NOT EXISTS storage.objects (
-            id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-            bucket_id   text REFERENCES storage.buckets(id),
-            name        text,
-            owner       uuid,
-            created_at  timestamptz DEFAULT now(),
-            updated_at  timestamptz DEFAULT now(),
-            metadata    jsonb,
-            path_tokens text[]
-          );
-
-          ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
-
-          GRANT USAGE ON SCHEMA storage TO anon, authenticated, service_role;
-          GRANT ALL ON storage.buckets, storage.objects TO authenticated, service_role;
-          GRANT SELECT ON storage.buckets, storage.objects TO anon;
-
-          -- storage.foldername(text) — Supabase's real impl splits a path by '/' and
-          -- returns the array of folder segments minus the final filename. For the
-          -- validate context we just need a function that lets the policy compile
-          -- and evaluate correctly; the simplest equivalent splits on '/' and returns
-          -- all segments, which the only consuming policy ([1] != '.keep') reads
-          -- positionally from. See docs/specs/infra/supabase-schema.sql media_authenticated_list.
-          CREATE OR REPLACE FUNCTION storage.foldername(name text) RETURNS text[]
-          LANGUAGE sql IMMUTABLE AS $$ SELECT string_to_array($1, '/') $$;
-
-          -- Cron stubs MUST be created before supabase-schema.sql is applied,
-          -- because rastrum's schema now defines SQL functions whose body
-          -- references cron.job and cron.job_run_details (see
-          -- list_admin_cron_runs in PR3). LANGUAGE sql functions parse and
-          -- validate referenced relations at CREATE time, so cron.* must
-          -- exist before the schema apply, not after the cron-schedules apply.
-          CREATE SCHEMA IF NOT EXISTS cron;
-          CREATE TABLE IF NOT EXISTS cron.job (
-            jobid    bigserial PRIMARY KEY,
-            schedule text,
-            command  text,
-            nodename text DEFAULT 'localhost',
-            nodeport int  DEFAULT 5432,
-            database text DEFAULT 'postgres',
-            username text DEFAULT 'postgres',
-            active   boolean DEFAULT true,
-            jobname  text
-          );
-          CREATE TABLE IF NOT EXISTS cron.job_run_details (
-            runid           bigserial PRIMARY KEY,
-            jobid           bigint REFERENCES cron.job(jobid),
-            job_pid         int,
-            database        text,
-            username        text,
-            command         text,
-            status          text,
-            return_message  text,
-            start_time      timestamptz,
-            end_time        timestamptz
-          );
-          CREATE OR REPLACE FUNCTION cron.schedule(jobname text, schedule text, command text)
-            RETURNS bigint LANGUAGE sql AS $$
-              INSERT INTO cron.job (jobname, schedule, command) VALUES ($1, $2, $3) RETURNING jobid;
-            $$;
-          CREATE OR REPLACE FUNCTION cron.unschedule(jobname text)
-            RETURNS boolean LANGUAGE sql AS $$
-              DELETE FROM cron.job WHERE jobname = $1; SELECT true;
-            $$;
-          CREATE OR REPLACE FUNCTION cron.unschedule(jobid bigint)
-            RETURNS boolean LANGUAGE sql AS $$
-              DELETE FROM cron.job WHERE jobid = $1; SELECT true;
-            $$;
-          GRANT USAGE ON SCHEMA cron TO anon, authenticated, service_role;
-          GRANT SELECT ON cron.job, cron.job_run_details TO authenticated, service_role;
-
-          -- Net stubs (pg_net), same reason — schema may reference net.* in SQL functions.
-          CREATE SCHEMA IF NOT EXISTS net;
-          CREATE OR REPLACE FUNCTION net.http_post(
-            url text, body jsonb DEFAULT '{}'::jsonb, params jsonb DEFAULT '{}'::jsonb,
-            headers jsonb DEFAULT '{}'::jsonb, timeout_milliseconds integer DEFAULT 1000
-          ) RETURNS bigint LANGUAGE sql AS $$ SELECT 0::bigint $$;
-          CREATE OR REPLACE FUNCTION net.http_get(
-            url text, params jsonb DEFAULT '{}'::jsonb,
-            headers jsonb DEFAULT '{}'::jsonb, timeout_milliseconds integer DEFAULT 1000
-          ) RETURNS bigint LANGUAGE sql AS $$ SELECT 0::bigint $$;
-          GRANT USAGE ON SCHEMA net TO anon, authenticated, service_role;
-          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f scripts/sql/ci-supabase-stub.sql
 
       - name: Apply supabase-schema.sql (first pass)
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: anon privileges after a single apply
+        # A fresh install gets one apply. With Supabase's default privileges
+        # every table starts with ALL for anon, so the schema's own revokes
+        # must leave anon read-only after that one pass (no table writes, no
+        # sequence USAGE/UPDATE), authenticated without TRUNCATE/REFERENCES/
+        # TRIGGER, and no function the schema revokes from PUBLIC may still
+        # carry a PUBLIC grant.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            bad text[];
+          BEGIN
+            SELECT array_agg(DISTINCT table_name || ':' || privilege_type ORDER BY table_name || ':' || privilege_type)
+              INTO bad
+              FROM information_schema.role_table_grants
+             WHERE grantee = 'anon' AND table_schema = 'public'
+               AND privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER', 'INSERT', 'UPDATE', 'DELETE');
+            ASSERT bad IS NULL, format('anon holds write/DDL-ish privileges after one apply: %s', bad);
+            ASSERT NOT EXISTS (
+              SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a
+               WHERE p.oid = 'public.station_trap_nights(uuid,date,date)'::regprocedure
+                 AND a.grantee = 0 AND a.privilege_type = 'EXECUTE'),
+              'station_trap_nights has no PUBLIC EXECUTE grant';
+            SELECT array_agg(p.oid::regprocedure::text ORDER BY 1) INTO bad
+              FROM pg_proc p, aclexplode(p.proacl) a
+             WHERE p.oid IN ('public.fill_observation_country_code()'::regprocedure,
+                             'public.country_code_at(geography)'::regprocedure)
+               AND a.grantee = 0 AND a.privilege_type = 'EXECUTE';
+            ASSERT bad IS NULL, format('PUBLIC EXECUTE on: %s', bad);
+            ASSERT NOT has_function_privilege('anon', 'public.country_code_at(geography)', 'EXECUTE'),
+              'anon cannot execute country_code_at';
+            -- Column-gated objects: no table-level privilege survives the
+            -- apply (they are narrowed right after the blanket grants).
+            ASSERT NOT has_table_privilege('anon', 'public.observations', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.observations', 'SELECT'),
+              'no table-level SELECT on observations for anon/authenticated';
+            ASSERT NOT has_column_privilege('anon', 'public.observations', 'location', 'SELECT')
+               AND NOT has_column_privilege('authenticated', 'public.observations', 'location', 'SELECT'),
+              'observations.location not readable by anon/authenticated';
+            ASSERT NOT has_table_privilege('authenticated', 'public.users', 'UPDATE'),
+              'no table-level UPDATE on users for authenticated';
+            ASSERT NOT has_column_privilege('authenticated', 'public.users', 'is_expert', 'UPDATE')
+               AND NOT has_column_privilege('authenticated', 'public.users', 'credentialed_researcher', 'UPDATE'),
+              'authenticated cannot update is_expert / credentialed_researcher';
+            ASSERT NOT has_table_privilege('anon', 'public.sponsorships', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.sponsorships', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE')
+               AND NOT has_table_privilege('authenticated', 'public.sponsor_pools', 'INSERT')
+               AND NOT has_column_privilege('authenticated', 'public.sponsor_pools', 'status', 'INSERT')
+               AND NOT has_column_privilege('authenticated', 'public.sponsor_pools', 'created_at', 'INSERT'),
+              'sponsorships SELECT / sponsor_pools INSERT and UPDATE are column-level only';
+            ASSERT NOT has_table_privilege('anon', 'public.media_files', 'SELECT')
+               AND NOT has_table_privilege('authenticated', 'public.media_files', 'SELECT')
+               AND NOT has_column_privilege('anon', 'public.media_files', 'gps_lat', 'SELECT')
+               AND NOT has_column_privilege('authenticated', 'public.media_files', 'gps_lng', 'SELECT')
+               AND has_column_privilege('anon', 'public.media_files', 'url', 'SELECT'),
+              'media_files SELECT is column-level, without the photo GPS position';
+            SELECT array_agg(c.relname::text ORDER BY 1) INTO bad
+              FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r
+             WHERE c.relnamespace = 'public'::regnamespace
+               AND c.relname IN ('mv_user_observation_counts', 'mv_recent_species',
+                                 'user_metrics_percentile', 'user_metrics_percentile_state')
+               AND has_table_privilege(r, c.oid, 'SELECT');
+            ASSERT bad IS NULL, format('client SELECT on materialized views: %s', bad);
+            SELECT array_agg(c.relname::text || ':' || priv ORDER BY 1) INTO bad
+              FROM pg_class c, unnest(ARRAY['USAGE', 'UPDATE']) priv
+             WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'S'
+               AND has_sequence_privilege('anon', c.oid, priv);
+            ASSERT bad IS NULL, format('anon holds USAGE/UPDATE on sequences: %s', bad);
+            SELECT array_agg(DISTINCT table_name || ':' || privilege_type ORDER BY table_name || ':' || privilege_type)
+              INTO bad
+              FROM information_schema.role_table_grants
+             WHERE grantee = 'authenticated' AND table_schema = 'public'
+               AND privilege_type IN ('TRUNCATE', 'REFERENCES', 'TRIGGER');
+            ASSERT bad IS NULL, format('authenticated holds TRUNCATE/REFERENCES/TRIGGER: %s', bad);
+          END $$;
+          SQL
+
+      - name: "Simulate production drift (out-of-band #867 objects)"
+        # Production carries objects from the hand-applied #867 migration:
+        # observations.country_code with its own CHECK constraint and index
+        # (production's names, definitions differing from the schema's), a
+        # trigger filling it (production's tg_fill_obs_country_code plus the
+        # two names guessed before the drift report, all running the
+        # #867-proposed body, which reads places columns that do not exist),
+        # badge_eligible_country_diversity(integer) with a parameter DEFAULT
+        # (CREATE OR REPLACE cannot drop it; that broke db-apply after
+        # #1308), and the #766 leftovers (cascade_config,
+        # taxon_pair_disambiguations, nearby_similar_species x2,
+        # jsonb_to_geography, granted to anon) with duplicate places
+        # indexes. The second pass must
+        # apply over all of it, as production does, and converge it (checked
+        # after that pass).
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          -- A real row, coded by the first pass's trigger, so the second
+          -- pass converges data, not just catalog objects. Its code is
+          -- then corrupted the way an earlier rule might have left it.
+          INSERT INTO auth.users (id, email) VALUES ('d1f7d1f7-0000-0000-0000-000000000001', 'drift@test.rastrum')
+            ON CONFLICT (id) DO NOTHING;
+          INSERT INTO public.users (id, username, display_name) VALUES ('d1f7d1f7-0000-0000-0000-000000000001', 'drift_sim', 'Drift')
+            ON CONFLICT (id) DO NOTHING;
+          INSERT INTO public.places (slug, name, place_type, geometry, source, country_code) VALUES
+            ('drift-mx', 'Drift MX', 'protected_area',
+             ST_GeogFromText('POLYGON((-106.01 23.99,-105.99 23.99,-105.99 24.01,-106.01 24.01,-106.01 23.99))'), 'wdpa', 'MX');
+          INSERT INTO public.observations (observer_id, observed_at, location, sync_status)
+            VALUES ('d1f7d1f7-0000-0000-0000-000000000001', now(), ST_SetSRID(ST_MakePoint(-106.0, 24.0), 4326), 'synced');
+          ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS country_code text;
+          CREATE OR REPLACE FUNCTION public.fill_observation_country_code()
+            RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp
+            AS $$
+            BEGIN
+              SELECT p.iso_a2 INTO NEW.country_code
+                FROM public.places p
+               WHERE p.admin_level = 0 AND ST_Contains(p.geom, NEW.location::geometry)
+               LIMIT 1;
+              RETURN NEW;
+            END $$;
+          DROP TRIGGER IF EXISTS fill_observation_country_code_trigger ON public.observations;
+          CREATE TRIGGER fill_observation_country_code_trigger
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          DROP TRIGGER IF EXISTS trg_fill_observation_country_code ON public.observations;
+          CREATE TRIGGER trg_fill_observation_country_code
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          DROP TRIGGER IF EXISTS tg_fill_obs_country_code ON public.observations;
+          CREATE TRIGGER tg_fill_obs_country_code
+            BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.fill_observation_country_code();
+          ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_country_code_check;
+          ALTER TABLE public.observations
+            ADD CONSTRAINT observations_country_code_check CHECK (char_length(country_code) BETWEEN 2 AND 3);
+          DROP INDEX IF EXISTS public.idx_obs_country_code;
+          CREATE INDEX idx_obs_country_code ON public.observations (lower(country_code));
+          ALTER TABLE public.observations DISABLE TRIGGER USER;
+          UPDATE public.observations SET country_code = 'mex' WHERE observer_id = 'd1f7d1f7-0000-0000-0000-000000000001';
+          ALTER TABLE public.observations ENABLE TRIGGER USER;
+          -- #766 leftovers as production has them: two tables (with a
+          -- foreign key, constraints, a policy and the anon grant) and two
+          -- definer functions granted to everyone, plus duplicate indexes on
+          -- places.
+          CREATE TABLE public.cascade_config (
+            key text PRIMARY KEY, value jsonb, description_en text, description_es text,
+            updated_at timestamptz DEFAULT now(), updated_by uuid REFERENCES public.users(id));
+          ALTER TABLE public.cascade_config ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY cascade_config_public_read ON public.cascade_config FOR SELECT USING (true);
+          GRANT ALL ON public.cascade_config TO anon, authenticated;
+          CREATE TABLE public.taxon_pair_disambiguations (
+            taxon_a text NOT NULL, taxon_b text NOT NULL, prompt_en text, prompt_es text,
+            source text, created_at timestamptz DEFAULT now(),
+            PRIMARY KEY (taxon_a, taxon_b),
+            CONSTRAINT taxon_pair_disambiguations_canonical CHECK (taxon_a < taxon_b));
+          ALTER TABLE public.taxon_pair_disambiguations ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY taxon_pair_disambiguations_public_read ON public.taxon_pair_disambiguations FOR SELECT USING (true);
+          GRANT ALL ON public.taxon_pair_disambiguations TO anon, authenticated;
+          INSERT INTO public.cascade_config (key, value) VALUES ('drift_sim', '{"kept": true}');
+          INSERT INTO public.taxon_pair_disambiguations (taxon_a, taxon_b, source) VALUES ('Bufo', 'Rhinella', 'drift_sim');
+          CREATE OR REPLACE FUNCTION public.nearby_similar_species(
+              p_obs_id uuid, p_radius_m numeric, p_window_days integer, p_limit integer)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = public, pg_temp
+            AS $$ SELECT o.id FROM public.observations o WHERE o.id = p_obs_id $$;
+          CREATE OR REPLACE FUNCTION public.nearby_similar_species(p_obs_id uuid, p_radius_m double precision)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER
+            SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          CREATE OR REPLACE FUNCTION public.jsonb_to_geography(g jsonb)
+            RETURNS geography LANGUAGE sql IMMUTABLE
+            AS $$ SELECT ST_GeomFromGeoJSON(g::text)::geography $$;
+          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer),
+            public.nearby_similar_species(uuid, double precision), public.jsonb_to_geography(jsonb)
+            TO PUBLIC, anon, authenticated;
+          CREATE INDEX places_geo_idx ON public.places USING gist (geometry);
+          CREATE INDEX places_slug_idx ON public.places (slug);
+          DROP FUNCTION IF EXISTS public.badge_eligible_country_diversity(integer);
+          CREATE FUNCTION public.badge_eligible_country_diversity(p_min integer DEFAULT 2)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          SQL
 
       - name: Apply supabase-schema.sql (second pass — idempotency check)
         # Re-running must be a no-op. Catches non-idempotent statements
@@ -213,6 +267,252 @@ jobs:
         # IF EXISTS, INSERT without ON CONFLICT, etc.).
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+
+      - name: Column-gated objects are narrowed right after the blanket grants
+        # db-apply runs the file statement by statement. Replay it on this
+        # (already applied) database only up to the end of the early
+        # narrowing blocks, as an apply that stops there would, and check no
+        # client holds the blanket privileges on column-gated objects; then
+        # up to just before their late blocks, to check nothing in between
+        # re-opens them.
+        run: |
+          sed -n '1,/^\$narrow_column_gated\$;$/p' docs/specs/infra/supabase-schema.sql > "$RUNNER_TEMP/head.sql"
+          grep -q '^\$narrow_column_gated\$;$' "$RUNNER_TEMP/head.sql"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/head.sql" > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            bad text[];
+          BEGIN
+            SELECT array_agg(o) INTO bad FROM (VALUES
+              ('anon SELECT observations',          has_table_privilege('anon', 'public.observations', 'SELECT')),
+              ('authenticated SELECT observations', has_table_privilege('authenticated', 'public.observations', 'SELECT')),
+              ('anon SELECT observations.location', has_column_privilege('anon', 'public.observations', 'location', 'SELECT')),
+              ('authenticated UPDATE users',        has_table_privilege('authenticated', 'public.users', 'UPDATE')),
+              ('authenticated UPDATE users.is_expert', has_column_privilege('authenticated', 'public.users', 'is_expert', 'UPDATE')),
+              ('authenticated UPDATE users.credentialed_researcher',
+                 has_column_privilege('authenticated', 'public.users', 'credentialed_researcher', 'UPDATE')),
+              ('anon SELECT users',                 has_table_privilege('anon', 'public.users', 'SELECT')),
+              ('anon SELECT sponsorships',          has_table_privilege('anon', 'public.sponsorships', 'SELECT')),
+              ('authenticated UPDATE sponsor_pools', has_table_privilege('authenticated', 'public.sponsor_pools', 'UPDATE')),
+              ('authenticated INSERT sponsor_pools', has_table_privilege('authenticated', 'public.sponsor_pools', 'INSERT')),
+              ('anon SELECT media_files',           has_table_privilege('anon', 'public.media_files', 'SELECT')),
+              ('anon SELECT media_files.gps_lat',   has_column_privilege('anon', 'public.media_files', 'gps_lat', 'SELECT')),
+              ('anon SELECT mv_user_observation_counts', has_table_privilege('anon', 'public.mv_user_observation_counts', 'SELECT')),
+              ('authenticated SELECT user_metrics_percentile',
+                 has_table_privilege('authenticated', 'public.user_metrics_percentile', 'SELECT'))
+            ) AS t(o, held) WHERE held;
+            ASSERT bad IS NULL, format('still open right after the blanket grants: %s', bad);
+            ASSERT has_column_privilege('anon', 'public.observations', 'location_public', 'SELECT')
+               AND has_column_privilege('authenticated', 'public.users', 'display_name', 'UPDATE'),
+              'the granted columns are usable';
+          END $$;
+          SQL
+          # And nothing in between re-opens them: for each object, replay up to
+          # just before its own late narrowing and check that object there.
+          check() { # <stop-before line regex> <role> <privilege> <object>
+            sed -n "/$1/q;p" docs/specs/infra/supabase-schema.sql > "$RUNNER_TEMP/part.sql"
+            test "$(wc -l < "$RUNNER_TEMP/part.sql")" -gt 2000
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/part.sql" > /dev/null
+            held=$(psql "$DATABASE_URL" -At -c "SELECT has_table_privilege('$2', 'public.$4', '$3')")
+            if [ "$held" != "f" ]; then echo "$2 holds table-level $3 on $4 before its late narrowing" >&2; exit 1; fi
+          }
+          check '^REVOKE UPDATE ON public\.users FROM authenticated;$' authenticated UPDATE users
+          check '^REVOKE SELECT ON public\.sponsorships FROM anon, authenticated;$' anon SELECT sponsorships
+          check '^REVOKE INSERT, UPDATE, DELETE ON public\.sponsor_pools FROM anon, authenticated;$' authenticated UPDATE sponsor_pools
+          check '^REVOKE INSERT, UPDATE, DELETE ON public\.sponsor_pools FROM anon, authenticated;$' authenticated INSERT sponsor_pools
+          check '^REVOKE SELECT ON public\.observations FROM anon, authenticated;$' authenticated SELECT observations
+          check '^REVOKE SELECT ON public\.media_files FROM anon, authenticated;$' anon SELECT media_files
+          check '^REVOKE SELECT ON public\.mv_user_observation_counts FROM PUBLIC, anon, authenticated;$' anon SELECT mv_user_observation_counts
+          check '^REVOKE ALL    ON public\.user_metrics_percentile FROM anon;$' anon SELECT user_metrics_percentile
+          # Restore the full state for the steps after this one.
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
+
+      - name: Drift converged (#867 adopted)
+        # After the second pass, the hand-made #867 objects must have been
+        # replaced by the schema's: exactly one trigger sets country_code (the
+        # canonical one, on INSERT / UPDATE OF location, country_code), its
+        # function body is the schema's, and the CHECK constraint and index
+        # on country_code have the schema's definitions.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            names text[];
+          BEGIN
+            SELECT array_agg(tg.tgname::text ORDER BY tg.tgname) INTO names
+              FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+             WHERE tg.tgrelid = 'public.observations'::regclass
+               AND NOT tg.tgisinternal
+               AND (tg.tgfoid = 'public.fill_observation_country_code()'::regprocedure
+                    OR p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)');
+            ASSERT names = ARRAY['fill_observation_country_code_trigger'],
+              format('expected only the canonical trigger to set country_code, got %s', names);
+            ASSERT (SELECT pg_get_triggerdef(tg.oid) FROM pg_trigger tg
+                     WHERE tg.tgrelid = 'public.observations'::regclass
+                       AND tg.tgname = 'fill_observation_country_code_trigger')
+                   LIKE '%BEFORE INSERT OR UPDATE OF location, country_code ON public.observations%',
+              'canonical trigger has the schema definition';
+            ASSERT (SELECT prosrc FROM pg_proc
+                     WHERE oid = 'public.fill_observation_country_code()'::regprocedure)
+                   LIKE '%country_code_at(NEW.location)%',
+              'fill_observation_country_code() has the schema body';
+            ASSERT (SELECT pg_get_constraintdef(oid) FROM pg_constraint
+                     WHERE conrelid = 'public.observations'::regclass
+                       AND conname = 'observations_country_code_check')
+                   = 'CHECK ((country_code ~ ''^[A-Z]{2}$''::text))',
+              'observations_country_code_check has the schema definition';
+            ASSERT (SELECT indexdef FROM pg_indexes
+                     WHERE schemaname = 'public' AND indexname = 'idx_obs_country_code')
+                   = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)',
+              'idx_obs_country_code has the schema definition';
+            ASSERT (SELECT country_code FROM public.observations
+                     WHERE observer_id = 'd1f7d1f7-0000-0000-0000-000000000001') = 'MX',
+              'the seeded row was converged by the backfill';
+          END $$;
+          SQL
+
+      - name: A foreign country_code trigger is reported, not run over
+        # A trigger on another function that also sets country_code is kept
+        # (it may do more), so the apply must warn and skip the backfill and
+        # CHECK instead of firing it on every row; the sentinel must fail.
+        # Undone afterwards, with one more pass to restore the converged state.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE FUNCTION public.drift_sim_set_country() RETURNS trigger LANGUAGE plpgsql
+            SET search_path = public, pg_temp
+            AS $$ BEGIN SELECT p.iso_a2 INTO NEW.country_code FROM public.places p LIMIT 1; RETURN NEW; END $$;
+          CREATE TRIGGER drift_sim_set_country BEFORE INSERT OR UPDATE ON public.observations
+            FOR EACH ROW EXECUTE FUNCTION public.drift_sim_set_country();
+          ALTER TABLE public.observations DROP CONSTRAINT observations_country_code_check;
+          DROP TRIGGER fill_observation_country_code_trigger ON public.observations;
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  observations trigger drift_sim_set_country' "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  country_code backfill and CHECK skipped' "$RUNNER_TEMP/apply.err"
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/db-sentinel.sql > /dev/null 2>&1; then
+            echo "sentinel passed with a foreign country_code trigger in place" >&2; exit 1
+          fi
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DROP TRIGGER drift_sim_set_country ON public.observations;
+          DROP FUNCTION public.drift_sim_set_country();
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
+
+      - name: Leftovers archived (#766)
+        # After the second pass the leftovers live in the private archive
+        # schema with no client privileges, the duplicate places indexes are
+        # gone, and the schema's own places indexes remain.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            ASSERT to_regclass('public.cascade_config') IS NULL
+               AND to_regclass('public.taxon_pair_disambiguations') IS NULL, 'leftover tables left public';
+            ASSERT to_regclass('archive.cascade_config') IS NOT NULL
+               AND to_regclass('archive.taxon_pair_disambiguations') IS NOT NULL, 'leftover tables archived';
+            ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+                                AND proname IN ('nearby_similar_species', 'jsonb_to_geography')),
+              'leftover functions left public';
+            ASSERT (SELECT count(*) FROM pg_proc WHERE pronamespace = 'archive'::regnamespace
+                     AND proname IN ('nearby_similar_species', 'jsonb_to_geography')) = 3,
+              'all three leftover functions archived';
+            ASSERT (SELECT value ->> 'kept' FROM archive.cascade_config WHERE key = 'drift_sim') = 'true'
+               AND EXISTS (SELECT 1 FROM archive.taxon_pair_disambiguations WHERE source = 'drift_sim'),
+              'archived tables kept their rows';
+            ASSERT NOT EXISTS (
+              SELECT 1 FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r
+               WHERE c.relnamespace = 'archive'::regnamespace AND c.relkind = 'r'
+                 AND has_table_privilege(r, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')),
+              'no client privilege on archived tables';
+            ASSERT NOT EXISTS (
+              SELECT 1 FROM pg_proc p, unnest(ARRAY['anon', 'authenticated']) r
+               WHERE p.pronamespace = 'archive'::regnamespace AND has_function_privilege(r, p.oid, 'EXECUTE')),
+              'no client EXECUTE on archived functions';
+            ASSERT NOT has_schema_privilege('anon', 'archive', 'USAGE')
+               AND NOT has_schema_privilege('authenticated', 'archive', 'USAGE'), 'archive schema is private';
+            ASSERT to_regclass('public.places_geo_idx') IS NULL AND to_regclass('public.places_slug_idx') IS NULL,
+              'duplicate places indexes dropped';
+            ASSERT to_regclass('public.idx_places_geometry') IS NOT NULL, 'idx_places_geometry kept';
+            ASSERT EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                            WHERE i.indrelid = 'public.places'::regclass AND i.indisunique
+                              AND i.indnatts = 1 AND a.attname = 'slug'), 'unique key on places(slug) kept';
+          END $$;
+          SQL
+
+      - name: Archive and index safety cases
+        # A leftover still referenced (from a view, or a pg_cron command) must
+        # abort the apply with nothing moved; an index named like a duplicate
+        # but defined differently must be kept with a warning; a leftover
+        # recreated in public while its archive name is taken is kept with a
+        # warning but not callable. Each case is undone after.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE public.cascade_config (key text PRIMARY KEY);
+          CREATE VIEW public.drift_sim_uses_cascade_config WITH (security_invoker = true)
+            AS SELECT key FROM public.cascade_config;
+          CREATE OR REPLACE FUNCTION public.jsonb_to_geography(g jsonb)
+            RETURNS geography LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::geography $$;
+          SQL
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"; then
+            echo "apply succeeded although a leftover is still referenced" >&2; exit 1
+          fi
+          grep -q 'archiving the #766 leftovers aborted, nothing changed: still referenced by' "$RUNNER_TEMP/apply.err"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            ASSERT to_regclass('public.cascade_config') IS NOT NULL, 'referenced table not moved';
+            ASSERT to_regprocedure('public.jsonb_to_geography(jsonb)') IS NOT NULL, 'unreferenced leftover not moved either';
+          END $$;
+          DROP VIEW public.drift_sim_uses_cascade_config;
+          DROP TABLE public.cascade_config;
+          DROP FUNCTION public.jsonb_to_geography(jsonb);
+          CREATE INDEX places_geo_idx ON public.places USING gist (geometry) WHERE obs_count > 0;
+          CREATE INDEX places_slug_idx ON public.places (slug text_pattern_ops);
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  public.places_geo_idx kept: not identical to idx_places_geometry' "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  public.places_slug_idx kept: not a plain duplicate' "$RUNNER_TEMP/apply.err"
+          # Kept on purpose, so the sentinel must not fail on them.
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/db-sentinel.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$ BEGIN
+            ASSERT to_regclass('public.places_geo_idx') IS NOT NULL AND to_regclass('public.places_slug_idx') IS NOT NULL,
+              'differently defined indexes kept';
+          END $$;
+          DROP INDEX public.places_geo_idx;
+          DROP INDEX public.places_slug_idx;
+          -- A pg_cron command that names a leftover also aborts the move.
+          CREATE FUNCTION public.jsonb_to_geography(g jsonb, srid integer)
+            RETURNS geography LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::geography $$;
+          SELECT cron.schedule('drift-sim-uses-leftover', '0 * * * *', 'SELECT public.jsonb_to_geography(''{}'', 4326)');
+          SQL
+          if psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"; then
+            echo "apply succeeded although a cron job names a leftover" >&2; exit 1
+          fi
+          grep -q 'cron job drift-sim-uses-leftover' "$RUNNER_TEMP/apply.err"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          SELECT cron.unschedule('drift-sim-uses-leftover');
+          DROP FUNCTION public.jsonb_to_geography(jsonb, integer);
+          -- A leftover recreated in public while its archive name is taken
+          -- is kept (with a warning) but loses every client privilege.
+          CREATE FUNCTION public.nearby_similar_species(
+              p_obs_id uuid, p_radius_m numeric, p_window_days integer, p_limit integer)
+            RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp
+            AS $$ SELECT NULL::uuid WHERE false $$;
+          GRANT EXECUTE ON FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer) TO PUBLIC, anon, authenticated;
+          SQL
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null 2> "$RUNNER_TEMP/apply.err"
+          grep -q 'WARNING:  archiving the #766 leftovers skipped, nothing changed: archive already has' "$RUNNER_TEMP/apply.err"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE fn constant text := 'public.nearby_similar_species(uuid, numeric, integer, integer)';
+          BEGIN
+            ASSERT NOT has_function_privilege('anon', fn, 'EXECUTE')
+               AND NOT has_function_privilege('authenticated', fn, 'EXECUTE'), 'kept leftover is not callable';
+          END $$;
+          DROP FUNCTION public.nearby_similar_species(uuid, numeric, integer, integer);
+          SQL
 
       - name: Apply cron-schedules.sql (parse + replay-safe)
         # cron + net schemas + functions are already stubbed in the
@@ -288,6 +588,19 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/chat.sql
 
+      - name: Run consensus regression suite
+        # Runs recompute_consensus() on fixtures (two validators, tie, expert
+        # weight on an ancestor, research-grade floor). Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/consensus.sql
+
+      - name: Run Edge Function RPC regression suite
+        # RPCs award-badges and recompute-user-stats call that once did not
+        # exist: country-diversity eligibility, the fixed-list MV refresh
+        # (rejects any other name), and service_role-only EXECUTE. Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/edge-function-rpcs.sql
+
       - name: Schema security invariants
         # Three load-bearing rules enforced post-apply:
         #   1. Every public-schema view is security_invoker (no SECURITY
@@ -319,3 +632,89 @@ jobs:
       - name: Summary
         run: |
           echo "::notice::db-validate passed — schema applies cleanly, is idempotent (2× apply pass), all sentinels exist, every public table has RLS enabled, the RLS regression suite passed (35 assertions), security invariants hold, and lint-schema-security regression suite passed (4 test cases)."
+
+  # Static contract gates, run beside `validate` on the same applied schema:
+  #   - plpgsql_check over every plpgsql function in public (a function body
+  #     is only parsed at CREATE time; a wrong table or column inside it
+  #     fails at run time, often in a cron nobody watches);
+  #   - every supabase-js .from()/.rpc() call in src/ and supabase/functions/
+  #     against the catalog (tables, columns, embeds, RPC args, CHECK/enum
+  #     literals, onConflict targets, browser grants).
+  # Today's failures are listed in infra/plpgsql-check-allowlist.txt and
+  # infra/client-schema-contract-allowlist.txt; both lists only shrink.
+  # Output is names and counts only.
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: rastrum_test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/rastrum_test
+      PGOPTIONS: -c client_min_messages=warning
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start Postgres with plpgsql_check
+        # plpgsql_check is packaged (PGDG) only against current 17.x minors;
+        # the 17-3.6 image is one. The extension lives in its own schema so
+        # nothing in public changes.
+        run: |
+          docker build -q -t rastrum-pgcheck - <<'DOCKERFILE' > /dev/null
+          FROM postgis/postgis:17-3.6@sha256:1ac10b2551ba84ae05db8e7da477afcd0a3fede99bcb7705da2ee157390cb095
+          RUN apt-get update -qq \
+           && apt-get install -y -qq --no-install-recommends postgresql-17-plpgsql-check > /dev/null \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker run -d --name pg -p 5432:5432 \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=rastrum_test rastrum-pgcheck > /dev/null
+          for _ in $(seq 1 60); do
+            pg_isready -q && psql -Atc 'SELECT 1' > /dev/null 2>&1 && break
+            sleep 1
+          done
+          psql -At -c 'SELECT version()'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Apply the schema
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f scripts/sql/ci-supabase-stub.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f docs/specs/infra/supabase-schema.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
+            -c 'CREATE SCHEMA IF NOT EXISTS ci_tools' \
+            -c 'CREATE EXTENSION IF NOT EXISTS plpgsql_check SCHEMA ci_tools'
+
+      - name: Catalog self-test
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f tests/sql/client-schema-catalog-fixture.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -f scripts/client-schema-catalog.sql > "$RUNNER_TEMP/fixture.json"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -F $'\t' -f scripts/plpgsql-check.sql > /dev/null
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
+            -c 'DROP TABLE public.ci_catalog_fixture' \
+            -c 'DROP FUNCTION public.ci_catalog_fixture_unattached()'
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).relations.ci_catalog_fixture;
+            const got = JSON.stringify({ kind: r.columns.kind.check, vc: r.columns.vc.check, mix: r.columns.mix.check, u: r.uniques });
+            const want = JSON.stringify({ kind: ["a", "b"], vc: ["x", "y\x27z"], mix: null, u: [{ cols: ["vc"], partial: true, expr: false }] });
+            if (got !== want) { console.error("catalog self-test failed:\n got  " + got + "\n want " + want); process.exit(1); }
+            console.log("catalog self-test: ok");
+          ' "$RUNNER_TEMP/fixture.json"
+
+      - name: plpgsql_check over public functions
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -F $'\t' -f scripts/plpgsql-check.sql > "$RUNNER_TEMP/plpgsql-errors.tsv"
+          node scripts/check-plpgsql.mjs "$RUNNER_TEMP/plpgsql-errors.tsv"
+
+      - name: Client <-> schema contract
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -At -f scripts/client-schema-catalog.sql > "$RUNNER_TEMP/catalog.json"
+          node scripts/check-client-schema-contract.mjs "$RUNNER_TEMP/catalog.json"

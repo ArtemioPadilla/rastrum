@@ -1,0 +1,45 @@
+name: PR references
+
+# Fails a pull request that would close an open PR or an open ops-alert issue
+# at merge through a closing keyword ("fix: #N", "Closes #N", ...) in its
+# title, body or commits. Its own workflow so it also runs on `edited`: a
+# squash merge takes its message from the title, and re-running all of CI on
+# every title or body edit would be wasteful.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-references-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-references:
+    # Fails when the PR title, body or a commit message puts a closing keyword
+    # (fix/close/resolve, optional colon) before an open PR or an open
+    # ops-alert issue: GitHub would close it at merge. Plain issues pass.
+    # Logic + tests: scripts/check-closing-keywords.mjs. Not a required check.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: No closing keyword on an open PR or ops-alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-closing-keywords.mjs

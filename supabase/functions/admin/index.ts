@@ -21,6 +21,7 @@ import {
   stripViaProposal,
 } from './_shared/irreversible-enforcement.ts';
 import { HANDLERS } from './handlers/index.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const ALLOWED_ORIGINS = [
   'https://rastrum.org',
@@ -59,6 +60,7 @@ const WRITE_ACTIONS = new Set([
   'health.recompute',
   'error.acknowledge', 'error.acknowledge_bulk',
   'expert_app.approve', 'expert_app.reject',
+  'pool.approve',
 ]);
 
 function json(body: unknown, status = 200, req: Request): Response {
@@ -160,4 +162,4 @@ export async function handler(req: Request): Promise<Response> {
   }
 }
 
-serve(handler);
+serve(withErrorReporting('admin', handler, { report5xx: false }));

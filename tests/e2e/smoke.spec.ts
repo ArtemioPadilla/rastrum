@@ -9,6 +9,7 @@ const ROUTES: Record<'en' | 'es', string[]> = {
     '/en/observe/',
     '/en/explore/',
     '/en/explore/map/',
+    '/en/explore/recent/',
     '/en/about/',
     '/en/docs/',
     '/en/sign-in/',
@@ -20,6 +21,7 @@ const ROUTES: Record<'en' | 'es', string[]> = {
     '/es/observar/',
     '/es/explorar/',
     '/es/explorar/mapa/',
+    '/es/explorar/recientes/',
     '/es/acerca/',
     '/es/docs/',
     '/es/ingresar/',
@@ -89,6 +91,16 @@ for (const lang of ['en', 'es'] as const) {
   });
 }
 
+// Ported from the retired tests/smoke/home.spec.ts (consolidated into the
+// nightly-smoke workflow): the home page title must brand-check, not just
+// be non-empty — catches a wrong site being served at the apex.
+test('home title contains Rastrum', async ({ page }) => {
+  await page.goto('/en/');
+  await expect(page).toHaveTitle(/Rastrum/i);
+  await page.goto('/es/');
+  await expect(page).toHaveTitle(/Rastrum/i);
+});
+
 test('lang attribute matches locale segment', async ({ page }) => {
   await page.goto('/en/');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
@@ -96,13 +108,13 @@ test('lang attribute matches locale segment', async ({ page }) => {
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
 });
 
-// Regression: src/pages/share/obs/index.astro is the only share-obs file
-// (locale-neutral). Three explore views previously built `/${lang}/share/obs/`
+// Regression: an observation lives at /share/obs/ (Spanish, and the neutral
+// address) and /share/obs/en/. Three explore views previously built `/${lang}/share/obs/`
 // which 404'd in production. Catch any future regression by hitting the
 // canonical path with a junk id; the page must render its "id required"
 // state, not a 404.
 test('share/obs/ is locale-neutral and renders for any id', async ({ page }) => {
-  const okPaths = ['/share/obs/', '/share/obs/?id=00000000-0000-0000-0000-000000000000'];
+  const okPaths = ['/share/obs/', '/share/obs/en/', '/share/obs/?id=00000000-0000-0000-0000-000000000000'];
   for (const p of okPaths) {
     const res = await page.goto(p);
     expect(res?.status(), `expected 200 for ${p}`).toBe(200);

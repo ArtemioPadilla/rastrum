@@ -15,8 +15,9 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
-serve(async (req) => {
+serve(withErrorReporting('recompute-streaks', async (req) => {
   const denied = requireCronSecret(req);
   if (denied) return denied;
   const url = Deno.env.get('SUPABASE_URL');
@@ -37,7 +38,7 @@ serve(async (req) => {
   return new Response(JSON.stringify({ processed, total: users?.length ?? 0 }), {
     headers: { 'content-type': 'application/json' },
   });
-});
+}));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

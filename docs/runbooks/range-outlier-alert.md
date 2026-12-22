@@ -102,7 +102,7 @@ WHERE id = '<uuid>';
 | Modal never fires on a known outlier | Taxon has no range row yet (< 10 RG obs in 5 yr) | Expected — modal is silent on no-signal taxa. Confirm via `taxon_range_distance_km()` returning NULL. |
 | Modal fires for clearly in-range obs | Convex hull is too aggressive — common with sparse, clustered data | Out-of-the-box: not actionable for v1. v1.1 will replace `rastrum_proxy` source with curated GBIF ranges. Workaround: bump threshold via the optional `thresholdKm` parameter. |
 | `refresh_taxon_ranges()` fails with `cannot create geography(MultiPolygon)` | Single-row hull degenerates into a Point | The cron skips taxa with < 10 obs, so this shouldn't fire. If it does, the underlying observation has duplicate locations — investigate the cluster manually. |
-| Pill missing on detail page | `is_range_extension` column not in SELECT | Check `src/pages/share/obs/index.astro` — column must be in the `.from('observations').select(...)` list. |
+| Pill missing on detail page | `is_range_extension` column not in SELECT | Check `src/lib/share-obs/query.ts`: the column must be in `observationSelect()`. |
 
 ## Privacy notes
 

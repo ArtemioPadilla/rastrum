@@ -1,6 +1,7 @@
 ---
 import { t, getLocalizedPath, getDocPath, getAlternateUrl, routes, type Locale } from '../i18n/utils';
 import { resolveChromeMode } from '../lib/chrome-mode';
+import RastrumLogo from './RastrumLogo.astro';
 
 interface Props {
   lang: string;
@@ -15,9 +16,10 @@ const appVersion = import.meta.env.PUBLIC_VERSION ?? 'dev';
 
 const tr = t(lang);
 const locale = (lang === 'es' ? 'es' : 'en') as Locale;
-const alt: Locale = locale === 'es' ? 'en' : 'es';
-const altHref = currentPath ? getAlternateUrl(currentPath, alt) : getLocalizedPath(alt, '/');
+// Each segment of the EN/ES switch links to *that* language's URL of the
+// current page (on an ES page the ES button is the page itself).
 const enHref  = currentPath ? getAlternateUrl(currentPath, 'en') : getLocalizedPath('en', '/');
+const esHref  = currentPath ? getAlternateUrl(currentPath, 'es') : getLocalizedPath('es', '/');
 
 const year = new Date().getFullYear();
 
@@ -34,6 +36,7 @@ const indigenousHref   = getDocPath(lang, 'indigenous');
 
 const contributeHref    = getDocPath(lang, 'contribute');
 const fundingHref       = getDocPath(lang, 'funding');
+const metricsHref       = getLocalizedPath(lang, routes.metrics[locale] + '/');
 const githubIssuesHref  = 'https://github.com/ArtemioPadilla/rastrum/issues';
 const githubDiscussHref = 'https://github.com/ArtemioPadilla/rastrum/discussions';
 
@@ -59,7 +62,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
       <div class="sm:col-span-2 lg:col-span-2 space-y-3">
         <a href={getLocalizedPath(lang, '/')}
            class="inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-lg">
-          <img src="/rastrum-logo.svg" alt="" class="w-6 h-6" width="24" height="24" loading="lazy" />
+          <RastrumLogo class="w-6 h-6" width={24} height={24} />
           Rastrum
         </a>
         <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.footer.tagline}</p>
@@ -106,6 +109,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
         <ul class="space-y-2 text-sm">
           <li><a href={contributeHref}    class={linkClass}>{ftLinks.contribute}</a></li>
           <li><a href={fundingHref}       class={linkClass}>{ftLinks.funding}</a></li>
+          <li><a href={metricsHref}       class={linkClass}>{ftLinks.metrics}</a></li>
           <li><a href={githubIssuesHref}  target="_blank" rel="noopener" class={linkClass}>{ftLinks.github_issues}</a></li>
           <li><a href={githubDiscussHref} target="_blank" rel="noopener" class={linkClass}>{ftLinks.github_discussions}</a></li>
         </ul>
@@ -137,7 +141,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
       <div class="space-y-2">
         <a href={getLocalizedPath(lang, '/')}
            class="inline-flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold">
-          <img src="/rastrum-logo.svg" alt="" class="w-5 h-5" width="20" height="20" loading="lazy" />
+          <RastrumLogo class="w-5 h-5" width={20} height={20} />
           Rastrum
         </a>
         <p class="text-xs text-zinc-400 dark:text-zinc-300">{tr.footer.tagline}</p>
@@ -166,6 +170,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
         { label: ftCols.community, items: [
           { href: contributeHref,    label: ftLinks.contribute },
           { href: fundingHref,       label: ftLinks.funding },
+          { href: metricsHref,       label: ftLinks.metrics },
           { href: githubIssuesHref,  label: ftLinks.github_issues },
           { href: githubDiscussHref, label: ftLinks.github_discussions },
         ]},
@@ -205,7 +210,7 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
           >EN</a>
           <span class="border-l border-zinc-300 dark:border-zinc-700 self-stretch" aria-hidden="true"></span>
           <a
-            href={altHref}
+            href={esHref}
             data-lang-switch="es"
             class={`px-2 py-1 transition-colors ${locale === 'es' ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium' : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'}`}
           >ES</a>
@@ -241,8 +246,10 @@ const mLinkClass = 'text-zinc-600 dark:text-zinc-400';
 
   document.querySelectorAll('[data-lang-switch]').forEach(el => {
     el.addEventListener('click', () => {
-      const target = (el as HTMLElement).dataset.langSwitch;
+      const link = el as HTMLAnchorElement;
+      const target = link.dataset.langSwitch;
       if (target) localStorage.setItem('rastrum.lang', target);
+      link.href = link.pathname + location.search + location.hash;
     });
   });
 </script>

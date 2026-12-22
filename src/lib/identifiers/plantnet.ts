@@ -17,7 +17,7 @@ export const plantNetIdentifier: Identifier = {
   id: PLUGIN_ID,
   name: 'PlantNet',
   brand: '🌿',
-  description: 'Plant identification by Pl@ntNet — specialised on plants and fungi. Free quota; bring your own key for higher daily limits.',
+  description: 'Plant identification by Pl@ntNet — plants only. Free quota; bring your own key for higher daily limits.',
   capabilities: {
     media: ['photo'],
     taxa: ['Plantae'],

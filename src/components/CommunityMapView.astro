@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 /**
  * CommunityMapView — aggregated heatmap of observer activity.
  *
@@ -127,13 +129,14 @@ const stringsJson = JSON.stringify({
 <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4.7.0/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.0/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { loadIsoCountries } from '../lib/community';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
@@ -355,15 +358,19 @@ const stringsJson = JSON.stringify({
       const hasCentroids = filtered.some(r => r.centroid_lat != null && r.centroid_lng != null);
 
       if (!map) {
-        const maplibre = (await import('maplibre-gl')).default;
+        const maplibre = (await import('../lib/maplibre'));
         map = new maplibre.Map({
           container: mapContainer,
           style: basemapStyleUrl(),
           center: [-99.1, 19.4], // CDMX default
           zoom: 4,
-          attributionControl: { compact: true },
+          attributionControl: false,
         });
         map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'top-right');
+        // Attribution goes top-left: this map fills the viewport, so its
+        // bottom-right corner sits under the fixed report-issue button on
+        // phones and under the sign-in / privacy notes, which covered "i".
+        map.addControl(new maplibre.AttributionControl({ compact: true }), 'top-left');
         installSpriteFallback(map);
 
         await new Promise<void>((resolve) => {
@@ -473,7 +480,7 @@ const stringsJson = JSON.stringify({
       }
     } catch (err) {
       loadingEl.classList.add('hidden');
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       loadingEl.textContent = msg;
       loadingEl.classList.remove('hidden');
     }

@@ -8,6 +8,7 @@
  *   test('my journey', async ({ authedPage }) => { ... });
  */
 import { test as base, type Page } from '@playwright/test';
+import { SUPABASE_AUTH_STORAGE_KEY } from '../../../src/lib/auth-storage-key';
 
 interface MockProfile {
   userId?: string;
@@ -21,13 +22,17 @@ interface MockProfile {
   is_moderator?: boolean;
 }
 
+const MOCK_ACCESS_TOKEN = 'mock-jwt-for-e2e-testing';
+
 async function injectMockSession(page: Page, profile: MockProfile): Promise<void> {
-  await page.addInitScript((p: MockProfile) => {
+  // The key comes from the app (one source): a fixture writing a key the
+  // client never reads leaves every "signed-in" test signed out.
+  await page.addInitScript(({ p, storageKey, mockToken }: { p: MockProfile; storageKey: string; mockToken: string }) => {
     const session = {
       // These are NOT real secrets — they are mock values for E2E testing
       // against the static preview server. The Supabase project ref
       // (reppvlqejgoqvitturxp) is public and appears throughout the codebase.
-      access_token: 'mock-jwt-for-e2e-testing',
+      access_token: mockToken,
       refresh_token: 'mock-refresh-for-e2e-testing',
       expires_in: 3600,
       expires_at: Math.floor(Date.now() / 1000) + 3600,
@@ -47,9 +52,21 @@ async function injectMockSession(page: Page, profile: MockProfile): Promise<void
         },
       },
     };
-    const key = 'sb-reppvlqejgoqvitturxp-auth-token';
-    localStorage.setItem(key, JSON.stringify(session));
-  }, profile);
+    localStorage.setItem(storageKey, JSON.stringify(session));
+  }, { p: profile, storageKey: SUPABASE_AUTH_STORAGE_KEY, mockToken: MOCK_ACCESS_TOKEN });
+
+  // Requests carrying the mock token never reach the real project: answer
+  // them here the way Supabase answers an invalid JWT. Other traffic is
+  // untouched, and a spec's own page.route() still takes precedence.
+  await page.route('**/*.supabase.co/**', (route) => {
+    const auth = route.request().headers()['authorization'] ?? '';
+    if (!auth.includes(MOCK_ACCESS_TOKEN)) return route.fallback();
+    return route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 'PGRST301', message: 'JWT invalid (e2e mock session)' }),
+    });
+  });
 }
 
 type AuthFixtures = {

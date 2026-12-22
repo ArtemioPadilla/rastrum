@@ -1,5 +1,5 @@
 ---
-import { ALGORITHMS } from '../lib/algorithms';
+import { ALGORITHMS, settingsHref } from '../lib/algorithms';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -73,7 +73,7 @@ const ids = Object.keys(ALGORITHMS) as Array<keyof typeof ALGORITHMS>;
             {isEs ? '¿Cómo cambio esto?' : 'How do I change this?'}
           </h4>
           <a
-            href={isEs ? entry.settings_path.es + '/' : entry.settings_path.en + '/'}
+            href={settingsHref(id, lang)}
             class="text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline"
           >
             {copy.settings_label} →

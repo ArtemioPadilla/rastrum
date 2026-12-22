@@ -74,6 +74,69 @@ from `authenticated` is denied.
 > used only by Edge Functions and server-side jobs, never the browser-facing
 > `authenticated` role.
 
+## Readable by `anon` (column-level SELECT)
+
+RLS `users_public_read` admits every row, so for signed-out readers the
+column grant is the only gate. The authoritative list is the
+`ANON: USERS COLUMN-LEVEL SELECT` block at the end of
+`supabase-schema.sql` (it must stay after the blanket
+`GRANT SELECT ON ALL TABLES … TO anon`, which re-grants on every apply).
+**A new column is private to anon unless added there.**
+
+| Column(s) | Needed by (signed out) |
+|---|---|
+| `id`, `username`, `display_name`, `avatar_url` | Every surface that names an observer: profile, explore, discover, share/obs, comments, followers/following, og-card |
+| `bio`, `region_primary`, `joined_at`, `credentialed_researcher`, `follower_count`, `following_count` | Public profile header |
+| `karma_total`, `karma_updated_at` | Profile karma, comments, explore, `profile_karma` view |
+| `country_code`, `expert_taxa`, `is_expert`, `observation_count`, `species_count`, `obs_count_7d`, `obs_count_30d`, `last_observation_at`, `hide_from_leaderboards` | `community_observers` view, home recent strip, active-observers / region-pool RPCs |
+| `profile_public`, `profile_privacy` | Real-name gating in explore / share / og-card; `can_see_facet()` (SECURITY INVOKER) reads `profile_privacy` |
+| `gamification_opt_in` | Subqueries in the `user_badges` / `user_streaks` public-read RLS policies and the `user_expertise_regional` view: a visibility switch whose effect is public |
+
+Everything else (birthday, centroid, timezone, notification and opt-in
+preferences, activity timestamps, credential bookkeeping, …) is not
+readable by anon. Client code reads `users` with explicit column lists
+(`USER_PROFILE_COLUMNS` for the signed-in user's own row); guarded by
+`tests/unit/users-select-explicit.test.ts` and `tests/sql/rls.sql`
+(`anon-users-*`).
+
+## Readable by `authenticated` (column-level SELECT)
+
+Signed-in users read other users' public columns through the table and
+**their own** private columns only through `get_my_profile()` (SECURITY
+DEFINER, returns the caller's row; client: `getMyProfile()` in
+`src/lib/my-profile.ts`). `authenticated` gets the anon list plus:
+
+| Column | Needed by |
+|---|---|
+| `centroid_geog` | `community_observers_with_centroid` (M28 Nearby, signed-in only) and `community_observers_nearby()` |
+| `observer_license` | Moderation console: filter / show observers' default licence |
+
+The narrowing runs right after the blanket `GRANT … ON ALL TABLES` near the
+top of `supabase-schema.sql` (`USERS: NARROW SELECT RIGHT AFTER THE BLANKET
+GRANTS`), so neither role holds full read access during an apply or after an
+apply that stops part-way:
+
+1. anon, in its own block: revoke table-level and every column, grant the
+   anon list (existing columns only).
+2. authenticated, guarded: it first checks, as authenticated for an existing
+   user, that `get_my_profile()` and the client's table read work; then
+   revokes and grants; then checks again (own private columns, client read,
+   `birthday` denied, an UPDATE filtered on `id`). Any failure rolls the whole
+   block back and stops the apply with authenticated's access unchanged.
+
+The end-of-file blocks (`ANON: …`, `AUTHENTICATED: USERS COLUMN-LEVEL
+SELECT`) restate the lists as plain grants for columns added later in the
+file. `tests/unit/users-select-explicit.test.ts` keeps all lists equal to
+`MY_PUBLIC_COLUMNS`. `scripts/db-sentinel.sql` repeats the live check against
+the final grants after every apply (including the `notification_prefs`
+update); `tests/sql/rls.sql` (`auth-users-*`) asserts the exact grant,
+cross-user denials and every settings write.
+
+Filters and sorts need SELECT too: a client query on `users` must not
+filter or order by a private column (`.gte('created_at', …)` would fail for
+authenticated; use `joined_at`). Guarded by
+`tests/unit/users-private-reads.test.ts`.
+
 ## Pattern checklist for new triggers / functions
 
 When adding code that writes to `users`, work through this:

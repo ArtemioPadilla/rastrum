@@ -18,6 +18,12 @@
  *   VAPID_PRIVATE_KEY             Base64-URL EC private key (P-256)
  *   VAPID_SUBJECT                 mailto:owner@rastrum.org or https://rastrum.org
  *   CRON_SECRET                   Header-based gating (X-Cron-Secret)
+ *
+ * Consent (_shared/push-consent.ts): each push checks its own toggle in
+ * Profile → Notifications (after_rain, kairos_golden_hour, lunar_event;
+ * the day-3 nudge has key day3_nudge, on unless set false) and quiet
+ * hours. A preference that cannot be read means no push (pref_unknown,
+ * one function_errors row per run).
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
@@ -26,7 +32,8 @@ import { computeSunset, inGoldenHourPromptWindow, tzLocalDate } from '../_shared
 import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '../_shared/web-push.ts';
 import { isLunarEventToday } from '../_shared/moon.ts';
 import { getRecentRainfallMm } from '../_shared/weather.ts';
-import { captureServerEvent } from '../_shared/analytics.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
 
 // Ngeohash-compatible 5-char encode (pure, no deps).
 function encodeGeohash5(lat: number, lng: number): string {
@@ -61,11 +68,20 @@ interface KairosRow {
   last_sent_at: string | null;
 }
 
-interface Day3NudgeUser {
+interface Day3NudgeUser extends ConsentRow {
   id: string;
   created_at: string;
   observation_count: number;
 }
+
+/** The Profile → Notifications push toggle for each kairos kind. */
+export const KAIROS_TRIGGER: Record<string, string> = {
+  golden_hour: 'kairos_golden_hour',
+  after_rain: 'after_rain',
+  lunar_event: 'lunar_event',
+};
+
+type PayloadSender = typeof sendPushWithPayload;
 
 interface PushSub {
   id: string;
@@ -157,7 +173,11 @@ function pickLunarEvent(params: {
 }
 
 
-export async function handler(req: Request): Promise<Response> {
+export async function handler(
+  req: Request,
+  deps: { send?: PayloadSender; now?: () => Date } = {},
+): Promise<Response> {
+  const sendWithPayload = deps.send ?? sendPushWithPayload;
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -166,7 +186,6 @@ export async function handler(req: Request): Promise<Response> {
   const vapidPub = Deno.env.get('VAPID_PUBLIC_KEY');
   const vapidPriv = Deno.env.get('VAPID_PRIVATE_KEY');
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
-  const posthogKey = Deno.env.get('POSTHOG_PROJECT_KEY');
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
   if (!vapidPub || !vapidPriv) {
@@ -175,19 +194,21 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
-  const db = createClient(url, role);
-  const now = new Date();
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
+  const now = (deps.now ?? (() => new Date()))();
+  const consent = newConsentCounts();
 
   // ── Day-3 nudge: fire for users who signed up 3 days ago with 0 observations ──
   let day3Sent = 0;
   let day3Candidates = 0;
+  let day3RecordErrors = 0;
   {
     const since4d = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1_000).toISOString();
     const since3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000).toISOString();
 
     const { data: day3Users } = await db
       .from('users')
-      .select('id, created_at, observation_count')
+      .select('id, created_at, observation_count, notification_prefs, timezone')
       .gte('created_at', since4d)
       .lte('created_at', since3d)
       .eq('observation_count', 0)
@@ -196,21 +217,18 @@ export async function handler(req: Request): Promise<Response> {
     if (day3Users?.length) {
       const day3UserIds = day3Users.map(u => u.id);
 
-      // Ensure we haven't already sent a day3_nudge today (dedupe via kairos_subscriptions).
-      const { data: alreadySent } = await db
+      // The nudge is one-time: a day3_nudge row means it was sent (or about
+      // to be). The signup window is 24 h and this runs every 15 min, so an
+      // unreadable or unwritable record must stop the send, never repeat it.
+      const { data: alreadySent, error: alreadySentErr } = await db
         .from('kairos_subscriptions')
         .select('user_id, last_sent_at')
         .eq('kind', 'day3_nudge')
         .in('user_id', day3UserIds)
         .returns<{ user_id: string; last_sent_at: string | null }[]>();
 
-      const sentToday = new Set<string>();
-      const todayDateStr = now.toLocaleDateString('en-CA', { timeZone: 'UTC' });
-      for (const row of alreadySent ?? []) {
-        if (!row.last_sent_at) continue;
-        const sentDate = new Date(row.last_sent_at).toLocaleDateString('en-CA', { timeZone: 'UTC' });
-        if (sentDate === todayDateStr) sentToday.add(row.user_id);
-      }
+      const sentBefore = new Set<string>((alreadySent ?? []).map((row) => row.user_id));
+      if (alreadySentErr) day3RecordErrors++;
 
       const { data: day3Pushes } = await db
         .from('push_subscriptions')
@@ -227,12 +245,16 @@ export async function handler(req: Request): Promise<Response> {
 
       const privateKey = await importVapidPrivateKey(vapidPriv, vapidPub);
 
-      for (const user of day3Users) {
-        if (sentToday.has(user.id)) continue;
+      for (const user of alreadySentErr ? [] : day3Users) {
+        if (sentBefore.has(user.id)) continue;
         const pushes = day3PushesByUser.get(user.id);
         if (!pushes?.length) continue;
 
         day3Candidates++;
+
+        const day3Verdict = await pushVerdict(db, user.id, 'day3_nudge', user, pushes[0].tz, now);
+        countVerdict(consent, day3Verdict);
+        if (day3Verdict !== 'send') continue;
 
         // Enrich with golden-hour / weather context if available.
         const tz = pushes[0].tz || FALLBACK_TZ;
@@ -247,32 +269,37 @@ export async function handler(req: Request): Promise<Response> {
         const lang = tz.startsWith('America') ? 'es' : 'en';
         const payload = buildDay3Nudge(lang, weatherContext);
 
-        let anyOk = false;
+        // Record first: if the record can't be written, the next run (15 min
+        // later) would send again, so don't send at all.
+        const iso = now.toISOString();
+        const { error: recordErr } = await db.from('kairos_subscriptions').upsert(
+          { user_id: user.id, kind: 'day3_nudge', opt_in: false, last_sent_at: iso, updated_at: iso },
+          { onConflict: 'user_id,kind' },
+        );
+        if (recordErr) { day3RecordErrors++; continue; }
+
         for (const p of pushes) {
           try {
-            const r = await sendPushWithPayload(
+            const r = await sendWithPayload(
               p.endpoint, privateKey, vapidPub, vapidSubject,
               p.p256dh, p.auth, { title: payload.title, body: payload.body },
             );
-            if (r.ok) { day3Sent++; anyOk = true; }
+            if (r.ok) day3Sent++;
             else if (r.status === 404 || r.status === 410) {
               await db.from('push_subscriptions').delete().eq('id', p.id);
             }
           } catch { /* best effort */ }
         }
-if (anyOk) {
-          await captureServerEvent(posthogKey, user.id, 'push_sent', {
-            trigger: 'day3_nudge',
-            lang,
-          });
-          const iso = now.toISOString();
-          // Upsert a day3_nudge subscription record so we track last_sent_at.
-          await db.from('kairos_subscriptions').upsert(
-            { user_id: user.id, kind: 'day3_nudge', opt_in: true, last_sent_at: iso, updated_at: iso },
-            { onConflict: 'user_id,kind' },
-          );
-        }
       }
+    }
+  }
+
+  async function reportUnknown() {
+    if (consent.pref_unknown > 0) {
+      await recordFunctionError('kairos-fire', 'pref_unknown', { severity: 'warn', context: { count: consent.pref_unknown } });
+    }
+    if (day3RecordErrors > 0) {
+      await recordFunctionError('kairos-fire', 'day3_record_failed', { severity: 'error', context: { count: day3RecordErrors } });
     }
   }
 
@@ -283,17 +310,28 @@ if (anyOk) {
     .eq('opt_in', true)
     .returns<KairosRow[]>();
   if (subsErr) {
+    await reportUnknown();
     return new Response(JSON.stringify({ error: subsErr.message }), {
       status: 500, headers: { 'content-type': 'application/json' },
     });
   }
   if (!subs?.length) {
-    return new Response(JSON.stringify({ sent: 0, candidates: 0 }), {
+    await reportUnknown();
+    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
       headers: { 'content-type': 'application/json' },
     });
   }
 
   const userIds = [...new Set(subs.map(s => s.user_id))];
+
+  // Preferences for the consent check. A failed read leaves rows missing,
+  // which pushVerdict treats as unknown: no push.
+  const { data: consentRows } = await db
+    .from('users')
+    .select('id, notification_prefs, timezone')
+    .in('id', userIds)
+    .returns<Array<{ id: string } & ConsentRow>>();
+  const consentByUser = new Map<string, ConsentRow>((consentRows ?? []).map(u => [u.id, u]));
 
   const { data: pushes } = await db
     .from('push_subscriptions')
@@ -354,36 +392,29 @@ if (anyOk) {
     const lunarSub = userSubs.find(s => s.kind === 'lunar_event');
     const goldenHourSub = userSubs.find(s => s.kind === 'golden_hour');
 
-    let shouldFire = false;
+    // Highest-priority kind whose conditions hold AND whose toggle is on: a
+    // kind turned off in Profile → Notifications falls through to the next.
+    // Quiet hours and an unreadable preference stop the user's push.
+    const order: Array<[string, KairosRow | undefined, () => Promise<boolean> | boolean]> = [
+      ['after_rain', afterRainSub, () => pickAfterRain({ db, lat, lng, tz, lastSentAt, now })],
+      ['lunar_event', lunarSub, () => pickLunarEvent({ tz, lastSentAt, now }) !== null],
+      ['golden_hour', goldenHourSub, () => pickGoldenHour({ lat, lng, tz, lastSentAt, now })],
+    ];
     let firedKind: string | null = null;
-
-    if (afterRainSub) {
-      shouldFire = await pickAfterRain({ db, lat, lng, tz, lastSentAt, now });
-      if (shouldFire) firedKind = 'after_rain';
+    let due = false;
+    for (const [kind, sub, pick] of order) {
+      if (!sub || !(await pick())) continue;
+      due = true;
+      // The raw device tz: pushVerdict falls back to users.timezone itself.
+      const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[kind], consentByUser.get(userId), userPushes[0].tz, now);
+      if (verdict === 'send') { firedKind = kind; break; }
+      countVerdict(consent, verdict);
+      if (verdict !== 'off') break;
     }
-    if (!shouldFire && lunarSub) {
-      const lunarKind = pickLunarEvent({ tz, lastSentAt, now });
-      if (lunarKind !== null) { shouldFire = true; firedKind = 'lunar_event'; }
-    }
-    if (!shouldFire && goldenHourSub) {
-      shouldFire = pickGoldenHour({ lat, lng, tz, lastSentAt, now });
-      if (shouldFire) firedKind = 'golden_hour';
-    }
-
-    if (!shouldFire || !firedKind) continue;
-    candidates++;
+    if (due) candidates++;
+    if (!firedKind) continue;
 
     let anySuccess = false;
-
-    // Check granular notification preference (#870).
-    // notification_prefs_get returns true by default (opt-out model),
-    // so this only skips when the user explicitly disabled it.
-    const { data: prefAllowed } = await db.rpc('notification_prefs_get', {
-      p_uid: sub.user_id,
-      p_channel: 'push',
-      p_trigger: 'kairos_golden_hour',
-    });
-    if (prefAllowed === false) continue;
 
     // Determine the push payload to send for this trigger.
     const kairosPayload = firedKind === 'golden_hour'
@@ -400,7 +431,7 @@ if (anyOk) {
 
     for (const p of userPushes) {
       try {
-        const r = await sendPushWithPayload(
+        const r = await sendWithPayload(
           p.endpoint, privateKey, vapidPub, vapidSubject,
           p.p256dh, p.auth, kairosPayload,
         );
@@ -412,10 +443,6 @@ if (anyOk) {
     }
 
     if (anySuccess) {
-      await captureServerEvent(posthogKey, userId, 'push_sent', {
-        trigger: firedKind,
-        tz,
-      });
       const iso = now.toISOString();
       // Update last_sent_at on all opted-in kinds for this user (shared cap).
       for (const s of userSubs) {
@@ -427,12 +454,14 @@ if (anyOk) {
     }
   }
 
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates }), {
+  await reportUnknown();
+
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
     headers: { 'content-type': 'application/json' },
   });
 }
 
-serve(handler);
+serve(withErrorReporting('kairos-fire', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

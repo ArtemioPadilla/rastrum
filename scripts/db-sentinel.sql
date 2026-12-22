@@ -146,6 +146,67 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'dispatch_admin_webhooks')     THEN missing := array_append(missing, 'public.dispatch_admin_webhooks()'); END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'compute_moderator_trust_score') THEN missing := array_append(missing, 'public.compute_moderator_trust_score()'); END IF;
 
+  -- Edge Function RPCs created at the end of the schema file: a partial apply
+  -- stops before them. The badge predicate also exists out of band in
+  -- production (#867, with a parameter DEFAULT); only ours has none.
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                  WHERE n.nspname = 'public' AND p.proname = 'refresh_materialized_view_safely')
+    THEN missing := array_append(missing, 'public.refresh_materialized_view_safely()'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                  WHERE n.nspname = 'public' AND p.proname = 'badge_eligible_country_diversity'
+                    AND p.pronargdefaults = 0)
+    THEN missing := array_append(missing, 'public.badge_eligible_country_diversity() (schema version, no parameter default)'); END IF;
+  -- #867 adopted: observations.country_code is kept by the schema's trigger.
+  -- Checked by definition, not name: production's hand-made trigger may carry
+  -- the same name with another body.
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+                  WHERE tg.tgrelid = 'public.observations'::regclass
+                    AND tg.tgname = 'fill_observation_country_code_trigger' AND NOT tg.tgisinternal
+                    AND pg_get_triggerdef(tg.oid) LIKE '%BEFORE INSERT OR UPDATE OF location, country_code%'
+                    AND p.prosrc LIKE '%country_code_at(NEW.location)%')
+    THEN missing := array_append(missing, 'public.observations trigger fill_observation_country_code_trigger (schema definition)'); END IF;
+  -- ...and no other trigger writes the column behind its back (the schema
+  -- warns about such a trigger but does not drop it: it may do more).
+  IF EXISTS (SELECT 1 FROM pg_trigger tg JOIN pg_proc p ON p.oid = tg.tgfoid
+              WHERE tg.tgrelid = 'public.observations'::regclass AND NOT tg.tgisinternal
+                AND tg.tgname <> 'fill_observation_country_code_trigger'
+                AND p.prosrc ~* '(?n)(NEW\.country_code\s*:=|INTO\s+NEW\.country_code\M|(^|;|\mBEGIN|\mTHEN|\mELSE|\mLOOP)\s*NEW\.country_code\s*=)')
+    THEN missing := array_append(missing, 'no other observations trigger setting country_code (see docs/runbooks/schema-drift.md)'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.observations'::regclass
+                  AND conname = 'observations_country_code_check'
+                  AND pg_get_constraintdef(oid) = 'CHECK ((country_code ~ ''^[A-Z]{2}$''::text))')
+    THEN missing := array_append(missing, 'public.observations constraint observations_country_code_check (schema definition)'); END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_obs_country_code'
+                  AND indexdef = 'CREATE INDEX idx_obs_country_code ON public.observations USING btree (country_code)')
+    THEN missing := array_append(missing, 'public.idx_obs_country_code (schema definition)'); END IF;
+
+  -- #766 and out-of-band leftovers live in the private archive schema
+  -- (owner decision 2026-12-21); none of them may be back in public.
+  IF to_regclass('public.cascade_config') IS NOT NULL
+    THEN missing := array_append(missing, 'public.cascade_config archived'); END IF;
+  IF to_regclass('public.taxon_pair_disambiguations') IS NOT NULL
+    THEN missing := array_append(missing, 'public.taxon_pair_disambiguations archived'); END IF;
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'nearby_similar_species')
+    THEN missing := array_append(missing, 'public.nearby_similar_species() archived'); END IF;
+  IF EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname = 'jsonb_to_geography')
+    THEN missing := array_append(missing, 'public.jsonb_to_geography() archived'); END IF;
+  -- Duplicate places indexes: only a provable duplicate (the schema's own
+  -- test) counts; one the schema kept on purpose, with a warning, does not.
+  IF to_regclass('public.places_geo_idx') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM pg_index g WHERE g.indexrelid = to_regclass('public.idx_places_geometry') AND g.indisvalid)
+     AND replace(pg_get_indexdef(to_regclass('public.places_geo_idx')), 'places_geo_idx', 'idx_places_geometry')
+       = pg_get_indexdef(to_regclass('public.idx_places_geometry'))
+    THEN missing := array_append(missing, 'public.places_geo_idx dropped (duplicate of idx_places_geometry)'); END IF;
+  IF to_regclass('public.places_slug_idx') IS NOT NULL AND EXISTS (
+       SELECT 1 FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam,
+                     pg_index u
+        WHERE i.indexrelid = to_regclass('public.places_slug_idx') AND NOT i.indisunique AND am.amname = 'btree'
+          AND i.indnatts = 1 AND i.indexprs IS NULL AND i.indpred IS NULL
+          AND u.indrelid = i.indrelid AND u.indisunique AND u.indisvalid AND u.indnatts = 1 AND u.indkey[0] = i.indkey[0]
+          AND u.indexprs IS NULL AND u.indpred IS NULL
+          AND u.indclass = i.indclass AND u.indcollation = i.indcollation)
+    THEN missing := array_append(missing, 'public.places_slug_idx dropped (duplicate of the places slug key)'); END IF;
+
   -- Module 28 — Community discovery (Nearby RPCs, both centroid- and GPS-based)
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby')    THEN missing := array_append(missing, 'public.community_observers_nearby()'); END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'community_observers_nearby_at') THEN missing := array_append(missing, 'public.community_observers_nearby_at()'); END IF;
@@ -177,5 +238,56 @@ WHERE schemaname = 'public';
 SELECT proname FROM pg_proc
   JOIN pg_namespace ON pg_namespace.oid = pg_proc.pronamespace
   WHERE nspname = 'public' AND proname = 'has_active_sponsorship';
+
+-- Live check of the users read/write paths as a signed-in user (schema
+-- block "AUTHENTICATED: USERS COLUMN-LEVEL SELECT"). For one existing user,
+-- acting as authenticated: their own private columns come through
+-- get_my_profile(), SELECT birthday FROM users is denied, and an UPDATE of
+-- their own notification_prefs works (rolled back). Prints only
+-- pass / skipped (no users); raises on failure. Role and claims are local to
+-- this block's transaction.
+DO $users_live_check$
+DECLARE
+  v_uid uuid;
+  n int;
+  denied boolean := false;
+BEGIN
+  SELECT id INTO v_uid FROM public.users ORDER BY created_at LIMIT 1;
+  IF v_uid IS NULL THEN
+    RAISE NOTICE 'users live check: skipped (no users)';
+    RETURN;
+  END IF;
+  PERFORM set_config('request.jwt.claim.sub', v_uid::text, true);
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', v_uid, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+
+  SELECT count(*) INTO n FROM public.get_my_profile();
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'users live check failed: get_my_profile()';
+  END IF;
+
+  BEGIN
+    PERFORM birthday FROM public.users WHERE id = v_uid;
+  EXCEPTION WHEN insufficient_privilege THEN denied := true;
+  END;
+  IF NOT denied THEN
+    RAISE EXCEPTION 'users live check failed: birthday readable through the table';
+  END IF;
+
+  BEGIN
+    UPDATE public.users SET notification_prefs = '{"sentinel":true}'::jsonb WHERE id = v_uid;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n <> 1 THEN
+      RAISE EXCEPTION 'users live check failed: notification_prefs update';
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'sentinel-rollback';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'sentinel-rollback' THEN RAISE; END IF;
+  END;
+
+  EXECUTE 'RESET ROLE';
+  RAISE NOTICE 'users live check: pass';
+END
+$users_live_check$;
 
 SELECT 'sentinel ok' AS status;

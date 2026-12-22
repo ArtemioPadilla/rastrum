@@ -21,6 +21,8 @@ const block = (tr as unknown as {
       unblock: string;
       blocked_users: string;
       empty: string;
+      load_error: string;
+      retry: string;
     };
   };
 }).socialgraph.block;
@@ -35,6 +37,10 @@ const block = (tr as unknown as {
   <ul class="rastrum-blocked-list divide-y divide-zinc-200 dark:divide-zinc-800 hidden"></ul>
   <p class="rastrum-blocked-empty text-sm text-zinc-600 dark:text-zinc-400 hidden">{block.empty}</p>
   <p class="rastrum-blocked-loading text-sm text-zinc-600 dark:text-zinc-400">…</p>
+  <div class="rastrum-blocked-error hidden" role="alert">
+    <p class="text-sm text-red-700 dark:text-red-400">{block.load_error}</p>
+    <button type="button" class="rastrum-blocked-retry mt-2 text-sm font-medium text-emerald-700 dark:text-emerald-400 hover:underline">{block.retry}</button>
+  </div>
 </section>
 
 <script>
@@ -44,14 +50,19 @@ const block = (tr as unknown as {
   type Row = {
     blocked_id: string;
     created_at: string;
-    users: { handle: string | null; display_name: string | null } | null;
+    users: { username: string | null; display_name: string | null } | null;
   };
 
   async function render(root: HTMLElement) {
     const list = root.querySelector('.rastrum-blocked-list') as HTMLUListElement | null;
     const empty = root.querySelector('.rastrum-blocked-empty') as HTMLParagraphElement | null;
     const loading = root.querySelector('.rastrum-blocked-loading') as HTMLParagraphElement | null;
-    if (!list || !empty || !loading) return;
+    const failed = root.querySelector('.rastrum-blocked-error') as HTMLDivElement | null;
+    if (!list || !empty || !loading || !failed) return;
+    loading.classList.remove('hidden');
+    failed.classList.add('hidden');
+    empty.classList.add('hidden');
+    list.classList.add('hidden');
 
     const unblockLabel = root.dataset.labelUnblock ?? 'Unblock';
 
@@ -72,13 +83,18 @@ const block = (tr as unknown as {
 
     const { data, error } = await supabase
       .from('blocks')
-      .select('blocked_id, created_at, users:blocked_id(handle, display_name)')
+      .select('blocked_id, created_at, users:blocked_id(username, display_name)')
       .eq('blocker_id', user.id)
       .order('created_at', { ascending: false });
 
     loading.classList.add('hidden');
 
-    if (error || !data || data.length === 0) {
+    // A failed query is not an empty list: say so, and offer a retry.
+    if (error || !data) {
+      failed.classList.remove('hidden');
+      return;
+    }
+    if (data.length === 0) {
       empty.classList.remove('hidden');
       return;
     }
@@ -91,7 +107,7 @@ const block = (tr as unknown as {
       li.className = 'flex items-center justify-between py-2';
       li.dataset.blockedId = row.blocked_id;
 
-      const handle = row.users?.handle ? `@${row.users.handle}` : row.blocked_id;
+      const handle = row.users?.username ? `@${row.users.username}` : row.blocked_id;
       const label = document.createElement('span');
       label.className = 'text-sm text-zinc-800 dark:text-zinc-200';
       label.textContent = handle;
@@ -122,6 +138,9 @@ const block = (tr as unknown as {
   }
 
   document.querySelectorAll<HTMLElement>('.rastrum-blocked-users').forEach((el) => {
+    el.querySelector('.rastrum-blocked-retry')?.addEventListener('click', () => {
+      render(el).catch(() => { /* env not configured */ });
+    });
     render(el).catch(() => { /* env not configured */ });
   });
 </script>

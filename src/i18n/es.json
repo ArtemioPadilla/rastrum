@@ -98,7 +98,7 @@
       },
       {
         "title": "Contribuye",
-        "description": "Las observaciones validadas se suman a un dataset abierto exportado a GBIF y CONABIO para conservación real."
+        "description": "Las observaciones validadas se suman a un dataset abierto que puedes exportar en Darwin Core para GBIF y SNIB-CONABIO."
       }
     ],
     "why_title": "¿Por Qué Rastrum?",
@@ -125,7 +125,7 @@
       },
       {
         "title": "Pipeline de Conservación",
-        "description": "Exportaciones directas a GBIF, CONABIO, CONANP y herbarios regionales en América Latina."
+        "description": "Exportaciones Darwin Core con presets para GBIF, SNIB-CONABIO y CONANP."
       }
     ],
     "docs_cta": "Leer la Documentación",
@@ -394,11 +394,13 @@
       "rss": "RSS",
       "contribute": "Contribuir",
       "funding": "Financiamiento",
+      "metrics": "Métricas públicas",
       "changelog": "Cambios"
     }
   },
   "report": {
     "button_label": "Reportar un problema",
+    "button_label_with_errors": "Reportar un problema — errores detectados: {count}",
     "modal_title": "Reportar un problema",
     "type_label": "Tipo",
     "type_bug": "Error",
@@ -736,11 +738,8 @@
     "sync_pill_aria": "Sincronizar observaciones pendientes",
     "public_profile_title": "Perfil del observador",
     "public_profile_not_found": "Observador no encontrado.",
-    "public_profile_private": "Este perfil es privado.",
     "public_profile_recent": "Observaciones recientes",
-    "public_profile_no_username": "Sin nombre de usuario en la URL.",
     "public_profile_loading": "Cargando perfil…",
-    "public_profile_no_observations": "Aún no hay observaciones públicas.",
     "public_profile_member_since": "Miembro desde",
     "public_profile_page_title": "{name} — Rastrum",
     "settings_link": "Ajustes",
@@ -792,6 +791,7 @@
   },
   "observe": {
     "local_fallback_sponsored": "Sin modelo on-device para fotos — usando patrocinado.",
+    "plantnet_no_match": "PlantNet solo reconoce plantas y no encontró coincidencias en esta foto. Si es una planta, prueba más cerca de una hoja, flor o fruto. También puedes guardarla sin identificar.",
     "demo": {
       "banner_lesson": "🎓 Lección 1 — pre-cargamos una foto para que veas cómo funciona la identificación.",
       "banner_completed": "✓ ¡Lo lograste! Ahora prueba con tu propia foto.",
@@ -799,7 +799,7 @@
     },
     "card": {
       "analyzing": "Identificando en tu dispositivo…",
-      "saved": "guardado",
+      "identified": "identificación automática",
       "best_guess": "mejor estimación",
       "low_confidence": "baja confianza",
       "improved_by_cloud": "mejorado por la nube",
@@ -966,6 +966,10 @@
       "mammal": "Mamífero",
       "insect": "Insecto",
       "fungus": "Hongo",
+      "reptile": "Reptil",
+      "amphibian": "Anfibio",
+      "fish": "Pez",
+      "arachnid": "Arácnido",
       "clear": "Quitar pista"
     },
     "share": "Compartir",
@@ -973,6 +977,8 @@
     "share_copied": "Enlace copiado al portapapeles.",
     "share_failed": "No se pudo compartir — copia la URL manualmente.",
     "draft_save_button": "Guardar borrador",
+    "guest_saved_local": "Está guardada solo en este teléfono. Ingresa para publicarla y recibir ayuda de la comunidad.",
+    "guest_saved_cta": "Crear cuenta o ingresar",
     "draft_saved_offline": "Guardada como borrador. Agrega una ubicación luego para sincronizar.",
     "draft_no_media": "Agrega al menos una foto, audio o video antes de guardar un borrador.",
     "photo_dedupe_warn": "Subiste una foto similar el {date}. ¿Continuar o reemplazar?",
@@ -1062,13 +1068,13 @@
       "date": "Fecha",
       "habitat": "Hábitat",
       "weather": "Clima",
-      "establishment": "Establecimiento",
+      "establishment": "Origen",
       "observer": "Observado por",
       "sensitive": "Esta observación es de una especie sensible. Las coordenadas precisas se ocultan para protegerla.",
       "report_btn": "Reportar observación",
       "reactions_help": "Toca el corazón para marcar como favorita.",
       "community_ids": "Sugerencias de la comunidad",
-      "no_suggestions": "Nadie ha sugerido una identificación todavía. Sé el primero.",
+      "no_suggestions": "Aún no hay sugerencias.",
       "suggest_btn": "Sugerir identificación",
       "ask_ai_btn": "Preguntar a mi IA",
       "ask_ai_running": "Identificando…",
@@ -1090,7 +1096,45 @@
       "privacy_5km": "Aproximar a ~5 km",
       "privacy_hide": "Ocultar ubicación completamente",
       "delete_obs": "Eliminar observación",
-      "place_chip_label": "Ver lugar"
+      "place_chip_label": "Ver lugar",
+      "title_unidentified": "Sin identificar todavía",
+      "status_research": "Grado de investigación",
+      "status_unconfirmed": "Nombre por confirmar",
+      "status_unidentified": "Necesita un nombre",
+      "source_ai": "Sugerido por {name}",
+      "source_person": "Nombre puesto por una persona",
+      "recorded_by": "Registrada por",
+      "anonymous": "alguien anónimo",
+      "share_text": "{name}, una observación en Rastrum",
+      "details": "Detalles",
+      "map_label": "Dónde se vio",
+      "approximate": "Cerca de {coords} (aproximado)",
+      "species_link": "Conoce esta especie",
+      "invite_guest_title": "¿Viste algo parecido?",
+      "invite_guest_body": "Sube una foto y descubre qué es. Puedes probar sin cuenta.",
+      "invite_name_title": "¿Sabes qué es?",
+      "invite_name_body": "Aún no tiene nombre. Sugiere uno y ayuda a identificarla.",
+      "invite_confirm_title": "¿Estás de acuerdo con el nombre?",
+      "invite_confirm_body": "Hace falta que varias personas coincidan para confirmarlo.",
+      "invite_observe_title": "¿Viste algo parecido?",
+      "invite_observe_body": "Registra lo que encuentres cerca de ti.",
+      "invite_upload": "Subir una foto",
+      "invite_record": "Registrar algo que vi",
+      "no_name": "Sin nombre",
+      "support": "{n} sugerencias iguales",
+      "ask_link": "Preguntar en el chat",
+      "ask_ai_failed": "No se pudo identificar. Inténtalo de nuevo.",
+      "best_shot": "Nominar como mejor foto",
+      "best_shot_done": "✓ Nominada",
+      "best_shot_votes": "{n} votos",
+      "missing_id": "A este enlace le falta el número de la observación.",
+      "unavailable": "Esta observación no está disponible. Puede que la hayan eliminado.",
+      "load_failed": "No pudimos cargar la observación. Revisa tu conexión e inténtalo de nuevo.",
+      "retry": "Reintentar",
+      "recent_link": "Ver observaciones recientes",
+      "home_link": "Ir al inicio",
+      "page_title": "Observación — Rastrum",
+      "page_description": "Una observación de biodiversidad compartida en Rastrum: foto, especie, lugar y fecha."
     },
     "edit_location": "Editar ubicación",
     "coords_precise_label": "Precisas (sólo tú las ves)",
@@ -1156,6 +1200,9 @@
     "attach_audio": "Grabar audio",
     "attach_audio_stop": "Detener",
     "attach_remove": "Quitar adjunto",
+    "attach_sign_in": "Ingresa para adjuntar contexto de Rastrum.",
+    "attach_sign_in_link": "Ingresar",
+    "attach_failed": "Error al cargar contexto.",
     "attach_audio_unsupported": "La grabación de audio no está disponible en este navegador.",
     "attach_audio_permission": "Acceso al micrófono denegado. Habilítalo en la configuración del navegador para grabar.",
     "identifying": "Identificando…",
@@ -1533,7 +1580,7 @@
       },
       {
         "name": "PlantNet",
-        "description": "IA especializada en identificación de plantas y hongos"
+        "description": "IA especializada en identificación de plantas"
       },
       {
         "name": "BirdNET",
@@ -1625,7 +1672,9 @@
       "kind_follow_request": "{{actor}} solicitó seguirte",
       "kind_follow_accepted": "{{actor}} aceptó tu solicitud de seguidor",
       "kind_reaction": "{{actor}} reaccionó a tu observación",
-      "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo"
+      "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
+      "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
+      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada."
     },
     "report": {
       "button": "Reportar",
@@ -1648,7 +1697,9 @@
       "blocked_users": "Usuarios bloqueados",
       "empty": "No has bloqueado a nadie.",
       "blocked_toast": "Usuario bloqueado.",
-      "block_error": "No se pudo bloquear."
+      "block_error": "No se pudo bloquear.",
+      "load_error": "No se pudo cargar tu lista de usuarios bloqueados.",
+      "retry": "Reintentar"
     },
     "list": {
       "followers": "Seguidores",
@@ -1787,6 +1838,7 @@
       "edit_title": "Editar pool",
       "delete": "Eliminar",
       "delete_confirm": "¿Eliminar este pool? El historial se conserva pero el pool dejará de servir nuevas identificaciones.",
+      "pending_approval": "En revisión: un admin de Rastrum revisa los pools nuevos antes de que atiendan a nadie.",
       "beneficiaries": "Beneficiarios",
       "beneficiaries_title": "Beneficiarios del pool (últimos 30 días)",
       "beneficiaries_empty": "Nadie ha consumido de este pool en los últimos 30 días.",
@@ -1966,9 +2018,12 @@
       "push_comment_on_my_obs": "Comentario en mi observación",
       "push_new_follower": "Nuevo seguidor",
       "push_id_accepted_on_my_obs": "ID aceptado en mi observación",
+      "push_day3_nudge": "Recordatorio 3 días después de registrarte, si aún no has registrado una observación",
       "email_weekly_digest": "Resumen semanal",
       "email_badge_unlock": "Insignia desbloqueada",
-      "email_new_follower": "Nuevo seguidor"
+      "email_new_follower": "Nuevo seguidor",
+      "inbox_section": "Bandeja",
+      "inbox_validator_thanks": "Agradecimiento semanal a validadores (un sorteo entre quienes validan)"
     }
   },
   "surprises": {
@@ -2264,6 +2319,7 @@
       "nom059_label": "NOM-059",
       "cites_label": "CITES",
       "iucn_label": "UICN",
+      "description_source": "Fuente:",
       "taxonomy": "Taxonomía",
       "distribution": "Distribución",
       "recent_photos": "Fotos recientes",
@@ -2445,7 +2501,6 @@
     "karma_microcopy_loading": "Cargando peso de voto…",
     "karma_microcopy_unavailable": "El peso de tu voto aparecerá tras tu primera guardada.",
     "karma_gate_validate": "Alcanza {min_karma} karma para sugerir identificaciones",
-    "karma_gate_flag": "Alcanza {min_karma} karma para reportar observaciones",
     "karma_gate_expert": "Alcanza {min_karma} karma para solicitar estatus de experto"
   },
   "pokedex": {
@@ -4033,7 +4088,7 @@
     "sign_in_hint": "Inicia sesión para obtener un feed personalizado."
   },
   "consent": {
-    "banner_text": "Usamos analíticas para mejorar Rastrum. No vendemos datos personales.",
+    "banner_text": "Analíticas de uso opcionales y anónimas nos ayudan a mejorar Rastrum. Sin grabación de sesiones, nada vinculado a tu cuenta, no vendemos datos personales.",
     "accept": "Aceptar",
     "decline": "Rechazar",
     "settings_label": "Analíticas",
@@ -4042,7 +4097,10 @@
     "settings_disable": "Desactivar analíticas",
     "opted_in_toast": "Analíticas activadas",
     "opted_out_toast": "Analíticas desactivadas",
-    "toast_label": "Privacidad"
+    "toast_label": "Privacidad",
+    "settings_status_on": "Las analíticas están activadas.",
+    "settings_status_off": "Las analíticas están desactivadas.",
+    "settings_dnt": "Tu navegador pide a los sitios no rastrearte (Do Not Track), así que las analíticas quedan desactivadas."
   },
   "trail_detail": {
     "not_found": "Sendero no encontrado.",
@@ -4105,5 +4163,90 @@
     "rastrum_suffix": "— Rastrum",
     "page_title": "Lista de especies — Rastrum",
     "meta_description": "Una lista de especies curada por una persona usuaria de Rastrum."
+  },
+  "species_page": {
+    "index_title": "Especies registradas en {country}",
+    "index_meta_description": "Las {n} especies con más registros de ocurrencia en GBIF para {country}: nombres comunes, clasificación y enlaces para observarlas e identificarlas con Rastrum.",
+    "index_intro": "Las {n} especies con más registros de ocurrencia en {country} según GBIF, agrupadas por clase. Las especies sin nombre común en español aparecen al final.",
+    "no_common_name_heading": "Aún sin nombre común en español",
+    "detail_meta_description": "{name} ({sci}), familia {family}: {count} registros de ocurrencia en {country} según GBIF. Obsérvala e identifícala con Rastrum.",
+    "detail_meta_description_no_name": "{sci}, familia {family}: {count} registros de ocurrencia en {country} según GBIF. Obsérvala e identifícala con Rastrum.",
+    "breadcrumb_species": "Especies",
+    "classification": "Clasificación",
+    "rank_kingdom": "Reino",
+    "rank_phylum": "Filo",
+    "rank_class": "Clase",
+    "rank_order": "Orden",
+    "rank_family": "Familia",
+    "rank_genus": "Género",
+    "occurrences_label": "Registros de ocurrencia en {country} según GBIF",
+    "no_common_name": "Aún sin nombre común en español.",
+    "cta_heading": "¿La has visto?",
+    "cta_observe": "Registrar una observación",
+    "cta_explore": "Observaciones en Rastrum",
+    "cta_gbif": "Ver en GBIF",
+    "source_heading": "Fuente de datos",
+    "source_text": "Clasificación y conteo de ocurrencias de GBIF Backbone Taxonomy y la búsqueda de ocurrencias de GBIF.org ({licence}), consultados el {date}. No se actualiza en vivo.",
+    "name_source": "Nombre común según: {sources}.",
+    "all_species": "Todas las especies de {country}"
+  },
+  "my_lists": {
+    "page_title": "Mis listas — Rastrum",
+    "meta_description": "Tus listas curadas de especies en Rastrum.",
+    "back_to_profile": "← Perfil"
+  },
+  "sensitive_media": {
+    "title": "Contenido sensible",
+    "show": "Mostrar imagen",
+    "info": "¿Por qué está oculta esta imagen?",
+    "reason_graphic": "El observador la marcó como contenido gráfico",
+    "reason_dead": "Muestra un organismo muerto",
+    "reason_unknown": "No se pudo comprobar si esta foto es sensible",
+    "reveal_first": "Primero presiona «Mostrar imagen»",
+    "dialog_title": "¿Por qué está oculta esta imagen?",
+    "dialog_body": "Algunas observaciones muestran animales muertos, depredación, heridas u otro contenido que puede resultar perturbador. Rastrum oculta esas fotos hasta que eliges verlas: la imagen ni siquiera se descarga hasta que presionas «Mostrar imagen». Quien hizo la observación siempre ve sus propias fotos.",
+    "dialog_reason_label": "Motivo:",
+    "dialog_settings": "Puedes elegir mostrar siempre el contenido sensible en Ajustes → Preferencias.",
+    "close": "Cerrar",
+    "pref_title": "Contenido sensible",
+    "pref_hint": "Las fotos de organismos muertos o marcadas como gráficas se ocultan por defecto tras un botón «Mostrar imagen». Este ajuste se guarda en este dispositivo.",
+    "pref_toggle": "Mostrar siempre el contenido sensible"
+  },
+  "feeds": {
+    "observations_title": "Rastrum — observaciones recientes",
+    "observations_subtitle": "Las 50 observaciones públicas más recientes en Rastrum. Nunca incluye coordenadas.",
+    "species_title": "Rastrum — especies registradas en México",
+    "species_subtitle": "Páginas de las especies con más registros de ocurrencia en GBIF para México.",
+    "unidentified": "Observación sin identificar",
+    "observed_on": "{name}, observada el {date}.",
+    "observed_on_in": "{name}, observada el {date} en {region}.",
+    "species_summary": "{name}{classification}. {n} registros de ocurrencia en GBIF para México.",
+    "observations_link_title": "Rastrum: observaciones recientes (Atom)",
+    "species_link_title": "Rastrum: páginas de especies (Atom)"
+  },
+  "metrics_page": {
+    "title": "Rastrum en cifras",
+    "meta_description": "Cifras públicas y agregadas de Rastrum: observaciones, especies, observadores, proporción de grado de investigación, países y qué tan seguido cada identificador de IA coincide con la comunidad.",
+    "lede": "Solo cifras agregadas: nada sobre ninguna persona en particular y sin ubicaciones. Si falta un valor dice «sin datos» en vez de mostrar 0.",
+    "updated": "Actualizado el {date}",
+    "no_build_data": "Esta compilación no pudo leer las cifras, así que no se muestra ninguna.",
+    "no_data": "Sin datos",
+    "observations": "Observaciones públicas",
+    "species": "Especies observadas",
+    "observers": "Observadores",
+    "research_grade": "Proporción con grado de investigación",
+    "research_grade_hint": "Observaciones cuya identificación confirmó la comunidad.",
+    "countries": "Países con observaciones",
+    "ai_title": "Precisión de la identificación con IA",
+    "ai_lede": "Qué tan seguido la primera propuesta de cada identificador, hecha antes de cualquier voto humano, coincide con el taxón que la comunidad acordó después. Solo aparecen los identificadores evaluados en al menos {min} observaciones.",
+    "ai_week": "Corte de la semana que inicia el {date}.",
+    "ai_source": "Identificador",
+    "ai_rate": "Coincide con la comunidad",
+    "ai_n": "Observaciones evaluadas",
+    "ai_not_enough": "Aún no hay datos suficientes: ningún identificador ha sido evaluado en {min} o más observaciones.",
+    "method": "Cómo se calculan",
+    "method_body": "Los conteos salen de lo que puede leer un visitante anónimo, al momento de compilar esta página. La precisión de IA sale del corte semanal de la vista ai_accuracy; consulta la página de algoritmos.",
+    "algorithms_link": "Sobre los algoritmos de Rastrum",
+    "about_link": "Todas las métricas públicas"
   }
 }

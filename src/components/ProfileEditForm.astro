@@ -197,8 +197,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   </form>
   )}
 
-  {showSecurity && (
   <!-- \u2500\u2500 Sign-in methods (issue #286) \u2500\u2500 -->
+  {showSecurity && (
   <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8" id="identity-section">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-1">
       {tr.profile.identities_heading}
@@ -226,8 +226,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   </section>
   )}
 
-  {showAI && (
   <!-- ── Pipeline de identificación ── -->
+  {showAI && (
   <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-2">
       {pip.section_title}
@@ -324,8 +324,8 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     </form>
   </dialog>
 
-  {showSecurity && (
   <!-- ── Security ── -->
+  {showSecurity && (
   <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
       {tr.auth.security}
@@ -390,16 +390,30 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 />
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { shouldShowInferredCountryBadge, buildCommunityDiscoveryPayload } from '../lib/profile-edit';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import type { UserProfile } from '../lib/types';
+  import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
 
   const form = document.getElementById('edit-form') as HTMLFormElement | null;
   const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
   const btnLabel = saveBtn?.querySelector('[data-label]') as HTMLElement | null;
   const status = document.getElementById('save-status');
   const err = document.getElementById('form-error') as HTMLParagraphElement | null;
+  // Saving sends every field, so never save a form that was not filled from
+  // the stored profile: blank fields would overwrite it.
+  let hydrated = false;
+  function blockSave() {
+    if (saveBtn) saveBtn.disabled = true;
+    if (err) {
+      err.textContent = document.documentElement.lang === 'es'
+        ? 'No se pudo cargar tu perfil. Recarga la página antes de guardar.'
+        : "Couldn't load your profile. Reload the page before saving.";
+      err.classList.remove('hidden');
+    }
+  }
 
   const ORIGINAL = btnLabel?.textContent ?? 'Save';
   const SAVING = btnLabel?.textContent?.trim() === 'Guardar' ? 'Guardando…' : 'Saving…';
@@ -460,13 +474,10 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       window.location.replace(`${window.location.pathname.startsWith('/es/') ? '/es/ingresar/' : '/en/sign-in/'}`);
       return;
     }
-    const { data: profile } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle<UserProfile>();
+    // Own row, public and private columns (get_my_profile()).
+    const profile = (await getMyProfile({ fresh: true })) as unknown as UserProfile | null;
 
-    if (!profile) return;
+    if (!profile) { blockSave(); return; }
 
     (form.elements.namedItem('username') as HTMLInputElement).value = profile.username ?? '';
     (form.elements.namedItem('display_name') as HTMLInputElement).value = profile.display_name ?? '';
@@ -484,6 +495,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     const bdayInput = form.elements.namedItem('birthday') as HTMLInputElement | null;
     if (bdayInput) bdayInput.value = (profile as unknown as Record<string,string>).birthday ?? '';
 
+    hydrated = true;
     await populateCountryOptions(supabase, profile.country_code ?? null);
 
     const inferredBadge = document.getElementById('country-inferred-badge');
@@ -507,6 +519,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!form || !saveBtn || !btnLabel) return;
+    if (!hydrated) { blockSave(); return; }
 
     err?.classList.add('hidden');
     status?.classList.add('hidden');
@@ -546,6 +559,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     if (!user) return;
 
     const { error } = await supabase.from('users').update(payload).eq('id', user.id);
+    invalidateMyProfile();
 
     saveBtn.disabled = false;
     btnLabel.textContent = ORIGINAL;
@@ -699,7 +713,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       }
     } catch (err) {
       if (pkMsg) {
-        const m = err instanceof Error ? err.message : String(err);
+        const m = errorMessage(err);
         pkMsg.textContent = (isEsLang ? 'No se pudo registrar la passkey: ' : 'Couldn’t register passkey: ') + m;
         pkMsg.className = 'text-sm text-red-600 dark:text-red-400';
         pkMsg.classList.remove('hidden');

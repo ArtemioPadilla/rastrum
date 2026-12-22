@@ -1,4 +1,6 @@
 ---
+// MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
+import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 /**
  * ExploreSpeciesView — two-tier surface for browsing the species corpus.
  *
@@ -28,8 +30,8 @@ const tr = t(lang);
 const page = tr.explore_pages.species;
 const sc = (tr as unknown as { species_card: Record<string, string> }).species_card ?? {};
 const eh = (tr as unknown as { explore_species_hero: Record<string, string> }).explore_species_hero ?? {};
-// Share route is locale-neutral: src/pages/share/obs/index.astro is the
-// only file. Building it as `/${lang}/share/obs/` 404s in production.
+// Observation links are locale-neutral (the page picks the language itself).
+// Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
 const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/species'}/`;
 ---
@@ -51,6 +53,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   data-label-nom059={page.nom059_label}
   data-label-cites={page.cites_label}
   data-label-iucn={page.iucn_label}
+  data-label-description-source={page.description_source}
   data-label-taxonomy={page.taxonomy}
   data-label-distribution={page.distribution}
   data-label-recent-photos={page.recent_photos}
@@ -197,6 +200,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       </header>
 
       <p class="es-d-description text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed"></p>
+      <p class="es-d-description-source hidden text-xs text-zinc-600 dark:text-zinc-300"></p>
 
       <section>
         <h3 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-2">
@@ -232,11 +236,11 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
 <!-- PBI 5.4 — defer MapLibre CSS off the critical path; see MapPicker.astro. -->
 <link
   rel="stylesheet"
-  href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css"
+  href={maplibreCssUrl}
   media="print"
   onload="this.media='all'; this.onload=null;"
 />
-<noscript><link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" /></noscript>
+<noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -244,6 +248,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
   import { parseChips, parseSort, buildSpeciesUrl, type ChipsState, type SortMode } from '../lib/species-filters';
   import { deriveGenus, colorForName, buildTaxonomicTree, taxonomicDepth, type TaxonNode } from '../lib/species-display';
   import { pickCardImageUrl } from '../lib/media-url';
+  import { blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
 
   type Lang = 'en' | 'es';
 
@@ -264,12 +269,19 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     is_endemic_mexico: boolean | null;
     description_es: string | null;
     description_en: string | null;
+    description_es_source_url: string | null;
+    description_en_source_url: string | null;
+    description_es_license: string | null;
+    description_en_license: string | null;
   };
 
   type ObsRow = {
     id: string;
     location_public: GeoJSON.Point | null;
     observed_at: string;
+    observer_id?: string | null;
+    content_sensitive?: boolean | null;
+    vital_status?: string | null;
     media_files: { url: string | null; thumbnail_url?: string | null; is_primary: boolean | null; media_type?: string | null; deleted_at?: string | null }[];
   };
 
@@ -1361,7 +1373,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     try {
       const { data, error } = await supabase
         .from('taxa')
-        .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, description_es, description_en')
+        .select('id, scientific_name, common_name_es, common_name_en, kingdom, phylum, class, "order", family, genus, nom059_status, cites_appendix, iucn_category, is_endemic_mexico, description_es, description_en, description_es_source_url, description_en_source_url, description_es_license, description_en_license')
         .eq('scientific_name', slug)
         .maybeSingle();
       if (error) throw error;
@@ -1423,12 +1435,32 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
       badgesEl.innerHTML = pills.join('');
     }
 
-    const description = lang === 'es'
-      ? (taxon.description_es ?? taxon.description_en ?? '')
-      : (taxon.description_en ?? taxon.description_es ?? '');
+    // The description may fall back to the other language; its attribution
+    // (Wikipedia text is CC BY-SA 4.0) must follow the text actually shown.
+    const descLang: 'es' | 'en' | null = lang === 'es'
+      ? (taxon.description_es ? 'es' : taxon.description_en ? 'en' : null)
+      : (taxon.description_en ? 'en' : taxon.description_es ? 'es' : null);
+    const description = descLang ? (taxon[`description_${descLang}`] ?? '') : '';
     if (descEl) {
       if (description) descEl.textContent = description;
       else descEl.classList.add('hidden');
+    }
+    const descSourceEl = root.querySelector('.es-d-description-source') as HTMLElement | null;
+    const sourceUrl = descLang ? taxon[`description_${descLang}_source_url`] : null;
+    const sourceLicense = descLang ? taxon[`description_${descLang}_license`] : null;
+    if (descSourceEl && description && sourceUrl && sourceLicense && /^https:\/\/[a-z-]+\.wikipedia\.org\//.test(sourceUrl)) {
+      const a = document.createElement('a');
+      a.href = sourceUrl;
+      a.rel = 'noopener noreferrer';
+      a.target = '_blank';
+      a.className = 'underline';
+      a.textContent = 'Wikipedia';
+      descSourceEl.replaceChildren(
+        document.createTextNode(`${root.dataset.labelDescriptionSource ?? 'Source:'} `),
+        a,
+        document.createTextNode(` (${sourceLicense})`),
+      );
+      descSourceEl.classList.remove('hidden');
     }
 
     if (taxonomyEl) {
@@ -1454,7 +1486,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     try {
       const { data, error } = await supabase
         .from('observations')
-        .select('id, location_public, observed_at, media_files(url, thumbnail_url, is_primary, media_type, deleted_at)')
+        .select('id, location_public, observed_at, observer_id, content_sensitive, vital_status, media_files(url, thumbnail_url, is_primary, media_type, deleted_at)')
         .eq('sync_status', 'synced')
         .eq('primary_taxon_id', taxon.id)
         .order('observed_at', { ascending: false })
@@ -1466,6 +1498,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
     }
 
     if (photosEl) {
+      const viewer = await getSensitiveViewer();
       const top = obsRows
         .filter(o => (o.media_files ?? []).some(m => m?.deleted_at == null && pickCardImageUrl(m) && (!m.media_type || m.media_type === 'photo')))
         .slice(0, 6)
@@ -1473,7 +1506,13 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
           const media = (o.media_files ?? []).filter(m => m?.deleted_at == null && (!m?.media_type || m.media_type === 'photo'));
           const pick = media.find(m => m?.is_primary && pickCardImageUrl(m)) ?? media.find(m => pickCardImageUrl(m));
           const url = pickCardImageUrl(pick) ?? '';
-          return `<li><a href="${shareBase}?id=${encodeURIComponent(o.id)}" class="block aspect-square overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800"><img src="${escapeText(url)}" alt="${escapeText(taxon!.scientific_name)}" loading="lazy" class="w-full h-full object-cover" /></a></li>`;
+          // #1221: sensitive photos get a placeholder over the link until revealed.
+          const blur = blurredOverlayHtml(o, viewer, {
+            src: url, alt: taxon!.scientific_name, imgClass: 'w-full h-full object-cover', key: o.id,
+            overlayClass: 'absolute inset-0 rounded-lg overflow-hidden',
+          });
+          const inner = blur ? blur.slot : `<img src="${escapeText(url)}" alt="${escapeText(taxon!.scientific_name)}" loading="lazy" class="w-full h-full object-cover" />`;
+          return `<li class="relative"><a href="${shareBase}?id=${encodeURIComponent(o.id)}" class="block aspect-square overflow-hidden rounded-lg bg-zinc-100 dark:bg-zinc-800">${inner}</a>${blur ? blur.overlay : ''}</li>`;
         });
       photosEl.innerHTML = top.join('');
     }
@@ -1495,7 +1534,7 @@ const indexBase = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'explore/spe
           noCoordsEl.classList.add('rounded-lg', 'border', 'border-zinc-200', 'dark:border-zinc-800', 'p-8');
         }
       } else {
-        const maplibregl = (await import('maplibre-gl')).default;
+        const maplibregl = (await import('../lib/maplibre'));
         const REMOTE_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
         const map = new maplibregl.Map({
           container: mapEl,

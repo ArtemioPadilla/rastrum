@@ -1,0 +1,8 @@
+/*
+ * Tailwind 3 entry. Injected into every page by the `tailwind-css`
+ * integration in astro.config.mjs (as @astrojs/tailwind did); processed by
+ * postcss.config.mjs (tailwindcss + autoprefixer).
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

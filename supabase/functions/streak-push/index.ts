@@ -3,9 +3,13 @@
  *
  * Spec: docs/runbooks/ux-backlog.md → ux-streak-push.
  *
- * Fires once at 19:55 local time per timezone (cron triggers at 01:55 UTC,
- * which is 19:55 America/Mexico_City UTC-6 — v1.0.x scope is single-tz).
- * For every push subscription whose owner has streak_digest_opt_in = true
+ * Body {"mode":"hourly"} (an hourly cron at :55): a push subscription is
+ * handled only in the run where its own local time (push_subscriptions.tz)
+ * is 19:xx, so every timezone gets one reminder at 19:55 local, outside
+ * the default 22–07 quiet hours. Any other body: the original once-a-day
+ * run (01:55 UTC) for every subscription. The cron switches to hourly in a
+ * follow-up, after this version is deployed: an hourly cron calling the
+ * old version would remind everyone every hour. For every push subscription whose owner has streak_digest_opt_in = true
  * and whose `user_streaks.last_qualifying_day` is exactly *yesterday*
  * (== streak alive but at risk of breaking tomorrow), send one Web Push
  * via the VAPID-authenticated transport.
@@ -22,11 +26,20 @@
  * yet. The cron continues to fire nightly; nothing breaks.
  *
  * Schedule via pg_cron — see docs/specs/infra/cron-schedules.sql
- * (`streak-push-nightly` job, 01:55 UTC).
+ * (`streak-push-nightly` job).
+ *
+ * Consent (_shared/push-consent.ts): the push.streak_reminder toggle and
+ * quiet hours from Profile → Notifications. A preference that cannot be
+ * read means no push (pref_unknown, one function_errors row per run).
  */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { countVerdict, localHour, newConsentCounts, pushVerdict, resolveTz, type ConsentRow } from '../_shared/push-consent.ts';
+
+/** Local hour (in the subscription's timezone) the reminder goes out. */
+export const STREAK_LOCAL_HOUR = 19;
 
 interface PushSub {
   id: string;
@@ -152,9 +165,27 @@ function tzYesterday(tz: string, when = new Date()): string {
 
 // ─────────────── HTTP handler ───────────────
 
-serve(async (req) => {
+/** {"mode":"hourly"} in the body selects the per-timezone schedule. */
+export async function isHourlyRun(req: Request): Promise<boolean> {
+  try {
+    const body = await req.clone().json();
+    return (body as { mode?: unknown } | null)?.mode === 'hourly';
+  } catch {
+    return false;
+  }
+}
+
+type Sender = (endpoint: string, key: CryptoKey, vapidPub: string, subject: string) => Promise<{ ok: boolean; status: number }>;
+
+export async function handler(
+  req: Request,
+  deps: { send?: Sender; now?: () => Date } = {},
+): Promise<Response> {
+  const send = deps.send ?? sendPushNoPayload;
+  const now = (deps.now ?? (() => new Date()))();
   const denied = requireCronSecret(req);
   if (denied) return denied;
+  const hourly = await isHourlyRun(req);
 
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -170,7 +201,7 @@ serve(async (req) => {
     });
   }
 
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: subs, error } = await db
     .from('push_subscriptions')
     .select('id, user_id, endpoint, p256dh, auth, tz')
@@ -189,12 +220,22 @@ serve(async (req) => {
   // Filter by user opt-in + at-risk streak. We pull the join in two
   // batched queries to keep this in service-role land.
   const userIds = Array.from(new Set(subs.map(s => s.user_id)));
-  const { data: users } = await db
+  const { data: users, error: usersErr } = await db
     .from('users')
-    .select('id, streak_digest_opt_in')
+    .select('id, streak_digest_opt_in, notification_prefs, timezone')
     .in('id', userIds)
-    .returns<{ id: string; streak_digest_opt_in: boolean | null }[]>();
+    .returns<Array<{ id: string; streak_digest_opt_in: boolean | null } & ConsentRow>>();
+  if (usersErr) {
+    // Without opt-ins and preferences nobody can be reminded: say so
+    // instead of answering 200 with sent 0.
+    await recordFunctionError('streak-push', 'users_read_failed', { severity: 'error' });
+    return new Response(JSON.stringify({ error: 'users_read_failed', sent: 0 }), {
+      status: 500, headers: { 'content-type': 'application/json' },
+    });
+  }
   const optedIn = new Set((users ?? []).filter(u => u.streak_digest_opt_in).map(u => u.id));
+  const consentRow = new Map<string, ConsentRow>((users ?? []).map(u => [u.id, u]));
+  const consent = newConsentCounts();
 
   const { data: streaks } = await db
     .from('user_streaks')
@@ -211,23 +252,21 @@ serve(async (req) => {
   let errored = 0;
 
   for (const sub of subs) {
+    if (hourly && localHour(resolveTz(sub.tz), now) !== STREAK_LOCAL_HOUR) continue;
     if (!optedIn.has(sub.user_id)) continue;
     const streak = streakByUser.get(sub.user_id);
     if (!streak || streak.days < 1) continue;
     // "1 day from breaking" == last qualifying day was yesterday in their tz.
-    if (streak.last !== tzYesterday(sub.tz)) continue;
+    if (streak.last !== tzYesterday(sub.tz, now)) continue;
     candidates++;
 
-    // Check granular notification preference (#870).
-    const { data: prefAllowed } = await db.rpc('notification_prefs_get', {
-      p_uid: sub.user_id,
-      p_channel: 'push',
-      p_trigger: 'streak_reminder',
-    });
-    if (prefAllowed === false) continue;
+    // Profile → Notifications (#870): toggle and quiet hours; fail closed.
+    const verdict = await pushVerdict(db, sub.user_id, 'streak_reminder', consentRow.get(sub.user_id), sub.tz, now);
+    countVerdict(consent, verdict);
+    if (verdict !== 'send') continue;
 
     try {
-      const r = await sendPushNoPayload(sub.endpoint, privateKey, vapidPub, vapidSubject);
+      const r = await send(sub.endpoint, privateKey, vapidPub, vapidSubject);
       if (r.ok) sent++;
       else if (r.status === 404 || r.status === 410) {
         // Subscription is gone — clean it up so we don't keep retrying.
@@ -240,7 +279,13 @@ serve(async (req) => {
     }
   }
 
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length }), {
+  if (consent.pref_unknown > 0) {
+    await recordFunctionError('streak-push', 'pref_unknown', { severity: 'warn', context: { count: consent.pref_unknown } });
+  }
+
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, ...consent }), {
     headers: { 'content-type': 'application/json' },
   });
-});
+}
+
+serve(withErrorReporting('streak-push', (req) => handler(req)));

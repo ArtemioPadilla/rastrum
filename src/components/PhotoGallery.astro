@@ -75,6 +75,9 @@ const hasMany = photos.length > 1;
     />
   </button>
 
+  {/* #1221: sensitive hero photo — placeholder with Show image + (i), sized like the hero. */}
+  <div data-photo-hero-blur class="hidden w-full aspect-[16/10] rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800"></div>
+
   <div
     data-photo-thumbs
     class:list={[
@@ -133,6 +136,7 @@ const hasMany = photos.length > 1;
       alt=""
       class="max-w-[95vw] max-h-[90vh] object-contain"
     />
+    <div data-photo-lightbox-blur class="hidden w-[min(90vw,40rem)] aspect-[4/3] rounded-lg overflow-hidden"></div>
     <button
       type="button"
       data-photo-lightbox-next
@@ -167,8 +171,12 @@ const hasMany = photos.length > 1;
   // client-side query). Owner-mode delete dispatches
   // `rastrum:photogallery-delete`; PR6's delete-photo EF wires the handler.
   import { escapeHtml as ESC } from '../lib/escape';
+  import { sensitivePlaceholderHtml, type SensitiveReason } from '../lib/sensitive-media';
+  import { getSensitiveLabels } from '../lib/sensitive-media-client';
 
-  type Photo = { id: string; url: string; thumbnail_url?: string | null; caption?: string | null };
+  // `sensitive` is set by the page only when this viewer must not see the
+  // photo yet (#1221); the image URL is then never assigned to an <img>.
+  type Photo = { id: string; url: string; thumbnail_url?: string | null; caption?: string | null; sensitive?: SensitiveReason };
 
   document.querySelectorAll<HTMLElement>('[data-photo-gallery]').forEach((root) => {
     const heroBtn = root.querySelector<HTMLButtonElement>('[data-photo-hero]');
@@ -178,7 +186,14 @@ const hasMany = photos.length > 1;
     const lb      = root.querySelector<HTMLElement>('[data-photo-lightbox]');
     const lbImg   = root.querySelector<HTMLImageElement>('[data-photo-lightbox-img]');
     const counter = root.querySelector<HTMLElement>('[data-photo-lightbox-counter]');
+    const heroBlur = root.querySelector<HTMLElement>('[data-photo-hero-blur]');
+    const lbBlur   = root.querySelector<HTMLElement>('[data-photo-lightbox-blur]');
     if (!lb || !lbImg) return;
+
+    const placeholder = (p: Photo, variant: 'full' | 'compact', imgClass: string) => sensitivePlaceholderHtml({
+      src: p.url, alt: p.caption ?? '', imgClass, reason: p.sensitive ?? 'graphic',
+      labels: getSensitiveLabels(), variant, photoId: p.id,
+    });
 
     let photos: Photo[] = [];
     let idx = 0;
@@ -204,22 +219,34 @@ const hasMany = photos.length > 1;
     function render(): void {
       const has = photos.length > 0;
       empty?.classList.toggle('hidden', has);
-      heroBtn?.classList.toggle('hidden', !has);
+      const heroHidden = has && !!photos[0].sensitive;
+      heroBtn?.classList.toggle('hidden', !has || heroHidden);
+      heroBlur?.classList.toggle('hidden', !heroHidden);
+      if (heroBlur) heroBlur.innerHTML = heroHidden ? placeholder(photos[0], 'full', 'w-full h-full') : '';
       thumbs?.classList.toggle('hidden', photos.length < 2);
-      if (has && heroImg) { heroImg.src = photos[0].url; heroImg.alt = photos[0].caption ?? ''; heroImg.dataset.photoId = photos[0].id; }
+      if (has && heroImg && !heroHidden) { heroImg.src = photos[0].url; heroImg.alt = photos[0].caption ?? ''; heroImg.dataset.photoId = photos[0].id; }
+      else if (heroImg) { heroImg.removeAttribute('src'); heroImg.alt = ''; }
       if (heroBtn && has) heroBtn.setAttribute('aria-label', fmtPhotoLabel(1, photos.length));
       if (thumbs) {
         thumbs.innerHTML = photos.slice(1).map((p, i) => {
           const src = p.thumbnail_url ?? p.url;
           const aria = fmtPhotoLabel(i + 2, photos.length);
+          if (p.sensitive) {
+            return `<button type="button" data-photo-thumb data-photo-id="${ESC(p.id)}" data-photo-index="${i + 1}" aria-label="${ESC(aria)}" class="aspect-square overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-emerald-400 transition-colors">${placeholder(p, 'compact', 'w-full h-full')}</button>`;
+          }
           return `<button type="button" data-photo-thumb data-photo-id="${ESC(p.id)}" data-photo-index="${i + 1}" aria-label="${ESC(aria)}" class="aspect-square overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800 hover:border-emerald-500 dark:hover:border-emerald-400 transition-colors"><img src="${ESC(src)}" alt="${ESC(p.caption ?? '')}" class="w-full h-full object-cover" loading="lazy" decoding="async" /></button>`;
         }).join('');
       }
     }
 
     function paint(): void {
-      lbImg!.src = photos[idx].url;
-      lbImg!.alt = photos[idx].caption ?? '';
+      const hidden = !!photos[idx].sensitive;
+      lbImg!.classList.toggle('hidden', hidden);
+      lbBlur?.classList.toggle('hidden', !hidden);
+      if (lbBlur) lbBlur.innerHTML = hidden ? placeholder(photos[idx], 'full', 'w-full h-full') : '';
+      if (hidden) lbImg!.removeAttribute('src');
+      else lbImg!.src = photos[idx].url;
+      lbImg!.alt = hidden ? '' : (photos[idx].caption ?? '');
       // Update the dialog's aria-label so screen readers announce the
       // current photo on each ←/→ keystroke. Caption appended when present.
       const base = fmtPhotoLabel(idx + 1, photos.length);
@@ -280,6 +307,19 @@ const hasMany = photos.length > 1;
       window.dispatchEvent(new CustomEvent('rastrum:photogallery-delete', {
         detail: { photoId: id, galleryId: root.dataset.galleryId ?? 'default' },
       }));
+    });
+
+    // "Show image" on one of our placeholders reveals that photo only.
+    root.addEventListener('rastrum:sensitive-reveal', (e) => {
+      const id = (e as CustomEvent<{ photoId?: string | null }>).detail?.photoId;
+      const p = photos.find((x) => x.id === id);
+      if (!p) return;
+      e.preventDefault();
+      delete p.sensitive;
+      render();
+      if (!lb.classList.contains('hidden')) { paint(); lb.querySelector<HTMLElement>('[data-photo-lightbox-close]')?.focus(); }
+      else if (photos[0] === p) heroBtn?.focus();
+      else root.querySelector<HTMLElement>(`[data-photo-thumb][data-photo-id="${CSS.escape(p.id)}"]`)?.focus();
     });
 
     photos = readInitial();

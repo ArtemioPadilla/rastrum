@@ -6,18 +6,30 @@
  *
  * Errors returned (never thrown):
  *   { error: 'unknown_tool' }   — name not in the registry
- *   { error: 'invalid_args' }   — failed validateArgs(); detail in `detail`
+ *   { error: 'invalid_args' }   — failed validateArgs(); our reason in `detail`
+ *   { error: 'auth_required' }  — a signed-in-only tool called while signed out
  *   { error: 'network' }        — supabase returned an error
  *   { error: 'offline' }        — fetch threw (network down)
+ * The database's error text never reaches the model: only these codes.
+ *
+ * Every tool but find_location is signed-in only (its RPC is not granted to
+ * anon), so signed out those are neither offered nor run.
  */
 import { getSupabase } from './supabase';
+import { errorMessage } from './error-message';
 
 export type ToolResult =
   | { ok: true; data: unknown }
   | { error: 'unknown_tool' }
   | { error: 'invalid_args'; detail: string }
-  | { error: 'network'; detail: string }
-  | { error: 'offline'; detail: string };
+  | { error: 'auth_required' }
+  | { error: 'network' }
+  | { error: 'offline' };
+
+export interface ToolContext {
+  /** Signed out, only tools whose RPC anon may execute are offered and run. */
+  signedIn: boolean;
+}
 
 export interface ToolDef {
   name: string;
@@ -26,6 +38,8 @@ export interface ToolDef {
   args_schema: Record<string, string>;
   /** Whether this tool performs write operations. Defaults to 'read'. */
   scope?: 'read' | 'write';
+  /** Anon may execute the RPC (an explicit GRANT ... TO anon in the schema). */
+  anon?: boolean;
   validateArgs(args: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; reason: string };
   run(args: Record<string, unknown>): Promise<unknown>;
 }
@@ -121,6 +135,7 @@ const findObservers: ToolDef = {
 const findLocation: ToolDef = {
   name: 'find_location',
   description: 'Search places/locations by name or slug. Returns places with observation counts and type.',
+  anon: true,
   args_schema: { p_query: 'string', p_limit: 'number — 1..50, default 5' },
   validateArgs(args) {
     if (!isObject(args)) return { ok: false, reason: 'args must be an object' };
@@ -140,31 +155,37 @@ const REGISTRY: Record<string, ToolDef> = {
   find_location:        findLocation,
 };
 
-export function listTools(): ToolDef[] {
-  return Object.values(REGISTRY);
+export function listTools(ctx?: ToolContext): ToolDef[] {
+  const all = Object.values(REGISTRY);
+  return ctx && !ctx.signedIn ? all.filter((t) => t.anon) : all;
 }
 
 /** Stringified tool catalogue suitable for inclusion in the system prompt. */
-export function toolDefinitions(): string {
+export function toolDefinitions(ctx?: ToolContext): string {
   return JSON.stringify(
-    listTools().map(t => ({ name: t.name, description: t.description, args: t.args_schema })),
+    listTools(ctx).map(t => ({ name: t.name, description: t.description, args: t.args_schema })),
     null,
     2,
   );
 }
 
-export async function runTool(call: { name: string; args: unknown }): Promise<ToolResult> {
+/** A thrown RPC failure as a bare code: never the database's text. */
+function failureCode(e: unknown): ToolResult {
+  const msg = errorMessage(e);
+  return msg.startsWith('NETWORK:') ? { error: 'network' } : { error: 'offline' };
+}
+
+export async function runTool(call: { name: string; args: unknown }, ctx?: ToolContext): Promise<ToolResult> {
   const def = REGISTRY[call.name];
   if (!def) return { error: 'unknown_tool' };
+  if (ctx && !ctx.signedIn && !def.anon) return { error: 'auth_required' };
   const v = def.validateArgs(call.args);
   if (!v.ok) return { error: 'invalid_args', detail: v.reason };
   try {
     const data = await def.run(v.value);
     return { ok: true, data };
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (msg.startsWith('NETWORK:')) return { error: 'network', detail: msg.slice(8) };
-    return { error: 'offline', detail: msg };
+    return failureCode(e);
   }
 }
 
@@ -215,8 +236,6 @@ export async function executeAction(action: ChatAction): Promise<ToolResult> {
     const data = await rpcCall('chat_update_observation_notes', { p_observation_id: observation_id, p_notes: notes });
     return { ok: true, data };
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (msg.startsWith('NETWORK:')) return { error: 'network', detail: msg.slice(8) };
-    return { error: 'offline', detail: msg };
+    return failureCode(e);
   }
 }

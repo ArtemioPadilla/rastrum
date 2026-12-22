@@ -4,14 +4,18 @@
  * system-prompt block and uses `related` pointers as tool args.
  */
 
-export type EntityKind =
-  | 'observation'
-  | 'species'
-  | 'project'
-  | 'camera_station'
-  | 'observer'
-  | 'self_profile'
-  | 'location';
+/** Every entity kind; the type, ?attach= parsing and the picker derive from it. */
+export const ENTITY_KINDS = [
+  'observation',
+  'species',
+  'project',
+  'camera_station',
+  'observer',
+  'self_profile',
+  'location',
+] as const;
+
+export type EntityKind = (typeof ENTITY_KINDS)[number];
 
 export interface EntityCard {
   kind: EntityKind;

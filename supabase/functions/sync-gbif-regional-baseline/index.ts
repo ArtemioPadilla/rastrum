@@ -13,6 +13,7 @@
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 // Countries to sync (two-letter ISO). Extend as Rastrum user-base grows.
 const COUNTRIES = ['MX', 'CR', 'CO', 'GT', 'HN', 'SV', 'NI', 'PA', 'CU', 'PE'];
@@ -27,7 +28,7 @@ const KINGDOMS = [
 const GBIF_BASE = 'https://api.gbif.org/v1';
 const RATE_LIMIT_MS = 200; // 5 req/s = 200 ms between requests
 
-serve(async (req) => {
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
@@ -94,7 +95,9 @@ serve(async (req) => {
     JSON.stringify({ upserted: totalUpserted, errors }),
     { headers: { 'content-type': 'application/json' }, status: errors.length > 0 ? 207 : 200 },
   );
-});
+}
+
+serve(withErrorReporting('sync-gbif-regional-baseline', handler));
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));

@@ -4,6 +4,7 @@
  * `upsert_project` RPC because PostgREST can't encode WKB geography
  * back from a JSON payload.
  */
+import type * as GeoJSON from 'geojson';
 import { getSupabase } from './supabase';
 
 export type ProjectVisibility = 'public' | 'private';

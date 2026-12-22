@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
 
       - name: Install dependencies
@@ -66,7 +66,7 @@ jobs:
           awk -v c="$CURRENT" -v f="$FLOOR" 'BEGIN{exit (c<f)?1:0}'
 
       - name: Setup Deno
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v1.x
 
@@ -98,10 +98,15 @@ jobs:
         # CI builds shouldn't fire capture events into prod analytics. Only
         # deploy.yml gets them. See docs/runbooks/posthog.md.
         run: npm run build
+        # These values ship in every page's JS bundle (the publishable key is
+        # public by design; RLS guards the data). The literals are fallbacks
+        # because Dependabot-triggered runs receive no Actions secrets, and an
+        # empty PUBLIC_SUPABASE_URL fails the build ("supabaseUrl is required").
+        # Keep in sync: tests/unit/ci-public-env-fallback.test.ts.
         env:
-          PUBLIC_SUPABASE_URL:       ${{ secrets.PUBLIC_SUPABASE_URL }}
-          PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY }}
-          PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL }}
+          PUBLIC_SUPABASE_URL:       ${{ secrets.PUBLIC_SUPABASE_URL || 'https://reppvlqejgoqvitturxp.supabase.co' }}
+          PUBLIC_SUPABASE_ANON_KEY:  ${{ secrets.PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_fvnpAoHKBhQc-hYMzUTXjA_qQIewXpZ' }}
+          PUBLIC_R2_MEDIA_URL:       ${{ secrets.PUBLIC_R2_MEDIA_URL || 'https://media.rastrum.org' }}
           PUBLIC_R2_TILES_URL:       ${{ secrets.PUBLIC_R2_TILES_URL }}
 
       - name: Verify search-index up to date
@@ -149,6 +154,116 @@ jobs:
           echo "_See [\`.size-limit.md\`](../blob/main/.size-limit.md) for per-route rationale and override convention._" >> $GITHUB_STEP_SUMMARY
           exit "$gate_status"
 
+  workflow-lint:
+    # actionlint blocks (a broken workflow is a silent failure waiting to
+    # happen: a typo'd expression or `needs:` only fails when the job runs).
+    # Not a required check by name; branch protection is the owner's call.
+    # zizmor (security audit) is report-only until its findings are triaged.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        # go install verifies the module against sum.golang.org, so the
+        # version pin is also an integrity pin. shellcheck ships on the image.
+        env:
+          ACTIONLINT_VERSION: v1.7.12
+          # Block on shellcheck warnings/errors; its style/info notes (21 in
+          # existing workflows on 2026-12-20) would only bury real findings.
+          SHELLCHECK_OPTS: --severity=warning
+        run: |
+          go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
+          "$(go env GOPATH)/bin/actionlint" -color
+
+      - name: zizmor (report-only)
+        continue-on-error: true
+        env:
+          ZIZMOR_VERSION: 1.33.1
+        run: |
+          set +e
+          pipx run "zizmor==${ZIZMOR_VERSION}" --format=plain .github/workflows > zizmor.txt 2>&1
+          status=$?
+          cat zizmor.txt
+          {
+            echo "## zizmor (report-only, exit ${status})"
+            echo '```'
+            tail -n 200 zizmor.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deno-check:
+    # S14: Supabase Edge Functions run on Deno 2, but CI only runs their
+    # tests with Deno 1.x and --no-check. This type-checks every function
+    # entry point (and so _shared/) with Deno 2. Not a required check.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Deno 2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
+        with:
+          deno-version: v2.x
+
+      - name: deno test kairos-fire
+        # Runs the function's own tests against a fake PostgREST (the fake
+        # rejects kinds the schema's CHECK does not allow). --no-check: type
+        # checking is the report-only step below.
+        env:
+          NO_COLOR: '1'
+        run: deno test --no-check --allow-env --allow-net --allow-read supabase/functions/kairos-fire/index.test.ts
+
+      - name: deno check supabase/functions (report-only)
+        # Report-only until the functions that fail today are fixed (lane L2
+        # owns them; list in PR #1238). Then drop continue-on-error so a new
+        # Deno 2 type error fails this job.
+        continue-on-error: true
+        env:
+          NO_COLOR: '1'
+        run: |
+          set +e
+          failed=()
+          for f in supabase/functions/*/index.ts; do
+            fn=$(basename "$(dirname "$f")")
+            case "$fn" in _*) continue ;; esac
+            if deno check --quiet "$f" > "check-$fn.log" 2>&1; then
+              echo "ok   $fn"
+            else
+              failed+=("$fn")
+              echo "::group::FAIL $fn"
+              head -n 80 "check-$fn.log"
+              echo "::endgroup::"
+            fi
+          done
+          {
+            echo "## deno check (Deno $(deno --version | head -n1 | cut -d' ' -f2))"
+            if [ "${#failed[@]}" -eq 0 ]; then
+              echo "All functions type-check."
+            else
+              echo "Failing (${#failed[@]}): ${failed[*]}"
+              for fn in "${failed[@]}"; do
+                echo "<details><summary>$fn</summary>"
+                echo; echo '```'; head -n 80 "check-$fn.log"; echo '```'
+                echo "</details>"
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::warning::deno check fails for ${#failed[@]} Edge Functions: ${failed[*]}"
+            exit 1
+          fi
+
   # TODO (v0.1 module scope): unit + RLS + e2e tests once docs/specs/infra/testing.md is implemented.
   # test:
   #   runs-on: ubuntu-latest
@@ -159,7 +274,7 @@ jobs:
   #   steps:
   #     - uses: actions/checkout@v5
   #     - uses: actions/setup-node@v5
-  #       with: { node-version: '22', cache: npm }
+  #       with: { node-version: '24', cache: npm }
   #     - run: npm ci
   #     - run: npm run lint
   #     - run: npm run test:unit -- --coverage

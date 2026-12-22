@@ -2,7 +2,6 @@
 /**
  * PlaceDetailView — client-hydrated place detail page.
  * Reads slug from the last path segment.
- * Pattern: same as ShareObsView / src/pages/share/obs/index.astro
  */
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -92,6 +91,8 @@ const { lang } = Astro.props;
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
+  import { escapeHtml } from '../lib/escape';
   import { parseLocationToGeoJSON } from '../lib/geo';
 
   const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
@@ -214,7 +215,7 @@ const { lang } = Astro.props;
   }
 
   async function initMap(place: { geometry_geojson: { coordinates: unknown }; centroid_geojson: { coordinates: [number, number] } | null }) {
-    const maplibregl = await import('maplibre-gl');
+    const maplibregl = await import('../lib/maplibre');
     const mapEl = document.getElementById('place-map')!;
     const centroid = place.centroid_geojson?.coordinates ?? [0, 0];
 
@@ -251,7 +252,7 @@ const { lang } = Astro.props;
     const supabase = getSupabase();
     const { data } = await supabase
       .from('observations')
-      .select('id, observed_at, primary_taxon_id, taxa:primary_taxon_id(scientific_name, common_name_es), media_files(url, is_primary, thumbnail_url)')
+      .select('id, observed_at, primary_taxon_id, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(scientific_name, common_name_es), media_files(url, is_primary, thumbnail_url)')
       .eq('place_id', placeId)
       .eq('sync_status', 'synced')
       .order('observed_at', { ascending: false })
@@ -267,14 +268,16 @@ const { lang } = Astro.props;
     }
 
     const obsDetailBase = lang === 'es' ? '/es/observacion/' : '/en/observation/';
+    const sensitiveViewer = await getSensitiveViewer();
     grid.innerHTML = data.map(o => {
       const media = Array.isArray(o.media_files) ? o.media_files.find((m: { is_primary: boolean }) => m.is_primary) ?? o.media_files[0] : null;
       const imgUrl = media?.thumbnail_url ?? media?.url ?? '';
       const taxon = Array.isArray(o.taxa) ? o.taxa[0] : o.taxa;
       const name = taxon?.common_name_es ?? taxon?.scientific_name ?? '—';
       return `<a href="/share/obs/?id=${o.id}" class="block rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 hover:border-emerald-400 transition-colors">
-        ${imgUrl ? `<img src="${imgUrl}" alt="${name}" class="w-full h-24 object-cover">` : '<div class="w-full h-24 bg-zinc-100 dark:bg-zinc-800"></div>'}
-        <div class="p-1.5 text-xs text-zinc-600 dark:text-zinc-400 truncate">${name}</div>
+        ${(imgUrl ? blurredImageHtml(o, sensitiveViewer, { src: imgUrl, alt: name, imgClass: 'w-full h-24', variant: 'compact' }) : null)
+          ?? (imgUrl ? `<img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(name)}" class="w-full h-24 object-cover">` : '<div class="w-full h-24 bg-zinc-100 dark:bg-zinc-800"></div>')}
+        <div class="p-1.5 text-xs text-zinc-600 dark:text-zinc-400 truncate">${escapeHtml(name)}</div>
       </a>`;
     }).join('');
   }
