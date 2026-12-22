@@ -57,7 +57,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
 <script>
   import * as maplibregl from '../lib/maplibre';
   import { Protocol } from 'pmtiles';
-  import { getSupabase } from '../lib/supabase';
+  import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { visibleObserverHandle, type ObserverPrivacy } from '../lib/observer-handle';
   import { logLoadFailure, waitForRetry } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
@@ -74,6 +75,11 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
 
   const isEs = document.documentElement.lang === 'es';
+
+  function observerOf(row: unknown): ObserverPrivacy | null {
+    const u = (row as { users?: ObserverPrivacy | ObserverPrivacy[] | null }).users;
+    return Array.isArray(u) ? u[0] ?? null : u ?? null;
+  }
   const isDark = document.documentElement.classList.contains('dark');
   const tr = (en: string, es: string): string => (isEs ? es : en);
 
@@ -242,7 +248,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
     // RLS still gates the rows.
     const fetchPoints = () => supabase
       .from('observations')
-      .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type)')
+      .select('id, location_public, obscure_level, observed_at, observer_id, content_sensitive, vital_status, taxa:primary_taxon_id(kingdom), identifications(scientific_name, is_primary), media_files(url, thumbnail_url, is_primary, media_type), users:observer_id(username, profile_public, profile_privacy)')
       .eq('sync_status', 'synced')
       .limit(500);
     let { data, error } = await fetchPoints();
@@ -253,6 +259,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
       ({ data, error } = await fetchPoints());
     }
     const sensitiveViewer = await getSensitiveViewer();
+    const viewerAuthed = !!(await getCachedUser().catch(() => null));
 
     const features: GeoJSON.Feature[] = [];
     for (const row of data ?? []) {
@@ -296,6 +303,8 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
           videoUrl,
           date: dateStr,
           observed_on: observedAt ? localDay(new Date(observedAt)) : null,
+          // For the observer filter only; the popup does not print it.
+          observer_handle: visibleObserverHandle(observerOf(row), viewerAuthed),
           observed_month: observedMonth,
           pending: false,
         },
