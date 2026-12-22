@@ -8,8 +8,8 @@
  * Mapping:
  *   photo    ← input nodes
  *   identify ← identify + merge nodes
- *   save     ← save + location nodes (location is shown only in the save-step
- *              detail popover; it does not own its own stepper visual)
+ *   save     ← save nodes (location nodes are listed in the detail popover
+ *              but do not drive the state)
  *
  * Collapse rules (preserved from the original inline implementation):
  *   - empty             → 'pending'
@@ -60,10 +60,12 @@ export function deriveSteps(nodes: PipelineNode[]): DerivedSteps {
   const saveNodes = nodes.filter((n) => n.kind === 'save');
 
   const saveNodesToShow = [...saveNodes, ...locationNodes];
+  // Saving waits for the person: a resolved (or slow) location must not make
+  // the step spin while the form is still open.
 
   return {
     photo: { state: collapseStates(inputNodes), nodes: inputNodes },
     identify: { state: nothingIdentified ? 'skipped' : collapseStates(identNodes), nodes: identNodes },
-    save: { state: collapseStates(saveNodesToShow), nodes: saveNodesToShow },
+    save: { state: collapseStates(saveNodes), nodes: saveNodesToShow },
   };
 }

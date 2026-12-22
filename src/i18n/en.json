@@ -791,6 +791,7 @@
   },
   "observe": {
     "local_fallback_sponsored": "No on-device photo model — using sponsored.",
+    "plantnet_no_match": "PlantNet only knows plants and found no match for this photo. If it is a plant, try closer to a leaf, flower or fruit. You can also save it without an ID.",
     "demo": {
       "banner_lesson": "🎓 Lesson 1 — we pre-loaded a photo so you can see how identification works.",
       "banner_completed": "✓ You did it! Now try with your own photo.",
@@ -798,7 +799,7 @@
     },
     "card": {
       "analyzing": "Identifying on your device…",
-      "saved": "saved",
+      "identified": "automatic identification",
       "best_guess": "best guess",
       "low_confidence": "low confidence",
       "improved_by_cloud": "improved by cloud",
@@ -1541,7 +1542,7 @@
       },
       {
         "name": "PlantNet",
-        "description": "Specialized AI for plant and fungi identification"
+        "description": "Specialized AI for plant identification"
       },
       {
         "name": "BirdNET",

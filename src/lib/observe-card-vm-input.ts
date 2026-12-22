@@ -34,6 +34,7 @@ export function attemptsToCardVmInput(
     const b = pool.reduce((m, a) => (a.confidence > m.confidence ? a : m));
     return {
       scientificName: b.scientific_name as string,
+      commonName: b.common_name ?? null,
       confidence: b.confidence,
       source: b.source,
       confidenceCeiling: ceilingForSource(b.source),

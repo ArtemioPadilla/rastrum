@@ -4,7 +4,7 @@ import { cardActions, type CardAction } from './observe-card-actions';
 
 export interface CardStrings {
   analyzing: string;
-  savedPrefix: string;
+  identifiedPrefix: string;
   bestGuess: string;
   lowConfidence: string;
   improvedByCloud: string;
@@ -83,28 +83,34 @@ function provenanceStrip(s: CardStrings): string {
   return `<span class="text-xs text-zinc-600 dark:text-zinc-400">${s.provenanceDevice} → ${s.provenanceCloud} → ${s.provenanceCommunity}</span>`;
 }
 
+/** Common name first when there is one; the scientific name stays italic. */
+function nameBlock(vm: CardViewModel): string {
+  const sci = esc(vm.headline);
+  if (!vm.commonName) return `<p class="font-semibold italic">${sci}</p>`;
+  const common = vm.commonName.charAt(0).toLocaleUpperCase() + vm.commonName.slice(1);
+  return `<p class="font-semibold">${esc(common)}</p>\n<p class="italic text-sm text-zinc-600 dark:text-zinc-300">${sci}</p>`;
+}
+
 function renderS0(s: CardStrings): string {
   return `<p class="text-sm text-zinc-600 dark:text-zinc-400">${s.analyzing} <span class="animate-pulse">⟳</span></p>`;
 }
 
 function renderS1a(vm: CardViewModel, s: CardStrings): string {
-  const h = esc(vm.headline);
   const sl = esc(vm.sourceLabel);
-  return `<p class="font-semibold italic">${h}</p>
-<p class="text-emerald-700 dark:text-emerald-300 text-xs">✓ ${s.savedPrefix} · ${sl} · ${traceBtn(s.viewTrace)}</p>`;
+  return `${nameBlock(vm)}
+<p class="text-emerald-700 dark:text-emerald-300 text-xs">✓ ${s.identifiedPrefix} · ${sl} · ${traceBtn(s.viewTrace)}</p>`;
 }
 
 function renderS1b(vm: CardViewModel, s: CardStrings): string {
   const h = esc(vm.headline);
-  return `<p class="font-semibold italic text-amber-700 dark:text-amber-400">¿${h}?</p>
+  return `<p class="font-semibold italic text-amber-700 dark:text-amber-400">¿${h}?</p>${vm.commonName ? `\n<p class="text-sm text-zinc-600 dark:text-zinc-300">${esc(vm.commonName)}</p>` : ''}
 <p class="text-amber-700 dark:text-amber-400 text-xs">⚠ ${s.bestGuess} · ${s.lowConfidence}</p>
 <div class="flex items-center gap-1 mt-1">${provenanceStrip(s)} ${traceBtn(s.viewTrace)}</div>`;
 }
 
 function renderS2(vm: CardViewModel, s: CardStrings): string {
-  const h = esc(vm.headline);
   const sl = esc(vm.sourceLabel);
-  return `<p class="font-semibold italic">${h}</p>
+  return `${nameBlock(vm)}
 <p class="text-emerald-700 dark:text-emerald-300 text-xs">↑ ${s.improvedByCloud} · ${sl} · ${traceBtn(s.viewTrace)}</p>`;
 }
 

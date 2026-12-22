@@ -4,7 +4,7 @@ import type { CardViewModel } from './observe-card-vm';
 
 const S: CardStrings = {
   analyzing: 'Identifying on your device…',
-  savedPrefix: 'saved',
+  identifiedPrefix: 'identified',
   bestGuess: 'best guess',
   lowConfidence: 'low confidence',
   improvedByCloud: 'improved by cloud',
@@ -51,7 +51,7 @@ describe('renderProgressiveCardHtml', () => {
     const h = renderProgressiveCardHtml(vm({ state: 'S1a', headline: 'Quercus rugosa', sourceLabel: 'plantnet · 94%' }), S);
     expect(h).toContain('Quercus rugosa');
     expect(h).toContain('plantnet · 94%');
-    expect(h).toContain('saved');
+    expect(h).toContain('identified');
     expect(h).toContain('data-card-trace');
     expect(h).toContain('emerald');
   });
@@ -98,9 +98,16 @@ describe('renderProgressiveCardHtml', () => {
     expect(h).toContain('data-card-review-ack');
     expect(h).not.toContain('data-card-action="review"');
   });
-  it('S0 and S1a render no actions row', () => {
+  it('S0 renders no actions row; S1a offers only the correction', () => {
     expect(renderProgressiveCardHtml(vm({ state: 'S0' }), S)).not.toContain('data-card-actions');
-    expect(renderProgressiveCardHtml(vm({ state: 'S1a', headline: 'X', sourceLabel: 'p · 9%' }), S)).not.toContain('data-card-actions');
+    const h = renderProgressiveCardHtml(vm({ state: 'S1a', headline: 'X', sourceLabel: 'p · 9%' }), S);
+    expect(h.match(/data-card-action="[a-z]+"/g)).toEqual(['data-card-action="other"']);
+  });
+  it('shows the common name first and keeps the scientific one; escapes both', () => {
+    const h = renderProgressiveCardHtml(vm({ state: 'S1a', headline: 'Dahlia coccinea', commonName: 'dalia <roja>', sourceLabel: 'PlantNet · 91%' }), S);
+    expect(h.indexOf('Dalia &lt;roja&gt;')).toBeGreaterThan(-1);
+    expect(h.indexOf('Dalia')).toBeLessThan(h.indexOf('Dahlia coccinea'));
+    expect(renderProgressiveCardHtml(vm({ state: 'S1b', headline: 'Dahlia coccinea', commonName: 'dalia' }), S)).toContain('dalia');
   });
   it('renders a trace panel with one entry on S1b', () => {
     const h = renderProgressiveCardHtml(vm({

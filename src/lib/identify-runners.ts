@@ -49,7 +49,8 @@ interface PlantNetMatch {
   species?: PlantNetSpecies;
 }
 
-export function makePlantNetRunner(locale: Locale): IdentifierRunner {
+/** `noMatch`: what to tell the reader when PlantNet has no answer (its own hint is English-only). */
+export function makePlantNetRunner(locale: Locale, messages: { noMatch?: string } = {}): IdentifierRunner {
   return async (file, signal) => {
     // ⚠️  Never call PlantNet directly from the browser — the API key would be
     // visible in the network panel and in the built JS bundle. Route through
@@ -89,16 +90,20 @@ export function makePlantNetRunner(locale: Locale): IdentifierRunner {
       ...(signal ? { signal } : {}),
     });
     if (error) throw error;
-    const r = data as Partial<UnifiedIdResult> & { error?: string; hint?: string; results?: PlantNetMatch[] };
+    const r = data as Partial<UnifiedIdResult> & {
+      error?: string; hint?: string; results?: PlantNetMatch[];
+      common_name_en?: string | null; common_name_es?: string | null;
+    };
     // Surface the human-readable hint, not the machine error code — the
     // cascade flattens this to the message the pipeline shows the user.
+    if (r.error === 'plantnet_no_result' && messages.noMatch) throw new Error(messages.noMatch);
     if (r.error) throw new Error(r.hint ?? r.error);
     // EF may return a normalised IDResult or raw PlantNet results
     if (r.scientific_name) {
       return {
         source: 'plantnet',
         scientific_name: r.scientific_name,
-        common_name: r.common_name ?? null,
+        common_name: r.common_name ?? (locale === 'es' ? r.common_name_es : r.common_name_en) ?? null,
         confidence: r.confidence ?? 0,
         alternates: r.alternates ?? [],
         raw: r.raw,
