@@ -5306,3 +5306,136 @@ BEGIN
   IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [material-edit-1]: %', bad; END IF;
 END $$;
 ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- karma-gates: suggesting a species and applying to be an expert need no
+-- karma (threshold 0), even for someone whose karma went below zero. A
+-- threshold an operator raises above 0 still gates. With no minimum, an
+-- applicant writes only the form's columns, has one pending application at
+-- a time and at most 3 in 30 days.
+-- policy:public.identifications.id_validator_insert
+-- policy:public.expert_applications.expert_apps_insert_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg-owner@example.test'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg-neg@example.test'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg-busy@example.test'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg-some@example.test'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg-zero@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg_owner'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg_neg'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg_busy'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg_some'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg_zero')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET karma_total = -5 WHERE id = 'a4000000-0000-0000-0000-0000000000b2';
+  UPDATE public.users SET karma_total = 20 WHERE id = 'a4000000-0000-0000-0000-0000000000d4';
+  UPDATE public.users SET karma_total = 0  WHERE id IN ('a4000000-0000-0000-0000-0000000000c3', 'a4000000-0000-0000-0000-0000000000e5');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- kg_busy was turned down three times this month.
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, status, created_at)
+  SELECT 'a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Earlier try', 'rejected', now() - make_interval(days => g)
+    FROM generate_series(1, 3) g;
+
+  SELECT count(*) INTO n FROM public.karma_thresholds
+   WHERE privilege IN ('validation_suggest', 'expert_application') AND min_karma = 0;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL [karma-gates]: % of the 2 thresholds are 0', n; END IF;
+END $$;
+
+-- Below zero karma: may still suggest and apply, once, and only as an applicant.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  st text;
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+          'a4000000-0000-0000-0000-0000000000b2', now());
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials, status, reviewer_id, reviewed_at)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Self-approved', 'approved',
+            'a4000000-0000-0000-0000-0000000000a1', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: an applicant wrote the review columns';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, institution, orcid)
+  VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Field ornithologist', 'UNAM', '0000-0002-1825-0097');
+  SELECT status INTO st FROM public.expert_applications WHERE user_id = 'a4000000-0000-0000-0000-0000000000b2';
+  IF st IS DISTINCT FROM 'pending' THEN RAISE EXCEPTION 'FAIL [karma-gates]: new application is %, expected pending', st; END IF;
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Fungi'], 'A second one');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a second pending application was accepted';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+END $$;
+
+-- Three this month already: refused.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Fourth try');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a fourth application in 30 days was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Signed out: neither.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Signed out');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor applied';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+    VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+            'a4000000-0000-0000-0000-0000000000e5', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor suggested';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An operator raises the expert threshold to 10: 0 karma is refused, 20 is not.
+UPDATE public.karma_thresholds SET min_karma = 10 WHERE privilege = 'expert_application';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000e5';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Below a raised threshold');
+    RAISE EXCEPTION 'FAIL [karma-gates]: applied below a raised threshold';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000d4';
+DO $$
+BEGIN
+  INSERT INTO public.expert_applications (user_id, taxa, credentials)
+  VALUES ('a4000000-0000-0000-0000-0000000000d4', ARRAY['Aves'], 'Above a raised threshold');
+END $$;
+ROLLBACK;

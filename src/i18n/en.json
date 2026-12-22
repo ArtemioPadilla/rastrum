@@ -2434,7 +2434,11 @@
       "type_community": "Community",
       "prev": "Previous",
       "next": "Next",
-      "page_of": "Page {page} of {total}"
+      "page_of": "Page {page} of {total}",
+      "credit": {
+        "lead": "Outlines of Mexico's federal protected areas:",
+        "source": "CONANP, open data"
+      }
     },
     "species_profile": {
       "page_title": "{name} — Rastrum",

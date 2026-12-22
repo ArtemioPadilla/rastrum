@@ -2434,7 +2434,11 @@
       "type_community": "Comunitario",
       "prev": "Anterior",
       "next": "Siguiente",
-      "page_of": "Página {page} de {total}"
+      "page_of": "Página {page} de {total}",
+      "credit": {
+        "lead": "Límites de las áreas naturales protegidas federales:",
+        "source": "CONANP, datos abiertos"
+      }
     },
     "species_profile": {
       "page_title": "{name} — Rastrum",

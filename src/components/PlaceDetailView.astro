@@ -6,9 +6,11 @@
 import LoadError from './LoadError.astro';
 // MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
 import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
+import { t } from '../i18n/utils';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
+const credit = t(lang).explore_pages.places.credit;
 ---
 <div id="place-detail-root">
   <!-- Loading state -->
@@ -59,6 +61,7 @@ const { lang } = Astro.props;
 
     <!-- Map -->
     <div id="place-map" class="rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800" style="height:min(50vh,360px)"></div>
+    <p id="place-credit" class="hidden text-xs text-zinc-600 dark:text-zinc-300">{credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{credit.source}</a></p>
 
     <!-- Tabs -->
     <div>
@@ -108,7 +111,7 @@ const { lang } = Astro.props;
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { escapeHtml } from '../lib/escape';
-  import { parseLocationToGeoJSON } from '../lib/geo';
+  import { geometryBounds, parseLocationToGeoJSON } from '../lib/geo';
 
   const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
 
@@ -120,7 +123,7 @@ const { lang } = Astro.props;
     tab_recent: 'Recientes', tab_species: 'Especies',
     tab_observers: 'Observadores', tab_nearby: 'Cerca',
     type: { protected_area: 'Área Protegida', h3_cell: 'Zona H3', custom: 'Lugar Custom', community: 'Comunitario' },
-    source: { wdpa: 'WDPA', user: 'Usuario', auto_h3: 'Auto', nominatim: 'OSM' },
+    source: { conanp: 'CONANP', wdpa: 'WDPA', user: 'Usuario', auto_h3: 'Auto', nominatim: 'OSM' },
     no_obs: 'Sin observaciones aún.', no_species: 'Sin especies identificadas.',
     obs_label: (n: number) => `${n} obs`,
   } : {
@@ -130,7 +133,7 @@ const { lang } = Astro.props;
     tab_recent: 'Recent', tab_species: 'Species',
     tab_observers: 'Observers', tab_nearby: 'Nearby',
     type: { protected_area: 'Protected Area', h3_cell: 'H3 Zone', custom: 'Custom Place', community: 'Community' },
-    source: { wdpa: 'WDPA', user: 'User', auto_h3: 'Auto', nominatim: 'OSM' },
+    source: { conanp: 'CONANP', wdpa: 'WDPA', user: 'User', auto_h3: 'Auto', nominatim: 'OSM' },
     no_obs: 'No observations yet.', no_species: 'No species identified.',
     obs_label: (n: number) => `${n} obs`,
   };
@@ -182,6 +185,8 @@ const { lang } = Astro.props;
 
     const sourceBadge = document.getElementById('place-source-badge')!;
     sourceBadge.textContent = tr.source[place.source as keyof typeof tr.source] ?? place.source;
+
+    document.getElementById('place-credit')!.classList.toggle('hidden', place.source !== 'conanp');
 
     document.getElementById('place-name')!.textContent = place.name;
 
@@ -262,16 +267,8 @@ const { lang } = Astro.props;
       map.addLayer({ id: 'place-fill', type: 'fill', source: 'place-boundary', paint: { 'fill-color': '#10b981', 'fill-opacity': 0.15 } });
       map.addLayer({ id: 'place-outline', type: 'line', source: 'place-boundary', paint: { 'line-color': '#059669', 'line-width': 2 } });
 
-      // Fit to bounds
-      try {
-        const bounds = new maplibregl.LngLatBounds();
-        const coords = (place.geometry_geojson as { coordinates: [number, number][][] }).coordinates;
-        if (Array.isArray(coords)) {
-          const flat = coords.flat(Infinity) as [number, number][];
-          flat.forEach((c: [number, number]) => bounds.extend(c));
-          map.fitBounds(bounds, { padding: 40, maxZoom: 13 });
-        }
-      } catch { /* non-fatal */ }
+      const bounds = geometryBounds(place.geometry_geojson);
+      if (bounds) map.fitBounds(bounds, { padding: 40, maxZoom: 13, animate: false });
     });
   }
 

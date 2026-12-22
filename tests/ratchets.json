@@ -3,7 +3,7 @@
   "ratchets": {
     "coverage-lines": {
       "better": "higher",
-      "value": 56,
+      "value": 60,
       "margin": 2,
       "step": 1,
       "slack": 1,

@@ -1,7 +1,8 @@
 /**
  * Expert applications end to end, against a mocked backend:
- *   - below the karma minimum the form explains the requirement instead of
- *     failing on the insert policy;
+ *   - applying needs no karma by default; if an operator raises the
+ *     minimum, a user below it sees the requirement instead of failing on
+ *     the insert policy;
  *   - an eligible user submits and sees the pending state;
  *   - the console Experts tab approves and rejects through the admin Edge
  *     Function (the browser cannot write the application or users.is_expert).
@@ -20,15 +21,15 @@ async function signedIn(page: Page) {
   await page.route('**/auth/v1/user*', (r) => json(r, { id: ME, aud: 'authenticated', role: 'authenticated', email: 'e2e@rastrum.test' }));
 }
 
-test('below the karma minimum the form explains the requirement (en)', async ({ authedPage: page }) => {
+test('below a raised karma minimum the form explains the requirement (en)', async ({ authedPage: page }) => {
   await signedIn(page);
   await page.route('**/rest/v1/users*', (r) => json(r, { is_expert: false, karma_total: 78 }));
   await page.route('**/rest/v1/expert_applications*', (r) => json(r, null));
   await page.route('**/rest/v1/rpc/has_karma_privilege*', (r) => json(r, false));
-  await page.route('**/rest/v1/karma_thresholds*', (r) => json(r, { min_karma: 1000 }));
+  await page.route('**/rest/v1/karma_thresholds*', (r) => json(r, { min_karma: 100 }));
   await page.goto('/en/profile/expert-apply/');
   await expect(page.locator('#expert-karma')).toBeVisible();
-  await expect(page.locator('#expert-karma-text')).toHaveText(/1000 karma; you have 78/);
+  await expect(page.locator('#expert-karma-text')).toHaveText(/100 karma; you have 78/);
   await expect(page.locator('#expert-form')).toBeHidden();
 });
 

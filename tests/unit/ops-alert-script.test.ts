@@ -267,7 +267,7 @@ describe('ops-alert watched list', () => {
     // be re-run: its jobs are SELECT-only queries (scripts/sql/heartbeat-*),
     // GET/OPTIONS probes and RDAP lookups, and a real failure fails again
     // on the re-run, so the alert is delayed by one attempt, never lost.
-    expect(safe.filter((s) => /deploy|db-apply|vision|wdpa|enrich/i.test(s))).toEqual([]);
+    expect(safe.filter((s) => /deploy|db-apply|vision|protected areas|enrich/i.test(s))).toEqual([]);
   });
 
   it('the runbook names the same re-run-safe workflows as the script', () => {

@@ -78,7 +78,6 @@ public.community_themes.community_themes_self_read  # justification: initial see
 public.dwc_export_log.dwc_export_log_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.dwc_export_log.dwc_export_log_service_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.events.events_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.expert_applications.expert_apps_insert_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.expert_applications.expert_apps_read_admin  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.expert_applications.expert_apps_read_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.featured_observers.featured_observers_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
