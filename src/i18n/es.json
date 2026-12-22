@@ -4340,16 +4340,6 @@
     "footer_suffix": "· rastrum.org",
     "title_suffix": "— Guía de campo | Rastrum"
   },
-  "pit_landing": {
-    "meta_title_detail": "Rastrum — Punto de Información Territorial",
-    "meta_description_detail": "Has llegado a un Punto de Información Territorial de Rastrum. Registra aquí tu observación de biodiversidad.",
-    "meta_title_index": "Rastrum — Puntos de Información Territorial",
-    "meta_description_index": "Los Puntos de Información Territorial (PITs) son hitos con códigos QR escaneables que permiten a los visitantes registrar observaciones de biodiversidad en el lugar.",
-    "not_found": "PIT no encontrado.",
-    "back_to_explore": "Explorar Rastrum",
-    "no_slug_heading": "Ningún PIT especificado",
-    "no_slug_body": "Abre esta página escaneando el código QR de un PIT, o elige uno desde la página Explorar."
-  },
   "user_list_detail": {
     "loading": "Cargando…",
     "not_found": "Lista no encontrada.",

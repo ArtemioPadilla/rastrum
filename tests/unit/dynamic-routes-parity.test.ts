@@ -34,11 +34,6 @@ const PAGE_PAIRS: Array<{ en: string[]; es: string[]; description: string }> = [
     es: ['src/pages/es/explorar/senderos/guia-de-campo/index.astro',
          'src/pages/es/explorar/senderos/guia-de-campo.astro'] },
 
-  // PITs (Agent B)
-  { description: 'pits landing',
-    en: ['src/pages/en/explore/pits/index.astro'],
-    es: ['src/pages/es/explorar/pits/index.astro'] },
-
   // Species (Agent C) — flat `species.astro` and directory `species/index.astro` both valid
   { description: 'species list/detail (merged)',
     en: ['src/pages/en/explore/species/index.astro',
