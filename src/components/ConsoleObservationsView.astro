@@ -6,6 +6,7 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -56,6 +57,7 @@ const tr = t(lang);
         placeholder={tr.console.obs_filter_owner}
         class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
       />
+      <p id="obs-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-[320px_1fr] gap-4 h-[calc(100vh-220px)]">
@@ -162,9 +164,9 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { findMemberIds, memberNames, MIN_SEARCH } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { logLoadFailure } from '../lib/load-error';
-  import { ilikeAny } from '../lib/postgrest-search';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState, applyFilterStateToForm } from '../lib/console-filter-state';
@@ -244,6 +246,7 @@ const tr = t(lang);
 
   async function loadObs() {
     hide('obs-error');
+    hide('obs-search-hint');
     hide('obs-list-empty');
     hide('obs-list');
     show('obs-list-loading');
@@ -252,7 +255,7 @@ const tr = t(lang);
 
     let query = supabase
       .from('observations')
-      .select('id, observer_id, observed_at, primary_taxon_id, obscure_level, location_obscured, hidden, hidden_reason, hidden_at, hidden_by, sync_status, created_at, license, taxa!primary_taxon_id(scientific_name), users!observer_id(username, display_name, observer_license)')
+      .select('id, observer_id, observed_at, primary_taxon_id, obscure_level, location_obscured, hidden, hidden_reason, hidden_at, hidden_by, sync_status, created_at, license, taxa!primary_taxon_id(scientific_name), users!observer_id(username, observer_license)')
       .order('created_at', { ascending: false })
       .limit(50);
 
@@ -264,24 +267,25 @@ const tr = t(lang);
     if (hiddenVal === 'true') query = query.eq('hidden', true);
     if (hiddenVal === 'false') query = query.eq('hidden', false);
     if (owner) {
-      // Filter via users subquery — approximate with a join search
-      const ownerFilter = ilikeAny(['username', 'display_name'], owner);
-      const { data: matchedUsers, error: ownerError } = ownerFilter
-        ? await supabase.from('users').select('id').or(ownerFilter).limit(20)
-        : { data: [], error: null };
-      // A failed search is not "no observations".
-      if (ownerError) {
-        hide('obs-list-loading');
-        showObsError('observations owner search', ownerError);
-        return;
+      // By username or name (find_members(): names follow each person's
+      // setting; console staff see them all). Too short a text does not
+      // filter: the hint says so.
+      let ids: string[] | null = null;
+      if (owner.trim().length >= MIN_SEARCH) {
+        try { ids = await findMemberIds(owner.trim(), 20); } catch (e) {
+          hide('obs-list-loading');
+          showObsError('observations owner search', e);
+          return;
+        }
+      } else {
+        show('obs-search-hint');
       }
-      const ids = (matchedUsers ?? []).map((u: { id: string }) => u.id);
-      if (ids.length === 0) {
+      if (ids && ids.length === 0) {
         hide('obs-list-loading');
         show('obs-list-empty');
         return;
       }
-      query = query.in('observer_id', ids);
+      if (ids) query = query.in('observer_id', ids);
     }
 
     const { data, error } = await query;
@@ -293,6 +297,8 @@ const tr = t(lang);
     }
 
     allObs = (data ?? []) as unknown as ObsRow[];
+    const observerNames = await memberNames(allObs.map((o) => o.observer_id));
+    for (const o of allObs) if (o.users) o.users.display_name = observerNames.get(o.observer_id) ?? null;
     if (license) allObs = allObs.filter((o) => effectiveLicense(o) === license);
     if (allObs.length === 0) { show('obs-list-empty'); return; }
     renderList();
@@ -489,13 +495,13 @@ const tr = t(lang);
       const obscureEl = document.getElementById('obs-filter-obscure') as HTMLSelectElement | null;
       const licenseEl = document.getElementById('obs-filter-license') as HTMLSelectElement | null;
       const hiddenEl = document.getElementById('obs-filter-hidden') as HTMLSelectElement | null;
-      const ownerEl = document.getElementById('obs-filter-owner') as HTMLInputElement | null;
       writeFilterState({
         status: statusEl?.value ?? '',
         obscure: obscureEl?.value ?? '',
         license: licenseEl?.value ?? '',
         hidden: hiddenEl?.value ?? '',
-        q: ownerEl?.value ?? '',
+        // Not the owner search: it can be someone's name, and the address
+        // bar ends up in the browser's history.
       });
       loadObs();
     }, 300);
