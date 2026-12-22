@@ -6,12 +6,15 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  applyLocalName, assignSlugs, isIndexable, matchInatTaxon, noindexSpeciesPaths, observeSpeciesQuery, parseNom059,
-  pickVernacular, sameSpanishName, slugify, speciesGroup, speciesPairs, speciesPath, tidySpanishName,
-  type SpeciesEntry, type SpeciesSnapshot,
+  applyLocalName, assignSlugs, isIndexable, matchInatTaxon, noindexSpeciesPaths, observeSpeciesQuery, openPhoto, parseNom059,
+  peakMonths, PHOTO_LICENCES, photoFile, pickObservationPhoto, pickTaxonPhoto, pickVernacular, relatedSpecies, sameSpanishName,
+  slugify, speciesGroup, speciesPairs, speciesPath, summarizeRecords, tidySpanishName,
+  type InatPhoto, type SpeciesEntry, type SpeciesSnapshot,
 } from '../../scripts/lib/species-snapshot';
 import raw from '../../src/data/species-mx.json';
 import { parseSuggestedSpecies } from '../../src/lib/observe-species-param';
+import { speciesDescription } from '../../src/data/species';
+import { t } from '../../src/i18n/utils';
 import { foldForSearch } from '../../src/lib/species-guide-filter';
 
 const snapshot = raw as unknown as SpeciesSnapshot;
@@ -134,6 +137,21 @@ describe('species page helpers', () => {
     expect(parseSuggestedSpecies('?species=Puma+concolor&name=Entra+a+x.com')).toEqual({ scientificName: 'Puma concolor', commonName: null });
   });
 
+  it('the description names only what the page has', () => {
+    const of = (slug: string, lang: 'en' | 'es') =>
+      speciesDescription(lang, snapshot.species.find((s) => s.slug === slug)!, t(lang).species_page as Record<string, string>);
+    expect(of('panthera-onca', 'es')).toMatch(/^Jaguar \(Panthera onca\) en México: foto, meses y estados con más registros y clasificación \(familia Felidae\)\. [\d,]+ registros en GBIF\.$/);
+    expect(of('panthera-onca', 'en')).toMatch(/^Jaguar \(Panthera onca\) in Mexico: photo, the months and states with the most records, and classification/);
+    for (const s of snapshot.species) {
+      for (const lang of ['en', 'es'] as const) {
+        const d = of(s.slug, lang);
+        expect(d, d).not.toMatch(/[{}]|undefined/);
+        expect(/\b(foto|photo)\b/.test(d.split(': ')[1]), d).toBe(Boolean(s.photo));
+        expect(/meses|months/.test(d), d).toBe(Boolean(s.records));
+      }
+    }
+  });
+
   it('searches without accents or case', () => {
     expect(foldForSearch('  Águila   Real ')).toBe('aguila real');
   });
@@ -196,5 +214,104 @@ describe('committed snapshot (src/data/species-mx.json)', () => {
       expect(speciesPath('en', s.slug)).toBe(`/en/species/${s.slug}/`);
       expect(speciesPath('es', s.slug)).toBe(`/es/especies/${s.slug}/`);
     }
+  });
+});
+
+describe('species photos', () => {
+  const ok: InatPhoto = {
+    id: 157098031, license_code: 'cc-by', url: 'https://inaturalist-open-data.s3.amazonaws.com/photos/157098031/square.jpg',
+    attribution_name: 'Jeff Bartlett', native_page_url: null, original_dimensions: { width: 2048, height: 1365 },
+  };
+
+  it('takes a photo its author uploaded under an open licence', () => {
+    expect(openPhoto(ok)).toEqual({ id: 157098031, ext: 'jpg', w: 2048, h: 1365, by: 'Jeff Bartlett', licence: 'cc-by' });
+  });
+
+  it('refuses any other licence, imported photos, and photos without a credit or a usable size', () => {
+    for (const license_code of [null, undefined, '', 'cc-by-nc', 'cc-by-nd', 'cc-by-nc-sa', 'toString']) {
+      expect(openPhoto({ ...ok, license_code }), String(license_code)).toBeNull();
+    }
+    expect(openPhoto({ ...ok, native_page_url: 'http://commons.wikimedia.org/wiki/File:X.jpg' })).toBeNull();
+    expect(openPhoto({ ...ok, attribution_name: null })).toBeNull();
+    expect(openPhoto({ ...ok, url: 'https://static.inaturalist.org/photos/157098031/square.jpg' })).toBeNull();
+    expect(openPhoto({ ...ok, original_dimensions: { width: 800, height: 300 } })).toBeNull();
+    expect(openPhoto({ ...ok, original_dimensions: null })).toBeNull();
+  });
+
+  it('keeps the curators\' order, then the observations\' order', () => {
+    const second = { ...ok, id: 2, url: 'https://inaturalist-open-data.s3.amazonaws.com/photos/2/square.jpeg' };
+    const taxon = { id: 1, name: 'x', taxon_photos: [{ photo: { ...ok, license_code: 'cc-by-nc' } }, { photo: second }, { photo: ok }] };
+    expect(pickTaxonPhoto(taxon)).toMatchObject({ id: 2, ext: 'jpeg' });
+    expect(pickTaxonPhoto(null)).toBeNull();
+    const noName = { ...ok, attribution_name: undefined };
+    expect(pickObservationPhoto([{ photos: [] }, { photos: [noName], user: { login: 'ana', name: '' } }])?.by).toBe('ana');
+  });
+
+  it('gives the size the file really has', () => {
+    const p = openPhoto(ok)!;
+    expect(photoFile(p, 'medium')).toEqual({ url: 'https://inaturalist-open-data.s3.amazonaws.com/photos/157098031/medium.jpg', width: 500, height: 333 });
+    expect(photoFile({ ...p, w: 450, h: 400 }, 'medium')).toMatchObject({ width: 450, height: 400 });
+  });
+});
+
+describe('records per month and state', () => {
+  const names = new Map([['MEX.17_1', 'Morelos'], ['MEX.20_1', 'Oaxaca']]);
+
+  it('reads both facets and leaves out points across the border', () => {
+    expect(summarizeRecords([
+      { field: 'MONTH', counts: [{ name: '8', count: 7 }, { name: '1', count: 2 }] },
+      { field: 'GADM_LEVEL_1_GID', counts: [{ name: 'USA.44_1', count: 9 }, { name: 'MEX.20_1', count: 3 }, { name: 'MEX.17_1', count: 5 }] },
+    ], names)).toEqual({ months: [2, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0], states: [['Morelos', 5], ['Oaxaca', 3]], stateCount: 2 });
+    expect(summarizeRecords([], names)).toBeNull();
+  });
+
+  it('names a season only when three months stand out', () => {
+    expect(peakMonths([10, 9, 10, 9, 10, 9, 10, 9, 10, 9, 10, 9])).toBeNull();
+    expect(peakMonths([1, 1, 1, 0, 0, 0, 0, 9, 9, 9, 0, 0])).toBeNull();
+    expect(peakMonths([0, 0, 0, 0, 0, 0, 10, 90, 80, 70, 0, 0])).toEqual([7, 8, 9]);
+  });
+
+  it('lists a winter season from its first month', () => {
+    expect(peakMonths([90, 5, 5, 5, 5, 5, 5, 5, 5, 5, 60, 80])).toEqual([10, 11, 0]);
+    expect(peakMonths([90, 60, 5, 5, 5, 5, 5, 5, 5, 5, 5, 80])).toEqual([11, 0, 1]);
+  });
+});
+
+describe('relatedSpecies', () => {
+  it('lists the same family, same genus first, never the species itself', () => {
+    const s = (key: number, genus: string, family: string | null, occurrences: number): SpeciesEntry =>
+      ({ ...entry(`s${key}`, null, null), key, genus, family, occurrences });
+    const all = [s(1, 'A', 'F', 1), s(2, 'B', 'F', 99), s(3, 'A', 'F', 5), s(4, 'A', 'G', 500)];
+    expect(relatedSpecies(all[0], all).map((x) => x.key)).toEqual([3, 2]);
+    expect(relatedSpecies(all[0], all, 1).map((x) => x.key)).toEqual([3]);
+    expect(relatedSpecies({ ...all[0], family: null }, all)).toEqual([]);
+  });
+});
+
+describe('details in the committed snapshot', () => {
+  it('every photo is one we may show, with its credit', () => {
+    const photos = snapshot.species.flatMap((s) => (s.photo ? [s.photo] : []));
+    expect(photos.length).toBeGreaterThan(snapshot.species.length * 0.8);
+    for (const p of photos) {
+      expect(Object.keys(PHOTO_LICENCES)).toContain(p.licence);
+      expect(p.by.trim()).not.toBe('');
+      expect(p.ext).toMatch(/^(jpe?g|png)$/i);
+    }
+  });
+
+  it('months and states are complete', () => {
+    const states = new Set<string>();
+    const without: string[] = [];
+    for (const { slug, records } of snapshot.species) {
+      // GBIF holds no dated record with a state for a crop or two.
+      if (!records) { without.push(slug); continue; }
+      expect(records.months, slug).toHaveLength(12);
+      expect(records.stateCount, slug).toBeGreaterThanOrEqual(records.states.length);
+      for (const [name] of records.states) states.add(name);
+    }
+    expect(without.length, without.join(' ')).toBeLessThanOrEqual(snapshot.species.length * 0.01);
+    expect(states.size).toBeLessThanOrEqual(32);
+    expect(states).toContain('Ciudad de México');
+    expect(states).not.toContain('Distrito Federal');
   });
 });

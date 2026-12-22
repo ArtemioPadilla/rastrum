@@ -61,6 +61,8 @@
 --   v16 (2026-12-22): added 'research-grade-recheck-daily' (04:41 UTC), plain
 --                     SQL: promotions held back by the validator account-age
 --                     bar happen once the account comes of age.
+--   v17 (2026-12-22): added 'enrich-environment-nightly' (02:47 UTC): moon and
+--                     weather for up to 50 observations still missing them.
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -250,6 +252,22 @@ BEGIN
       timeout_milliseconds := 120000
     );
   $body$, v_base || '/kairos-fire'));
+
+  -- 13b. enrich-environment-nightly — 02:47 UTC
+  --     Fills moon and weather for up to 50 synced observations still
+  --     missing them (one Open-Meteo request per coarse cell and date).
+  --     Rows that keep failing drop out after 5 attempts
+  --     (environment_enrichment_attempts). 502 when Open-Meteo is down.
+  PERFORM cron.unschedule('enrich-environment-nightly')
+    FROM cron.job WHERE jobname = 'enrich-environment-nightly';
+  PERFORM cron.schedule('enrich-environment-nightly', '47 2 * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{"batch":true}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/enrich-environment'));
 
   -- 14. recompute-taxa-cache-nightly — 03:20 UTC (#803)
   --     Rebuilds probable_taxa_cache per geohash5 cell via the

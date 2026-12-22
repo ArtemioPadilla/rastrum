@@ -133,6 +133,7 @@ describe('early narrowing lists equal the late grants', () => {
 
 // Late narrowings where RLS already prevents harm during the window.
 const RLS_GATED: Record<string, string> = {
+  environment_enrichment_attempts: 'RLS on with no client policy: every client read and write is denied',
   pool_donation_awards: 'RLS on with no client policy: every client read and write is denied',
   ai_accuracy_weekly: 'RLS on with no client policy: every client read and write is denied',
   probable_taxa_cache: 'only writes are narrowed, and RLS has no write policy',
@@ -141,6 +142,7 @@ const RLS_GATED: Record<string, string> = {
   community_observers_with_centroid: 'security_invoker view; centroid_geog is gated early by the users block',
   moderator_trust_scores: 'security_invoker view over role-gated tables',
   nom059_species: 'public read is intended (an official list): revoked then SELECT re-granted; RLS has no write policy',
+  taxon_traits_curated: 'RLS on with no client policy: every client read and write is denied',
 };
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {

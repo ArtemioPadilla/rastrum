@@ -20,14 +20,14 @@ enabled = true
 # .github/workflows/deploy-functions.yml or the deploy re-enables it.
 verify_jwt = false
 
-# enrich-environment is NOT cron-only — it is invoked from the sync pipeline
-# with a real user JWT, so Edge-layer JWT verification stays on. The handler
-# additionally self-gates in-code: the JWT's user must own the observation,
-# or the caller must present X-Cron-Secret (the cron path only becomes
-# reachable if this flag is ever flipped to false — pg_cron sends no bearer).
+# enrich-environment serves two callers: the sync pipeline (a user JWT, which
+# the handler verifies itself with auth.getUser and checks owns the
+# observation) and the nightly pg_cron batch (X-Cron-Secret, no bearer).
+# Edge-layer verify_jwt would 401 the cron call before the code runs, so it
+# is off here and in OTHER_NO_JWT in deploy-functions.yml.
 [functions.enrich-environment]
 enabled = true
-verify_jwt = true
+verify_jwt = false
 
 # Cron-only functions self-gate on X-Cron-Secret via _shared/cron-auth.ts
 # (requireCronSecret). pg_cron calls them with no Authorization bearer, so
