@@ -7,7 +7,6 @@
   "src/components/SignInForm.astro": 6,
   "src/components/SponsoredByView.astro": 3,
   "src/components/SponsoringView.astro": 14,
-  "src/components/ValidationQueueView.astro": 1,
   "src/pages/en/profile/tokens.astro": 1,
   "src/pages/es/perfil/tokens.astro": 1
 }
