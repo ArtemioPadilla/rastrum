@@ -156,6 +156,8 @@ const weathers = WEATHERS;
     <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
       {isEs ? "Últimos detalles" : "Almost done"}
     </h2>
+    <!-- One technical, EXIF-only compliment for the first photo (#733). -->
+    <p id="obs2-photo-praise" role="status" class="hidden text-sm text-emerald-800 dark:text-emerald-300"></p>
 
     <!-- Identification result card -->
     <div id="obs2-id-card" class="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-4">
@@ -842,6 +844,7 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
     file: ev.detail.edited,
     blobUrl: URL.createObjectURL(ev.detail.edited),
   };
+  void showPhotoPraise(pipelineState.files);
   // If pipeline already ran, re-run with the edited photo
   if (pipelineState.status === 'done' || pipelineState.status === 'failed') {
     pipelineState.status = 'processing';
@@ -858,6 +861,31 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
   }
 });
 
+// ── Photo praise (#733) ────────────────────────────────────────────────────
+// One honest line for the first photo, from its EXIF camera settings only.
+// No EXIF, or nothing worth saying: the line stays hidden. Loaded lazily so
+// the page does not carry the EXIF reader until a photo arrives.
+const praiseEl = document.getElementById('obs2-photo-praise');
+let praiseRun = 0;
+function hidePhotoPraise(): void {
+  praiseRun++;
+  praiseEl?.classList.add('hidden');
+}
+async function showPhotoPraise(files: PipelineFile[]): Promise<void> {
+  hidePhotoPraise();
+  const run = praiseRun;
+  const first = files.find((f) => f.kind === 'photo');
+  if (!praiseEl || !first) return;
+  try {
+    const [{ parse }, { pickPraise }] = await Promise.all([import('exifr'), import('../lib/photo-praise')]);
+    const key = pickPraise(await parse(first.file, { tiff: true, exif: true }) as Record<string, unknown> | undefined);
+    const label = key ? tr.upload.praise[key] : '';
+    if (run !== praiseRun || !label) return;
+    praiseEl.textContent = label;
+    praiseEl.classList.remove('hidden');
+  } catch { /* unreadable EXIF: say nothing */ }
+}
+
 document.addEventListener('rastrum:files-dropped', async (e: Event) => {
   const ev = e as CustomEvent<{ files: File[] }>;
   const files: File[] = ev.detail.files;
@@ -869,6 +897,7 @@ document.addEventListener('rastrum:files-dropped', async (e: Event) => {
     kind: triageFile(f),
     blobUrl: URL.createObjectURL(f),
   }));
+  void showPhotoPraise(pipelineFiles);
 
   // Detect available runners
   const runners = await detectRunners();
@@ -1606,6 +1635,7 @@ postForm?.addEventListener('submit', async (e) => {
 // ── New observation ────────────────────────────────────────────────────────
 document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   location = null;
+  hidePhotoPraise();
   // Clear the picker's stale pin from the previous observation.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
     detail: { id: 'obs2-map', coords: null },

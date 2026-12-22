@@ -1,9 +1,9 @@
 /**
- * What Observe took over from the classic form: the funnel's
- * `observation_saved` event and the warning when a record is far outside the
- * species' known range. `identify`, the taxa lookup and the range RPC are
- * mocked; the visitor has no account, so the observation stays on this
- * device and nothing is synced.
+ * Three things Observe took over from the classic form: the funnel's
+ * `observation_saved` event, the warning when a record is far outside the
+ * species' known range, and the EXIF-only photo praise. `identify`, the taxa
+ * lookup and the range RPC are mocked; the visitor has no account, so the
+ * observation stays on this device and nothing is synced.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { dismissConsent, collectPageErrors, mockIdentify } from './fixtures/journey-helpers';
@@ -18,6 +18,30 @@ async function photo(page: Page): Promise<Buffer> {
     return c.toDataURL('image/jpeg', 0.9).split(',')[1];
   });
   return Buffer.from(b64, 'base64');
+}
+
+/** The same JPEG with an EXIF block whose only camera setting is ISO 100. */
+function withIso100(jpeg: Buffer): Buffer {
+  const tiff = Buffer.alloc(44);
+  tiff.write('II', 0, 'ascii');
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4);
+  tiff.writeUInt16LE(1, 8);                // IFD0: one entry
+  tiff.writeUInt16LE(0x8769, 10);          // ExifIFD pointer
+  tiff.writeUInt16LE(4, 12);
+  tiff.writeUInt32LE(1, 14);
+  tiff.writeUInt32LE(26, 18);
+  tiff.writeUInt32LE(0, 22);               // no next IFD
+  tiff.writeUInt16LE(1, 26);               // ExifIFD: one entry
+  tiff.writeUInt16LE(0x8827, 28);          // ISO
+  tiff.writeUInt16LE(3, 30);
+  tiff.writeUInt32LE(1, 32);
+  tiff.writeUInt16LE(100, 36);
+  tiff.writeUInt32LE(0, 40);
+  const body = Buffer.concat([Buffer.from('Exif\0\0', 'binary'), tiff]);
+  const len = Buffer.alloc(2);
+  len.writeUInt16BE(body.length + 2);
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1]), len, body, jpeg.subarray(2)]);
 }
 
 async function start(page: Page, path: string): Promise<void> {
@@ -113,3 +137,23 @@ test('inside the known range nothing is asked', async ({ page }) => {
   await expect(page.locator('#obs2-success')).toBeVisible();
   await expect(page.locator('#rastrum-confirm-dialog [data-cd-title]')).toBeHidden();
 });
+
+for (const { path, praise } of [
+  { path: '/en/observe/', praise: 'Good light' },
+  { path: '/es/observar/', praise: 'Buena luz' },
+]) {
+  test(`${path}: a photo with camera settings gets one line of praise, one without gets none`, async ({ page }) => {
+    await start(page, path);
+    const plain = await photo(page);
+    await upload(page, withIso100(plain));
+    await expect(page.locator('#obs2-photo-praise')).toHaveText(praise);
+    await expect(page.locator('#obs2-photo-praise')).toBeVisible();
+
+    await page.locator('#obs2-save-btn').click();
+    await page.locator('#obs2-new-btn').click();
+    await expect(page.locator('#obs2-photo-praise')).toBeHidden();
+    await upload(page, plain);
+    await expect(page.locator('#obs2-post-form')).toBeVisible();
+    await expect(page.locator('#obs2-photo-praise')).toBeHidden();
+  });
+}
