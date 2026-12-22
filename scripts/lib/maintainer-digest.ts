@@ -92,6 +92,21 @@ export interface PrRef {
   age_days: number;
 }
 
+export const REPORT_TARGETS = ['observation', 'photo', 'identification', 'comment', 'user'] as const;
+
+/** User reports waiting for a moderator (counts only). */
+export interface ReportsSummary {
+  open_by_type: Array<{ target_type: string; n: number }>;
+  triaged: number;
+  /** Age in days of the oldest open or triaged report; null when none waits. */
+  oldest_waiting_days: number | null;
+  filed_in_week: number;
+  closed_in_week: number;
+}
+
+/** Where moderators work through reports (the moderator flag queue). */
+export const REPORTS_CONSOLE_URL = 'https://rastrum.org/en/console/flag-queue/';
+
 export interface DigestInput {
   week_start: string;
   /** Index 0 is the digest week, 1..4 the four weeks before it. Null when the database could not be read. */
@@ -99,6 +114,7 @@ export interface DigestInput {
   ids_by_source_kingdom: SourceKingdomCount[] | null;
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
+  reports: ReportsSummary | null;
   ops_alerts: { opened: number; closed: number; open_now: number } | null;
   failed_runs: Array<{ workflow: string; n: number }> | null;
   heartbeat: RunCounts | null;
@@ -136,13 +152,41 @@ export interface DbSection {
   ids_by_source_kingdom: SourceKingdomCount[] | null;
   ai_accuracy_week: string | null;
   ai_accuracy: AiAccuracyRow[] | null;
+  reports: ReportsSummary | null;
 }
 
-export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null };
+export const EMPTY_DB: DbSection = { weeks: null, ids_by_source_kingdom: null, ai_accuracy_week: null, ai_accuracy: null, reports: null };
+
+/** The reports document; a target type outside the schema's list counts as 'other'. */
+export function parseReports(raw: unknown): ReportsSummary | null {
+  if (!isObj(raw) || !Array.isArray(raw.open_by_type)) return null;
+  const byType = new Map<string, number>();
+  for (const r of raw.open_by_type) {
+    const n = isObj(r) ? cleanCount(r.n) : null;
+    if (!isObj(r) || n === null) return null;
+    const t = (REPORT_TARGETS as readonly unknown[]).includes(r.target_type) ? (r.target_type as string) : 'other';
+    byType.set(t, (byType.get(t) ?? 0) + n);
+  }
+  const triaged = cleanCount(raw.triaged);
+  const filed = cleanCount(raw.filed_in_week);
+  const closed = cleanCount(raw.closed_in_week);
+  if (triaged === null || filed === null || closed === null) return null;
+  const oldest = raw.oldest_waiting_days === null ? null : cleanCount(raw.oldest_waiting_days);
+  if (oldest === null && raw.oldest_waiting_days !== null) return null;
+  return {
+    open_by_type: [...byType.entries()].map(([target_type, n]) => ({ target_type, n }))
+      .sort((a, b) => b.n - a.n || a.target_type.localeCompare(b.target_type)),
+    triaged,
+    oldest_waiting_days: oldest,
+    filed_in_week: filed,
+    closed_in_week: closed,
+  };
+}
 
 /** Parses the activity/AI JSON document. Anything malformed becomes null. */
 export function parseDbSection(raw: unknown): DbSection {
   if (!isObj(raw)) return EMPTY_DB;
+  const reports = parseReports(raw.reports);
 
   let weeks: WeekActivity[] | null = null;
   if (Array.isArray(raw.weeks) && raw.weeks.length === 5) {
@@ -193,7 +237,7 @@ export function parseDbSection(raw: unknown): DbSection {
     acc = publishableAccuracy(rows);
   }
 
-  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc };
+  return { weeks, ids_by_source_kingdom: ids, ai_accuracy_week: accWeek, ai_accuracy: acc, reports };
 }
 
 /** Parses the gc-orphan-media JSON document (latest log row), or null. */
@@ -425,6 +469,18 @@ function accuracyLines(week: string | null, rows: AiAccuracyRow[] | null): strin
   ];
 }
 
+function reportLines(r: ReportsSummary | null): string[] {
+  if (r === null) return [`- User reports: ${NO_DATA}`];
+  const open = r.open_by_type.reduce((t, x) => t + x.n, 0);
+  const waiting = open + r.triaged;
+  const week = `${fmtInt(r.filed_in_week)} filed, ${fmtInt(r.closed_in_week)} closed this week`;
+  if (waiting === 0) return [`- User reports: none waiting (${week})`];
+  const types = r.open_by_type.map((x) => `${x.target_type} ${fmtInt(x.n)}`).join(', ');
+  return [
+    `- User reports waiting: ${fmtInt(open)} open${open > 0 ? ` (${types})` : ''}, ${fmtInt(r.triaged)} triaged; oldest ${fmtInt(r.oldest_waiting_days)} d (${week}). Review them in the console: ${REPORTS_CONSOLE_URL}`,
+  ];
+}
+
 function prLines(label: string, prs: PrRef[] | null): string[] {
   if (prs === null) return [`- ${label}: ${NO_DATA}`];
   if (prs.length === 0) return [`- ${label}: none`];
@@ -482,6 +538,7 @@ export function renderDigest(input: DigestInput): { title: string; body: string 
     '',
     '## Needs you',
     '',
+    ...reportLines(input.reports),
     ...prLines("Owner's open PRs", input.owner_prs),
     ...prLines('Claude PRs awaiting review', input.claude_prs),
     ...prLines(`Dependabot PRs older than ${DEPENDABOT_STALE_DAYS} days`, input.stale_dependabot),
