@@ -1,7 +1,8 @@
 -- tests/sql/social-rls.sql
 --
--- Module 26 RLS regression queries. Run via:
---   psql "$SUPABASE_DB_URL" -f tests/sql/social-rls.sql
+-- Module 26 social-graph regression queries. Run by db-validate after the
+-- schema is applied:
+--   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/social-rls.sql
 --
 -- Uses a transaction with two ephemeral users + one observation; ROLLBACK
 -- at the end so production data is untouched. Confirms the schema is
@@ -18,13 +19,17 @@ DECLARE
   u_b    uuid := gen_random_uuid();
   obs_id uuid := gen_random_uuid();
 BEGIN
-  INSERT INTO public.users(id, username, display_name)
-    VALUES (u_a, 'rls_a_' || substr(u_a::text, 1, 6), 'A');
-  INSERT INTO public.users(id, username, display_name)
-    VALUES (u_b, 'rls_b_' || substr(u_b::text, 1, 6), 'B');
+  INSERT INTO auth.users (id, email) VALUES
+    (u_a, 'social-a-' || u_a || '@example.test'),
+    (u_b, 'social-b-' || u_b || '@example.test');
+  -- handle_new_user may already have made the profiles.
+  INSERT INTO public.users(id, username, display_name) VALUES
+    (u_a, 'rls_a_' || substr(u_a::text, 1, 6), 'A'),
+    (u_b, 'rls_b_' || substr(u_b::text, 1, 6), 'B')
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, display_name = EXCLUDED.display_name;
 
-  INSERT INTO public.observations(id, observer_id, sync_status, obscure_level)
-    VALUES (obs_id, u_a, 'synced', 'none');
+  INSERT INTO public.observations(id, observer_id, observed_at, location, sync_status, obscure_level)
+    VALUES (obs_id, u_a, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced', 'none');
 
   -- 1) B reacts on A's public observation.
   INSERT INTO public.observation_reactions(user_id, observation_id, kind)

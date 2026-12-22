@@ -93,6 +93,15 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     );
     // The server runs in a non-UTC zone on purpose: week bounds must be UTC.
     timed('fixtures', () => psql(['-c', `
+      CREATE TABLE public.users (id text PRIMARY KEY, joined_at timestamptz NOT NULL);
+      INSERT INTO public.users VALUES
+        ('u1','2026-10-01T10:00Z'),            -- observed in W49 and W51: came back
+        ('u2','2026-11-23T00:00:00Z'),         -- first moment of the 28 days; o3 only (o5 is after the week, o4 not synced)
+        ('u3','2026-11-22T23:59:59Z'),         -- one second before the 28 days; observed in W47 and W51
+        ('u4','2026-10-30T10:00Z'),            -- two observations 23 h 59 min apart, on two UTC dates: did not come back
+        ('u5','2026-12-20T23:59:59Z'),         -- joined, nothing recorded
+        ('u6','2026-10-30T10:00Z'),            -- two observations exactly 24 h apart: came back
+        ('u7','2026-12-21T00:00:00Z');         -- joined after the week
       CREATE TABLE public.taxa (id text PRIMARY KEY, taxon_rank text NOT NULL, kingdom text);
       CREATE TABLE public.observations (id text PRIMARY KEY, observer_id text NOT NULL, sync_status text NOT NULL,
         created_at timestamptz NOT NULL, primary_taxon_id text);
@@ -124,7 +133,12 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
         ('o4','u2','pending','2026-12-16T10:00Z','fern'),        -- not synced: ignored everywhere
         ('o5','u2','synced','2026-12-21T00:00:00Z','fern'),      -- W52: outside the week
         ('o6','u3','synced','2026-12-14T00:00:00Z','quercus'),   -- W51 (first second), genus: not a species
-        ('o7','u3','synced','2026-11-17T08:00Z',NULL);            -- W47
+        ('o7','u3','synced','2026-11-17T08:00Z',NULL),            -- W47
+        -- before the five weeks: only the funnel reads these
+        ('o8','u4','synced','2026-11-01T10:00Z',NULL),
+        ('o9','u4','synced','2026-11-02T09:59Z',NULL),
+        ('o10','u6','synced','2026-11-01T10:00Z',NULL),
+        ('o11','u6','synced','2026-11-02T10:00Z',NULL);
       INSERT INTO public.identifications VALUES
         ('o2','oak','plantnet',true,true,'2026-12-15T10:00Z'),
         ('o3','puma','claude_haiku',true,false,'2026-12-20T12:00Z'),
@@ -184,6 +198,19 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
     expect(JSON.stringify(r)).not.toMatch(/private words|harassment|u9|c1|r1/);
   });
 
+  it('counts sign-up, first observation and coming back as of the end of the week', () => {
+    expect(run().funnel).toEqual({
+      all: { joined: 6, observed: 5, came_back: 3 },
+      recent: { joined: 2, observed: 1, came_back: 0 },
+    });
+    // Four weeks earlier: nothing that happened later is counted.
+    const earlier = JSON.parse(psql(['-v', 'week_start=2026-11-16', '-f', MAIN]));
+    expect(earlier.funnel).toEqual({
+      all: { joined: 4, observed: 3, came_back: 1 },
+      recent: { joined: 3, observed: 3, came_back: 1 },
+    });
+  });
+
   it('returns only counts from the latest full gc report', () => {
     const gc = JSON.parse(psql(['-f', GC]));
     expect(Object.keys(gc).sort()).toEqual(['errors', 'mode', 'moved', 'purged', 'run_at']);
@@ -198,6 +225,7 @@ describe.skipIf(!available)('maintainer-digest SQL', () => {
       gc: null, pages_deploys: null, owner_prs: null, claude_prs: null, stale_dependabot: null,
     });
     expect(body).toContain('| New observations | 3 | 0 | +3 | 0.5 |');
+    expect(body).toContain('| Created an account | 6 | 2 |');
     expect(findPii(body)).toEqual([]);
   });
 

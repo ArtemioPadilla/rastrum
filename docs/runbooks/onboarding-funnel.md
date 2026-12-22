@@ -3,6 +3,14 @@
 Tracks user progression through the first 30 days to identify drop-off cliffs
 and guide retention interventions. Implemented in #878.
 
+**The short version arrives every Monday** in the weekly maintainer digest
+issue (`maintainer-digest.yml`): accounts created, how many recorded a first
+observation, and how many recorded another a day or more later, for everyone
+and for those who joined in the last four weeks. It reads the database, so it
+does not depend on analytics consent; with fewer than 5 new accounts only how
+many joined is printed, because the issue is public. The PostHog events below
+cover only people who accepted analytics.
+
 ---
 
 ## Funnel Milestones
