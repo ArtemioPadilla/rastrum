@@ -6,6 +6,7 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -120,6 +121,7 @@ const tr = t(lang);
   </div>
 
   <p id="obs-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="obs-find-error" lang={lang} class="mt-3" />
 </section>
 
 <ConsoleSlideOver
@@ -163,6 +165,7 @@ const tr = t(lang);
 
 <script>
   import { findMemberIds, memberNames } from '../lib/member-name';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -234,6 +237,7 @@ const tr = t(lang);
   }
 
   async function loadObs() {
+    hideLoadError(document.getElementById('obs-find-error'));
     hide('obs-list-empty');
     hide('obs-list');
     show('obs-list-loading');
@@ -259,9 +263,8 @@ const tr = t(lang);
       let ids: string[] = [];
       try { ids = await findMemberIds(owner, 20); } catch (e) {
         hide('obs-list-loading');
-        const el = document.getElementById('obs-error')!;
-        el.textContent = (e as { message?: string }).message ?? String(e);
-        show('obs-error');
+        logLoadFailure('console owner search', e);
+        showLoadError(document.getElementById('obs-find-error'), () => loadObs());
         return;
       }
       if (ids.length === 0) {
