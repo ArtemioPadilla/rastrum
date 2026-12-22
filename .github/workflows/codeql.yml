@@ -12,6 +12,10 @@ on:
   # and calls this file.
   workflow_call: {}
 
+env:
+  # No CUDA download on npm ci (docs/runbooks/ci-smoke-checks.md).
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
