@@ -67,20 +67,6 @@ jobs:
           echo "## Coverage report" >> "$GITHUB_STEP_SUMMARY"
           node scripts/ratchet.mjs value coverage-lines "$CURRENT"
 
-      - name: Setup Deno
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
-        with:
-          deno-version: v1.x
-
-      - name: Edge Function contract tests (Deno)
-        # --no-check because EF files import from `npm:` and remote URLs
-        # whose types we don't ship locally; typechecking them would force
-        # network fetches at test time. The contract tests assert
-        # request-shape behaviour at the handler boundary — type
-        # correctness is enforced by tsc on the PWA side and by deploy
-        # smoke on the EF side (issue #1031 Tier 1a).
-        run: npm run test:functions
-
       - name: Setup Deno 2 (Edge Function lock)
         # The deploy bundler (edge-runtime, Deno 2) reads
         # supabase/functions/deno.json. Pinned so the lock format cannot
@@ -105,6 +91,18 @@ jobs:
         # no network permission: every import resolves and top-level code
         # runs without throwing.
         run: scripts/functions-deps.sh boot
+
+      - name: Edge Function tests (Deno 2)
+        # Every *.test.ts under supabase/functions (each function, _shared,
+        # _vendor) on the Deno the functions are deployed with, so a new test
+        # file runs without touching this file and a red one blocks the merge
+        # (verify is a required check). The tests stand in for Supabase and
+        # the providers with fake fetches; --allow-net is limited to the local
+        # listeners some entry points open on import, so a test that would
+        # reach a real host fails instead. *.flaky.test.ts is quarantined
+        # (docs/qa-policy.md). --no-check: type checking is deno-check's job.
+        # The command is package.json's test:functions.
+        run: npm run test:functions
 
       - name: CLI build + tests (cli/, M30)
         # Skipped if cli/ is missing on the branch; otherwise installs,
@@ -228,9 +226,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   deno-check:
-    # S14: Supabase Edge Functions run on Deno 2, but CI only runs their
-    # tests with Deno 1.x and --no-check. This type-checks every function
-    # entry point (and so _shared/) with Deno 2. Not a required check.
+    # S14: type-checks every function entry point (and so _shared/) with
+    # Deno 2. Their tests run in verify ("Edge Function tests (Deno 2)"),
+    # with --no-check. Not a required check.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -245,18 +243,6 @@ jobs:
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2
         with:
           deno-version: v2.9.9
-
-      - name: deno test supabase/functions
-        # Every *.test.ts under supabase/functions (each function, _shared,
-        # _vendor), so a new test file runs without touching this file.
-        # The functions' tests stand in for Supabase and the providers with
-        # fake fetches; --allow-net is limited to the local listeners some
-        # entry points open on import, so a test that would reach a real host
-        # fails instead. *.flaky.test.ts is quarantined (docs/qa-policy.md).
-        # --no-check: type checking is the report-only step below.
-        env:
-          NO_COLOR: '1'
-        run: deno test --no-check --config supabase/functions/deno.json --allow-env --allow-read --allow-net=localhost,127.0.0.1,0.0.0.0 --ignore='supabase/functions/**/*.flaky.test.ts' supabase/functions/
 
       - name: deno check supabase/functions (report-only)
         # Report-only until the functions that fail today are fixed (lane L2
