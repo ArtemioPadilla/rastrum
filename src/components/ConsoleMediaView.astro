@@ -64,7 +64,7 @@ const labels = {
   ]}
 />
 
-<div id="med-config" class="hidden" data-lang={lang} data-r2={labels.drillR2Url}></div>
+<div id="med-config" class="hidden" data-lang={lang} data-r2={labels.drillR2Url} data-cell-deleted={v?.cellDeleted ?? ''} data-cell-active={v?.cellActive ?? ''}></div>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -158,8 +158,8 @@ const labels = {
       key: 'state',
       render: r =>
         r.deleted_at
-          ? '<span class="inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-2 py-0.5 text-[11px]">deleted</span>'
-          : '<span class="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[11px]">active</span>',
+          ? `<span class="inline-flex items-center rounded-full bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-2 py-0.5 text-[11px]">${escapeHtml(cfgEl?.dataset.cellDeleted ?? '')}</span>`
+          : `<span class="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[11px]">${escapeHtml(cfgEl?.dataset.cellActive ?? '')}</span>`,
     },
   ];
 

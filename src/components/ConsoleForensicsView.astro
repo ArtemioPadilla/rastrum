@@ -49,14 +49,14 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
           {fFilters.actor ?? 'Actor'}
         </span>
-        <input id="forensics-actor" type="text" placeholder="username or uuid" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="forensics-actor" type="text" placeholder={tr.console.placeholder_user} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
           {fFilters.op ?? 'Operation'}
         </span>
         <select id="forensics-op" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
-          <option value="">— any —</option>
+          <option value="">{tr.console.entityBrowser.anyOption}</option>
         </select>
       </label>
       <label class="block text-sm">

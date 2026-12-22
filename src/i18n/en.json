@@ -3549,7 +3549,13 @@
         "reasonNoLongerNeeded": "No longer needed",
         "reasonMisconfigured": "Misconfigured subscription",
         "reasonRetryFailedDelivery": "Retry failed delivery"
-      }
+      },
+      "listHeading": "Webhooks",
+      "enabledOn": "on",
+      "enabledOff": "off",
+      "deliveriesLoading": "Loading deliveries…",
+      "selectEvent": "Select at least one event.",
+      "inFlight": "Another action is in flight."
     },
     "plantnetQuota": {
       "title": "PlantNet Quota",
@@ -3644,7 +3650,9 @@
       },
       "bulk": {
         "doneCount": "Acknowledged {count} rows.",
-        "capHit": "Hit the 1000-row cap. Re-run to acknowledge more."
+        "capHit": "Hit the 1000-row cap. Re-run to acknowledge more.",
+        "scope": "Filters: {filters}",
+        "scopeAll": "No filters set — will scope to ALL unacknowledged rows."
       },
       "topCodes": "Top codes",
       "filterByCode": "Filter by code"
@@ -3721,7 +3729,9 @@
       "colMime": "MIME",
       "colSize": "Size",
       "colState": "State",
-      "drillR2Url": "R2 URL"
+      "drillR2Url": "R2 URL",
+      "cellDeleted": "deleted",
+      "cellActive": "active"
     },
     "followsView": {
       "title": "Follows",
@@ -3772,7 +3782,8 @@
       "colArea": "Area (km²)",
       "colObsCount": "Observations",
       "drillView": "Open project",
-      "drillObs": "Tagged observations"
+      "drillObs": "Tagged observations",
+      "drillSpecies": "Species list"
     },
     "taxonChangesView": {
       "title": "Taxon changes",
@@ -3854,7 +3865,90 @@
     "expert_apps_approve": "Approve",
     "expert_apps_reject": "Reject",
     "expert_apps_approved_toast": "Application approved.",
-    "expert_apps_rejected_toast": "Application rejected."
+    "expert_apps_rejected_toast": "Application rejected.",
+    "api_col_date": "Date",
+    "api_col_provider": "Provider",
+    "api_used_of_quota": "Used / Quota",
+    "api_pct_remaining": "{pct}% used · {remaining} remaining",
+    "api_7d_usage": "7-day usage",
+    "badges_retired": "retired",
+    "bans_active": "active",
+    "bans_lifted": "lifted",
+    "placeholder_user_id": "User ID",
+    "comments_hidden": "Hidden",
+    "comments_locked": "Locked",
+    "comments_visible": "Visible",
+    "role_admin": "Admin",
+    "role_moderator": "Moderator",
+    "role_expert": "Expert",
+    "role_researcher": "Researcher",
+    "role_researcher_short": "researcher",
+    "role_revoke": "Revoke",
+    "credentials_heading": "Researcher credential",
+    "activity_research_grade": "Research grade",
+    "activity_trust_score": "Trust score",
+    "users_email_confirmed": "(confirmed {date})",
+    "users_identity_dates": "added {added} · last sign-in {last}",
+    "users_identity_unavailable": "Identity info unavailable",
+    "cron_empty": "No cron jobs found. Check that pg_cron is enabled and rastrum jobs are scheduled.",
+    "cron_force_run": "Force run",
+    "text_session_expired": "Session expired. Sign in again.",
+    "text_not_signed_in": "Not signed in.",
+    "text_user_id_required": "User ID is required.",
+    "text_reason_min_chars": "Reason must be at least 5 characters.",
+    "text_action_failed": "Action failed.",
+    "obs_hidden_chip": "hidden",
+    "obs_hidden_by_admin": "Hidden by admin",
+    "obs_visible_public": "Visible to public",
+    "placeholder_user": "ID or @username",
+    "ev_open_in_queue": "Open in queue →",
+    "flagq_type_user": "Person",
+    "flagq_type_observation": "Observation",
+    "flagq_type_photo": "Photo",
+    "flagq_type_identification": "Identification",
+    "flagq_type_comment": "Comment",
+    "karma_bucket_n": "Bucket {bucket}",
+    "nav_soon": "soon",
+    "sync_filter_error_placeholder": "Filter by error text…",
+    "sync_days_one": "{n} day",
+    "sync_days_other": "{n} days",
+    "badges_award_missing": "Fill in the target user ID and a reason (at least 5 characters).",
+    "taxa_protected": "protected",
+    "taxa_endemic_mx": "endemic MX",
+    "taxa_cites_appendix": "Appendix {n}",
+    "taxa_flag_cites": "CITES Appendix (I/II/III)",
+    "taxa_flag_iucn": "IUCN Category (EX/EW/CR/EN/VU/NT/LC/DD/NE)",
+    "audit_reason_label": "Reason:",
+    "audit_before": "Before",
+    "audit_after": "After",
+    "onboarding": {
+      "steps": [
+        {
+          "title": "Welcome to the Console!",
+          "body": "This is your control center for managing Rastrum. Here you can manage users, observations, badges, and more."
+        },
+        {
+          "title": "Sidebar",
+          "body": "The left sidebar shows all available sections based on your role (admin, moderator, expert). Click any tab to navigate."
+        },
+        {
+          "title": "Roles",
+          "body": "The role pills at the top let you switch between admin, moderator, and expert views. Each role has its own set of tabs."
+        },
+        {
+          "title": "Keyboard shortcuts",
+          "body": "Press ? at any time to see keyboard shortcuts. Use g + letter to navigate quickly (e.g., g a → Audit)."
+        },
+        {
+          "title": "All set!",
+          "body": "You can now explore the console. This walkthrough won't show again, but you can access help with ? at any time."
+        }
+      ],
+      "skip": "Skip",
+      "next": "Next",
+      "start": "Get started"
+    },
+    "audit_empty": "No audit entries match the current filters."
   },
   "projects": {
     "title": "Projects",

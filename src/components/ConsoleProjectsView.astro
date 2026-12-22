@@ -65,7 +65,7 @@ const labels = {
   ]}
 />
 
-<div id="prj-config" class="hidden" data-lang={lang} data-drill-view={labels.drillView} data-drill-obs={labels.drillObs}></div>
+<div id="prj-config" class="hidden" data-lang={lang} data-drill-view={labels.drillView} data-drill-obs={labels.drillObs} data-drill-species={v?.drillSpecies ?? ''}></div>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -197,7 +197,7 @@ const labels = {
         <pre class="whitespace-pre-wrap break-all bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(geojson)}</pre>
       </details>
       <details class="rounded border border-zinc-200 dark:border-zinc-800">
-        <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">species_list</summary>
+        <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">${escapeHtml(cfgEl?.dataset.drillSpecies ?? '')}</summary>
         <pre class="whitespace-pre-wrap break-all bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-40 overflow-y-auto">${escapeHtml(species)}</pre>
       </details>
     </div>`;

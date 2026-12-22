@@ -103,6 +103,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
 />
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { memberNames } from '../lib/member-name';
@@ -315,7 +316,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
     if (detail.id !== 'console-slideover-proposal-approve' && detail.id !== 'console-slideover-proposal-reject') return;
     if (!jwt) {
       document.dispatchEvent(new CustomEvent('console:slideover-done', {
-        detail: { id: detail.id, ok: false, error: 'Not signed in' },
+        detail: { id: detail.id, ok: false, error: consoleText('notSignedIn') },
       }));
       return;
     }

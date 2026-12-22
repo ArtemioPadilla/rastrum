@@ -139,7 +139,14 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
       })();
     </script>
   </head>
-  <body class="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors">
+  <body
+    class="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100 transition-colors"
+    data-console-text-session-expired={tr.console.text_session_expired}
+    data-console-text-not-signed-in={tr.console.text_not_signed_in}
+    data-console-text-user-id-required={tr.console.text_user_id_required}
+    data-console-text-reason-min-chars={tr.console.text_reason_min_chars}
+    data-console-text-action-failed={tr.console.text_action_failed}
+  >
     <div class="min-h-screen flex flex-col" data-console-shell data-lang={lang} data-initial-role={serverInitialRole ?? ''}>
       <header class="flex items-center gap-3 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 px-4 py-2.5">
         <button
@@ -212,7 +219,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
                       <a href={entry.href} class={cls}>
                         <span>{entry.label}</span>
                         {entry.stub && (
-                          <span class="text-[10px] uppercase tracking-wide text-zinc-600 dark:text-zinc-300">soon</span>
+                          <span class="text-[10px] uppercase tracking-wide text-zinc-600 dark:text-zinc-300">{tr.console.nav_soon}</span>
                         )}
                       </a>
                     </li>
@@ -292,7 +299,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
                       <a href={entry.href} class={cls}>
                         <span>{entry.label}</span>
                         {entry.stub && (
-                          <span class="text-[10px] uppercase tracking-wide text-zinc-600 dark:text-zinc-300">soon</span>
+                          <span class="text-[10px] uppercase tracking-wide text-zinc-600 dark:text-zinc-300">{tr.console.nav_soon}</span>
                         )}
                       </a>
                     </li>

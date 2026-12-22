@@ -58,7 +58,7 @@ const labels = {
   ]}
 />
 
-<div id="txc-config" class="hidden" data-lang={lang} data-act-conservation={labels.actConservation}></div>
+<div id="txc-config" class="hidden" data-lang={lang} data-act-conservation={labels.actConservation} data-reason={tr.console.audit_reason_label} data-before={tr.console.audit_before} data-after={tr.console.audit_after}></div>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -177,14 +177,14 @@ const labels = {
     const before = r.before ? JSON.stringify(r.before, null, 2) : 'null';
     const after = r.after ? JSON.stringify(r.after, null, 2) : 'null';
     return `<div class="space-y-2 text-[11px]">
-      <p><span class="font-medium text-zinc-700 dark:text-zinc-300">reason:</span> ${escapeHtml(r.reason)}</p>
+      <p><span class="font-medium text-zinc-700 dark:text-zinc-300">${escapeHtml(cfgEl?.dataset.reason ?? '')}</span> ${escapeHtml(r.reason)}</p>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
-          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">before</p>
+          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">${escapeHtml(cfgEl?.dataset.before ?? '')}</p>
           <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(before)}</pre>
         </div>
         <div>
-          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">after</p>
+          <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">${escapeHtml(cfgEl?.dataset.after ?? '')}</p>
           <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(after)}</pre>
         </div>
       </div>

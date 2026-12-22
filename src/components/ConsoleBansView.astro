@@ -11,7 +11,7 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-6xl">
+<section class="max-w-6xl" data-label-active={tr.console.bans_active} data-title-unban={tr.console.bans_action_unban} data-title-ban={tr.console.bans_chip_ban} data-label-lifted={tr.console.bans_lifted}>
   <div id="bans-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
@@ -114,7 +114,7 @@ const tr = t(lang);
 >
   <label class="block text-sm">
     <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.bans_target_user_label}</span>
-    <input id="bans-issue-user-id" type="text" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm font-mono" placeholder="uuid" />
+    <input id="bans-issue-user-id" type="text" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm font-mono" placeholder={tr.console.placeholder_user_id} />
   </label>
   <label class="block text-sm">
     <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.bans_duration_label}</span>
@@ -129,6 +129,7 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -148,6 +149,8 @@ const tr = t(lang);
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+  const banLabels = document.querySelector<HTMLElement>('section[data-label-active]')?.dataset ?? {};
+
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
   }
@@ -212,8 +215,8 @@ const tr = t(lang);
     ul.innerHTML = allBans.map(b => {
       const isSelected = b.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const activeChip = !b.revoked_at
-        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">active</span>`
-        : `<span class="inline-block text-[9px] rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 px-1 py-0.5">lifted</span>`;
+        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(banLabels.labelActive ?? '')}</span>`
+        : `<span class="inline-block text-[9px] rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 px-1 py-0.5">${escHtml(banLabels.labelLifted ?? '')}</span>`;
       return `<li data-ban-id="${escHtml(b.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="flex items-center gap-1 mb-0.5">${activeChip}</div>
         <div class="text-sm text-zinc-800 dark:text-zinc-200 truncate">${escHtml(b.user_id.slice(0, 8))}…</div>
@@ -278,7 +281,7 @@ const tr = t(lang);
       const ban = allBans.find(x => x.id === selectedId);
       if (!ban) return;
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
-        detail: { id: 'console-slideover-bans', title: 'Lift ban', action: 'user.unban', payload: { target_user_id: ban.user_id, ban_id: selectedId } },
+        detail: { id: 'console-slideover-bans', title: banLabels.titleUnban ?? '', action: 'user.unban', payload: { target_user_id: ban.user_id, ban_id: selectedId } },
       }));
       return;
     }
@@ -306,7 +309,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-bans-issue',
-          title: 'Ban user',
+          title: banLabels.titleBan ?? '',
           action: 'user.ban',
           payload: {},
         },
@@ -324,7 +327,7 @@ const tr = t(lang);
       const durationStr = (document.getElementById('bans-issue-duration') as HTMLSelectElement).value;
 
       if (!userId) {
-        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'User ID is required.' } }));
+        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('userIdRequired') } }));
         return;
       }
 
@@ -332,7 +335,7 @@ const tr = t(lang);
 
       const session = await getCachedSession();
       if (!session?.access_token) {
-        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
         return;
       }
 
@@ -351,7 +354,7 @@ const tr = t(lang);
 
     const session = await getCachedSession();
     if (!session?.access_token) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
 
