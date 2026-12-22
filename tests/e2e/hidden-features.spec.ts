@@ -103,3 +103,32 @@ test('an existing pool can be lowered or paused, not raised', async ({ authedPag
   await expect.poll(() => patches.length).toBe(1);
   expect(patches[0]).toMatchObject({ total_cap: 50 });
 });
+
+test('a key added while sponsoring is hidden is set for the owner\'s own identifications', async ({ authedPage: page }) => {
+  const personal: Record<string, unknown>[] = [];
+  await page.route('**/functions/v1/sponsorships/**', (route: Route) => {
+    const req = route.request();
+    if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/credentials')) {
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 'cred-new', label: 'mine', kind: 'api_key' }) });
+    }
+    return route.fulfill({ contentType: 'application/json', body: '[]' });
+  });
+  await page.route('**/rest/v1/**', (route: Route) => {
+    if (new URL(route.request().url()).pathname.endsWith('/rpc/set_credential_personal')) {
+      personal.push(JSON.parse(route.request().postData() ?? '{}'));
+      return route.fulfill({ status: 204, body: '' });
+    }
+    return route.fulfill({
+      contentType: 'application/json',
+      headers: { 'content-range': '*/0', 'access-control-expose-headers': 'content-range' },
+      body: (route.request().headers()['accept'] ?? '').includes('vnd.pgrst.object') ? 'null' : '[]',
+    });
+  });
+  await page.goto('/en/profile/sponsoring/');
+  await page.locator('#add-cred-btn').click();
+  await page.locator('#cred-label-input').fill('mine');
+  await page.locator('#cred-secret-input').fill('sk-ant-api03-test');
+  await page.locator('#add-cred-dialog form').evaluate((f: HTMLFormElement) => f.requestSubmit());
+  await expect.poll(() => personal.length).toBe(1);
+  expect(personal[0]).toMatchObject({ p_credential_id: 'cred-new', p_use_personally: true });
+});

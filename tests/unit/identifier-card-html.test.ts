@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { renderPluginCard, renderLocalDataCard, type PluginCardProps } from '../../src/lib/identifier-card-html';
 import type { Identifier } from '../../src/lib/identifiers/types';
+import { isHidden } from '../../src/lib/hidden-features';
 
 const phi: Identifier = {
   id: 'webllm_phi35_vision',
@@ -160,10 +161,16 @@ describe('renderPluginCard', () => {
     expect(html).toContain('Cancel');
   });
 
-  it('renders Use sponsorship deep-link when Claude has no key and no sponsorship', () => {
+  it('renders Use sponsorship deep-link when Claude has no key and no sponsorship, unless sponsoring is hidden', () => {
     const html = renderPluginCard(props({ plugin: claude, state: { kind: 'no-key' }, sponsorship: null }));
-    expect(html).toContain('Use sponsorship');
-    expect(html).toMatch(/href="\/en\/profile\/sponsored-by\/"/);
+    if (isHidden('thirdPartySponsorship')) {
+      expect(html).not.toContain('Use sponsorship');
+      expect(html).not.toContain('sponsored-by');
+      expect(html).toContain('data-add-key');
+    } else {
+      expect(html).toContain('Use sponsorship');
+      expect(html).toMatch(/href="\/en\/profile\/sponsored-by\/"/);
+    }
   });
 
   it('does NOT render Use sponsorship for non-Claude no-key plugins', () => {
@@ -172,10 +179,15 @@ describe('renderPluginCard', () => {
     expect(html).not.toContain('Use sponsorship');
   });
 
-  it('renders Spanish Use sponsorship deep-link with locale slug when lang=es', () => {
+  it('renders Spanish Use sponsorship deep-link with locale slug when lang=es, unless sponsoring is hidden', () => {
     const html = renderPluginCard(props({ lang: 'es', plugin: claude, state: { kind: 'no-key' }, sponsorship: null }));
-    expect(html).toContain('Usar patrocinio');
-    expect(html).toMatch(/href="\/es\/perfil\/patrocinado-por\/"/);
+    if (isHidden('thirdPartySponsorship')) {
+      expect(html).not.toContain('Usar patrocinio');
+      expect(html).not.toContain('patrocinado-por');
+    } else {
+      expect(html).toContain('Usar patrocinio');
+      expect(html).toMatch(/href="\/es\/perfil\/patrocinado-por\/"/);
+    }
   });
 
   it('renders PlantNet quota chip when usage is known', () => {

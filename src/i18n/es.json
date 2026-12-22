@@ -4522,6 +4522,7 @@
     "saved_keys_label": "Claves guardadas en el servidor y patrocinios existentes:",
     "saved_keys_link": "Administrar",
     "sponsoring_subtitle": "Tus claves de IA guardadas en el servidor, y los patrocinios y fondos que ya tienes.",
-    "pool_cap_no_raise": "El total se puede bajar, no subir: Rastrum ya no acepta nuevas donaciones al fondo."
+    "pool_cap_no_raise": "El total se puede bajar, no subir: Rastrum ya no acepta nuevas donaciones al fondo.",
+    "personal_not_set": "Clave guardada. Para usarla en tus propias identificaciones, marca «Usar para mis propias identificaciones» en ella."
   }
 }

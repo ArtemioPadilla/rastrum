@@ -4522,6 +4522,7 @@
     "saved_keys_label": "Keys saved on the server and existing sponsorships:",
     "saved_keys_link": "Manage",
     "sponsoring_subtitle": "Your AI keys saved on the server, and the sponsorships and pools you already have.",
-    "pool_cap_no_raise": "The total can be lowered, not raised: Rastrum no longer takes new donations to the pool."
+    "pool_cap_no_raise": "The total can be lowered, not raised: Rastrum no longer takes new donations to the pool.",
+    "personal_not_set": "Key saved. To use it for your own identifications, tick “Use for my own identifications” on it."
   }
 }

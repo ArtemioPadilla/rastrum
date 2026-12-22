@@ -82,6 +82,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
   data-third-party-closed={thirdPartyClosed ? '' : undefined}
   data-pools-closed={poolsClosed ? '' : undefined}
   data-pool-cap-no-raise={tr.hidden_features.pool_cap_no_raise}
+  data-personal-not-set={tr.hidden_features.personal_not_set}
 >
   {!thirdPartyClosed && (
     <aside id="sponsorship-tour" class="hidden mb-6 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-5">
@@ -836,8 +837,18 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = tr.saving; }
     if (testBtn)   { testBtn.disabled = true; }
     try {
-      await createCredential({ label, secret, kind, preferred_model, endpoint });
+      const created = await createCredential({ label, secret, kind, preferred_model, endpoint });
       window.posthog?.capture('sponsorship_credential_added', { kind });
+      // With no sponsorship or pool to back, a new key is for the owner's own
+      // identifications; it is useless otherwise.
+      if (thirdPartyClosed) {
+        try {
+          await setCredentialPersonal(created.id, true);
+        } catch (personalErr) {
+          logLoadFailure('own use of a new key', personalErr);
+          showToast({ message: rootData.personalNotSet ?? '', variant: 'info' });
+        }
+      }
       (document.getElementById('cred-secret-input') as HTMLInputElement).value = '';
       (document.getElementById('cred-model-input') as HTMLInputElement).value = '';
       (document.getElementById('cred-endpoint-input') as HTMLInputElement).value = '';
