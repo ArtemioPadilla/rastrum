@@ -58,3 +58,20 @@ const STATE_EN: Record<string, string> = { 'Ciudad de México': 'Mexico City', '
 export function stateName(lang: Lang, name: string): string {
   return lang === 'en' ? STATE_EN[name] ?? name : name;
 }
+
+/** Meta description: names only what the page has. */
+export function speciesDescription(lang: Lang, species: SpeciesEntry, sp: Record<string, string>): string {
+  const common = species.vernacular[lang];
+  const what = listOf(lang, [
+    ...(species.photo ? [sp.detail_meta_photo] : []),
+    ...(species.records ? [sp.detail_meta_records] : []),
+    fill(sp.detail_meta_classification, { family: species.family ?? species.order ?? species.kingdom ?? '—' }),
+  ]);
+  return fill(common ? sp.detail_meta_description : sp.detail_meta_description_no_name, {
+    name: common?.name ?? '',
+    sci: species.scientificName,
+    country: countryName(lang),
+    count: formatCount(lang, species.occurrences),
+    what,
+  });
+}

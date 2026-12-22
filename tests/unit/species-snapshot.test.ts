@@ -13,6 +13,8 @@ import {
 } from '../../scripts/lib/species-snapshot';
 import raw from '../../src/data/species-mx.json';
 import { parseSuggestedSpecies } from '../../src/lib/observe-species-param';
+import { speciesDescription } from '../../src/data/species';
+import { t } from '../../src/i18n/utils';
 import { foldForSearch } from '../../src/lib/species-guide-filter';
 
 const snapshot = raw as unknown as SpeciesSnapshot;
@@ -133,6 +135,21 @@ describe('species page helpers', () => {
       expect(parseSuggestedSpecies(q), q).toBeNull();
     }
     expect(parseSuggestedSpecies('?species=Puma+concolor&name=Entra+a+x.com')).toEqual({ scientificName: 'Puma concolor', commonName: null });
+  });
+
+  it('the description names only what the page has', () => {
+    const of = (slug: string, lang: 'en' | 'es') =>
+      speciesDescription(lang, snapshot.species.find((s) => s.slug === slug)!, t(lang).species_page as Record<string, string>);
+    expect(of('panthera-onca', 'es')).toMatch(/^Jaguar \(Panthera onca\) en México: foto, meses y estados con más registros y clasificación \(familia Felidae\)\. [\d,]+ registros en GBIF\.$/);
+    expect(of('panthera-onca', 'en')).toMatch(/^Jaguar \(Panthera onca\) in Mexico: photo, the months and states with the most records, and classification/);
+    for (const s of snapshot.species) {
+      for (const lang of ['en', 'es'] as const) {
+        const d = of(s.slug, lang);
+        expect(d, d).not.toMatch(/[{}]|undefined/);
+        expect(/\b(foto|photo)\b/.test(d.split(': ')[1]), d).toBe(Boolean(s.photo));
+        expect(/meses|months/.test(d), d).toBe(Boolean(s.records));
+      }
+    }
   });
 
   it('searches without accents or case', () => {
