@@ -66,6 +66,18 @@ export interface VisionInput {
    *  unchanged); the callback only makes the failure visible. Must not
    *  throw; errors from it are swallowed. */
   onModelUnavailable?: (info: ModelUnavailableInfo) => void | Promise<void>;
+  /** Called with the HTTP status when the provider answers non-OK, and a
+   *  fixed reason when the body says the account or key cannot be used
+   *  (never the body itself). The provider still returns null. Must not throw. */
+  onHttpError?: (status: number, reason: AccountErrorReason | null) => void;
+  /** Called when the credential cannot be used as stored (unparseable
+   *  secret, missing endpoint, token mint failed), before any call. */
+  onConfigError?: () => void;
+}
+
+function configError(input: VisionInput): null {
+  try { input.onConfigError?.(); } catch { /* reporting never changes the result */ }
+  return null;
 }
 
 export type ModelUnavailableReason = 'model_not_found' | 'model_retired';
@@ -98,6 +110,19 @@ export function classifyModelUnavailable(status: number, body: string): ModelUna
   return null;
 }
 
+export type AccountErrorReason = 'billing' | 'key_invalid';
+
+const BILLING_RE = /credit balance|billing|insufficient_quota|exceeded your current quota/i;
+const KEY_INVALID_RE = /API_KEY_INVALID|api key not valid|invalid api key|invalid x-api-key|incorrect api key/i;
+
+/** A non-OK answer whose body says the account or key cannot be used (some
+ *  providers answer these with 400, like a bad request). */
+export function classifyAccountError(body: string): AccountErrorReason | null {
+  if (BILLING_RE.test(body)) return 'billing';
+  if (KEY_INVALID_RE.test(body)) return 'key_invalid';
+  return null;
+}
+
 /** On a non-OK response, read the body (only when someone listens) and fire
  *  onModelUnavailable if it says the model is gone. Always resolves null so
  *  the caller's `return null` fallback stays exactly as before. */
@@ -107,11 +132,13 @@ async function failedResponse(
   kind: CredentialKind,
   model: string,
 ): Promise<null> {
-  if (!input.onModelUnavailable) return null;
+  if (!input.onModelUnavailable && !input.onHttpError) return null;
+  let body = '';
+  try { body = (await res.text()).slice(0, 4000); } catch { /* status alone */ }
+  try { input.onHttpError?.(res.status, classifyAccountError(body)); } catch { /* reporting never changes the result */ }
   try {
-    const body = (await res.text()).slice(0, 4000);
-    const reason = classifyModelUnavailable(res.status, body);
-    if (reason) await input.onModelUnavailable({ kind, model, status: res.status, reason });
+    const reason = input.onModelUnavailable ? classifyModelUnavailable(res.status, body) : null;
+    if (reason) await input.onModelUnavailable!({ kind, model, status: res.status, reason });
   } catch {
     // Reporting must never change the provider's result.
   }
@@ -413,7 +440,7 @@ class BedrockProvider implements VisionProvider {
 
   async identify(input: VisionInput): Promise<VisionResult | null> {
     const creds = parseBedrockSecret(this.cred.secret);
-    if (!creds) return null;
+    if (!creds) return configError(input);
     const region = this.cred.endpoint || creds.region || 'us-east-1';
     // Auto-translate Anthropic-direct shorthand → Bedrock model ID.
     // The shared `preferred_model` column defaults to
@@ -593,7 +620,7 @@ class AzureOpenAIProvider implements VisionProvider {
 
   async identify(input: VisionInput): Promise<VisionResult | null> {
     const url = this.cred.endpoint ?? '';
-    if (!url) return null;
+    if (!url) return configError(input);
     const headers: Record<string, string> = {
       'api-key':      this.cred.secret,
       'Content-Type': 'application/json',
@@ -657,7 +684,7 @@ class VertexAIProvider implements VisionProvider {
     const region = this.cred.endpoint || 'us-central1';
     const url = `https://${region}-aiplatform.googleapis.com/v1/${this.cred.model}:streamGenerateContent`;
     const accessToken = await this.resolveAccessToken();
-    if (!accessToken) return null;
+    if (!accessToken) return configError(input);
     const headers: Record<string, string> = {
       'Authorization': `Bearer ${accessToken}`,
       'Content-Type':  'application/json',

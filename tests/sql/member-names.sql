@@ -182,6 +182,53 @@ BEGIN
   END IF;
 END $$;
 
+-- A member with no profile row yet: no name, no error.
+DO $$
+DECLARE v text; n int;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', 'a7000000-0000-0000-0000-0000000000ff', true);
+  SET LOCAL ROLE authenticated;
+  v := public.member_name('a7000000-0000-0000-0000-0000000000ff');
+  SELECT count(*) INTO n FROM public.member_names(ARRAY['a7000000-0000-0000-0000-0000000000ff']::uuid[]);
+  RESET ROLE;
+  IF v IS NOT NULL OR n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [member-names]: a member without a profile row got % / % rows', v, n;
+  END IF;
+END $$;
+
+-- Rehearsal of the later step: with display_name off the signed-in grants on
+-- users and the 30-day leaderboard, every path that names someone still works
+-- (own name included), and the column itself is refused.
+REVOKE SELECT (display_name) ON public.users FROM authenticated;
+REVOKE SELECT ON public.karma_leaderboard_30d FROM authenticated;
+GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+  ON public.karma_leaderboard_30d TO authenticated;
+DO $$
+DECLARE v text; card jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claim.sub', 'a7000000-0000-0000-0000-0000000000a3', true);
+  SET LOCAL ROLE authenticated;
+  BEGIN
+    PERFORM display_name FROM public.users WHERE id = 'a7000000-0000-0000-0000-0000000000a3';
+    RAISE EXCEPTION 'FAIL [member-names]: rehearsal: display_name still readable from users';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- The header and the home greeting: own row without the name, then the name.
+  PERFORM username, avatar_url, karma_total FROM public.users WHERE id = 'a7000000-0000-0000-0000-0000000000a3';
+  v := public.member_name('a7000000-0000-0000-0000-0000000000a3');
+  IF v IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-names]: rehearsal: own name is %', v;
+  END IF;
+  card := public.chat_self_profile_card('a7000000-0000-0000-0000-0000000000a3');
+  IF card->'fields'->>'display_name' IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-names]: rehearsal: chat self card names %', card->'fields'->>'display_name';
+  END IF;
+  PERFORM display_name FROM public.community_observers LIMIT 1;
+  PERFORM user_id, username, avatar_url, karma_30d FROM public.karma_leaderboard_30d LIMIT 1;
+  PERFORM count(*) FROM public.member_names(ARRAY['a7000000-0000-0000-0000-0000000000a1']::uuid[]);
+  RESET ROLE;
+END $$;
+
 ROLLBACK;
 
 \echo 'member-names.sql: all assertions passed'
