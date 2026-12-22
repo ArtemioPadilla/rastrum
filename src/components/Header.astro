@@ -304,6 +304,8 @@ const docColumns = [
   document.getElementById('lang-toggle')?.addEventListener('click', function() {
     const target = this.dataset.targetLang;
     if (target) localStorage.setItem('rastrum.lang', target);
+    // Keep ?id=, ?username=, filters…: they say which page this is.
+    this.href = this.pathname + location.search + location.hash;
   });
 
   // Hamburger → drawer (handler exposed by MobileDrawer)

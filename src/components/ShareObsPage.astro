@@ -1,0 +1,92 @@
+---
+/**
+ * Page shell shared by /share/obs/ (Spanish) and /share/obs/en/ (English).
+ *
+ * Every link in the app and every shared link is the neutral /share/obs/?id=…;
+ * the script in <head> sends English readers to the other file. It also starts
+ * reading the observation, so the answer is on its way while bundles load.
+ *
+ * OG / social unfurl (#714): crawlers that don't run JS (WhatsApp, iMessage)
+ * see the static card baked at build time. The share-card Edge Function renders
+ * a per-observation card, but supabase.co serves its HTML as text/plain, so it
+ * cannot be the shared link; that needs the og.rastrum.org Worker.
+ */
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ShareObsFirstPaint from './ShareObsFirstPaint.astro';
+import ShareObsView from './ShareObsView.astro';
+import { t } from '../i18n/utils';
+import { SUPABASE_AUTH_STORAGE_KEY } from '../lib/auth-storage-key';
+import { EARLY_KEY, observationRestUrl } from '../lib/share-obs/query';
+
+interface Props { lang: 'en' | 'es' }
+const { lang } = Astro.props;
+const v = (t(lang) as unknown as { obs_detail: { view: Record<string, string> } }).obs_detail.view;
+
+const supabaseUrl = import.meta.env.PUBLIC_SUPABASE_URL ?? '';
+const early = {
+  lang,
+  englishPath: `${import.meta.env.BASE_URL.replace(/\/$/, '')}/share/obs/en/`,
+  anonKey: import.meta.env.PUBLIC_SUPABASE_ANON_KEY ?? '',
+  sessionKey: SUPABASE_AUTH_STORAGE_KEY,
+  windowKey: EARLY_KEY,
+  url: supabaseUrl && observationRestUrl(supabaseUrl, false),
+  signedInUrl: supabaseUrl && observationRestUrl(supabaseUrl, true),
+};
+---
+
+<BaseLayout title={v.page_title} description={v.page_description} lang={lang}>
+  <Fragment slot="head">
+    <script is:inline define:vars={{ early }}>
+      (function () {
+        var known = function (l) { return l === 'en' || l === 'es' ? l : ''; };
+        if (early.lang === 'es') {
+          // Language of the page they came from, else their saved choice, else
+          // the browser's. Anything but English reads Spanish, like "/".
+          var from = '', saved = '';
+          try {
+            var ref = new URL(document.referrer);
+            if (ref.origin === location.origin) from = known(ref.pathname.split('/')[1]);
+          } catch (e) { /* no referrer */ }
+          try { saved = known(localStorage.getItem('rastrum.lang')); } catch (e) { /* storage blocked */ }
+          if ((from || saved || known((navigator.language || '').slice(0, 2))) === 'en') {
+            location.replace(early.englishPath + location.search + location.hash);
+            return;
+          }
+        }
+        var id = new URLSearchParams(location.search).get('id');
+        if (!early.url || !id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+        var token = '';
+        try {
+          var session = JSON.parse(localStorage.getItem(early.sessionKey) || 'null');
+          if (session && session.access_token && session.expires_at * 1000 > Date.now() + 30000) token = session.access_token;
+        } catch (e) { /* unreadable session: the page script sorts it out */ }
+        var headers = { apikey: early.anonKey };
+        if (token) headers.Authorization = 'Bearer ' + token;
+        var rows = fetch((token ? early.signedInUrl : early.url) + id, { headers: headers })
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)); });
+        var read = { id: id, signedIn: !!token, rows: rows };
+        window[early.windowKey] = read;
+        rows.then(function (r) {
+          // Start on the main photo too, unless it is one we hide first (#1221).
+          var o = r[0];
+          if (!o || o.content_sensitive || o.vital_status === 'dead') return;
+          var photo = (o.media_files || []).filter(function (m) { return !m.media_type || m.media_type === 'photo'; })[0];
+          if (!photo) return;
+          read.hero = photo;
+          var link = document.createElement('link');
+          link.rel = 'preload';
+          link.as = 'image';
+          link.href = photo.url;
+          link.fetchPriority = 'high';
+          document.head.appendChild(link);
+        }).catch(function () { /* the page script asks again */ });
+      })();
+    </script>
+    <ShareObsFirstPaint />
+  </Fragment>
+  <ShareObsView lang={lang} />
+  <script>
+    import { initShareObsPage } from '../lib/share-obs/page';
+    void initShareObsPage();
+  </script>
+</BaseLayout>

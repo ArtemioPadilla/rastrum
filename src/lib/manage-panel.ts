@@ -1,8 +1,6 @@
-// Owner-only Manage panel logic for the obs detail page. Extracted from
-// the inline `wireManagePanel(...)` that lived in
-// `src/pages/share/obs/index.astro` so the Details tab fields can be
-// covered by unit tests and so PR5 / PR6 can extend with Location +
-// Photos handlers without bloating the page script.
+// Owner-only Manage panel logic for the observation page: Details,
+// Location and Photos tabs. Loaded by src/lib/share-obs/page.ts only when
+// the viewer is the observer.
 //
 // Material-edit detection happens server-side via the
 // `observations_material_edit_check` BEFORE UPDATE trigger (PR2). The

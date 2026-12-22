@@ -29,11 +29,14 @@ async function mockBackend(page: Page): Promise<{ imageRequests: () => number }>
         habitat: null, weather: null, establishment_means: null, observer_id: OWNER, notes: null,
         last_material_edit_at: null, is_range_extension: false, location_public: null, evidence_type: 'direct_sighting',
         content_sensitive: false, vital_status: 'dead', places: null,
-        identifications: [{ scientific_name: 'Odocoileus virginianus', is_primary: true, is_research_grade: false }],
+        primary_taxon_id: null, taxa: null,
+        identifications: [{ id: 'i-1', scientific_name: 'Odocoileus virginianus', is_primary: true, is_research_grade: false, confidence: 0.9, source: 'human', validated_by: null, created_at: '2026-12-01T12:00:00Z' }],
+        media_files: [{ id: 'photo-1', url: PHOTO, thumbnail_url: null, is_primary: true, sort_order: 0, deleted_at: null, media_type: 'photo', mime_type: 'image/png' }],
         users: { display_name: 'Owner', username: 'owner', profile_public: true },
       };
       return json(single ? obs : [obs]);
     }
+    // The owner's manage panel reads the photos again.
     if (url.pathname.endsWith('/media_files')) {
       return json([{ id: 'photo-1', url: PHOTO, thumbnail_url: null, is_primary: true, sort_order: 0, deleted_at: null, media_type: 'photo', mime_type: 'image/png' }]);
     }

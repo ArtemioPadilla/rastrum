@@ -20,8 +20,8 @@ const { lang } = Astro.props;
 const tr = t(lang);
 const page = tr.explore_pages.recent;
 const profileBase = `/${lang}/u/`;
-// Share route is locale-neutral: src/pages/share/obs/index.astro is the
-// only file. Building it as `/${lang}/share/obs/` 404s in production.
+// Observation links are locale-neutral (the page picks the language itself).
+// Building one as `/${lang}/share/obs/` 404s in production.
 const shareBase = `/share/obs/`;
 const validation = (tr as unknown as { validation?: Record<string, string> }).validation ?? {};
 const rgLabel = validation.research_grade        ?? (lang === 'es' ? 'Grado investigación' : 'Research grade');

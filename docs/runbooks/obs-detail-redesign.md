@@ -15,12 +15,23 @@
   probe + dynamic "Photo N of M" aria-labels). Owner mode renders a delete
   button per photo whose onClick dispatches `rastrum:photogallery-delete`;
   PR6's `delete-photo` Edge Function wires the handler.
-- `src/components/ShareObsView.astro` (PR3 #103) — extracted from
-  `share/obs/index.astro`. Two-column desktop / stacked mobile layout. Sticky
-  LEFT: gallery + mini-map + coords readout + owner-only "Edit location"
-  affordance. Scroll RIGHT: H1 + meta + reactions + sensitive notice +
-  metadata grid + community IDs + manage-panel placeholder + comments. All
-  view-side strings in `obs_detail.view.*` i18n.
+- `src/components/ShareObsView.astro` (PR3 #103, rebuilt 2026-12-22) — the
+  layout. On a phone, in order: photo, status and name, who and when,
+  actions, invitation to take part, map, details, community suggestions,
+  comments. On desktop the photo and map stay on the left. All strings in
+  `obs_detail.view.*` i18n; the page carries them in a JSON script so the
+  bundles don't import the whole translation tree.
+- `src/components/ShareObsPage.astro` — the page around it, used by
+  `src/pages/share/obs/index.astro` (Spanish, and the address every link
+  uses) and `src/pages/share/obs/en.astro`. Its `<head>` script picks the
+  language and starts the only read of the observation.
+- `src/lib/share-obs/` — `query.ts` (that read), `model.ts` (pure decisions:
+  names, status, who sees what, which invitation), `render.ts` (first paint;
+  imports only `model.ts`), `page.ts` (everything after: gallery, map, audio,
+  suggestions, owner panel), `best-shot.ts` (the button stays hidden while the
+  `reactions` table does not exist).
+- Measured on a simulated slow phone (4× CPU, 1.6 Mbps, 150 ms): the name
+  shows at 1.2 s and the main photo at 2.6–2.9 s; before, 3.5 s and 5.4–5.8 s.
 - `src/lib/observation-enums.ts` (PR2 #98) — single source of truth for
   `HABITATS` / `WEATHERS` / `ESTABLISHMENT_MEANS` consumed by `ObservationForm`
   (create) and `ObsManagePanel.Details` (PR4). `labelFor()` accessor pulls
@@ -96,8 +107,7 @@ race window if the user closes the tab between calls.
 Soft-delete only for v1. The R2 blob is left in the bucket; the `media_files`
 row is filtered out by the gallery via `deleted_at IS NULL`. A future
 `gc-orphan-media` cron (v1.1) will walk R2 and remove blobs not referenced by
-any non-deleted `media_files` row. This is documented in
-`src/pages/share/obs/index.astro` next to the soft-delete logic.
+any non-deleted `media_files` row.
 
 ## i18n
 
