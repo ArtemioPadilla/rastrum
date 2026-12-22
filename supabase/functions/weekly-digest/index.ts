@@ -164,37 +164,20 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
     try {
       const lang = toLanguage(u.preferred_language);
 
-      // ── Recent public observations by people they follow (top 3) ─────────
-      const { data: followRows } = await db
-        .from('follows').select('followee_id').eq('follower_id', u.id).eq('status', 'accepted');
-      const followees = ((followRows ?? []) as Array<{ followee_id: string }>).map((r) => r.followee_id);
-      let follower_obs: DigestData['follower_obs'] = [];
-      if (followees.length > 0) {
-        // Same rows obs_public_read shows anyone (the service role bypasses RLS).
-        const { data: obsRows } = await db
-          .from('observations')
-          .select('id, observer_id, observed_at, primary_taxon_id')
-          .in('observer_id', followees)
-          .eq('sync_status', 'synced').eq('hidden', false)
-          .or('obscure_level.eq.none,location_obscured.not.is.null')
-          .not('primary_taxon_id', 'is', null)
-          .order('observed_at', { ascending: false })
-          .limit(3);
-        const rows = (obsRows ?? []) as Array<{ id: string; observer_id: string; observed_at: string; primary_taxon_id: string }>;
-        const [{ data: names }, { data: people }] = await Promise.all([
-          db.from('taxa').select('id, scientific_name').in('id', rows.map((r) => r.primary_taxon_id)),
-          db.from('users').select('id, display_name, username').in('id', rows.map((r) => r.observer_id)),
-        ]);
-        const nameOf = new Map(((names ?? []) as Array<{ id: string; scientific_name: string }>).map((t) => [t.id, t.scientific_name]));
-        const personOf = new Map(((people ?? []) as Array<{ id: string; display_name: string | null; username: string | null }>)
-          .map((p) => [p.id, p.display_name ?? p.username ?? '']));
-        follower_obs = rows.map((r) => ({
-          scientific_name: nameOf.get(r.primary_taxon_id) ?? '',
-          observer_name: personOf.get(r.observer_id) ?? '',
-          observed_at: r.observed_at,
-          share_url: observationShareUrl(r.id),
-        })).filter((o) => o.scientific_name !== '');
-      }
+      // ── Recent observations by people they follow (top 3) ────────────────
+      // digest_followee_observations applies obs_public_read and each
+      // followee's privacy settings for this recipient (service role
+      // bypasses RLS, so the checks live in SQL).
+      const { data: obsRows, error: obsError } = await db.rpc('digest_followee_observations', { p_uid: u.id, p_limit: 3 });
+      if (obsError) throw new Error('followee observations failed');
+      const follower_obs: DigestData['follower_obs'] = ((obsRows ?? []) as Array<{
+        id: string; observed_at: string; scientific_name: string; observer_name: string | null;
+      }>).map((r) => ({
+        scientific_name: r.scientific_name,
+        observer_name: r.observer_name ?? '',
+        observed_at: r.observed_at,
+        share_url: observationShareUrl(r.id),
+      }));
 
       // ── A common species they have not recorded yet ─────────────────────
       let missing_species: DigestData['missing_species'] = [];

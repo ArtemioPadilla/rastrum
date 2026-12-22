@@ -481,6 +481,67 @@ BEGIN
   ASSERT NOT has_function_privilege('anon', 'public.digest_unsubscribe(uuid)', 'EXECUTE'), 'anon must not execute digest_unsubscribe';
 END $$;
 
+-- digest_followee_observations(): accepted follows only, public rows only,
+-- the followee's observations/activity_feed facets for this recipient, and
+-- the display name only where real_name allows it.
+DO $$
+DECLARE
+  me constant uuid := 'dddddddd-0000-0000-0000-000000000001';
+  tx uuid;
+  names text[];
+  who text[];
+BEGIN
+  INSERT INTO public.taxa (scientific_name) VALUES ('Digestus testus') RETURNING id INTO tx;
+  INSERT INTO auth.users (id, email) VALUES
+    ('eeeeeeee-0000-0000-0000-000000000001', 'f1@test.rastrum'),
+    ('eeeeeeee-0000-0000-0000-000000000002', 'f2@test.rastrum'),
+    ('eeeeeeee-0000-0000-0000-000000000003', 'f3@test.rastrum'),
+    ('eeeeeeee-0000-0000-0000-000000000004', 'f4@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    ('eeeeeeee-0000-0000-0000-000000000001', 'followee_open', 'Open Name'),
+    ('eeeeeeee-0000-0000-0000-000000000002', 'followee_closed_obs', 'Closed Obs'),
+    ('eeeeeeee-0000-0000-0000-000000000003', 'followee_no_name', 'Hidden Name'),
+    ('eeeeeeee-0000-0000-0000-000000000004', 'followee_pending', 'Pending Name')
+  ON CONFLICT (id) DO NOTHING;
+  -- The auth.users trigger may have created these rows with generated names.
+  UPDATE public.users u SET username = v.un, display_name = v.dn
+    FROM (VALUES ('eeeeeeee-0000-0000-0000-000000000001'::uuid, 'followee_open', 'Open Name'),
+                 ('eeeeeeee-0000-0000-0000-000000000002'::uuid, 'followee_closed_obs', 'Closed Obs'),
+                 ('eeeeeeee-0000-0000-0000-000000000003'::uuid, 'followee_no_name', 'Hidden Name'),
+                 ('eeeeeeee-0000-0000-0000-000000000004'::uuid, 'followee_pending', 'Pending Name')) v(id, un, dn)
+   WHERE u.id = v.id;
+  UPDATE public.users SET profile_privacy = '{"observations":"public","activity_feed":"public","real_name":"public"}'::jsonb
+   WHERE id::text LIKE 'eeeeeeee-%';
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"observations":"private"}'::jsonb
+   WHERE id = 'eeeeeeee-0000-0000-0000-000000000002';
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"real_name":"private"}'::jsonb
+   WHERE id = 'eeeeeeee-0000-0000-0000-000000000003';
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES
+    (me, 'eeeeeeee-0000-0000-0000-000000000001', 'accepted'),
+    (me, 'eeeeeeee-0000-0000-0000-000000000002', 'accepted'),
+    (me, 'eeeeeeee-0000-0000-0000-000000000003', 'accepted'),
+    (me, 'eeeeeeee-0000-0000-0000-000000000004', 'pending')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.observations (observer_id, observed_at, sync_status, primary_taxon_id, hidden) VALUES
+    ('eeeeeeee-0000-0000-0000-000000000001', now() - interval '1 day', 'synced', tx, false),
+    ('eeeeeeee-0000-0000-0000-000000000001', now(), 'synced', tx, true),            -- hidden
+    ('eeeeeeee-0000-0000-0000-000000000002', now(), 'synced', tx, false),           -- facet private
+    ('eeeeeeee-0000-0000-0000-000000000003', now() - interval '2 days', 'synced', tx, false),
+    ('eeeeeeee-0000-0000-0000-000000000004', now(), 'synced', tx, false);           -- follow pending
+
+  SELECT array_agg(scientific_name ORDER BY observed_at DESC), array_agg(observer_name ORDER BY observed_at DESC)
+    INTO names, who FROM public.digest_followee_observations(me, 10);
+  ASSERT who = ARRAY['Open Name', 'followee_no_name'],
+    format('digest_followee_observations: expected the open followee then the no-name one (username), got %s', who);
+  ASSERT names = ARRAY['Digestus testus', 'Digestus testus'], format('unexpected names %s', names);
+  ASSERT (SELECT count(*) FROM public.digest_followee_observations(me, 1)) = 1, 'p_limit is honoured';
+  ASSERT NOT has_function_privilege('authenticated', 'public.digest_followee_observations(uuid,integer)', 'EXECUTE'),
+    'authenticated must not execute digest_followee_observations';
+  ASSERT NOT has_function_privilege('anon', 'public.digest_followee_observations(uuid,integer)', 'EXECUTE'),
+    'anon must not execute digest_followee_observations';
+END $$;
+
 -- The weekly digest ships off.
 DO $$
 BEGIN

@@ -13423,6 +13423,44 @@ $$;
 REVOKE ALL    ON FUNCTION public.digest_unsubscribe(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.digest_unsubscribe(uuid) TO service_role;
 
+-- Recent observations by the people p_uid follows, for p_uid's weekly
+-- digest: only rows obs_public_read shows anyone, only followees whose
+-- privacy settings let p_uid see their observations and activity
+-- (observations + activity_feed facets), and their display name only where
+-- their real_name facet allows it (else the username). The Edge Function
+-- runs as service_role, which bypasses RLS, so these checks live here.
+CREATE OR REPLACE FUNCTION public.digest_followee_observations(p_uid uuid, p_limit integer DEFAULT 3)
+RETURNS TABLE (id uuid, observed_at timestamptz, scientific_name text, observer_name text)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT o.id,
+         o.observed_at,
+         t.scientific_name,
+         CASE WHEN public.can_see_facet(u.id, 'real_name', p_uid)
+              THEN COALESCE(u.display_name, u.username)
+              ELSE u.username
+         END
+    FROM public.follows f
+    JOIN public.users u        ON u.id = f.followee_id
+    JOIN public.observations o ON o.observer_id = f.followee_id
+    JOIN public.taxa t         ON t.id = o.primary_taxon_id
+   WHERE f.follower_id = p_uid
+     AND f.status = 'accepted'
+     AND public.can_see_facet(f.followee_id, 'observations', p_uid)
+     AND public.can_see_facet(f.followee_id, 'activity_feed', p_uid)
+     AND o.sync_status = 'synced'
+     AND o.hidden = false
+     AND (o.obscure_level = 'none' OR o.location_obscured IS NOT NULL)
+   ORDER BY o.observed_at DESC
+   LIMIT LEAST(GREATEST(COALESCE(p_limit, 3), 0), 10)
+$$;
+
+REVOKE ALL    ON FUNCTION public.digest_followee_observations(uuid, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.digest_followee_observations(uuid, integer) TO service_role;
+
 -- ============================================================
 -- #866 — Streak freeze / skip-day mechanic
 -- ============================================================
@@ -15113,6 +15151,7 @@ BEGIN
     'public.observation_project_allowed(uuid,uuid,text,geography)',
     'public.prune_orphan_auto_places(uuid)',
     'public.digest_unsubscribe(uuid)',
+    'public.digest_followee_observations(uuid,integer)',
     'public.add_karma_simple(uuid,numeric,text)',
     'public.award_pool_donation_karma()',
     'public.award_sponsor_karma()',

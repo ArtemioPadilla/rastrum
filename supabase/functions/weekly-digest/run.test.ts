@@ -73,8 +73,10 @@ async function run(world: World, now = MONDAY_14_MX): Promise<{ status: number; 
     }
     if (p === '/rest/v1/taxon_rarity') return world.sharedFails ? json({ message: 'down' }, 503) : json([{ taxon_id: 't1' }, { taxon_id: 't2' }]);
     if (p === '/rest/v1/taxa') return json([{ id: 't1', scientific_name: 'Quercus rugosa', common_name_en: 'Netleaf oak', common_name_es: 'Encino' }, { id: 't2', scientific_name: 'Zea mays', common_name_en: 'Maize', common_name_es: 'Maíz' }]);
+    if (p === '/rest/v1/rpc/digest_followee_observations') {
+      return json([{ id: 'obs-1', observed_at: '2026-12-20T10:00:00Z', scientific_name: 'Danaus plexippus', observer_name: 'carla' }]);
+    }
     if (p === '/rest/v1/observations') return json([]);
-    if (p === '/rest/v1/follows') return json([]);
     if (p === '/rest/v1/api_usage') return json([]);
     if (p === '/rest/v1/function_errors') return json({}, 201);
     throw new Error(`unexpected fetch ${req.method} ${url.href}`);
@@ -107,6 +109,8 @@ Deno.test({ name: 'weekly-digest: flag on sends one digest per due recipient, wi
   assert(t.sends[0].html.includes(`/es/cancelar-suscripcion/?uid=${UID}&amp;token=`));
   assert(!t.sends[0].html.includes('PLACEHOLDER'));
   assert(t.sends[0].html.includes('Quercus rugosa'));
+  assert(t.sends[0].html.includes('Danaus plexippus'));
+  assert(t.sends[0].html.includes('https://rastrum.org/share/obs/?id=obs-1'));
   assertEquals(t.marked, [UID]);
   assertEquals(t.released, []);
 } });
