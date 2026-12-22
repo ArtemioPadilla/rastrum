@@ -13,7 +13,8 @@ interface Featured {
   nom059Status: string | null;
   rarityBucket: number | null;
 }
-interface Stats { totalSpecies: number; totalObservers: number; totalObs: number; newSpeciesThisWeek: number; }
+/** null = not loaded (yet): shown as "—", never as a 0 that was not counted. */
+interface Stats { totalSpecies: number | null; totalObservers: number | null; totalObs: number | null; newSpeciesThisWeek: number | null; }
 
 interface Props { lang: Locale; featured: Featured | null; stats: Stats; }
 const { lang, featured, stats } = Astro.props;
