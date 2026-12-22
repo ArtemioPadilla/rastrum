@@ -1,5 +1,5 @@
 import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { handler, isQuotaLow, parseQuota, warnPercent } from './index.ts';
+import { describeQuotaShape, handler, isQuotaLow, parseQuota, warnPercent } from './index.ts';
 import { setErrorSinkClientForTests, type ErrorSinkClient } from '../_shared/error-reporter.ts';
 
 const ENV = {
@@ -189,7 +189,12 @@ Deno.test('plantnet-monitor: a body for another day stores nothing and says so',
   const r = await run({ daily: { status: 200, body: DOC_DAILY } });
   assertEquals(r.upserts.length, 0);
   assertEquals(r.rows.map((x) => x.code), ['plantnet_usage_unparsed']);
-  assertEquals(r.rows[0].context, { reason: 'wrong_day', severity: 'error' });
+  const ctx = r.rows[0].context as Record<string, unknown>;
+  assertEquals([ctx.reason, ctx.severity], ['wrong_day', 'error']);
+  const today = new Date().toISOString().slice(0, 10);
+  const expectedOffset = Math.round((Date.parse('2025-02-04T00:00:00Z') - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  assertEquals((ctx.shape as Record<string, unknown>).day_offset_days, expectedOffset);
+  assertEquals(ctx.limits_shape, undefined);
 });
 
 Deno.test('plantnet-monitor: the webhook and the warn row use the same used-%', async () => {
@@ -254,4 +259,83 @@ Deno.test('plantnet-monitor: unexpected shape is an unparsed error, with no api_
 Deno.test('plantnet-monitor: failed api_usage write is an error row', async () => {
   const r = await run({ daily: { status: 200, body: daily(50, 500, 450) } }, { upsertStatus: 403 });
   assertEquals(r.rows.map((x) => x.code), ['api_usage_upsert_failed']);
+});
+
+Deno.test('describeQuotaShape: the documented answer, by key names and types only', () => {
+  assertEquals(describeQuotaShape(DOC_DAILY, '2025-02-05'), {
+    top_type: 'object',
+    top_keys: { day: 'string', quota: 'object' },
+    quota_type: 'object',
+    quota_keys: { identify: 'object', dwc: 'object' },
+    identify_type: 'object',
+    identify_keys: { count: 'integer', total: 'integer', remaining: 'integer' },
+    keys_dropped: 0,
+    day_present: true,
+    day_is_iso_date: true,
+    day_offset_days: -1,
+  });
+});
+
+Deno.test('describeQuotaShape: other nestings, types and days, never a value', () => {
+  const body = {
+    day: '2026-12-22T00:00:00Z',
+    quota: { identify: [{ count: 31337 }], 'bad key!': 'SECRET_VALUE', ['k'.repeat(41)]: 1 },
+    note: 'SECRET_NOTE',
+    ratio: 0.5,
+    nothing: null,
+  };
+  const shape = describeQuotaShape(body, '2026-12-22');
+  assertEquals(shape.top_keys, { day: 'string', quota: 'object', note: 'string', ratio: 'number', nothing: 'null' });
+  assertEquals(shape.quota_keys, { identify: 'array' });
+  assertEquals(shape.identify_type, 'array');
+  assertEquals(shape.identify_keys, undefined);
+  assertEquals(shape.keys_dropped, 2);
+  assertEquals([shape.day_present, shape.day_is_iso_date, shape.day_offset_days], [true, false, undefined]);
+  const text = JSON.stringify(shape);
+  for (const v of ['SECRET', '31337', '2026-12-22', '0.5']) assertEquals(text.includes(v), false, v);
+
+  assertEquals(describeQuotaShape({ day: '2026-02-30' }, '2026-02-28').day_is_iso_date, false);
+  assertEquals(describeQuotaShape({ day: '2026-12-23' }, '2026-12-22').day_offset_days, 1);
+  assertEquals(describeQuotaShape({}, '2026-12-22').day_present, false);
+  assertEquals(describeQuotaShape('text', '2026-12-22'), { top_type: 'string', keys_dropped: 0, day_present: false, day_is_iso_date: false });
+  assertEquals(describeQuotaShape([1, 2], '2026-12-22').top_type, 'array');
+});
+
+Deno.test('describeQuotaShape: drops key names that look like data', () => {
+  const shape = describeQuotaShape({
+    quota: { identify: { '2026-12-22': 31, '12345': 1, abcdefghijklmnopqrstuvwxyz0123: 1, count: 2, total_v2: 3 } },
+  }, '2026-12-22');
+  assertEquals(shape.identify_keys, { count: 'integer', total_v2: 'integer' });
+  assertEquals(shape.keys_dropped, 3);
+  assertEquals(JSON.stringify(shape).includes('2026-12-22'), false);
+});
+
+Deno.test('describeQuotaShape: at most 20 keys per level, the rest counted', () => {
+  const wide = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, i]));
+  const shape = describeQuotaShape(wide, '2026-12-22');
+  assertEquals(Object.keys(shape.top_keys ?? {}).length, 20);
+  assertEquals(shape.keys_dropped, 10);
+});
+
+Deno.test('plantnet-monitor: an unparsed answer stores its shape next to the reason, and no value', async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const r = await run({ daily: { status: 200, body: { day: today, quota: { identify: { count: 'SECRET_COUNT', total: 5000 } } } } });
+  const ctx = r.rows[0].context as Record<string, unknown>;
+  assertEquals(ctx.reason, 'bad_count');
+  const shape = ctx.shape as Record<string, unknown>;
+  assertEquals(shape.identify_keys, { count: 'string', total: 'integer' });
+  assertEquals(shape.day_offset_days, 0);
+  assertEquals(JSON.stringify(r.rows).includes('SECRET_COUNT'), false);
+  assertEquals(JSON.stringify(r.rows).includes('5000'), false);
+  assertNoKey(r);
+});
+
+Deno.test('plantnet-monitor: with the /v2/quota fallback, its shape is stored too', async () => {
+  const r = await run({
+    daily: { status: 200, body: { quota: { identify: { count: 1 } } } },
+    quota: { status: 200, body: { quota: { identify: 'lots' } } },
+  });
+  const ctx = r.rows[0].context as Record<string, unknown>;
+  assertEquals(ctx.reason, 'bad_total');
+  assertEquals((ctx.limits_shape as Record<string, unknown>).quota_keys, { identify: 'string' });
 });
