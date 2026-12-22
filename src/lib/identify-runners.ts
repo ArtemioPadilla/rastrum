@@ -12,6 +12,7 @@ import type { IdentifierRunner, UnifiedIdResult } from './identify-cascade-clien
 import { parseVisionJson } from './identify-cascade-client';
 import { resolveAnthropicKey } from './anthropic-key';
 import { errorMessage } from './error-message';
+import { withoutLocation } from './media-location';
 
 export type Locale = 'en' | 'es';
 
@@ -207,7 +208,7 @@ function buildClaudePrompt(locale: Locale): string {
     : 'Identify the species in this photo and reply ONLY with valid JSON (no preamble, no code fences). Exact format:\n{"top":"Scientific name","common":"Common name in English","confidence":0.85,"alternates":[{"sci":"...","common":"...","score":0.10}],"note":"One short sentence with an interesting detail"}\nIf unsure lower the confidence but answer. If you genuinely cannot identify, return {"top":null,"note":"brief explanation"}.';
 }
 
-async function fileToDataUrl(file: File): Promise<string> {
+async function fileToDataUrl(file: Blob): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(String(r.result ?? ''));
@@ -224,7 +225,7 @@ export function makeClaudeRunner(locale: Locale): IdentifierRunner {
   return async (file, signal) => {
     const { key } = await resolveAnthropicKey();
     if (!key) throw new Error('No Anthropic key');
-    const dataUrl = await fileToDataUrl(file);
+    const dataUrl = await fileToDataUrl(await withoutLocation(file));
     const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
     if (!m) throw new Error('decode failed');
     const [, mediaType, base64] = m;

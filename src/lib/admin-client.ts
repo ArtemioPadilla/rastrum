@@ -171,6 +171,12 @@ async function call<T = unknown>(
 }
 
 export const adminClient = {
+  expertApp: {
+    approve: (payload: { application_id: string }, reason: string, jwt: string) =>
+      call('expert_app.approve', payload, reason, jwt),
+    reject: (payload: { application_id: string; reviewer_note: string }, reason: string, jwt: string) =>
+      call('expert_app.reject', payload, reason, jwt),
+  },
   role: {
     grant: (payload: RoleGrantPayload, reason: string, jwt: string) =>
       call('role.grant', payload, reason, jwt),

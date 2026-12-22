@@ -168,6 +168,8 @@ export const routes: Record<string, Record<Locale, string>> = {
   dex: { en: '/profile/dex', es: '/perfil/dex' },
   profileSettings: { en: '/profile/settings', es: '/perfil/ajustes' },
   profileNotifications: { en: '/profile/notifications', es: '/perfil/notificaciones' },
+  // Email footer link (supabase/functions/_shared/unsubscribe-token.ts UNSUBSCRIBE_PATHS).
+  unsubscribe: { en: '/unsubscribe', es: '/cancelar-suscripcion' },
   profileSettingsProfile: { en: '/profile/settings/profile', es: '/perfil/ajustes/profile' },
   profileSettingsPreferences: { en: '/profile/settings/preferences', es: '/perfil/ajustes/preferences' },
   profileSettingsData: { en: '/profile/settings/data', es: '/perfil/ajustes/data' },
@@ -334,6 +336,7 @@ export const routeTree: Record<string, RouteNode> = {
   dex:                       { labels: { en: 'Pokédex',          es: 'Pokédex' },           parent: 'profile' },
   profileSettings:           { labels: { en: 'Settings',         es: 'Ajustes' },           parent: 'profile' },
   profileNotifications:      { labels: { en: 'Notifications',    es: 'Notificaciones' },    parent: 'profile' },
+  unsubscribe:               { labels: { en: 'Unsubscribe',      es: 'Cancelar suscripción' } },
   profileSettingsProfile:    { labels: { en: 'Profile',          es: 'Perfil' },            parent: 'profileSettings' },
   profileSettingsPreferences:{ labels: { en: 'Preferences',      es: 'Preferencias' },      parent: 'profileSettings' },
   profileSettingsData:       { labels: { en: 'Data',             es: 'Datos' },             parent: 'profileSettings' },

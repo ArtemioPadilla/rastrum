@@ -11,14 +11,11 @@
  *     ALTER TABLE public.users
  *       ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
  *
- * APPROVE / REJECT FLOW:
- *   - Approve: flips `expert_applications.status = 'approved'` AND mirrors
- *     into `users.is_expert = true` + appends to `expert_taxa`. The latter
- *     happens in two RPC calls because RLS doesn't permit cross-table
- *     UPDATE through a single statement.
- *   - Reject: flips `status = 'rejected'`. No mirror.
- *   In both cases `reviewed_at = now()`. Admin can leave a note in a future
- *   iteration; today the row gets a generic "approved by admin" stub.
+ * APPROVE / REJECT FLOW: through the admin Edge Function, like every
+ * privileged console write (console rule 2): expert_app.approve marks the
+ * application approved and the user as an expert; expert_app.reject needs a
+ * reviewer note. Both set reviewer_id / reviewed_at and are audited. The
+ * browser has no write access to expert_applications or users.is_expert.
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 
@@ -94,11 +91,14 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     data-label-error={adminTr.error_generic}
     data-label-empty={adminTr.empty}
     data-label-not-auth={adminTr.not_authorized}
+    data-label-note={adminTr.reviewer_note_label}
+    data-label-note-required={adminTr.reviewer_note_required}
   ></div>
 </div>
 
 <script>
-  import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
+  import { adminClient } from '../lib/admin-client';
 
   type AppRow = {
     id: string;
@@ -130,6 +130,8 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     error:     i18nEl?.dataset.labelError     ?? 'Something went wrong',
     empty:     i18nEl?.dataset.labelEmpty     ?? 'No pending applications.',
     notAuth:   i18nEl?.dataset.labelNotAuth   ?? 'Not authorized',
+    note:      i18nEl?.dataset.labelNote      ?? 'Reason for rejecting',
+    noteRequired: i18nEl?.dataset.labelNoteRequired ?? 'Write a reason before rejecting.',
   };
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
@@ -168,6 +170,11 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
           <button type="button" data-action="reject" data-id="${escapeHtml(row.id)}"
             class="rounded-lg border border-red-300 dark:border-red-900/50 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 ml-2">${escapeHtml(labels.reject)}</button>
           <span data-status class="hidden ml-2 text-xs"></span>
+          <label class="mt-2 block text-left text-xs text-zinc-600 dark:text-zinc-300">
+            ${escapeHtml(labels.note)}
+            <input type="text" data-note="${escapeHtml(row.id)}" maxlength="500"
+              class="mt-1 block w-48 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs" />
+          </label>
         </td>
       </tr>
     `;
@@ -248,85 +255,62 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     return document.querySelector(`tr[data-row="${rowId}"] [data-status]`);
   }
 
+  // Reviews go through the admin Edge Function (expert_app.approve /
+  // expert_app.reject): it re-checks the admin role, writes the application
+  // and the user's expert flag with the service role, and audits the action.
+  // The browser has no write access to either table.
+  async function jwt(): Promise<string> {
+    const session = await getCachedSession();
+    if (!session) throw new Error(labels.notAuth);
+    return session.access_token;
+  }
+
+  function settle(rowId: string, text: string, cls: string) {
+    const status = rowStatusEl(rowId);
+    if (status) {
+      status.textContent = '✓ ' + text;
+      status.className = cls;
+      status.classList.remove('hidden');
+    }
+    document.querySelectorAll<HTMLElement>(`button[data-id="${rowId}"]`).forEach(b => b.classList.add('hidden'));
+    document.querySelector<HTMLElement>(`input[data-note="${rowId}"]`)?.closest('label')?.classList.add('hidden');
+  }
+
   async function approveRow(btn: HTMLButtonElement) {
     clearError();
     const rowId = btn.dataset.id!;
-    const userId = btn.dataset.user!;
-    const taxa = (btn.dataset.taxa ?? '').split(',').filter(Boolean);
-    const status = rowStatusEl(rowId);
-
     btn.disabled = true;
     btn.textContent = labels.approving;
-    const supabase = getSupabase();
-
-    // Mirror into users first — if it fails, the application stays pending
-    // and the admin can retry. We refetch expert_taxa so existing taxa are
-    // preserved across multiple approvals.
-    const { data: existing, error: fetchErr } = await supabase
-      .from('users')
-      .select('expert_taxa')
-      .eq('id', userId)
-      .maybeSingle<{ expert_taxa: string[] | null }>();
-    if (fetchErr) {
+    try {
+      await adminClient.expertApp.approve({ application_id: rowId }, 'Expert application review', await jwt());
+    } catch (err) {
       btn.disabled = false; btn.textContent = labels.approve;
-      showError(fetchErr.message); return;
+      showError(err instanceof Error ? err.message : labels.error);
+      return;
     }
-    const merged = Array.from(new Set([...(existing?.expert_taxa ?? []), ...taxa]));
-
-    const { error: userErr } = await supabase
-      .from('users')
-      .update({ is_expert: true, expert_taxa: merged })
-      .eq('id', userId);
-    if (userErr) {
-      btn.disabled = false; btn.textContent = labels.approve;
-      showError(userErr.message); return;
-    }
-
-    const { error: appErr } = await supabase
-      .from('expert_applications')
-      .update({ status: 'approved', reviewed_at: new Date().toISOString() })
-      .eq('id', rowId);
-    if (appErr) {
-      btn.disabled = false; btn.textContent = labels.approve;
-      showError(appErr.message); return;
-    }
-
-    if (status) {
-      status.textContent = '✓ ' + labels.approved;
-      status.className = 'ml-2 text-xs text-emerald-700 dark:text-emerald-400';
-      status.classList.remove('hidden');
-    }
-    // Hide the row's action buttons — leave the row in place for context.
-    btn.classList.add('hidden');
-    const rejectBtn = document.querySelector<HTMLButtonElement>(`button[data-action="reject"][data-id="${rowId}"]`);
-    rejectBtn?.classList.add('hidden');
+    settle(rowId, labels.approved, 'ml-2 text-xs text-emerald-700 dark:text-emerald-400');
   }
 
   async function rejectRow(btn: HTMLButtonElement) {
     clearError();
     const rowId = btn.dataset.id!;
-    const status = rowStatusEl(rowId);
+    const noteEl = document.querySelector<HTMLInputElement>(`input[data-note="${rowId}"]`);
+    const note = noteEl?.value.trim() ?? '';
+    if (!note) {
+      showError(labels.noteRequired);
+      noteEl?.focus();
+      return;
+    }
     btn.disabled = true;
     btn.textContent = labels.rejecting;
-    const supabase = getSupabase();
-
-    const { error } = await supabase
-      .from('expert_applications')
-      .update({ status: 'rejected', reviewed_at: new Date().toISOString() })
-      .eq('id', rowId);
-    if (error) {
+    try {
+      await adminClient.expertApp.reject({ application_id: rowId, reviewer_note: note }, 'Expert application review', await jwt());
+    } catch (err) {
       btn.disabled = false; btn.textContent = labels.reject;
-      showError(error.message); return;
+      showError(err instanceof Error ? err.message : labels.error);
+      return;
     }
-
-    if (status) {
-      status.textContent = '✓ ' + labels.rejected;
-      status.className = 'ml-2 text-xs text-zinc-600 dark:text-zinc-300';
-      status.classList.remove('hidden');
-    }
-    btn.classList.add('hidden');
-    const approveBtn = document.querySelector<HTMLButtonElement>(`button[data-action="approve"][data-id="${rowId}"]`);
-    approveBtn?.classList.add('hidden');
+    settle(rowId, labels.rejected, 'ml-2 text-xs text-zinc-600 dark:text-zinc-300');
   }
 
   loadAndRender().catch((err) => {

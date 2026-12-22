@@ -11,8 +11,10 @@ Rastrum's `taxa` table has two conservation-status columns:
 
 | Column | Source | Update frequency |
 |--------|--------|-----------------|
-| `iucn_category` | GBIF Species API (backed by IUCN Red List) | Monthly via pg_cron |
-| `nom059_status` | Static NOM-059-SEMARNAT-2010 lookup (embedded) | On deploy |
+| `iucn_category` | IUCN Red List category as published by GBIF | Monthly via pg_cron |
+| `nom059_status` | Official NOM-059 list in `public.nom059_species`, applied by a trigger on `taxa` | On every schema apply and every taxa write |
+
+This job only writes `iucn_category`. NOM-059 status, and the location level both columns feed, are covered in [`sensitive-species.md`](sensitive-species.md).
 
 These columns power the karma conservation multiplier in `award_karma()` and the microcopy in `microcopyForVote()`.
 
@@ -21,19 +23,21 @@ These columns power the karma conservation multiplier in `award_karma()` and the
 ## Data Sources
 
 ### IUCN via GBIF Species API
-- **Endpoint:** `GET https://api.gbif.org/v1/species/{gbifKey}`
+- **Endpoint:** `GET https://api.gbif.org/v1/species/{gbifKey}/iucnRedListCategory`
+  (200 with `category`, 204 when GBIF has none for the usage). The plain
+  `/v1/species/{gbifKey}` record does not carry the category.
 - **Auth:** None (free public API)
 - **Rate limit:** ≤ 5 req/s (use 220 ms inter-call delay)
-- **Field read:** `iucnRedListCategory` → mapped to `LC|NT|VU|EN|CR|EW|EX|DD|NE`
-- **Fallback:** `threatStatuses[]` array (same mapping)
+- **Field read:** `category` → mapped to `LC|NT|VU|EN|CR|EW|EX|DD|NE` (`supabase/functions/_shared/iucn.ts`)
+- **On failure:** any status other than 200/204 leaves the stored category untouched.
+- **Licence:** IUCN Red List data has non-commercial terms; Rastrum reads one
+  category per taxon through GBIF and does not import the list in bulk.
+  Attribution: *IUCN. The IUCN Red List of Threatened Species. https://www.iucnredlist.org*, via GBIF.
 - **Docs:** https://www.gbif.org/developer/species
 
 ### NOM-059-SEMARNAT-2010
-- **Source:** CONABIO published species list (updated 2023)
-- **URL:** https://www.gob.mx/semarnat/documentos/nom-059-semarnat-2010
-- **Format:** Static lookup embedded in both the Edge Function and the backfill script
-- **Categories:** `E` (Probably extinct), `P` (Endangered), `A` (Threatened), `Pr` (Subject to special protection)
-- **Scope:** Mexico-endemic and Mexico-present species only; most `taxa` rows stay NULL
+
+Not part of this job any more: see [`sensitive-species.md`](sensitive-species.md).
 
 ---
 
@@ -56,8 +60,8 @@ node scripts/backfill-conservation-status.mjs --limit=5000
 **Expected output:**
 ```
 Starting backfill. limit=5000 dry-run=false
-  ✓ Panthera onca: IUCN=VU NOM059=P
-  ✓ Ara militaris: IUCN=VU NOM059=P
+  ✓ Panthera onca: IUCN=NT
+  ✓ Ara militaris: IUCN=VU
   ...........
 Done. processed=1247 updated=89 errors=0
 ```
@@ -134,20 +138,11 @@ WHERE t.gbif_taxon_key IS NOT NULL;
 | `conservation_synced_at` column missing | Schema migration not applied | Run `docs/specs/infra/supabase-schema.sql` migration section (#550) |
 | GBIF returns 404 for all keys | Wrong `gbif_taxon_key` values | Check `enrich-taxon` EF enriched the taxa rows |
 | Edge Function returns 401 | Missing `CRON_SECRET` header | Add `x-cron-secret` header matching the env secret |
-| NOM-059 always NULL | Name format mismatch | Check `taxa.scientific_name` is canonical binomial lowercase |
 | Very slow backfill | Rate limit respected | Normal — 220 ms/request, ~1,650 taxa/hour |
 
 ---
 
-## Updating the NOM-059 Lookup
+## Updating NOM-059
 
-The embedded lookup in both the Edge Function and the backfill script covers the most commonly observed taxa. To expand it:
-
-1. Download the full CONABIO list from:
-   https://www.gob.mx/semarnat/documentos/nom-059-semarnat-2010
-2. Export to CSV, extract columns: `nombre_cientifico`, `categoria`
-3. Update `NOM059_LOOKUP` in both files:
-   - `supabase/functions/refresh-conservation-status/index.ts`
-   - `scripts/backfill-conservation-status.mjs`
-4. Re-run backfill with `--dry-run` to preview changes
-5. Deploy the updated Edge Function: `supabase functions deploy refresh-conservation-status`
+The list lives in `docs/specs/infra/reference/` and is applied by the
+schema; see [`sensitive-species.md`](sensitive-species.md).

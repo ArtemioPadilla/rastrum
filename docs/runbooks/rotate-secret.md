@@ -18,29 +18,29 @@ Pick the section that matches what leaked. Each rotation is idempotent;
 running it twice is fine. Each ends with the new secret deployed
 through CI so a stale workflow can't reuse the old one.
 
-### PlantNet API key (`PUBLIC_PLANTNET_KEY`)
+### PlantNet API key (`PLANTNET_API_KEY`)
 
-This is one of the rare "PUBLIC_" prefixed secrets — it ends up in the
-client bundle so leaking it is functionally a key swap, not a database
-exposure. Still rotate, because PlantNet quotas are per-key.
+Server-side only: the `identify` Edge Function reads it from its
+environment, and no browser bundle carries it. PlantNet quotas are
+per key, so rotate it whenever it leaks.
 
 ```bash
-# 1. Revoke the leaked key on PlantNet:
-#    https://my.plantnet.org/account → Tokens → Revoke
+# 1. On PlantNet (my.plantnet.org → account → API keys): create a new key,
+#    then revoke the leaked one.
 
-# 2. Generate a new key on the same page.
+# 2. Store it as the GitHub Actions secret the deploy workflow syncs:
+gh secret set PLANTNET_API_KEY
 
-# 3. Push it into the repo:
-gh secret set PUBLIC_PLANTNET_KEY
-
-# 4. Re-deploy the static site so the new key ships in the bundle:
-gh workflow run deploy.yml --ref main
+# 3. Push it into the Edge Functions' environment. The secret sync runs
+#    on every function deploy from main and on manual dispatch:
+gh workflow run deploy-functions.yml --ref main -f function=identify -f sync_secrets=true
 gh run watch
 ```
 
-End users on cached HTML keep using the old key for up to one
-service-worker cycle. If the leak is severe (key hit the wild), tell
-users to hard-refresh (`Cmd+Shift+R` or close + reopen the tab).
+An empty `PLANTNET_API_KEY` in GitHub leaves the stored Supabase secret
+as it is ("skipping PLANTNET_API_KEY" in the log): it never blanks it.
+Check the result with an identify call that forces PlantNet, or the
+ops heartbeat's PlantNet probe.
 
 ### Anthropic API key (`ANTHROPIC_API_KEY` / `PUBLIC_ANTHROPIC_KEY`)
 
@@ -288,9 +288,9 @@ When you do communicate:
   workflow, etc. Most leaks are repeats.
 - If the rotation invalidated a long-running cron, re-run
   `make db-cron-test` to confirm the nightly jobs still authenticate.
-- If the rotation was for a key referenced in docs (like an example
-  `PUBLIC_PLANTNET_KEY` value), search the repo and replace the dummy
-  value so we don't redocument the leaked one.
+- If the rotation was for a key that appears anywhere in the repo (docs,
+  comments, examples), remove it there too, so it is not documented
+  again.
 
 ```bash
 # Quick sweep for accidental committed secrets:

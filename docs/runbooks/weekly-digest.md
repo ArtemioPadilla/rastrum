@@ -22,16 +22,24 @@
 openssl rand -hex 32
 ```
 
-Set it in Supabase Dashboard → **Project Settings → Edge Functions → Secrets**.
+Store it as the GitHub Actions secret `UNSUBSCRIBE_SECRET`; the deploy
+workflow syncs it to the Edge Functions (an empty value leaves the stored
+one alone). Or set it directly in Supabase Dashboard → **Project Settings →
+Edge Functions → Secrets**.
+
+Without it, `weekly-digest` sends nothing and answers 200
+`{ "sent": 0, "disabled": "unsubscribe_secret_missing" }` (so the hourly
+cron does not raise an alert), and `email-unsubscribe` answers 503.
 
 ---
 
 ## Deploy Edge Functions
 
-```bash
-supabase functions deploy weekly-digest
-supabase functions deploy email-unsubscribe
-```
+Deployed by `.github/workflows/deploy-functions.yml` on merge to main (or
+`gh workflow run deploy-functions.yml -f function=weekly-digest`). Both run
+without gateway JWT checks: `weekly-digest` is cron-only (X-Cron-Secret),
+and `email-unsubscribe` is opened by readers who are not signed in (the
+HMAC token is the authorization).
 
 ---
 
@@ -85,11 +93,19 @@ Expected response:
 
 ## Unsubscribe Flow
 
-1. Each digest email contains a footer link:  
-   `https://rastrum.org/{lang}/unsubscribe?token={hmac}&uid={user_id}`
-2. The HMAC is `HMAC-SHA256(uid + "weekly-digest", UNSUBSCRIBE_SECRET)`, hex-encoded.
-3. `email-unsubscribe` EF validates the HMAC and sets `email_notifications_enabled = false`.
-4. User is redirected to `/en/profile/notifications` (or `/es/...`) on success.
+1. Each digest email contains a footer link to the unsubscribe page:  
+   `https://rastrum.org/en/unsubscribe/?uid={user_id}&token={hmac}` or
+   `https://rastrum.org/es/cancelar-suscripcion/?uid={user_id}&token={hmac}`
+2. The HMAC is `HMAC-SHA256(uid + "weekly-digest", UNSUBSCRIBE_SECRET)`, hex-encoded
+   (`supabase/functions/_shared/unsubscribe-token.ts`).
+3. The page asks the reader to confirm (mail scanners open links, so opening
+   it changes nothing), then POSTs `{ uid, token }` to `email-unsubscribe`.
+4. `email-unsubscribe` verifies the HMAC and sets
+   `email_notifications_enabled = false`. The page shows the result; a GET to
+   the function only redirects to the page.
+
+Nothing turns the digest back on yet: the settings toggle writes
+`notification_prefs.weekly_digest`, which the digest does not read.
 
 ---
 
@@ -105,7 +121,8 @@ See [`docs/runbooks/cron-secret-rotation.md`](./cron-secret-rotation.md) for the
 
 1. Generate a new secret: `openssl rand -hex 32`
 2. Update the Supabase Vault secret `UNSUBSCRIBE_SECRET`.
-3. Redeploy both Edge Functions: `supabase functions deploy weekly-digest && supabase functions deploy email-unsubscribe`
+3. Sync it to the Edge Functions: update the GitHub secret, then
+   `gh workflow run deploy-functions.yml -f function=all -f sync_secrets=true`.
 
 ---
 

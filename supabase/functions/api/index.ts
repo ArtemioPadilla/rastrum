@@ -14,6 +14,8 @@ import { S3Client, PutObjectCommand } from 'https://esm.sh/@aws-sdk/client-s3@3.
 import { getSignedUrl } from 'https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
+import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
+import { allowedContentType, checkSize } from '../_shared/upload-rules.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -104,7 +106,15 @@ export async function handler(req: Request): Promise<Response> {
     }
 
     // observations table has no scientific_name — insert bare observation,
-    // then create an identification row if a name was supplied.
+    // then create an identification row if a name was supplied. The
+    // taxon goes in with the row so its location level applies from the
+    // first write; if the lookup fails, nothing is written.
+    let primaryTaxonId: string | null;
+    try {
+      primaryTaxonId = await lookupTaxonId(supabase, body.scientific_name);
+    } catch (e) {
+      return json({ error: (e as Error).message }, 503);
+    }
     const { data: obs, error: obsErr } = await supabase
       .from('observations')
       .insert({
@@ -118,6 +128,7 @@ export async function handler(req: Request): Promise<Response> {
         camera_station_id: resolvedStationId,
         app_version: 'api/v1',
         sync_status: 'synced',
+        ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
       })
       .select('id, observed_at, created_at, camera_station_id')
       .single();
@@ -216,6 +227,16 @@ export async function handler(req: Request): Promise<Response> {
       return json({ error: 'ext must be jpg|jpeg|png|heic|webp' }, 400);
     }
     const contentType = String(body.content_type ?? `image/${ext === 'jpg' ? 'jpeg' : ext}`);
+    // Photos only on this route (ext above), signed with the size when the
+    // client sends one (see _shared/upload-rules.ts).
+    const baseType = allowedContentType('observation', contentType);
+    if (!baseType || !baseType.startsWith('image/')) {
+      return json({ error: 'content_type must be an image type (image/jpeg, image/png, image/heic, image/webp)' }, 415);
+    }
+    const sized = checkSize('observation', baseType, body.size);
+    if (!sized.ok) {
+      return json({ error: sized.reason === 'too_large' ? 'file too large' : 'size must be a positive integer (bytes)' }, sized.reason === 'too_large' ? 413 : 400);
+    }
     const accountId = Deno.env.get('CF_ACCOUNT_ID');
     const bucket    = Deno.env.get('R2_BUCKET_NAME');
     const accessKey = Deno.env.get('R2_ACCESS_KEY_ID');
@@ -233,8 +254,12 @@ export async function handler(req: Request): Promise<Response> {
       endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
       credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
     });
-    const command = new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: contentType });
-    const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 300 });
+    const command = new PutObjectCommand({
+      Bucket: bucket, Key: key, ContentType: contentType,
+      ...(sized.size !== null ? { ContentLength: sized.size } : {}),
+    });
+    // content-type (and content-length when sized) are signed: the PUT must send them.
+    const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 300, signableHeaders: new Set(['content-type']) });
     const publicHref = `${publicUrl.replace(/\/$/, '')}/${key}`;
     return json({ key, upload_url: uploadUrl, public_url: publicHref, content_type: contentType }, 201);
   }

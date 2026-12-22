@@ -38,7 +38,8 @@ export async function fetchWeather(lat: number, lng: number): Promise<WeatherSna
   } catch { /* ignore */ }
 
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current_weather=true`;
+    // About 11 km: enough for a greeting, and all the weather service gets.
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(1)}&longitude=${lng.toFixed(1)}&current_weather=true`;
     const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
     if (!res.ok) throw new Error('fetch failed');
     const json = await res.json() as { current_weather?: { weathercode: number; temperature: number } };

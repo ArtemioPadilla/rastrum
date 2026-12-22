@@ -56,6 +56,7 @@ jobs:
       contents: read
       issues: write
       actions: write   # one rerun-failed-jobs for the read-only allowlist
+      checks: read     # a deploy's "Undeployed" annotation goes into the issue
     concurrency:
       group: ops-alert-${{ github.event.workflow_run.workflow_id }}
       cancel-in-progress: false
@@ -87,6 +88,7 @@ jobs:
       contents: read
       issues: write
       actions: read
+      checks: read
     concurrency:
       group: ops-alert-reconcile
       cancel-in-progress: false

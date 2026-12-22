@@ -1677,7 +1677,17 @@
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
-      "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed."
+      "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
+      "requests_title": "Follow requests",
+      "request_follower": "{{actor}} wants to follow you",
+      "request_collaborator": "{{actor}} wants to follow you as a collaborator, which would let them see your private observations",
+      "request_accept": "Accept",
+      "request_reject": "Reject",
+      "request_accept_aria": "Accept {{actor}}'s follow request",
+      "request_reject_aria": "Reject {{actor}}'s follow request",
+      "request_accepted": "You accepted {{actor}}'s request",
+      "request_rejected": "You rejected {{actor}}'s request",
+      "request_failed": "Could not update this request. Please try again."
     },
     "report": {
       "button": "Report",
@@ -1906,6 +1916,8 @@
     "apply_taxa_required": "Select at least one area of expertise.",
     "apply_credentials_required": "Tell us a bit about your background.",
     "apply_orcid_invalid": "ORCID should look like 0000-0000-0000-0000.",
+    "apply_karma_required": "Applying needs {{min}} karma; you have {{have}}. Karma comes from your observations and from identifications the community confirms.",
+    "apply_failed": "Your application could not be sent. Please try again.",
     "apply_taxa": {
       "Aves": "Birds (Aves)",
       "Mammalia": "Mammals (Mammalia)",
@@ -1925,7 +1937,7 @@
   "admin": {
     "experts": {
       "title": "Expert applications",
-      "subtitle": "Review pending applications. Approving flips users.is_expert and sets expert_taxa.",
+      "subtitle": "Review pending applications. Approving marks the applicant as an expert.",
       "not_authorized": "You don't have access to this admin page.",
       "loading": "Loading applications…",
       "empty": "No pending applications.",
@@ -1943,7 +1955,9 @@
       "approved": "Approved",
       "rejected": "Rejected",
       "error_generic": "Something went wrong — try again.",
-      "back_to_profile": "Back to profile"
+      "back_to_profile": "Back to profile",
+      "reviewer_note_label": "Reason for rejecting",
+      "reviewer_note_required": "Write a reason before rejecting."
     }
   },
   "profile_streak_push": {
@@ -4253,5 +4267,17 @@
     "method_body": "Counts come from what an anonymous visitor can read, at the time this page was built. AI accuracy comes from the weekly snapshot of the ai_accuracy view; see the algorithms page.",
     "algorithms_link": "About Rastrum’s algorithms",
     "about_link": "All public metrics"
+  },
+  "unsubscribe": {
+    "page_title": "Unsubscribe",
+    "heading": "Stop the weekly email digest?",
+    "body": "You will stop receiving Rastrum's weekly email digest. Your account and observations are not affected.",
+    "confirm": "Unsubscribe",
+    "working": "Unsubscribing…",
+    "done_heading": "You've been unsubscribed",
+    "done_body": "You will no longer receive the weekly email digest.",
+    "invalid": "This link is not valid. Please use the link from your most recent email.",
+    "error": "Something went wrong. Please try again in a moment.",
+    "manage": "Notification settings"
   }
 }

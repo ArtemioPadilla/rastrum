@@ -41,6 +41,8 @@ const isEs = lang === 'es';
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{isEs ? 'Enviado' : 'Submitted'}</dt><dd id="ea-detail-date" class="mt-0.5"></dd></div>
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{c.expert_apps_taxa}</dt><dd id="ea-detail-taxa" class="mt-0.5"></dd></div>
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{c.expert_apps_rationale}</dt><dd id="ea-detail-rationale" class="mt-0.5 whitespace-pre-wrap"></dd></div>
+          <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{isEs ? 'Institución' : 'Institution'}</dt><dd id="ea-detail-institution" class="mt-0.5"></dd></div>
+          <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">ORCID</dt><dd id="ea-detail-orcid" class="mt-0.5 font-mono text-xs"></dd></div>
         </dl>
         <div id="ea-action-section" class="space-y-3 border-t border-zinc-200 dark:border-zinc-800 pt-4">
           <div>
@@ -121,7 +123,10 @@ const isEs = lang === 'es';
     const u = document.getElementById('ea-detail-user'); if (u) u.textContent = app.user_id as string;
     const d = document.getElementById('ea-detail-date'); if (d) d.textContent = new Date(app.created_at as string).toLocaleString();
     const t = document.getElementById('ea-detail-taxa'); if (t) t.textContent = (app.taxa as string[] ?? []).join(', ');
-    const r = document.getElementById('ea-detail-rationale'); if (r) r.textContent = (app.rationale as string) ?? '';
+    // What the applicant wrote is the `credentials` column.
+    const r = document.getElementById('ea-detail-rationale'); if (r) r.textContent = (app.credentials as string) ?? '';
+    const inst = document.getElementById('ea-detail-institution'); if (inst) inst.textContent = (app.institution as string | null) || '—';
+    const orcid = document.getElementById('ea-detail-orcid'); if (orcid) orcid.textContent = (app.orcid as string | null) || '—';
     const n = document.getElementById('ea-note') as HTMLTextAreaElement | null; if (n) n.value = '';
     const e = document.getElementById('ea-action-error'); if (e) e.classList.add('hidden');
     document.getElementById('ea-action-section')?.classList.toggle('hidden', app.status !== 'pending');

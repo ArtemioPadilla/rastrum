@@ -74,7 +74,6 @@ const distancePage = page as unknown as Record<string, string>;
   data-label-distance-show={distancePage.distance_filter_show ?? 'Show observations near me'}
   data-label-audio-only={distancePage.audio_only}
   data-label-no-photo={distancePage.no_photo}
-  data-label-profile-link-aria={distancePage.profile_link_aria ?? 'Open profile: {name}'}
 >
   <header class="space-y-3 py-6">
     <div class="flex flex-col items-start gap-3 sm:flex-row sm:justify-between">
@@ -376,7 +375,7 @@ const distancePage = page as unknown as Record<string, string>;
       : '';
 
     const observerHtml = isPublic && observerUsername
-      ? `${avatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="relative z-[2] text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500" data-stop>${escapeText(observerName || observerUsername)}</a>`
+      ? `${avatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="relative z-[2] inline-flex min-h-6 min-w-6 items-center text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500" data-stop>${escapeText(observerName || observerUsername)}</a>`
       : `<span class="text-zinc-600 dark:text-zinc-300">${escapeText(anonLabel)}</span>`;
 
     const confidencePill = confidence !== null
@@ -686,7 +685,7 @@ const distancePage = page as unknown as Record<string, string>;
         ? `<span class="inline-flex h-6 w-6 shrink-0 rounded-full items-center justify-center overflow-hidden bg-emerald-100 dark:bg-emerald-950 ${listRingClass} ring-offset-1 ring-offset-white dark:ring-offset-zinc-900">${listAvatarUrl ? `<img src="${escapeText(listAvatarUrl)}" alt="" class="w-full h-full object-cover" loading="lazy" />` : `<span class="text-[9px] font-bold text-emerald-700 dark:text-emerald-300">${escapeText(listInitials)}</span>`}</span>`
         : '';
       const observerHtml = isPublic && observerUsername
-        ? `${listAvatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="relative z-[2] text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500">${escapeText(observerName || observerUsername)}</a>`
+        ? `${listAvatarHtml}<a href="${profileBase}?username=${encodeURIComponent(observerUsername)}" class="relative z-[2] inline-flex min-h-6 min-w-6 items-center text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 dark:decoration-emerald-700 underline-offset-2 hover:decoration-emerald-500">${escapeText(observerName || observerUsername)}</a>`
         : `<span class="text-zinc-600 dark:text-zinc-300">${escapeText(anonLabel)}</span>`;
       // Media type badge for list thumbnail
       const mediaBadge = hasAudioOnly

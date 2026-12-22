@@ -48,7 +48,8 @@ export async function handler(req: Request): Promise<Response> {
     .eq('follower_id', userId)
     .gte('requested_at', new Date(Date.now() - 3600_000).toISOString());
 
-  if ((hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR && action !== 'unfollow' && action !== 'accept') {
+  // Only new follows are limited; answering or withdrawing one never is.
+  if ((hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR && action !== 'unfollow' && action !== 'accept' && action !== 'reject') {
     return json({ error: 'rate_limited', retry_after_s: 3600 }, 429);
   }
 

@@ -46,6 +46,13 @@ describe('saveOwnObservation', () => {
     expect(calls.find((c) => c.op === 'select')?.arg).toBe('id');
   });
 
+  it('keeps insertOnly columns out of the retry update', async () => {
+    const { client, calls } = fakeClient({ error: { code: '23505', message: 'duplicate key' } });
+    await saveOwnObservation(client, { ...row, primary_taxon_id: 't1' }, { insertOnly: ['primary_taxon_id'] });
+    expect(calls.find((c) => c.op === 'insert')?.arg).toMatchObject({ primary_taxon_id: 't1' });
+    expect(calls.find((c) => c.op === 'update')?.arg).toEqual({ observer_id: 'u1', location: row.location });
+  });
+
   it('fails when the update matches no row the user may write', async () => {
     const { client } = fakeClient({ error: { code: '23505', message: 'duplicate key' } }, { data: [], error: null });
     await expect(saveOwnObservation(client, row)).rejects.toThrow(/matched no row/);

@@ -1677,7 +1677,17 @@
       "kind_reaction": "{{actor}} reaccionó a tu observación",
       "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
       "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
-      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada."
+      "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada.",
+      "requests_title": "Solicitudes para seguirte",
+      "request_follower": "{{actor}} quiere seguirte",
+      "request_collaborator": "{{actor}} quiere seguirte como colaborador, lo que le permitiría ver tus observaciones privadas",
+      "request_accept": "Aceptar",
+      "request_reject": "Rechazar",
+      "request_accept_aria": "Aceptar la solicitud de {{actor}}",
+      "request_reject_aria": "Rechazar la solicitud de {{actor}}",
+      "request_accepted": "Aceptaste la solicitud de {{actor}}",
+      "request_rejected": "Rechazaste la solicitud de {{actor}}",
+      "request_failed": "No se pudo actualizar esta solicitud. Inténtalo de nuevo."
     },
     "report": {
       "button": "Reportar",
@@ -1906,6 +1916,8 @@
     "apply_taxa_required": "Selecciona al menos un área de experiencia.",
     "apply_credentials_required": "Cuéntanos un poco sobre tu trayectoria.",
     "apply_orcid_invalid": "El ORCID debería verse como 0000-0000-0000-0000.",
+    "apply_karma_required": "Para aplicar se necesitan {{min}} de karma; tienes {{have}}. El karma viene de tus observaciones y de las identificaciones que la comunidad confirma.",
+    "apply_failed": "No se pudo enviar tu solicitud. Inténtalo de nuevo.",
     "apply_taxa": {
       "Aves": "Aves",
       "Mammalia": "Mamíferos (Mammalia)",
@@ -1925,7 +1937,7 @@
   "admin": {
     "experts": {
       "title": "Solicitudes de experto",
-      "subtitle": "Revisa las solicitudes pendientes. Aprobar activa users.is_expert y asigna expert_taxa.",
+      "subtitle": "Revisa las solicitudes pendientes. Al aprobar, la persona queda marcada como experta.",
       "not_authorized": "No tienes acceso a esta página de administración.",
       "loading": "Cargando solicitudes…",
       "empty": "No hay solicitudes pendientes.",
@@ -1943,7 +1955,9 @@
       "approved": "Aprobada",
       "rejected": "Rechazada",
       "error_generic": "Algo salió mal — inténtalo de nuevo.",
-      "back_to_profile": "Volver al perfil"
+      "back_to_profile": "Volver al perfil",
+      "reviewer_note_label": "Motivo del rechazo",
+      "reviewer_note_required": "Escribe un motivo antes de rechazar."
     }
   },
   "profile_streak_push": {
@@ -4253,5 +4267,17 @@
     "method_body": "Los conteos salen de lo que puede leer un visitante anónimo, al momento de compilar esta página. La precisión de IA sale del corte semanal de la vista ai_accuracy; consulta la página de algoritmos.",
     "algorithms_link": "Sobre los algoritmos de Rastrum",
     "about_link": "Todas las métricas públicas"
+  },
+  "unsubscribe": {
+    "page_title": "Cancelar suscripción",
+    "heading": "¿Dejar de recibir el resumen semanal por correo?",
+    "body": "Dejarás de recibir el resumen semanal de Rastrum por correo. Tu cuenta y tus observaciones no cambian.",
+    "confirm": "Cancelar suscripción",
+    "working": "Cancelando…",
+    "done_heading": "Te diste de baja",
+    "done_body": "Ya no recibirás el resumen semanal por correo.",
+    "invalid": "Este enlace no es válido. Usa el enlace de tu correo más reciente.",
+    "error": "Algo salió mal. Inténtalo de nuevo en un momento.",
+    "manage": "Ajustes de notificaciones"
   }
 }
