@@ -1517,6 +1517,7 @@
     "title": "Exportar observaciones",
     "subtitle": "Descarga tus observaciones como CSV Darwin Core para GBIF, SNIB o cualquier base de datos de biodiversidad.",
     "download_csv": "Descargar CSV DwC",
+    "exact_locations": "Incluir mis ubicaciones exactas de especies protegidas (para mi uso, no compartas este archivo)",
     "generating": "Generando…",
     "count_prefix": "Tienes",
     "count_suffix": "observaciones sincronizadas.",
@@ -1531,9 +1532,11 @@
     "gbif_quality_research": "Solo grado-investigación (recomendado)",
     "gbif_quality_all": "Todos los registros sincronizados",
     "gbif_license": "Licencia del dataset",
+    "gbif_license_hint": "El archivo toma la más estricta entre esta y las licencias de tus observaciones.",
     "gbif_include_multimedia": "Incluir extensión multimedia (URLs de imágenes)",
     "gbif_download": "Descargar ZIP DwC-A",
-    "gbif_footer": "Las coordenadas de especies sensibles se ocultan según la política de datos del publicador. Sube el ZIP a tu instancia GBIF IPT para asignar un DOI."
+    "gbif_empty": "Ninguna observación puede ir en este archivo: solo contiene lo que el sitio muestra al público, así que nada de un perfil privado, nada oculto y ninguna ubicación retenida por completo. El CSV de arriba tiene todas las tuyas.",
+    "gbif_footer": "El archivo contiene lo que el sitio muestra al público: especies protegidas en su punto generalizado y personas por su nombre de usuario. Sube el ZIP a tu instancia GBIF IPT para asignar un DOI."
   },
   "vision": {
     "title": "Nuestra Visión",

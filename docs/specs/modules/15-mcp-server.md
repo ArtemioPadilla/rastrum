@@ -49,7 +49,7 @@ so MCP clients can probe server capabilities. Everything else (`tools/list`,
 | `submit_observation` | `observe` | Create a new observation row at the given lat/lng with optional photo + identification. |
 | `list_observations` | `observe` | Paginated own-observations, newest first, with attached media + IDs. |
 | `get_observation` | `observe` | Fetch one observation by id (RLS scopes to caller). |
-| `export_darwin_core` | `export` | Return a Darwin Core CSV of own observations (returned as a string, not an attachment). |
+| `export_darwin_core` | `export` | Return a Darwin Core CSV of own observations (returned as a string, not an attachment). Coordinates are the owner's own and exact, also for sensitive species: not for publishing. |
 
 ## Configuring agents
 
