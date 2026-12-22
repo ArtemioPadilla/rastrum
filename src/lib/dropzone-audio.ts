@@ -1,7 +1,8 @@
 /**
- * DropZone's "Record audio" button: the first tap starts recording, the
- * next one (or the 30 s cap) stops it and hands the file to the same path
- * a dropped file takes. Loaded on the first tap.
+ * DropZone's "Record audio" button (#dz-audio-btn): the first tap starts
+ * recording, the next one (or the 30 s cap) stops it and sends the file as
+ * `rastrum:files-dropped`, the path a dropped file takes. Loaded on the
+ * first tap.
  */
 import { AUDIO_MAX_SECS, startAudioRecording, type Recording } from './audio-recorder';
 
@@ -14,12 +15,10 @@ export function isRefusal(err: unknown): boolean {
   return name === 'NotAllowedError' || name === 'SecurityError';
 }
 
-export async function toggleAudioRecording(
-  btn: HTMLButtonElement,
-  status: HTMLElement | null,
-  deliver: (file: File) => void,
-  fallback: () => void,
-): Promise<void> {
+export async function toggleAudioRecording(fallback: () => void): Promise<void> {
+  const btn = document.getElementById('dz-audio-btn');
+  const status = document.getElementById('dz-audio-status');
+  if (!btn) return;
   if (current) {
     current.stop();
     return;
@@ -55,5 +54,5 @@ export async function toggleAudioRecording(
   btn.setAttribute('aria-pressed', 'false');
   if (label) label.textContent = idle;
   show('');
-  if (file) deliver(file);
+  if (file) document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [file] } }));
 }

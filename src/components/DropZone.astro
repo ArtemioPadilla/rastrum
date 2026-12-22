@@ -147,9 +147,8 @@ galBtn?.addEventListener('click', () => galInput?.click());
 // if the recorder fails to load, it opens the audio file picker.
 audBtn?.addEventListener('click', () => {
   if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) return audInput?.click();
-  import('../lib/dropzone-audio')
-    .then((m) => m.toggleAudioRecording(audBtn as HTMLButtonElement, document.getElementById('dz-audio-status'), (f) => dispatch([f]), () => audInput?.click()))
-    .catch(() => audInput?.click());
+  const pick = () => audInput?.click();
+  import('../lib/dropzone-audio').then((m) => m.toggleAudioRecording(pick)).catch(pick);
 });
 // "+ add more" tile — opens gallery so the user can append more files after an initial drop
 addMoreBtn?.addEventListener('click', () => galInput?.click());
