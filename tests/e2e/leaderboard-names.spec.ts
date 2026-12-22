@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dismissConsent } from './fixtures/journey-helpers';
 
-// Names on the 30-day leaderboard follow each person's setting: they come from
-// member_names() for a signed-in reader, and a visitor's page never asks.
+// Names on the 30-day leaderboard and the recent feed follow each person's
+// setting: they come from member_names() for a signed-in reader, and a
+// visitor's page never asks.
 // Backend mocked; nothing here touches production.
 
 const VIEWER = '33333333-3333-4333-8333-333333333333';
@@ -69,4 +70,30 @@ test('a signed-in reader gets the names a member may see, painted once (390 px)'
   const box = await handle.boundingBox();
   await page.waitForTimeout(300);
   expect(await handle.boundingBox()).toEqual(box);
+});
+
+test('a visitor on the recent feed sees usernames and makes no extra request (390 px)', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const asked: string[] = [];
+  await dismissConsent(page);
+  await page.route(/\/auth\/v1\//, (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"message":"no session"}' }));
+  await page.route(/\/rest\/v1\//, (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname.includes('/rpc/member_names')) asked.push(url.pathname);
+    if (url.pathname.endsWith('/observations')) {
+      expect(url.searchParams.get('select') ?? '').not.toContain('display_name');
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{
+        id: 'o-1', observed_at: '2026-12-01T10:00:00Z', state_province: 'Oaxaca', observer_id: 'u-1',
+        content_sensitive: false, vital_status: null, location_public: null,
+        identifications: [{ scientific_name: 'Canis latrans', is_primary: true, is_research_grade: false, confidence: 0.9, taxa: { common_name_es: 'Coyote', common_name_en: 'Coyote' } }],
+        media_files: [],
+        users: { id: 'u-1', username: 'ana', profile_public: true, profile_privacy: null, avatar_url: null, karma_total: 1 },
+      }]) });
+    }
+    return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+  });
+  await page.goto('/en/explore/recent/');
+  await expect(page.getByText('Coyote').first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(asked).toEqual([]);
 });

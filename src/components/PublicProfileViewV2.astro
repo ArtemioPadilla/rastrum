@@ -263,7 +263,7 @@ const sponsoringI18n = {
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-    import { escapeHtml } from '../lib/escape';
+  import { escapeHtml } from '../lib/escape';
   import { wireOverflowMenu } from '../lib/overflow-menu';
   import { showToast } from '../lib/toast';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
@@ -377,20 +377,26 @@ const sponsoringI18n = {
       'obs_list', 'karma_total', 'pokedex',
     ];
 
-    const { data: facetData, error: facetErr } = await supabase.rpc('can_see_facets', {
-      target: profile.id,
-      facets: facetList,
-      viewer: viewer?.id ?? null,
-    });
+    // The name as this reader may see it (member_name() applies the owner's
+    // real_name setting). Signed in, it is asked alongside the visibility
+    // check; a visitor asks only when the setting makes the name public.
+    const nameRead = () => supabase.rpc('member_name', { p_user_id: profile.id });
+    const [{ data: facetData, error: facetErr }, early] = await Promise.all([
+      supabase.rpc('can_see_facets', {
+        target: profile.id,
+        facets: facetList,
+        viewer: viewer?.id ?? null,
+      }),
+      viewer ? nameRead() : Promise.resolve(null),
+    ]);
     if (facetErr) { failed('profile visibility', facetErr); return; }
     const facets = (facetData ?? {}) as FacetMap;
 
-    // The name as this reader may see it (the owner's real_name setting).
     if (facets.real_name) {
-      const { data: publicName, error: nameErr } = await supabase.rpc('member_name', { p_user_id: profile.id });
+      const { data: shownName, error: nameErr } = early ?? await nameRead();
       // Without it the username stands alone, as for a private name.
-      if (nameErr) logLoadFailure('public name', nameErr);
-      profile.display_name = (publicName as string | null) ?? null;
+      if (nameErr) logLoadFailure('member name', nameErr);
+      profile.display_name = (shownName as string | null) ?? null;
     }
 
     if (!isOwner && facets.profile === false) {

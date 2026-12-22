@@ -88,8 +88,12 @@ export async function initShareObsPage(): Promise<void> {
   const user = await getCachedUser().catch(() => null);
   const viewer: Viewer = { id: user?.id ?? null, signedIn: !!user, isOwner: !!user && user.id === row.observer_id };
   // Names arrive in parallel with the rest. The observer's has a reserved
-  // line; a signed-in reader's suggestions are painted once, with them.
-  const named = addNames(row, viewer).then((changed) => {
+  // line; a signed-in reader's suggestions are painted once, with them. A
+  // read that finishes after a newer one has painted does not paint.
+  let latest = 0;
+  let painted = 0;
+  void addNames(row, viewer).then((changed) => {
+    if (painted !== 0) return;
     if (changed) paintIdentity(row, viewer);
     if (viewer.signedIn) paintSuggestions(row, viewer);
   });
@@ -101,15 +105,18 @@ export async function initShareObsPage(): Promise<void> {
   wireSocial(row, viewer);
   wireSharePreview(row);
 
-  await Promise.all([paintMedia(row), paintPlace(row, viewer), linkSpecies(row), named]);
+  await Promise.all([paintMedia(row), paintPlace(row, viewer), linkSpecies(row)]);
 
   let lastRead = Date.now();
   const refresh = async () => {
     lastRead = Date.now();
+    const mine = ++latest;
     try {
       const fresh = await readRow(id, viewer.signedIn);
       if (!fresh) return;
       await addNames(fresh, viewer);
+      if (mine !== latest) return;
+      painted = mine;
       paintIdentity(fresh, viewer);
       paintDetails(fresh);
       paintSuggestions(fresh, viewer);
