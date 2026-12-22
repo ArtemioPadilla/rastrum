@@ -33,7 +33,7 @@ describe('observation lookup', () => {
         scientificName: 'Ambystoma mexicanum',
         observedAt: '2026-03-14T17:30:00Z',
         region: 'Oaxaca',
-        observer: 'Ana Pérez',
+        observer: '@ana',
         sensitive: false,
       },
     });

@@ -14,6 +14,7 @@
 # This list only shrinks: check 4 also fails on an entry that no longer
 # exists or is no longer executable by anon/authenticated. Remove it then.
 public.chat_find_location(text,integer)  # grandfathered 2026-12-20, review
+public.member_name(uuid)  # returns a name only if its owner's real_name setting lets the caller see it (community_observers, place_top_observers)
 public.claude_eligibility()  # grandfathered 2026-12-20, review
 public.compute_moderator_trust_score(uuid)  # grandfathered 2026-12-20, review
 public.compute_user_impact(uuid)  # grandfathered 2026-12-20, review

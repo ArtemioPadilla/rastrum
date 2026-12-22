@@ -119,6 +119,15 @@ function stringValue(node, consts) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isIdentifier(node) && consts.has(node.text)) return consts.get(node.text);
   if (ts.isParenthesizedExpression(node)) return stringValue(node.expression, consts);
+  if (ts.isTemplateExpression(node)) {
+    let out = node.head.text;
+    for (const span of node.templateSpans) {
+      const value = stringValue(span.expression, consts);
+      if (value === undefined) return undefined;
+      out += value + span.literal.text;
+    }
+    return out;
+  }
   if (ts.isAsExpression(node) || ts.isSatisfiesExpression?.(node)) return stringValue(node.expression, consts);
   return undefined;
 }
@@ -147,6 +156,11 @@ function collectConsts(sf) {
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isUniqueConst(n)) {
       const init = n.initializer;
       if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) consts.set(n.name.text, init.text);
+      // src/lib/member-name.ts: ', display_name' or nothing. Check the longer form.
+      else if (ts.isAwaitExpression(init) && ts.isCallExpression(init.expression)
+        && ts.isIdentifier(init.expression.expression) && init.expression.expression.text === 'nameColumn') {
+        consts.set(n.name.text, ', display_name');
+      }
       else if (ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression)
         && init.expression.name.text === 'join' && ts.isArrayLiteralExpression(init.expression.expression)) {
         const parts = init.expression.expression.elements.map((e) => stringValue(e, consts));

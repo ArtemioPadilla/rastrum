@@ -128,6 +128,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { escapeHtml } from '../lib/escape';
 
   const PAGE_SIZE = 20;
 
@@ -350,11 +351,11 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     }[t] ?? t);
 
     autocompleteEl.innerHTML = results.map((p, i) =>
-      `<li role="option" data-slug="${p.slug}" data-idx="${i}"
+      `<li role="option" data-slug="${escapeHtml(p.slug)}" data-idx="${i}"
         class="flex items-center justify-between px-4 py-2.5 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-900/20 border-b border-zinc-100 dark:border-zinc-800 last:border-0 text-sm">
         <span>
-          <span class="font-medium text-zinc-900 dark:text-zinc-100">${p.name}</span>
-          <span class="ml-2 text-xs text-zinc-400">${typeLabelFn(p.place_type)}</span>
+          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
+          <span class="ml-2 text-xs text-zinc-400">${escapeHtml(typeLabelFn(p.place_type))}</span>
         </span>
         <span class="text-xs text-zinc-400 shrink-0">${p.obs_count} obs</span>
       </li>`

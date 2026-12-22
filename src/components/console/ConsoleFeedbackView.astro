@@ -91,6 +91,7 @@ const l = labels[lang] ?? labels.en;
 </div>
 
 <script>
+  import { escapeHtml } from '../../lib/escape';
   // Load feedback from localStorage (admin-only view; in production this
   // would query the feedback_responses table via Supabase).
   // The ConsoleLayout parent already gates access by role — this view only
@@ -127,9 +128,9 @@ const l = labels[lang] ?? labels.en;
         const recent = all.slice(-20).reverse();
         tableBody.innerHTML = recent.map((r: { surveyId: string; response: Record<string, unknown>; pagePath: string; createdAt: string }) =>
           `<tr class="border-b border-zinc-50 dark:border-zinc-800/50">
-            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${r.surveyId.replace('survey-', '')}</td>
-            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${JSON.stringify(r.response)}</td>
-            <td class="px-4 py-2 text-zinc-600 dark:text-zinc-400 text-xs">${r.pagePath}</td>
+            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${escapeHtml(r.surveyId.replace('survey-', ''))}</td>
+            <td class="px-4 py-2 text-zinc-700 dark:text-zinc-300">${escapeHtml(JSON.stringify(r.response))}</td>
+            <td class="px-4 py-2 text-zinc-600 dark:text-zinc-400 text-xs">${escapeHtml(r.pagePath)}</td>
             <td class="px-4 py-2 text-zinc-600 dark:text-zinc-400 text-xs">${new Date(r.createdAt).toLocaleDateString()}</td>
           </tr>`
         ).join('');

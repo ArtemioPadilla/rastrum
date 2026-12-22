@@ -33,6 +33,7 @@ const { lang, userId = '', class: extraClass = '' } = Astro.props;
 
 <script>
   import { getTopLegend, legendTitle, tierColors, tierLabel } from '../lib/expertise-legends';
+  import { escapeHtml } from '../lib/escape';
   import { getCachedUser, getSupabase } from '../lib/supabase';
 
   async function init() {
@@ -58,7 +59,7 @@ const { lang, userId = '', class: extraClass = '' } = Astro.props;
 
     el.innerHTML = `
       <div class="inline-flex items-center gap-2 rounded-full border ${colors.border} ${colors.bg} px-3 py-1">
-        <span class="text-xs font-semibold ${colors.text}">${title}</span>
+        <span class="text-xs font-semibold ${colors.text}">${escapeHtml(title)}</span>
         ${legend.region_rank <= 3 ? `<span class="text-[10px] ${colors.text} opacity-70">#${legend.region_rank}</span>` : ''}
       </div>
     `;

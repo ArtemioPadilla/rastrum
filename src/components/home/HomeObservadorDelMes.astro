@@ -77,6 +77,8 @@ const isEs = lang === 'es';
 
 <script>
   import { getSupabase } from '../../lib/supabase';
+  import { nameColumn } from '../../lib/member-name';
+  import { publicProfileHref } from '../../lib/community';
 
   interface FeaturedObserver {
     month_date: string;
@@ -85,7 +87,7 @@ const isEs = lang === 'es';
     headline_en: string | null;
     users: {
       username: string | null;
-      display_name: string | null;
+      display_name?: string | null;
       avatar_url: string | null;
     };
   }
@@ -104,11 +106,12 @@ const isEs = lang === 'es';
     const today = new Date();
     const monthDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-01`;
 
+    const nameCol = await nameColumn();
     const { data } = await supabase
       .from('featured_observers')
       .select(`
         month_date, user_id, headline_es, headline_en,
-        users!user_id ( username, display_name, avatar_url )
+        users!user_id ( username${nameCol}, avatar_url )
       `)
       .eq('month_date', monthDate)
       .maybeSingle<FeaturedObserver>();
@@ -122,8 +125,7 @@ const isEs = lang === 'es';
     }
 
     // Populate fields
-    const profileBase = lang === 'es' ? '/es/perfil/' : '/en/profile/';
-    const profileUrl  = `${profileBase}${data.users.username}/`;
+    const profileUrl  = publicProfileHref(`/${lang}/u`, data.users.username ?? '');
     const avatar      = data.users.avatar_url ?? '/img/default-avatar.svg';
     const name        = data.users.display_name ?? data.users.username ?? '?';
     const blurb       = lang === 'es' ? data.headline_es : data.headline_en;

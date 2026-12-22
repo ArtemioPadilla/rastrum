@@ -43,7 +43,7 @@ export function supabaseRow(overrides: Record<string, unknown> = {}) {
       { scientific_name: 'Quercus rugosa', is_primary: false },
       { scientific_name: 'Ambystoma mexicanum', is_primary: true },
     ],
-    users: { display_name: 'Ana Pérez', username: 'ana', profile_public: true },
+    users: { username: 'ana', profile_public: true },
     ...overrides,
   };
 }

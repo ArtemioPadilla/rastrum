@@ -45,7 +45,7 @@ so MCP clients can probe server capabilities. Everything else (`tools/list`,
 
 | Tool | Scope | Description |
 |---|---|---|
-| `identify_species` | `identify` | Run the photo ID cascade (PlantNet → Claude Haiku → on-device) on a public image URL. |
+| `identify_species` | `identify` | Run the photo ID cascade (PlantNet → Claude Haiku → on-device) on the URL of a photo uploaded to Rastrum (media.rastrum.org). |
 | `submit_observation` | `observe` | Create a new observation row at the given lat/lng with optional photo + identification. |
 | `list_observations` | `observe` | Paginated own-observations, newest first, with attached media + IDs. |
 | `get_observation` | `observe` | Fetch one observation by id (RLS scopes to caller). |
