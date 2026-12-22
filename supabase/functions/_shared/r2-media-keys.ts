@@ -9,8 +9,9 @@
  * vitest can import it.
  */
 
-/** Hosts whose URL paths are keys in our bucket. */
-export const R2_PUBLIC_HOSTS: ReadonlySet<string> = new Set(['media.rastrum.org']);
+/** Hosts whose URL paths are keys in our bucket. media.rastrum.app is the
+ *  retired name of the same bucket: rows written before the move still use it. */
+export const R2_PUBLIC_HOSTS: ReadonlySet<string> = new Set(['media.rastrum.org', 'media.rastrum.app']);
 
 /**
  * Extract the R2 object key from a media_files.url value.

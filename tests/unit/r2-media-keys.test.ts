@@ -104,6 +104,10 @@ describe('observationDeleteKeys', () => {
     expect(called).toBe(false);
   });
 
+  it('accepts the retired media host of the same bucket', () => {
+    expect(ownedKey(at(`observations/${OBS}/a.jpg`, 'media.rastrum.app'), owner)?.key).toBe(`observations/${OBS}/a.jpg`);
+  });
+
   it('accepts the configured R2_PUBLIC_URL host as well', () => {
     const h = mediaHosts('https://cdn.example.org/');
     expect(ownedKey(at(`observations/${OBS}/a.jpg`, 'cdn.example.org'), owner, h)?.key).toBe(`observations/${OBS}/a.jpg`);
