@@ -51,6 +51,23 @@ export function afterClientIdFailure(attempts: number): 'retry' | 'cascade' {
   return attempts < CLIENT_ID_RETRIES ? 'retry' : 'cascade';
 }
 
+/**
+ * Nothing else tells the person a file didn't upload (it stays on this
+ * device). Called once syncOne has finished for the observation: one notice
+ * for the files not yet mentioned, read from the stored refusal, so a
+ * refusal on an earlier, failed flush is still said.
+ */
+async function notifyRejectedFiles(observationId: string): Promise<void> {
+  const db = getDB();
+  const blobs = await db.mediaBlobs.where('observation_id').equals(observationId).toArray();
+  const unsaid = blobs.filter((b) => b.upload_rejected && !b.rejection_notified);
+  if (!unsaid.length) return;
+  for (const b of unsaid) await db.mediaBlobs.update(b.id, { rejection_notified: true });
+  const reason = unsaid.some((b) => b.upload_rejected === 'too_large') ? 'too_large' : 'unsupported_type';
+  const { notifyMediaRejected } = await import('./sync-notices');
+  await notifyMediaRejected(reason);
+}
+
 async function syncOne(record: ObservationRecord): Promise<void> {
   const db = getDB();
   const supabase = getSupabase();
@@ -61,8 +78,6 @@ async function syncOne(record: ObservationRecord): Promise<void> {
   // 1. Upload every media blob that hasn't been uploaded yet. We resize
   //    images client-side first (saves storage + bandwidth, see module 10).
   const blobs = await db.mediaBlobs.where('observation_id').equals(record.id).toArray();
-  // Files the server refused for good; said once, after the row syncs.
-  const rejected: MediaRejectedDetail['reason'][] = [];
   for (const b of blobs) {
     if (b.uploaded) continue;
     let payload: Blob = b.blob;
@@ -99,7 +114,6 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         console.warn(`[rastrum] media file not uploaded (${err.reason}); syncing the observation without it`);
         await db.mediaBlobs.update(b.id, { uploaded: true, upload_rejected: err.reason });
         emit<MediaRejectedDetail>(SYNC_EVENTS.mediaRejected, { observation_id: record.id, blob_id: b.id, reason: err.reason });
-        rejected.push(err.reason);
         continue;
       }
       throw err;
@@ -204,12 +218,16 @@ async function syncOne(record: ObservationRecord): Promise<void> {
         // Mark the moment so InstallDiscoveryHint can defer the PWA install
         // prompt until after the value has been demonstrated. Idempotent —
         // a later sync with count!==1 won't overwrite the timestamp.
+        // A retried sync of the same first observation (the identification
+        // write failed) must not count it twice.
+        let alreadyCounted = false;
         try {
-          if (typeof localStorage !== 'undefined'
-              && !localStorage.getItem('rastrum.obs.firstSyncedAt')) {
-            localStorage.setItem('rastrum.obs.firstSyncedAt', new Date().toISOString());
+          if (typeof localStorage !== 'undefined') {
+            alreadyCounted = !!localStorage.getItem('rastrum.obs.firstSyncedAt');
+            if (!alreadyCounted) localStorage.setItem('rastrum.obs.firstSyncedAt', new Date().toISOString());
           }
         } catch { /* private mode / storage disabled — non-fatal */ }
+        if (alreadyCounted) return;
         // created_at is not a public users column: read through get_my_profile()
         // (the observer here is the signed-in user).
         const { getMyProfile } = await import('./my-profile');
@@ -296,12 +314,6 @@ async function syncOne(record: ObservationRecord): Promise<void> {
     sync_status: 'synced',
     updated_at: new Date().toISOString(),
   });
-  // Nothing else tells the person a file didn't upload (it stays on this
-  // device): one notice per observation, now that the rest really synced.
-  if (rejected.length) {
-    const reason = rejected.includes('too_large') ? 'too_large' : 'unsupported_type';
-    void import('./sync-notices').then((m) => m.notifyMediaRejected(reason)).catch(() => {});
-  }
 
   // 4.5. If the client already identified the species (e.g. BirdNET on audio,
   //      EfficientNet on image), persist that identification directly. Audio
@@ -362,7 +374,11 @@ async function syncOne(record: ObservationRecord): Promise<void> {
       // through would replace the person's name with a machine guess (or, for
       // audio, leave it unidentified for good). The row goes back to the
       // outbox; every earlier step is idempotent on the retry.
-      if (afterClientIdFailure(record.sync_attempts ?? 0) === 'retry') {
+      const idAttempts = record.client_id_attempts ?? 0;
+      if (afterClientIdFailure(idAttempts) === 'retry') {
+        // Its own counter: upload or network failures on earlier flushes
+        // must not use up the identification's retries.
+        await db.observations.update(record.id, { client_id_attempts: idAttempts + 1 });
         throw new Error('identification not saved yet');
       }
       // Retries spent: the server cascade is the backstop.
@@ -709,6 +725,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
               synced++;
               emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
               maybeFireSurprise(rec.id);
+              void notifyRejectedFiles(rec.id).catch(() => {});
             } catch (err) {
               failed++;
               const msg = errorMessage(err);
@@ -733,6 +750,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
       synced++;
       emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
       maybeFireSurprise(rec.id);
+      void notifyRejectedFiles(rec.id).catch(() => {});
     } catch (err) {
       failed++;
       const msg = errorMessage(err);

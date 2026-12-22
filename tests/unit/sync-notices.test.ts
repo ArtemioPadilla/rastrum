@@ -48,14 +48,17 @@ describe('observe-flow sentences carry no error text', () => {
 // A file the server refuses for good syncs without it; nothing else on the
 // page said so, which read as "everything uploaded".
 describe('sync tells the person about a refused file', () => {
-  it('says it once per observation, after the row is marked synced', () => {
+  it('says it once, after syncOne finished, from the stored refusal', () => {
     const src = readFileSync('src/lib/sync.ts', 'utf8');
-    const synced = src.indexOf("sync_status: 'synced'");
-    const notify = src.indexOf('notifyMediaRejected(');
-    expect(synced).toBeGreaterThan(0);
-    expect(notify).toBeGreaterThan(synced);
-    expect(src.split('notifyMediaRejected(').length - 1).toBe(1);
-    expect(src).toMatch(/rejected\.push\(err\.reason\)/);
+    // Read from the blobs (a refusal on an earlier, failed flush still counts)
+    // and remembered, so it is said once.
+    expect(src).toMatch(/upload_rejected && !b\.rejection_notified/);
+    expect(src).toMatch(/rejection_notified: true/);
+    // Only on the loop's success path, never inside syncOne.
+    const one = src.slice(src.indexOf('async function syncOne('), src.indexOf('async function triggerEnvEnrichment('));
+    expect(one).not.toMatch(/notifyRejectedFiles|notifyMediaRejected/);
+    const calls = [...src.matchAll(/await syncOne\([^)]*\);\s*synced\+\+;[\s\S]{0,200}?notifyRejectedFiles\(rec\.id\)/g)];
+    expect(calls).toHaveLength(2);
   });
 });
 
@@ -77,6 +80,8 @@ describe('the person\'s identification is retried before the cascade takes over'
     const at = src.indexOf('if (clientIdErr) {');
     expect(at).toBeGreaterThan(0);
     const block = src.slice(at, at + 900);
-    expect(block).toMatch(/afterClientIdFailure\(record\.sync_attempts \?\? 0\) === 'retry'\)\s*\{\s*throw /);
+    // Its own counter, not sync_attempts (which network failures use up).
+    expect(block).toMatch(/const idAttempts = record\.client_id_attempts \?\? 0;/);
+    expect(block).toMatch(/afterClientIdFailure\(idAttempts\) === 'retry'\)\s*\{[\s\S]{0,300}?client_id_attempts: idAttempts \+ 1[\s\S]{0,200}?throw /);
   });
 });
