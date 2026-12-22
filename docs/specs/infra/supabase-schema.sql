@@ -958,7 +958,7 @@ DO $narrow_column_gated$
 DECLARE
   v_obs_select CONSTANT text[] := ARRAY[
     'id', 'observer_id', 'observed_at', 'location_obscured', 'location_public',
-    'accuracy_m', 'altitude_m', 'location_source', 'state_province',
+    'accuracy_m', 'location_source', 'state_province',
     'municipality', 'primary_taxon_id', 'obscure_level', 'habitat',
     'weather', 'notes', 'individual_count', 'evidence_type', 'content_sensitive',
     'license', 'moon_phase', 'moon_illumination', 'photoperiod_hours',
@@ -986,7 +986,7 @@ DECLARE
   v_media_select CONSTANT text[] := ARRAY[
     'id', 'observation_id', 'media_type', 'url', 'thumbnail_url',
     'original_filename', 'mime_type', 'file_size_bytes', 'duration_s',
-    'sample_rate_hz', 'resolution_px', 'exif_data', 'gps_alt', 'captured_at',
+    'sample_rate_hz', 'resolution_px', 'exif_data', 'captured_at',
     'device_make', 'device_model', 'gps_direction_deg', 'metadata_redacted',
     'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
@@ -15335,7 +15335,7 @@ GRANT INSERT (
 GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
 
 -- media_files: every column but the photo's own GPS position (gps_lat,
--- gps_lng), which observations already publish coarsened and only to the
+-- gps_lng, gps_alt), which observations already publish coarsened and only to the
 -- right readers. Same column-list pattern as observations below, after the
 -- blanket table grant that re-grants on each apply. Any new media_files
 -- column must be added here too; client code selects explicit columns.
@@ -15353,7 +15353,6 @@ GRANT SELECT (
   sample_rate_hz,
   resolution_px,
   exif_data,
-  gps_alt,
   captured_at,
   device_make,
   device_model,
@@ -15401,7 +15400,6 @@ GRANT SELECT (
   location_obscured,
   location_public,
   accuracy_m,
-  altitude_m,
   location_source,
   state_province,
   municipality,
@@ -15449,7 +15447,8 @@ GRANT SELECT (
   is_range_extension,
   life_stage,
   vital_status
-  -- country_code is deliberately omitted: it is derived from the precise
+  -- altitude_m is deliberately omitted: it belongs to the precise point.
+  -- country_code is omitted too: it is derived from the precise
   -- location (fill_observation_country_code), which clients may not read.
   -- locality and camera_station_id are omitted too: column grants cannot
   -- depend on the row, and on an obscured row both say more than its

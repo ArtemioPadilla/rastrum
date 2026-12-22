@@ -1108,7 +1108,13 @@
     "exposure_label": "Exposure",
     "exposure_aria": "Adjust exposure",
     "audio_no_mic": "The microphone could not be used here. You can add a recording you already have.",
-    "audio_pick_file": "Choose an audio file"
+    "audio_pick_file": "Choose an audio file",
+    "outlier": {
+      "title": "~{km} km from the known range",
+      "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
+      "confirm": "It is right, save it",
+      "review": "Review"
+    }
   },
   "obs_detail": {
     "tabs": {
