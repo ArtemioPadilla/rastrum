@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
+import { afterSnapshot } from '../_shared/snapshot.ts';
 
 const Payload = z.object({
   pool_id: z.string().uuid(),
@@ -29,11 +30,12 @@ export const poolApproveHandler: ActionHandler<Payload> = {
       .eq('status', 'pending');
     if (error) throw new Error(`pool.approve: ${error.message}`);
 
-    const { data: after } = await admin
+    const { data: afterRow, error: afterErr } = await admin
       .from('sponsor_pools')
       .select('id, status, deleted_at')
       .eq('id', payload.pool_id)
       .single();
+    const after = afterSnapshot(afterRow, afterErr);
 
     return {
       before,

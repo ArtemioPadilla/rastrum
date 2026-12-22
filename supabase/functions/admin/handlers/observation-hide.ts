@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
+import { afterSnapshot } from '../_shared/snapshot.ts';
 
 const Payload = z.object({
   observation_id: z.string().uuid(),
@@ -28,11 +29,12 @@ export const observationHideHandler: ActionHandler<Payload> = {
       .eq('id', payload.observation_id);
     if (error) throw new Error(`observation.hide: ${error.message}`);
 
-    const { data: after } = await admin
+    const { data: afterRow, error: afterErr } = await admin
       .from('observations')
       .select('id, hidden, hidden_reason, hidden_at, hidden_by')
       .eq('id', payload.observation_id)
       .single();
+    const after = afterSnapshot(afterRow, afterErr);
 
     return {
       before,

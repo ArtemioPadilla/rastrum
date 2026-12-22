@@ -37,30 +37,22 @@ export const userBanHandler: ActionHandler<Payload> = {
       };
     }
 
-    const { error } = await admin.from('user_bans').insert({
+    // The inserted row itself is the ban the notice and the audit row name.
+    const { data: after, error } = await admin.from('user_bans').insert({
       user_id: payload.target_user_id,
       banned_by: actor.id,
       reason,
       expires_at: expiresAt,
-    });
+    }).select('*').single();
     if (error) throw new Error(`user.ban: ${error.message}`);
-
-    const { data: after } = await admin
-      .from('user_bans')
-      .select('*')
-      .eq('user_id', payload.target_user_id)
-      .is('revoked_at', null)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
 
     // The action is done; a missing notification is logged, not fatal.
     const { error: notifErr } = await admin.from('notifications').insert({
         user_id: payload.target_user_id,
         kind: 'ban_received',
         payload: {
-          ban_id: after?.id,
-          expires_at: after?.expires_at ?? null,
+          ban_id: after.id,
+          expires_at: after.expires_at ?? null,
           reason,
           appealable: true,
         },

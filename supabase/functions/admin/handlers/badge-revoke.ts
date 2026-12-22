@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { Actor } from '../_shared/auth.ts';
 import type { ActionHandler, ActionResult } from './role-grant.ts';
+import { assertBeforeRead } from '../_shared/snapshot.ts';
 
 const Payload = z.object({
   target_user_id: z.string().uuid(),
@@ -14,12 +15,13 @@ export const badgeRevokeHandler: ActionHandler<Payload> = {
   requiredRole: 'admin',
   payloadSchema: Payload,
   async execute(admin: SupabaseClient, payload: Payload, _actor: Actor, _reason: string): Promise<ActionResult> {
-    const { data: before } = await admin
+    const { data: before, error: beforeErr } = await admin
       .from('user_badges')
       .select('*')
       .eq('user_id', payload.target_user_id)
       .eq('badge_key', payload.badge_key)
       .maybeSingle();
+    assertBeforeRead('badge.revoke', beforeErr);
 
     const { error } = await admin
       .from('user_badges')

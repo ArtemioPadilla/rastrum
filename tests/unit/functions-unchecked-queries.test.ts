@@ -13,9 +13,7 @@
  *     with recordFunctionError when the answer does not depend on it);
  *   - a file with fewer fails too, until its baseline is lowered.
  *
- * What is left today: the admin handlers' before/after audit snapshots
- * (the handler throws when the target is missing; a failed "after" read
- * leaves the audit row without it) and generate-wrapped.
+ * No unchecked query is left: a new one fails here.
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
