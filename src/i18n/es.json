@@ -1123,7 +1123,7 @@
       "establishment": "Origen",
       "observer": "Observado por",
       "sensitive": "Esta observación es de una especie sensible. Las coordenadas precisas se ocultan para protegerla.",
-      "approximate": "La ubicación se muestra a cerca de 1 km de donde se observó.",
+      "approximate_note": "La ubicación se muestra a cerca de 1 km de donde se observó.",
       "report_btn": "Reportar observación",
       "reactions_help": "Toca el corazón para marcar como favorita.",
       "community_ids": "Sugerencias de la comunidad",
