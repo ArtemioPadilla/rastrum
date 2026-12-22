@@ -92,21 +92,26 @@ function buildShareUrl(shareToken: string | null, obsId: string): string {
 // Main handler
 // ---------------------------------------------------------------------------
 
-serve(withErrorReporting('weekly-digest', async (req) => {
+export async function handler(req: Request): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
+  // Every digest must carry a working unsubscribe link: without the secret,
+  // send nothing (before any query). 200, not an error: the hourly cron
+  // would otherwise raise an ops alert every hour while the digest is off
+  // on purpose.
+  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
+  if (!unsubscribeSecret) {
+    return new Response(JSON.stringify({ sent: 0, disabled: 'unsubscribe_secret_missing' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
-
   if (!url || !role) {
     return new Response(JSON.stringify({ error: 'Function not configured' }), { status: 500 });
-  }
-  // Every digest must carry a working unsubscribe link: without the secret,
-  // send nothing.
-  if (!unsubscribeSecret) {
-    return new Response(JSON.stringify({ error: 'UNSUBSCRIBE_SECRET not set' }), { status: 503 });
   }
 
   const db = createClient(url, role);
@@ -287,7 +292,9 @@ serve(withErrorReporting('weekly-digest', async (req) => {
     }),
     { headers: { 'content-type': 'application/json' } }
   );
-}));
+}
+
+serve(withErrorReporting('weekly-digest', handler));
 
 // rastrum incident 2026-05-16: forced re-upload to recover from a
 // Supabase Edge serving-layer drop (function ACTIVE in the control plane

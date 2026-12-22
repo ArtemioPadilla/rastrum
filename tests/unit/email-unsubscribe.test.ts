@@ -77,6 +77,9 @@ describe('wiring', () => {
     const guard = fn.indexOf('if (!unsubscribeSecret) {');
     expect(guard).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(fn.indexOf('sendEmail('));
+    expect(guard).toBeLessThan(fn.indexOf('createClient('));
+    // 200 with sent: 0, so the hourly cron does not raise an alert every hour.
+    expect(fn).toContain("JSON.stringify({ sent: 0, disabled: 'unsubscribe_secret_missing' })");
     expect(fn).toContain('await signUnsubscribeToken(u.id, unsubscribeSecret)');
     expect(fn).not.toContain("let unsubToken = 'PLACEHOLDER'");
   });
