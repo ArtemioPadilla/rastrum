@@ -19,9 +19,11 @@ IPT operator uploads it and clicks "Publish".
 
 | Piece | Path | Role |
 |---|---|---|
-| Edge Function | [`supabase/functions/export-dwca/index.ts`](../supabase/functions/export-dwca/index.ts) | Produces the DwC-A ZIP on demand |
-| Pure builders | [`src/lib/dwca.ts`](../src/lib/dwca.ts) | meta.xml / eml.xml / occurrence.txt generators |
-| Tests | [`src/lib/dwca.test.ts`](../src/lib/dwca.test.ts) | XML schema + obscuration enforcement |
+| Edge Function | [`supabase/functions/export-dwca/index.ts`](../supabase/functions/export-dwca/index.ts) | Reads, zips and serves the DwC-A on demand |
+| Archive builder | [`supabase/functions/export-dwca/archive.ts`](../supabase/functions/export-dwca/archive.ts) | What goes in, occurrence.txt, multimedia.txt, meta.xml, eml.xml (pure; [`src/lib/dwca.ts`](../src/lib/dwca.ts) re-exports it) |
+| Row rules | [`supabase/functions/export-dwca/occurrence.ts`](../supabase/functions/export-dwca/occurrence.ts) | Public point, licences, names, vocabularies; shared with the CSV |
+| Dataset facts | [`supabase/functions/export-dwca/dataset.ts`](../supabase/functions/export-dwca/dataset.ts) | Title, abstract, contact, methods for eml.xml (see the checklist below) |
+| Tests | [`src/lib/dwca.test.ts`](../src/lib/dwca.test.ts) | A whole archive from fixtures, checked against its meta.xml and the rules below |
 | UI | [`src/components/ExportView.astro`](../src/components/ExportView.astro) | Per-user "Download DwC-A ZIP" form |
 | CLI | [`scripts/publish-to-ipt.sh`](../scripts/publish-to-ipt.sh) | Service-role pull + optional SCP upload |
 
@@ -103,7 +105,7 @@ Either:
 | `until` | (none) | ISO date — `eventDate ≤ until` |
 | `bbox`  | (none) | `west,south,east,north` decimal degrees, WGS84 |
 | `quality` | `research_grade` | `research_grade` or `all` |
-| `license` | `CC0-1.0` | Dataset-level license stamped into `eml.xml` |
+| `license` | `CC0-1.0` | `CC0-1.0`, `CC-BY-4.0` or `CC-BY-NC-4.0`: the loosest dataset licence wanted. The dataset gets the strictest of this and its records' licences (anything else is a 400) |
 | `include_multimedia` | `0` | Set to `1` to emit `multimedia.txt` |
 
 ### Response
@@ -113,6 +115,29 @@ Binary ZIP body. Useful response headers:
 - `Content-Disposition: attachment; filename="rastrum-dwca-YYYY-MM-DD.zip"`
 - `X-Rastrum-Records: N`
 - `X-Rastrum-Multimedia: N`
+- `X-Rastrum-License: CC0 | CC BY 4.0 | CC BY-NC 4.0` (the dataset licence it got)
+
+### What goes in
+
+The archive follows the same visibility rules as the site: a record is in
+it only if the public can see that observation on rastrum.org.
+
+- synced (`sync_status = 'synced'`) and not hidden by moderation;
+- not from a private profile (`users.profile_public = false`, or the
+  `profile` privacy facet set to `private`);
+- not `obscure_level = 'full'`, and an obscured observation only once it
+  has its public point (`location_obscured`); `obs_public_read` hides
+  both from the public;
+- with a primary identification (research grade only, unless
+  `quality=all`).
+
+An observation its observer deletes is gone from the table, so it is not
+in the next archive; its uuid is never given to another one.
+
+People are named by their **username** only (`recordedBy`, `rightsHolder`,
+`identifiedBy`), never their display name: the site shows a real name
+only to signed-in people, and a published archive is read by anyone. A
+validator with a private profile is not named.
 
 ### Sensitive species
 
@@ -134,11 +159,48 @@ When it is `full`, the row has no coordinates and
 ### License per record
 
 `license` is each observation's own license, else its observer's default
-(`users.observer_license`), else the `?license=` dataset license, as a
-Creative Commons URL. Multimedia rows carry their observation's license.
+(`users.observer_license`, never empty), as the Creative Commons
+`legalcode` URI the IPT manual uses. Multimedia rows carry their
+observation's license and rightsHolder.
 
-This matches GBIF's recommended pattern for obscured occurrences and is
-indexed by GBIF as a soft signal of data sensitivity.
+### occurrenceID
+
+`occurrenceID` is the observation's uuid (`observations.id`), the same in
+every exporter: this archive, the export page's CSV, `/api/export` and
+the MCP `export_darwin_core` tool. `references` carries the
+observation's page, `https://rastrum.org/share/obs/?id=<uuid>`.
+
+**Do not turn it into a URL.** The 2026-12-19 autonomy audit (R6)
+suggested a rastrum.org URI; we kept the bare uuid on purpose:
+
+- GBIF requires it to be unique within the dataset and recommends
+  identifiers "that do not encode information about the occurrence",
+  e.g. "a simple large integer or UUID"
+  ([data quality recommendations](https://techdocs.gbif.org/en/data-publishing/data-quality-recommendations));
+- a uuid is globally unique already; a URL would put the domain into
+  every record's identity;
+- once published, changing more than half of a dataset's occurrenceIDs
+  gets it flagged and needs an old-to-new mapping file (same page), so a
+  domain move would become a re-identification of every record.
+
+The page link lives in `references`, where it can change freely.
+
+### GBIF's requirements (sources)
+
+Quoted from GBIF's own pages, read 2026-12-22:
+
+| Rule | Source |
+|---|---|
+| Required: `occurrenceID`. Strongly recommended: `basisOfRecord`, `scientificName`, `eventDate`, `decimalLatitude`, `decimalLongitude`, `taxonRank`, `kingdom`, `geodeticDatum`, `coordinateUncertaintyInMeters`. `taxonRank` is "the taxonomic rank of the supplied scientific name" | [techdocs: data quality recommendations](https://techdocs.gbif.org/en/data-publishing/data-quality-recommendations) |
+| Identifiers "stable over time and are not being reused after the record is deleted" | [IPT manual: DwC-A guide](https://ipt.gbif.org/manual/en/ipt/latest/dwca-guide) |
+| "CC0, CC-BY, or CC-BY-NC", version 4.0; "Only one license should be applied at the dataset level"; "All licenses specified at the record level should comply with the license at the dataset level"; record field: "the URI of the license"; EML wording and URIs | [IPT manual: applying a license](https://ipt.gbif.org/manual/en/ipt/latest/applying-license) |
+| EML namespace `eml://ecoinformatics.org/eml-2.1.1`; `<dataset>` children are a sequence, `title`, `creator`, `pubDate`, `abstract`, `contact` required | [GBIF Metadata Profile](https://ipt.gbif.org/manual/en/ipt/latest/gbif-metadata-profile), [profile 1.2 schema](https://rs.gbif.org/schema/eml-gbif-profile/1.2/eml-gbif-profile.xsd) |
+| Generalize to a grid; record "both the coordinates and the coordinate uncertainty in meters"; say so in `informationWithheld` / `dataGeneralizations`; for the most sensitive, no records or presence in a large region only | [Best practices for generalizing sensitive species data](https://docs.gbif.org/sensitive-species-best-practices/master/en/) |
+| `occurrenceStatus` is present/absent (or detected/notDetected); `dead` is a `vitality` value | [Darwin Core terms](https://dwc.tdwg.org/terms/) |
+
+Checked locally (not in CI, it needs the network): the generated
+`eml.xml` validates with `xmllint --schema` against the GBIF profile 1.2
+schema, and `meta.xml` against the TDWG text schema.
 
 ---
 
@@ -172,26 +234,35 @@ emulate one.
 
 ## License implications
 
-The Edge Function defaults to `CC0-1.0` for the dataset-level license
-(matching GBIF's strong recommendation for biodiversity data). Per-record
-license metadata is preserved in the `license` and `rightsHolder` columns,
-so observers who chose `CC BY 4.0` or `CC BY-NC 4.0` retain that stamp
-on their own rows.
+One licence applies to the dataset, and every record's licence must
+comply with it, so the dataset licence is the **strictest** licence among
+its records (CC0 < CC BY 4.0 < CC BY-NC 4.0), or the one asked for with
+`?license=` if that is stricter. One CC BY-NC observation makes the whole
+archive CC BY-NC.
 
-GBIF's data-use rules require that **the dataset license is no more
-restrictive than the most-restrictive per-record license**. Practically
-this means:
+To publish under a looser licence, publish fewer records: filter (for
+example with `since` / `bbox`) or ask the observers concerned. Rastrum
+never relicenses an observer's records. `users.observer_license` is the
+authoritative per-observer licence; an observation's own `license`
+overrides it.
 
-- If the publisher organisation is comfortable releasing all rows under
-  CC0, set `--license CC0-1.0` (the default).
-- If observer license preferences are mixed, set the dataset license to
-  `CC-BY-4.0` (the most permissive license that still credits observers).
-- Avoid `CC-BY-NC-4.0` at the dataset level — it disqualifies the
-  dataset from many GBIF-derived analyses and most journal data deposits.
+---
 
-The PWA's per-observer license setting (`users.observer_license`) is the
-authoritative source for per-row license; the dataset license in
-`eml.xml` is the umbrella that GBIF aggregators read.
+## Before the first publication
+
+Only the owner can fill these in. Each is a field of
+[`dataset.ts`](../supabase/functions/export-dwca/dataset.ts) marked
+`OWNER`, except the organisation, which GBIF takes from the registration:
+
+- [ ] **Publishing organisation**, registered with GBIF and endorsed by a
+      node or participant. Until then nothing can be published.
+- [ ] `creator`: who made the dataset (GBIF shows it as the author).
+- [ ] `contact`: who answers questions; the mailbox (`data@rastrum.org`
+      today) must exist and be read.
+- [ ] `metadataProvider`: who wrote the metadata.
+- [ ] `title` and `abstract`: as they should appear on GBIF.org.
+- [ ] Dataset licence: decide whether CC BY-NC records go in (see above).
+- [ ] Citation and DOI: minted by the IPT at publication.
 
 ---
 
@@ -231,10 +302,11 @@ Observer (PWA)
 | Symptom | Cause | Fix |
 |---|---|---|
 | IPT validation fails on `meta.xml` | Tab vs comma mismatch | The function emits TSV; do not edit `occurrence.txt` to comma-separated |
-| `eml.xml` missing required fields | EML 2.1.1 expects `creator`, `contact`, `title`, `pubDate` | All four are emitted unconditionally; if it still fails, check the schema reference URL hasn't moved |
+| `eml.xml` missing required fields | The profile requires `title`, `creator`, `pubDate`, `abstract`, `contact`, in schema order | All are emitted unconditionally and the order is tested (`src/lib/dwca.test.ts`); if it still fails, check the schema reference URL hasn't moved |
 | Published archive empty | `quality=research_grade` and no rows are research-grade yet | Toggle `quality=all` for the first publish to seed the dataset; switch back once researcher validation kicks in |
-| GBIF flags "license too restrictive" | Dataset-level license is CC BY-NC but rows have CC0 | Match the dataset license to the **most permissive** per-row license |
-| Records appear with imprecise coords for known-good rows | Observer is not flagged `credentialed_researcher` and self-export is being run via service-role | Run the export under the user's JWT, or set the credentialed flag |
+| GBIF flags a licence conflict | A record's licence is stricter than the dataset's | Cannot happen from this function (the dataset takes the strictest); check the archive was not edited by hand |
+| Records appear with generalized coords | The observation is a sensitive species or the observer asked for it | Intended: the archive carries what the public sees. The observer can download their exact points from the export page's CSV, for their own use |
+| A person's records are missing | Their profile is private | Intended: the archive follows the site's visibility |
 
 ---
 

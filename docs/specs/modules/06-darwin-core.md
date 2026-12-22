@@ -4,6 +4,8 @@
 **Status:** shipped — `src/lib/darwin-core.ts` (CSV) + `src/lib/dwca.ts` (DwC-A ZIP) live; `export-dwca` Edge Function deployed.
 **Last verified:** 2026-04-26 — three column presets (DwC, SNIB, CONANP) plus DwC-A archive available from Export view + Edge Function.
 
+> **Current rules (2026-12-22):** the archive is built by `supabase/functions/export-dwca/archive.ts` (re-exported by `src/lib/dwca.ts`) and the CSV rows by the same `occurrenceRow`. What goes in, licences, names, generalized points and the GBIF sources are in [`docs/gbif-ipt.md`](../../gbif-ipt.md); where the sketches below disagree, that page and the code win.
+
 ---
 
 ## Overview
