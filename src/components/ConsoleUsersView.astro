@@ -106,6 +106,7 @@ const tr = t(lang);
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { ilikeAny } from '../lib/postgrest-search';
 
   type UserRow = {
     id: string;
@@ -168,9 +169,8 @@ const tr = t(lang);
       .limit(50)
       .order('username', { ascending: true });
 
-    if (q.trim()) {
-      query = query.or(`username.ilike.%${q}%,display_name.ilike.%${q}%`);
-    }
+    const search = ilikeAny(['username', 'display_name'], q);
+    if (search) query = query.or(search);
 
     const { data: users, error } = await query;
     hide('users-list-loading');
@@ -193,6 +193,9 @@ const tr = t(lang);
     // Without the roles every user would look role-less, next to the
     // grant and revoke controls.
     if (rolesError) {
+      // Nothing from this load stays usable (no list without its roles).
+      allUsers = [];
+      rolesByUser = new Map();
       logLoadFailure('console user roles', rolesError);
       showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
       return;
@@ -378,9 +381,16 @@ const tr = t(lang);
           .from('user_roles')
           .select('user_id, role, granted_at, expires_at, revoked_at')
           .eq('user_id', selectedUserId);
-        // The change went through; if the re-read fails, keep the roles shown.
-        if (rolesError) logLoadFailure('console user role re-read', rolesError);
-        else rolesByUser.set(selectedUserId, (roles ?? []) as RoleRow[]);
+        // The change went through; if the re-read fails the roles shown are
+        // stale, so the list says so and offers to load again.
+        if (rolesError) {
+          logLoadFailure('console user role re-read', rolesError);
+          const searchEl = document.getElementById('users-search') as HTMLInputElement | null;
+          const q = searchEl?.value ?? '';
+          showLoadError(document.getElementById('users-load-error'), () => loadUsers(q));
+        } else {
+          rolesByUser.set(selectedUserId, (roles ?? []) as RoleRow[]);
+        }
         renderRoleChips(selectedUserId);
         renderList();
       }
