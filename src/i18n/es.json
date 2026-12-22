@@ -2459,7 +2459,6 @@
     "karma_microcopy_loading": "Cargando peso de voto…",
     "karma_microcopy_unavailable": "El peso de tu voto aparecerá tras tu primera guardada.",
     "karma_gate_validate": "Alcanza {min_karma} karma para sugerir identificaciones",
-    "karma_gate_flag": "Alcanza {min_karma} karma para reportar observaciones",
     "karma_gate_expert": "Alcanza {min_karma} karma para solicitar estatus de experto"
   },
   "pokedex": {

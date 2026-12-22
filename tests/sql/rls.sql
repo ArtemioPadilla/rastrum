@@ -2736,4 +2736,101 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- Test open-writes: what any signed-in user may do without karma, and what
+-- they may not. uid_a owns the observation, uid_b is an ordinary user with 0
+-- karma.
+-- policy:public.reports.reports_owner_write
+-- policy:public.identifications.id_validator_insert
+-- policy:public.pits.pits_admin_write
+-- policy:storage.objects.media_insert_authenticated
+-- policy:storage.objects.media_update_authenticated
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a3000000-0000-0000-0000-0000000000a1', 'ow-a@example.test'),
+    ('a3000000-0000-0000-0000-0000000000b2', 'ow-b@example.test'),
+    ('a3000000-0000-0000-0000-0000000000c3', 'ow-c@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a3000000-0000-0000-0000-0000000000a1', 'ow_a'),
+    ('a3000000-0000-0000-0000-0000000000b2', 'ow_b'),
+    ('a3000000-0000-0000-0000-0000000000c3', 'ow_c')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET karma_total = 0 WHERE id = 'a3000000-0000-0000-0000-0000000000b2';
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a3000000-0000-0000-0000-00000000c001', 'Testus openwritus', 'species', 'Animalia'),
+    ('a3000000-0000-0000-0000-00000000c002', 'Testus alter', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a3000000-0000-0000-0000-00000000d001', 'a3000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  INSERT INTO public.pits (slug, name, lat, lng, qr_payload) VALUES ('ow-pit', 'OW', 19, -99, 'x');
+  INSERT INTO storage.objects (bucket_id, name, owner_id) VALUES
+    ('media', 'observations/a3000000-0000-0000-0000-00000000d001/a.jpg', 'a3000000-0000-0000-0000-0000000000a1');
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a3000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  v_a CONSTANT uuid := 'a3000000-0000-0000-0000-0000000000a1';
+  v_b CONSTANT uuid := 'a3000000-0000-0000-0000-0000000000b2';
+  v_c CONSTANT uuid := 'a3000000-0000-0000-0000-0000000000c3';
+  v_obs CONSTANT uuid := 'a3000000-0000-0000-0000-00000000d001';
+  n int;
+BEGIN
+  -- Reports: as yourself, with no karma; never as someone else.
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason)
+  VALUES (v_b, 'observation', v_obs, 'spam');
+  BEGIN
+    INSERT INTO public.reports (reporter_id, target_type, target_id, reason)
+    VALUES (v_a, 'observation', v_obs, 'spam');
+    RAISE EXCEPTION 'FAIL [open-writes]: reported as another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- A suggestion, then a changed vote: the exact upsert SuggestIdModal sends.
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, 'a3000000-0000-0000-0000-00000000c001', 'Testus openwritus', 0.7, 'human', false, v_b, now())
+  ON CONFLICT (observation_id, validated_by) DO UPDATE SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name;
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES (v_obs, 'a3000000-0000-0000-0000-00000000c002', 'Testus alter', 0.9, 'human', false, v_b, now())
+  ON CONFLICT (observation_id, validated_by) DO UPDATE SET taxon_id = EXCLUDED.taxon_id, scientific_name = EXCLUDED.scientific_name;
+  SELECT count(*) INTO n FROM public.identifications
+   WHERE observation_id = v_obs AND validated_by = v_b AND scientific_name = 'Testus alter';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [open-writes]: changed vote left % rows, expected 1', n; END IF;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by)
+    VALUES (v_obs, 'a3000000-0000-0000-0000-00000000c001', 'Testus openwritus', 0.7, 'human', false, v_c);
+    RAISE EXCEPTION 'FAIL [open-writes]: suggested as another user';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- PITs: read, never write.
+  UPDATE public.pits SET name = 'changed' WHERE slug = 'ow-pit';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [open-writes]: an ordinary user edited a PIT'; END IF;
+  BEGIN
+    INSERT INTO public.pits (slug, name, lat, lng, qr_payload) VALUES ('ow-pit-2', 'OW2', 19, -99, 'x');
+    RAISE EXCEPTION 'FAIL [open-writes]: an ordinary user created a PIT';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Storage: own uploads only, and only at the paths the app uses.
+  INSERT INTO storage.objects (bucket_id, name, owner_id)
+  VALUES ('media', 'observations/a3000000-0000-0000-0000-00000000d009/b.jpg', v_b::text);
+  UPDATE storage.objects SET metadata = '{}' WHERE name = 'observations/a3000000-0000-0000-0000-00000000d009/b.jpg';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [open-writes]: owner replaced % own objects, expected 1', n; END IF;
+  UPDATE storage.objects SET metadata = '{}' WHERE name = 'observations/a3000000-0000-0000-0000-00000000d001/a.jpg';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [open-writes]: replaced another user''s object'; END IF;
+  BEGIN
+    INSERT INTO storage.objects (bucket_id, name, owner_id) VALUES ('media', 'anything/x.html', v_b::text);
+    RAISE EXCEPTION 'FAIL [open-writes]: wrote outside the app''s paths';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
 ROLLBACK;

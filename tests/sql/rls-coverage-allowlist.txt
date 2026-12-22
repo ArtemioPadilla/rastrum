@@ -96,7 +96,6 @@ public.identification_reactions.idreact_write  # justification: initial seed 202
 public.identifications.id_owner  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.identifications.id_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.identifications.id_validator_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.identifications.id_validator_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.identifications.id_validator_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.institutional_affiliations.affiliations_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.institutions.institutions_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -134,7 +133,6 @@ public.observations.obs_credentialed_read  # justification: initial seed 2026-05
 public.photo_reactions.photoreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.photo_reactions.photoreact_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.photo_reactions.photoreact_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.pits.pits_authenticated_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.pits.pits_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.places.places_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.places.places_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -156,7 +154,6 @@ public.regional_taxa_baseline.regional_baseline_public_read  # justification: in
 public.reports.reports_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.reports.reports_mod_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.reports.reports_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.reports.reports_owner_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.spatial_ref_sys.spatial_ref_sys_world_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.species_list_items.species_list_items_owner_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.species_list_items.species_list_items_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -203,6 +200,4 @@ public.watchlists.watchlists_self  # justification: initial seed 2026-05-24; bac
 public.weekly_validator_rewards.validator_rewards_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.wrapped_cache.wrapped_cache_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 storage.objects.media_authenticated_list  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-storage.objects.media_insert_authenticated  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 storage.objects.media_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-storage.objects.media_update_authenticated  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
