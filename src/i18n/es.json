@@ -4254,7 +4254,7 @@
     "nom059_P": "En peligro de extinción",
     "nom059_A": "Amenazada",
     "nom059_Pr": "Sujeta a protección especial",
-    "nom059_source": "Según {{list}}. Rastrum muestra sus registros en un área aproximada.",
+    "nom059_source": "Según {list}. Rastrum muestra sus registros en un área aproximada.",
     "no_common_name_heading": "Aún sin nombre común en español",
     "detail_meta_description": "{name} ({sci}) en {country}: {what}. {count} registros en GBIF.",
     "detail_meta_description_no_name": "{sci} en {country}: {what}. {count} registros en GBIF.",

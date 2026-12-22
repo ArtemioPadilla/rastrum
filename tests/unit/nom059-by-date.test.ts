@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import raw from '../../src/data/species-mx.json';
-import { snapshot } from '../../src/data/species';
+import { snapshot, fill } from '../../src/data/species';
 import { NOM059_LISTS, mexicoDay, nom059ListInForce } from '../../src/lib/nom059-list';
 import { NOM059_LISTS as SQL_LISTS } from '../../scripts/lib/nom059-sql';
 import { parseNom059, type SpeciesSnapshot } from '../../scripts/lib/species-snapshot';
@@ -38,6 +38,17 @@ describe('the NOM-059 list in force by date', () => {
       for (const tr of [en, es]) {
         const names = (tr.nom059_lists as Record<string, Record<string, string>>)[l.id];
         expect(Object.keys(names).sort()).toEqual(['long', 'short', 'source']);
+      }
+    }
+  });
+
+  it('the species-page notice fills in the list name with no braces left', () => {
+    for (const tr of [en, es]) {
+      const names = (tr.nom059_lists as Record<string, Record<string, string>>);
+      for (const l of NOM059_LISTS) {
+        const text = fill(tr.species_page.nom059_source, { list: names[l.id].source });
+        expect(text).toContain(names[l.id].source);
+        expect(text).not.toMatch(/[{}]/);
       }
     }
   });
