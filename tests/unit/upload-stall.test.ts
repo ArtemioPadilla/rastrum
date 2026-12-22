@@ -117,7 +117,35 @@ describe('R2 PUT stall timeout', () => {
     expect(xhr.aborted).toBe(false);
   });
 
-  it('a limit no shorter than two minutes', () => {
-    expect(up.R2_PUT_STALL_MS).toBeGreaterThanOrEqual(120_000);
+  it('a limit no shorter than five minutes', () => {
+    expect(up.R2_PUT_STALL_MS).toBeGreaterThanOrEqual(300_000);
+  });
+
+  it('time with the page hidden never counts, and coming back starts a fresh window', async () => {
+    let state: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
+    const p = up.uploadMedia(blob(), 'observations/o/v', 'video/mp4');
+    const outcome = p.catch((e: unknown) => e);
+    await started();
+    const xhr = FakeXHR.last;
+    state = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(3 * up.R2_PUT_STALL_MS + 60_000);
+    expect(xhr.aborted).toBe(false);
+    state = 'visible';
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(up.R2_PUT_STALL_MS - 1);
+    expect(xhr.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await outcome).toBeInstanceOf(up.R2PutStalledError);
+  });
+
+  it('a finished PUT stops listening for the page coming back', async () => {
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const p = up.uploadMedia(blob(), 'observations/o/v', 'video/mp4');
+    await started();
+    FakeXHR.last.finish(200);
+    await p;
+    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
   });
 });

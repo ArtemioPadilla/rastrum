@@ -23,14 +23,17 @@ export class UploadRejectedError extends Error {
 }
 
 /**
- * A PUT is given up when no byte has moved for this long, never for its
- * total length: the largest file allowed (1 GB of video) takes about 14 h
- * at 20 kB/s, and while bytes move the browser reports progress every
- * 50 ms or so. A slow link keeps the socket's send buffer small, so a gap
- * of two minutes means the connection is gone, not slow. The wait for
- * R2's answer after the last byte counts against the same limit.
+ * A PUT is given up when no progress has been reported for this long,
+ * never for its total length: the largest file allowed (1 GB of video)
+ * takes about 14 h at 20 kB/s. Progress counts bytes handed to the
+ * network stack, so a slow link with a deep send buffer can go quiet
+ * while that buffer drains (a few MB at 20 kB/s is minutes), and the wait
+ * for R2's answer after the last byte counts too. A limit that is too
+ * long only delays a retry; one that is too short can never finish, so
+ * it is generous. The page being hidden (a frozen tab gets no events)
+ * never counts against it.
  */
-export const R2_PUT_STALL_MS = 120_000;
+export const R2_PUT_STALL_MS = 300_000;
 
 /** The PUT made no progress for R2_PUT_STALL_MS and was aborted. */
 export class R2PutStalledError extends Error {
@@ -199,18 +202,27 @@ function xhrPut(
     xhr.open('PUT', url, true);
     xhr.setRequestHeader('Content-Type', contentType);
     let stall: ReturnType<typeof setTimeout> | undefined;
+    const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
     const watch = () => {
       clearTimeout(stall);
       stall = setTimeout(() => {
+        if (pageHidden()) { watch(); return; }
         reject(new R2PutStalledError());
         xhr.abort();
       }, R2_PUT_STALL_MS);
     };
+    // Coming back from the background starts a fresh window: progress that
+    // the frozen page could not see may still be queued.
+    const onVisible = () => { if (!pageHidden()) watch(); };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
     xhr.upload.addEventListener('progress', (ev) => {
       watch();
       if (onProgress && ev.lengthComputable) onProgress(ev.loaded, ev.total);
     });
-    xhr.addEventListener('loadend', () => clearTimeout(stall));
+    xhr.addEventListener('loadend', () => {
+      clearTimeout(stall);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+    });
     xhr.addEventListener('load', () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         if (onProgress) onProgress(blob.size, blob.size);
