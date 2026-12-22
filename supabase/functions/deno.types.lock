@@ -1,8 +1,8 @@
 {
   "version": "5",
   "specifiers": {
-    "npm:@aws-sdk/client-s3@3.1190.0": "3.1190.0",
-    "npm:@aws-sdk/s3-request-presigner@3.1190.0": "3.1190.0",
+    "npm:@aws-sdk/client-s3@3.1194.0": "3.1194.0",
+    "npm:@aws-sdk/s3-request-presigner@3.1194.0": "3.1194.0",
     "npm:@supabase/supabase-js@2.39.7": "2.39.7",
     "npm:jszip@3.10.2": "3.10.2",
     "npm:zod@4.6.7": "4.6.7"
@@ -18,8 +18,8 @@
         "tslib"
       ]
     },
-    "@aws-sdk/client-s3@3.1190.0": {
-      "integrity": "sha512-CwgTzWC+HDZ02EoHZlad2caiRhXHbcrjrOKq9EeXYAXMqPrmUepiX5d7S+2LxEbYOeb2GPPK/Xo31GzPl7T6aQ==",
+    "@aws-sdk/client-s3@3.1194.0": {
+      "integrity": "sha512-scABXLy7luUoFY8c7hDxul38lhfheavePbECFINiLfPQENA22aThyR8dAE5KL6P+p6XrlsO1Tu4uWRCuWsgY/Q==",
       "dependencies": [
         "@aws-sdk/checksums",
         "@aws-sdk/core",
@@ -172,8 +172,8 @@
         "tslib"
       ]
     },
-    "@aws-sdk/s3-request-presigner@3.1190.0": {
-      "integrity": "sha512-6iuw4vl6dgNzGG2JbOwggli2PalH1KJwSF7s1jBmwhnVQ2aPEaxUQnwrxoOo4UxAVe/k/D4qpl5jhfFzBpicVQ==",
+    "@aws-sdk/s3-request-presigner@3.1194.0": {
+      "integrity": "sha512-HdGZ8zAS3UJDEgaUCIArNvoBVk8CrOtqTTjQveApz3XPY0mX0ay36u5ZUm8RViMbhF9OBbj2oYiAT67shOuxhA==",
       "dependencies": [
         "@aws-sdk/core",
         "@aws-sdk/signature-v4-multi-region",
