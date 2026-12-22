@@ -429,7 +429,11 @@
   "common": {
     "confidence": "Confidence",
     "location": "Location",
-    "date": "Date"
+    "date": "Date",
+    "load_error": "We couldn't load this. Check your connection and try again.",
+    "retry": "Try again",
+    "save_error": "We couldn't save that. Nothing you typed was lost; try again.",
+    "action_error": "That didn't go through. Try again."
   },
   "offline": {
     "banner": {

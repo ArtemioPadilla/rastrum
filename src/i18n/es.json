@@ -429,7 +429,11 @@
   "common": {
     "confidence": "Confianza",
     "location": "Ubicación",
-    "date": "Fecha"
+    "date": "Fecha",
+    "load_error": "No pudimos cargar esto. Revisa tu conexión e inténtalo de nuevo.",
+    "retry": "Reintentar",
+    "save_error": "No pudimos guardarlo. No se perdió nada de lo que escribiste; inténtalo de nuevo.",
+    "action_error": "No se pudo completar. Inténtalo de nuevo."
   },
   "offline": {
     "banner": {
