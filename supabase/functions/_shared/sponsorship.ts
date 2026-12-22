@@ -125,16 +125,6 @@ export function pickThreshold(pctUsed: number): 80 | 100 | null {
   return null;
 }
 
-/** The address on the user's account (auth.users); public.users has none. Needs the service-role client. */
-export async function accountEmail(supabase: SupabaseClient, userId: string): Promise<string | null> {
-  const { data, error } = await supabase.auth.admin.getUserById(userId);
-  if (error) {
-    console.warn('[sponsorship] account email lookup failed');
-    return null;
-  }
-  return data.user?.email ?? null;
-}
-
 export async function maybeNotifyThreshold(
   supabase: SupabaseClient, sponsorshipId: string, pctUsed: number
 ): Promise<void> {
@@ -145,6 +135,14 @@ export async function maybeNotifyThreshold(
   const yearMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
     .toISOString().slice(0, 10);
 
+  const { error: insErr } = await supabase
+    .from('notifications_sent')
+    .insert({ sponsorship_id: sponsorshipId, threshold, year_month: yearMonth });
+  if (insErr) {
+    if ((insErr as { code?: string }).code === '23505') return; // already notified this month
+    throw new Error(`notification idempotency insert failed: ${insErr.message}`);
+  }
+
   const { data: ctx } = await supabase
     .from('sponsorships')
     .select('sponsor_id, beneficiary_id, monthly_call_cap')
@@ -153,21 +151,12 @@ export async function maybeNotifyThreshold(
   if (!ctx) return;
   const sCtx = ctx as { sponsor_id: string; beneficiary_id: string; monthly_call_cap: number };
 
-  const { data: sponsor }     = await supabase.from('users').select('id,display_name,username').eq('id', sCtx.sponsor_id).single();
+  const { data: sponsor }     = await supabase.from('users').select('id,email,display_name,username').eq('id', sCtx.sponsor_id).single();
   const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', sCtx.beneficiary_id).single();
   if (!sponsor || !beneficiary) return;
 
-  // Before the once-a-month marker, so a failed lookup is tried again on the next call.
-  const sponsorEmail = await accountEmail(supabase, sCtx.sponsor_id);
+  const sponsorEmail = (sponsor as { email?: string | null }).email;
   if (!sponsorEmail) return;
-
-  const { error: insErr } = await supabase
-    .from('notifications_sent')
-    .insert({ sponsorship_id: sponsorshipId, threshold, year_month: yearMonth });
-  if (insErr) {
-    if ((insErr as { code?: string }).code === '23505') return; // already notified this month
-    throw new Error(`notification idempotency insert failed: ${insErr.message}`);
-  }
 
   const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name
                           ?? (sponsor as { username: string }).username;
@@ -247,10 +236,10 @@ export async function autoPauseSponsorship(
       .from('sponsorships').select('sponsor_id, beneficiary_id').eq('id', sponsorshipId).single();
     if (!spons) return;
     const s = spons as { sponsor_id: string; beneficiary_id: string };
-    const { data: sponsor }     = await supabase.from('users').select('display_name,username').eq('id', s.sponsor_id).single();
+    const { data: sponsor }     = await supabase.from('users').select('email,display_name,username').eq('id', s.sponsor_id).single();
     const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', s.beneficiary_id).single();
     if (!sponsor || !beneficiary) return;
-    const sponsorEmail = await accountEmail(supabase, s.sponsor_id);
+    const sponsorEmail = (sponsor as { email?: string | null }).email;
     if (!sponsorEmail) return;
     const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name ?? (sponsor as { username: string }).username;
     const beneficiaryHandle  = (beneficiary as { username: string }).username;
