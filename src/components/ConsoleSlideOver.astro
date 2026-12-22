@@ -104,6 +104,7 @@ const customLabel = tr.console.quick_reason_custom;
     'user.ban',
     'observation.hide',
     'badge.revoke',
+    'user.merge',
   ]);
 
   document.addEventListener('console:slideover-open', (ev) => {
@@ -234,7 +235,7 @@ const customLabel = tr.console.quick_reason_custom;
         return;
       }
       // Resolve a stable target descriptor from the underlying payload.
-      // The four irreversible ops use different payload keys, so we
+      // The irreversible ops use different payload keys, so we
       // probe in priority order. Any unmapped op falls back to a
       // best-effort target_id of empty string — proposal.create will
       // reject with a Zod error if it ends up empty.
@@ -243,6 +244,7 @@ const customLabel = tr.console.quick_reason_custom;
         (payload.target_user_id as string | undefined) ??
         (payload.observation_id as string | undefined) ??
         (payload.badge_key as string | undefined) ??
+        (payload.discard_user_id as string | undefined) ??
         '',
       );
       const result = await adminClient.proposal.create(
@@ -278,6 +280,7 @@ const customLabel = tr.console.quick_reason_custom;
     switch (action) {
       case 'role.revoke':      return 'user';
       case 'user.ban':         return 'user';
+      case 'user.merge':       return 'user';
       case 'observation.hide': return 'observation';
       case 'badge.revoke':     return 'badge';
       default:                 return 'unknown';

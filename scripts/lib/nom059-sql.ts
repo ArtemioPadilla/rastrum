@@ -1,9 +1,14 @@
-// Renders the NOM-059 reference list (docs/specs/infra/reference/
-// nom059-anexo-iii-2019.csv) into the generated block of
-// supabase-schema.sql. The CSV is the committed source; the block is
-// derived from it and checked by tests/unit/nom059-sql.test.ts.
+// Renders the NOM-059 reference lists (docs/specs/infra/reference/*.csv)
+// into the generated block of supabase-schema.sql, one source per list.
+// The CSVs are the committed source; the block is derived from them and
+// checked by tests/unit/nom059-sql.test.ts. When each list is in force is
+// in public.nom059_sources (supabase-schema.sql), not here.
 
 export const NOM059_SOURCE = 'dof-2019-11-14';
+export const NOM059_LISTS = [
+  { source: 'dof-2019-11-14', csv: 'docs/specs/infra/reference/nom059-anexo-iii-2019.csv' },
+  { source: 'dof-2026-12-21', csv: 'docs/specs/infra/reference/nom059-2026.csv' },
+] as const;
 export const BLOCK_BEGIN = '-- BEGIN GENERATED: nom059_species';
 export const BLOCK_END = '-- END GENERATED: nom059_species';
 
@@ -54,12 +59,12 @@ export function matchNames(r: Nom059Row): string[] {
 
 const sqlText = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-export function renderNom059Block(csv: string): string {
+function renderSource(source: string, csv: string): string {
   const rows = parseCsv(csv);
   const seen = new Set<string>();
   const values = rows.map((r) => {
     const listed = publishedName(r);
-    if (seen.has(listed)) throw new Error(`duplicate listing: ${listed}`);
+    if (seen.has(listed)) throw new Error(`duplicate listing in ${source}: ${listed}`);
     seen.add(listed);
     if (!['E', 'P', 'A', 'Pr'].includes(r.category)) throw new Error(`bad category for ${listed}: ${r.category}`);
     if (r.gbif_key && !/^\d+$/.test(r.gbif_key)) throw new Error(`bad gbif_key for ${listed}`);
@@ -67,12 +72,12 @@ export function renderNom059Block(csv: string): string {
     return `  (${sqlText(listed)},${sqlText(r.category)},${r.gbif_key || 'NULL'},ARRAY[${names}]::text[])`;
   });
   return [
-    `${BLOCK_BEGIN} (scripts/generate-nom059-sql.ts; do not edit by hand)`,
+    `-- ${source}`,
     'WITH v(listed_name, category, gbif_key, names) AS (VALUES',
     values.join(',\n'),
     '), upserted AS (',
     '  INSERT INTO public.nom059_species (source, listed_name, category, gbif_key, names)',
-    `  SELECT ${sqlText(NOM059_SOURCE)}, v.listed_name, v.category, v.gbif_key, v.names FROM v`,
+    `  SELECT ${sqlText(source)}, v.listed_name, v.category, v.gbif_key, v.names FROM v`,
     '  ON CONFLICT (source, listed_name) DO UPDATE',
     '     SET category = EXCLUDED.category, gbif_key = EXCLUDED.gbif_key, names = EXCLUDED.names',
     '   WHERE (nom059_species.category, nom059_species.gbif_key, nom059_species.names)',
@@ -80,8 +85,16 @@ export function renderNom059Block(csv: string): string {
     '  RETURNING 1',
     ')',
     'DELETE FROM public.nom059_species s',
-    ` WHERE s.source = ${sqlText(NOM059_SOURCE)}`,
+    ` WHERE s.source = ${sqlText(source)}`,
     '   AND NOT EXISTS (SELECT 1 FROM v WHERE v.listed_name = s.listed_name);',
+  ].join('\n');
+}
+
+/** The generated block for the given lists, in order. */
+export function renderNom059Block(lists: ReadonlyArray<{ source: string; csv: string }>): string {
+  return [
+    `${BLOCK_BEGIN} (scripts/generate-nom059-sql.ts; do not edit by hand)`,
+    ...lists.map((l) => renderSource(l.source, l.csv)),
     BLOCK_END,
   ].join('\n');
 }

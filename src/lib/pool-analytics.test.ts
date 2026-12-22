@@ -7,32 +7,37 @@ function mockSupabase(overrides: {
   taxa?: Array<{ scientific_name: string; call_count: number }> | null;
   daily?: Array<{ usage_date: string; calls: number }> | null;
   beneficiaries?: Array<{ user_id: string }> | null;
+  /** Make this read fail: 'pool' or an RPC name. */
+  fail?: string;
 } = {}): SupabaseClient {
+  const err = { code: 'XX000', message: 'db down' };
+  const res = (name: string, data: unknown) => Promise.resolve(overrides.fail === name ? { data: null, error: err } : { data, error: null });
   const pool = 'pool' in overrides ? overrides.pool : { id: 'p1', total_cap: 100, used: 42 };
   return {
     from: vi.fn().mockReturnValue({
       select: vi.fn().mockReturnValue({
         eq: vi.fn().mockReturnValue({
-          single: vi.fn().mockResolvedValue({ data: pool }),
+          maybeSingle: vi.fn().mockImplementation(() => res('pool', pool)),
         }),
       }),
     }),
     rpc: vi.fn().mockImplementation((fn: string) => {
-      if (fn === 'pool_top_taxa') {
-        return Promise.resolve({ data: overrides.taxa ?? [] });
-      }
-      if (fn === 'pool_daily_usage') {
-        return Promise.resolve({ data: overrides.daily ?? [] });
-      }
-      if (fn === 'pool_beneficiaries') {
-        return Promise.resolve({ data: overrides.beneficiaries ?? null });
-      }
-      return Promise.resolve({ data: null });
+      if (fn === 'pool_top_taxa') return res(fn, overrides.taxa ?? []);
+      if (fn === 'pool_daily_usage') return res(fn, overrides.daily ?? []);
+      if (fn === 'pool_beneficiaries') return res(fn, overrides.beneficiaries ?? null);
+      return res(fn, null);
     }),
   } as unknown as SupabaseClient;
 }
 
 describe('fetchPoolAnalytics', () => {
+  it.each(['pool', 'pool_top_taxa', 'pool_daily_usage', 'pool_beneficiaries'])(
+    'a failed %s read throws, never zeros', async (fail) => {
+      const sb = mockSupabase({ fail });
+      await expect(fetchPoolAnalytics(sb, 'p1')).rejects.toMatchObject({ code: 'XX000' });
+    },
+  );
+
   it('returns analytics for a valid pool', async () => {
     const sb = mockSupabase({
       pool: { id: 'p1', total_cap: 200, used: 50 },

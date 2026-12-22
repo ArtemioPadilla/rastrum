@@ -1,12 +1,12 @@
 # Two-person rule for irreversible admin actions
 
-PR13 introduces an opt-in approval flow for the four highest-risk
+PR13 introduces an opt-in approval flow for the highest-risk
 console actions. v1 ships the workflow; v2 may flip the policy from
 opt-in to required for the irreversible set.
 
 ## Scope
 
-The four actions in `_shared/irreversible.ts`:
+The actions in `_shared/irreversible.ts`:
 
 | Action | Why it's "irreversible" |
 |---|---|
@@ -14,6 +14,12 @@ The four actions in `_shared/irreversible.ts`:
 | `user.ban` | The user's session is destroyed and they receive a notification; even a quick unban leaves a permanent paper trail. |
 | `observation.hide` | The observation disappears from public surfaces immediately; until unhidden, downstream syncs (GBIF, watchlist alerts) treat it as missing. |
 | `badge.revoke` | Badges are a public reputation signal; revocation is visible. |
+| `user.merge` | Two accounts become one; there is no un-merge. |
+
+A handler that declares `irreversible: true` must be in this list (and
+the console's mirror in `ConsoleSlideOver.astro`), and each needs an
+audit-op mapping in `proposal.create` / `proposal.approve`;
+`tests/unit/console-admin-actions.test.ts` fails otherwise.
 
 ## Lifecycle
 
@@ -80,11 +86,15 @@ proposal a one-click choice rather than a separate workflow.
 
 A feature flag `enforce_two_person_irreversible` (in
 `app_feature_flags`, default OFF) tightens this from "opt-in" to
-"required" for the four irreversible ops. When the flag is ON the
+"required" for the irreversible ops. When the flag is ON the
 admin Edge Function dispatcher rejects any direct call to
-`role.revoke`, `user.ban`, `observation.hide`, or `badge.revoke`
+`role.revoke`, `user.ban`, `observation.hide`, `badge.revoke` or `user.merge`
 with HTTP 403 and the error code
 `direct_irreversible_call_forbidden`.
+
+A request cannot exempt itself: the dispatcher drops a client-sent
+`_via_proposal` before the gate reads it (tested in
+`supabase/functions/admin/two-person-gate.test.ts`).
 
 `proposal.approve` calls the inner handler directly (not via the
 dispatcher), so the gate doesn't fire on the second leg of an

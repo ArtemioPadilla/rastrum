@@ -19,6 +19,7 @@ const AUDIT_OP_BY_ACTION: Record<string, string> = {
   'user.ban':         'user_ban',
   'observation.hide': 'observation_hide',
   'badge.revoke':     'badge_revoke',
+  'user.merge':       'user.merge',
 };
 
 export const proposalCreateHandler: ActionHandler<Payload> = {

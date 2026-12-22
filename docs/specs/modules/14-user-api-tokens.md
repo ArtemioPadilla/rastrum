@@ -47,7 +47,7 @@ Example: `rst_a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4`
 | `identify` | Call photo ID pipeline |
 | `export` | Export Darwin Core / CONANP CSV |
 | `read_all` | Read public observations (no write) |
-| `admin` | Reserved — not user-grantable |
+| `admin` | Offered to admins only: the tokens function checks `has_role(uid, 'admin')` on create, and the tokens page shows it to admins only |
 
 ---
 
