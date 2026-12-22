@@ -375,7 +375,7 @@ filter context is recoverable from the audit log.
 
 ### `proposal.create`
 
-Files an admin_action_proposal for one of the four irreversible ops.
+Files an admin_action_proposal for one of the irreversible ops (`_shared/irreversible.ts`).
 Required role: `admin`. Returns `{ proposalId, expiresAt }`.
 
 ```ts
