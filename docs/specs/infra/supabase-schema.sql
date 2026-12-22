@@ -5234,6 +5234,8 @@ CREATE OR REPLACE FUNCTION public.resolve_sponsorship(
     JOIN   public.sponsor_credentials c ON c.id = s.credential_id
     WHERE  s.beneficiary_id = p_beneficiary AND s.provider = p_provider
       AND  s.status = 'active' AND c.revoked_at IS NULL
+      -- Claude subscription tokens are no longer used; skip as if absent.
+      AND  c.kind <> 'oauth_token'
     ORDER  BY s.priority ASC, s.created_at ASC
   ),
   with_usage AS (
@@ -9831,6 +9833,23 @@ CREATE TRIGGER sponsor_credentials_endpoint_guard
   BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
   FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
+-- Claude subscription tokens are not accepted (the sponsorships function
+-- refuses them first): no new credential of that kind, and no credential
+-- turned into one. Rows already stored are kept and skipped by the resolvers.
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_refuse_subscription_token()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.kind = 'oauth_token' AND (TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind) THEN
+    RAISE EXCEPTION 'sponsor_credentials: Claude subscription tokens are not accepted; add an API key'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_refuse_subscription_token ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_refuse_subscription_token
+  BEFORE INSERT OR UPDATE OF kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_refuse_subscription_token();
+
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
 -- keyed by (pool_id, day) and has no user_id (privacy-aggregate). Neither
@@ -9891,10 +9910,12 @@ BEGIN
    WHERE sp.status = 'active'
      AND sp.used < sp.total_cap
      AND sp.deleted_at IS NULL
-     -- Never hand out a pool whose credential has been revoked.
+     -- Never hand out a pool whose credential has been revoked, or is a
+     -- Claude subscription token (no longer used).
      AND NOT EXISTS (
        SELECT 1 FROM public.sponsor_credentials c
-        WHERE c.id = sp.credential_id AND c.revoked_at IS NOT NULL
+        WHERE c.id = sp.credential_id
+          AND (c.revoked_at IS NOT NULL OR c.kind = 'oauth_token')
      )
    ORDER BY sp.created_at ASC
    FOR UPDATE SKIP LOCKED
@@ -10016,6 +10037,7 @@ BEGIN
        WHERE s.beneficiary_id = v_uid
          AND s.status = 'active'
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_sponsor,
     EXISTS (
       SELECT 1
@@ -10025,6 +10047,7 @@ BEGIN
          AND sp.used   < sp.total_cap
          AND sp.deleted_at IS NULL
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_pool,
     COALESCE(
       (SELECT count FROM public.pool_consumption
@@ -22267,3 +22290,78 @@ UPDATE public.users u
 --    full rebuilds).
 SELECT public.recompute_probable_taxa_cache();
 SELECT public.refresh_taxon_ranges();
+
+-- ============================================================
+-- Retention sweep (draft, waiting for the owner's decision)
+-- ============================================================
+-- Deletes rows older than each table's limit. Dry run is the default: it
+-- only counts. Nothing schedules it; deleting needs p_apply => true from
+-- service_role. Not swept, on purpose: karma_events (recompute_consensus
+-- checks first_in_rastrum against all history, so deleting would award
+-- karma again), dwc_export_log (Wrapped and the impact page list every
+-- export), notifications (prune_old_notifications already runs),
+-- ai_usage_monthly (the monthly totals that outlive ai_usage),
+-- pool_usage_daily and pool_user_usage (the pool ledger: a sponsor's
+-- beneficiaries since the pool began are counted from it). Kept inside
+-- swept tables: errors and anomalies nobody acknowledged, audit rows a
+-- proposal points to, and taxon_conservation_set audit rows
+-- (nom059_status_set_by_hand reads the latest one with no time limit).
+-- ai_usage goes in whole months, after its monthly totals are rewritten
+-- from the rows (the nightly rollup only ever adds one day). Months are UTC
+-- months, as in the rollup, whatever the caller's session time zone.
+CREATE OR REPLACE FUNCTION public.retention_sweep(p_apply boolean DEFAULT false)
+RETURNS TABLE (table_name text, keep_for interval, older_rows bigint, deleted bigint)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+SET timezone = 'UTC'
+AS $retention_sweep$
+DECLARE
+  r record;
+  v_where text;
+  v_n bigint;
+BEGIN
+  FOR r IN
+    SELECT * FROM (VALUES
+      ('function_errors',          'created_at',   interval '90 days',  'acknowledged_at IS NOT NULL'),
+      ('admin_webhook_deliveries', 'attempted_at', interval '90 days',  NULL),
+      ('gc_orphan_media_log',      'run_at',       interval '90 days',  NULL),
+      ('api_usage',                'date',         interval '90 days',  NULL),
+      ('admin_anomalies',          'created_at',   interval '90 days',  'acknowledged_at IS NOT NULL'),
+      ('rate_limit_buckets',       'updated_at',   interval '30 days',  NULL),
+      ('surprise_events',          'shown_at',     interval '30 days',  NULL),
+      ('activity_events',          'created_at',   interval '1 year',   NULL),
+      ('ai_usage',                 'occurred_at',  interval '13 months',
+         'date_trunc(''month'', t.occurred_at) < date_trunc(''month'', now() - interval ''13 months'')'),
+      ('admin_audit',              'created_at',   interval '2 years',
+         't.op <> ''taxon_conservation_set'' AND '
+         'NOT EXISTS (SELECT 1 FROM public.admin_action_proposals p WHERE p.executed_audit_id = t.id)')
+    ) AS v(tbl, col, keep, extra)
+  LOOP
+    v_where := format('t.%I < now() - %L::interval', r.col, r.keep)
+            || COALESCE(' AND ' || r.extra, '');
+    EXECUTE format('SELECT count(*) FROM public.%I t WHERE %s', r.tbl, v_where) INTO v_n;
+    table_name := r.tbl;
+    keep_for   := r.keep;
+    older_rows := v_n;
+    deleted    := 0;
+    IF p_apply AND v_n > 0 THEN
+      IF r.tbl = 'ai_usage' THEN
+        EXECUTE format(
+          'INSERT INTO public.ai_usage_monthly (sponsorship_id, year_month, calls, tokens_in, tokens_out)
+           SELECT t.sponsorship_id, date_trunc(''month'', t.occurred_at)::date,
+                  count(*), sum(t.tokens_in), sum(t.tokens_out)
+             FROM public.ai_usage t WHERE %s GROUP BY 1, 2
+           ON CONFLICT (sponsorship_id, year_month) DO UPDATE
+             SET calls = EXCLUDED.calls, tokens_in = EXCLUDED.tokens_in, tokens_out = EXCLUDED.tokens_out',
+          v_where);
+      END IF;
+      EXECUTE format('DELETE FROM public.%I t WHERE %s', r.tbl, v_where);
+      GET DIAGNOSTICS deleted = ROW_COUNT;
+    END IF;
+    RETURN NEXT;
+  END LOOP;
+END;
+$retention_sweep$;
+
+REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;

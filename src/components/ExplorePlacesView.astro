@@ -136,6 +136,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
 <script>
   import { getSupabase } from '../lib/supabase';
   import { placeSocialLayer } from '../lib/place-card';
+  import { placeLabel, placePattern } from '../lib/place-label';
   import { escapeHtml } from '../lib/escape';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
@@ -239,7 +240,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     >
       <div class="flex items-start justify-between gap-2 mb-2">
         <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors line-clamp-2">
-          ${escHtml(place.name)}
+          ${escHtml(placeLabel(place, lang === 'es'))}
         </h2>
         <span class="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${badgeClass}">${escHtml(typeName)}</span>
       </div>
@@ -279,7 +280,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       .range(offset, offset + PAGE_SIZE - 1);
 
     if (typeFilter)   query = query.eq('place_type', typeFilter);
-    if (searchQuery)  query = query.ilike('name', `%${searchQuery}%`);
+    if (searchQuery)  query = query.filter('name', 'imatch', placePattern(searchQuery));
 
     const { data, count, error } = await query;
     if (seq !== fetchSeq) return;
@@ -356,7 +357,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     const placeBase = isEs ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     const typeLabelFn = (t: string) => ({
       protected_area: isEs ? 'Área Protegida' : 'Protected Area',
-      h3_cell: isEs ? 'Zona H3' : 'H3 Zone',
+      h3_cell: isEs ? 'Zona del mapa' : 'Map zone',
       custom: isEs ? 'Custom' : 'Custom',
       community: isEs ? 'Comunitario' : 'Community',
     }[t] ?? t);
@@ -365,7 +366,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       `<li role="option" data-slug="${escapeHtml(p.slug)}" data-idx="${i}"
         class="flex items-center justify-between px-4 py-2.5 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-900/20 border-b border-zinc-100 dark:border-zinc-800 last:border-0 text-sm">
         <span>
-          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
+          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(placeLabel(p, isEs))}</span>
           <span class="ml-2 text-xs text-zinc-600 dark:text-zinc-400">${escapeHtml(typeLabelFn(p.place_type))}</span>
         </span>
         <span class="text-xs text-zinc-600 dark:text-zinc-400 shrink-0">${p.obs_count} obs</span>
@@ -399,7 +400,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       const { data, error } = await supabase
         .from('places')
         .select('slug, name, place_type, obs_count')
-        .ilike('name', `%${val}%`)
+        .filter('name', 'imatch', placePattern(val))
         .order('obs_count', { ascending: false })
         .limit(6);
       // Suggestions only: the search itself still runs and reports its own failure.

@@ -78,7 +78,7 @@ shipped items had no runbook/spec mention of their id string).
 | `follows-comments-ui` | Follows + threaded comments + watchlist alerts UI. | [`social-features.md`](social-features.md). |
 | `camera-getUserMedia` | In-app `getUserMedia` camera + capture=environment fallback. | [`obs-detail-redesign.md`](obs-detail-redesign.md) (#18 retest blocked). |
 | `batch-exif-importer` | Batch photo importer with EXIF (M19). | [`cli-batch-import.md`](cli-batch-import.md). |
-| `rastrum-org-domain` | Canonical domain migration to rastrum.org. | CLAUDE.md § Known pitfalls (media.rastrum.app retired, etc.). |
+| `rastrum-org-domain` | Canonical domain migration to rastrum.org. | Done 2026-04-26: `rastrum.artemiop.com` redirects; `media.rastrum.app` is retired. |
 | `ux-revamp-pr1-ia-chrome` | UX revamp: IA + chrome rebuild. | CLAUDE.md § Chrome / IA conventions + `docs/superpowers/specs/2026-04-26-ux-revamp-design.md`. |
 
 ## v1.0.x — Post-launch polish
