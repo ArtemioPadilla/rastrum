@@ -44,6 +44,18 @@ updates:
       cli-minor-patch:
         update-types: [minor, patch]
 
+  # Packages built into supabase/functions/_vendor/. A bump also needs
+  # `node scripts/build-functions-vendor.mjs` and its output committed: the
+  # verify job fails until the built files match.
+  - package-ecosystem: npm
+    directory: /supabase/functions/_vendor
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+    commit-message:
+      prefix: chore(deps-functions)
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

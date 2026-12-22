@@ -1872,15 +1872,21 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
 BEGIN
-  -- Midnight is evaluated in the observer's timezone (falls back to UTC when
-  -- users.timezone is NULL). Mirrors the pattern in detect_admin_anomalies()
-  -- so a user observing at 1am their local time qualifies regardless of UTC.
+  -- 00:00-04:59 local: in the observer's time zone (users.timezone) when
+  -- Postgres knows it, else in solar time at the observation's longitude
+  -- (UTC + 4 min per degree east). users.timezone is unset for most people,
+  -- and UTC there would be 18:00-22:59 in Mexico. Without a zone or a
+  -- location an observation does not count.
   RETURN QUERY
     SELECT DISTINCT o.observer_id
       FROM public.observations o
       LEFT JOIN public.users u ON u.id = o.observer_id
+      LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
      WHERE o.sync_status = 'synced'
-       AND EXTRACT(HOUR FROM o.observed_at AT TIME ZONE COALESCE(u.timezone, 'UTC')) BETWEEN 0 AND 4
+       AND (z.name IS NOT NULL OR o.location IS NOT NULL)
+       AND EXTRACT(HOUR FROM CASE WHEN z.name IS NOT NULL THEN o.observed_at AT TIME ZONE z.name
+             ELSE (o.observed_at AT TIME ZONE 'UTC') + make_interval(secs => ST_X(o.location::geometry) * 240)
+           END) BETWEEN 0 AND 4
        AND (p_user_id IS NULL OR o.observer_id = p_user_id);
 END
 $$;
@@ -15108,6 +15114,193 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public.badge_eligible_country_diversity(integer) TO service_role;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Predicates for the rest of the seeded catalogue (seed-badges.sql) whose
+-- data exists. Same contract: SETOF uuid of users eligible now; the
+-- award-badges Edge Function diffs against user_badges. Observations a
+-- moderator hid do not count. Invoker functions: only service_role (which
+-- bypasses RLS) may call them.
+-- Not here because the data does not exist yet: endemic_count (no
+-- per-state endemism), gbif_count (no record of what was published),
+-- helpful_comments (nothing marks a comment helpful), governance_completion
+-- (no courses).
+-- ─────────────────────────────────────────────────────────────────────
+
+-- nom059_any: a synced observation whose primary taxon is NOM-059 listed.
+CREATE OR REPLACE FUNCTION public.badge_eligible_nom059_any()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.observations o
+  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+  JOIN public.taxa t ON t.id = i.taxon_id
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND t.nom059_status IS NOT NULL;
+$$;
+
+-- endemic_first (region MX): a synced observation of a Mexican endemic.
+CREATE OR REPLACE FUNCTION public.badge_eligible_endemic_mx()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.observations o
+  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+  JOIN public.taxa t ON t.id = i.taxon_id
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND t.is_endemic_mexico;
+$$;
+
+-- habitat_count: at least p_threshold synced observations in p_habitat.
+CREATE OR REPLACE FUNCTION public.badge_eligible_habitat_count(p_habitat text, p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT o.observer_id
+  FROM public.observations o
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND o.habitat = p_habitat
+  GROUP BY o.observer_id
+  HAVING count(*) >= greatest(p_threshold, 1);
+$$;
+
+-- evidence_first: a synced observation with evidence_type p_evidence.
+CREATE OR REPLACE FUNCTION public.badge_eligible_evidence_first(p_evidence text)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.observations o
+  WHERE o.sync_status = 'synced' AND NOT o.hidden AND o.evidence_type = p_evidence;
+$$;
+
+-- validation_given_count: identifications suggested on at least
+-- p_threshold other people's synced observations (validated_by is who
+-- suggested; one per observation, uniq_id_obs_validator).
+CREATE OR REPLACE FUNCTION public.badge_eligible_validation_given(p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT i.validated_by
+  FROM public.identifications i
+  JOIN public.observations o ON o.id = i.observation_id
+  WHERE i.validated_by IS NOT NULL
+    AND i.validated_by <> o.observer_id
+    AND o.sync_status = 'synced' AND NOT o.hidden
+  GROUP BY i.validated_by
+  HAVING count(DISTINCT i.observation_id) >= greatest(p_threshold, 1);
+$$;
+
+-- follower_count: at least p_threshold accepted followers.
+CREATE OR REPLACE FUNCTION public.badge_eligible_follower_count(p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT f.followee_id
+  FROM public.follows f
+  WHERE f.status = 'accepted'
+  GROUP BY f.followee_id
+  HAVING count(*) >= greatest(p_threshold, 1);
+$$;
+
+-- night_count: at least p_threshold synced observations made between 20:00
+-- and 04:59 local: in the observer's time zone (users.timezone) when
+-- Postgres knows it, else in solar time at the observation's longitude (UTC
+-- + 4 min per degree east; users.timezone is unset for most people, and UTC
+-- would be the afternoon in Mexico). Without a zone or a location an
+-- observation does not count.
+CREATE OR REPLACE FUNCTION public.badge_eligible_night_count(p_threshold integer)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT l.observer_id
+  FROM (
+    SELECT o.observer_id,
+           extract(hour FROM CASE WHEN z.name IS NOT NULL THEN o.observed_at AT TIME ZONE z.name
+             ELSE (o.observed_at AT TIME ZONE 'UTC') + make_interval(secs => ST_X(o.location::geometry) * 240)
+           END) AS local_hour
+    FROM public.observations o
+    JOIN public.users u ON u.id = o.observer_id
+    LEFT JOIN pg_catalog.pg_timezone_names z ON z.name = u.timezone
+    WHERE o.sync_status = 'synced' AND NOT o.hidden
+      AND (z.name IS NOT NULL OR o.location IS NOT NULL)
+  ) l
+  WHERE l.local_hour >= 20 OR l.local_hour < 5
+  GROUP BY l.observer_id
+  HAVING count(*) >= greatest(p_threshold, 1);
+$$;
+
+-- event_participation: a synced observation inside a BioBlitz's area and
+-- time window, uploaded during it or within 7 days after (offline sync),
+-- so one backdated afterwards does not count.
+CREATE OR REPLACE FUNCTION public.badge_eligible_event_participation()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT DISTINCT o.observer_id
+  FROM public.events e
+  JOIN public.observations o
+    ON o.sync_status = 'synced' AND NOT o.hidden
+   AND o.observed_at >= e.starts_at AND o.observed_at <= e.ends_at
+   AND o.created_at  >= e.starts_at AND o.created_at  <= e.ends_at + interval '7 days'
+   AND ST_Covers(e.region_geojson, o.location)
+  WHERE e.kind = 'bioblitz';
+$$;
+
+-- event_top_decile: in a BioBlitz that has ended, among its participants
+-- the top 10 % (rounded up, ties included) by research-grade observations
+-- made in it; at least one is needed.
+CREATE OR REPLACE FUNCTION public.badge_eligible_event_top_decile()
+RETURNS SETOF uuid
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH per_user AS (
+    SELECT e.id AS event_id, o.observer_id,
+           count(*) FILTER (WHERE i.is_research_grade) AS rg
+    FROM public.events e
+    JOIN public.observations o
+      ON o.sync_status = 'synced' AND NOT o.hidden
+     AND o.observed_at >= e.starts_at AND o.observed_at <= e.ends_at
+     AND o.created_at  >= e.starts_at AND o.created_at  <= e.ends_at + interval '7 days'
+     AND ST_Covers(e.region_geojson, o.location)
+    LEFT JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+    WHERE e.kind = 'bioblitz' AND e.ends_at < now()
+    GROUP BY e.id, o.observer_id
+  ), ranked AS (
+    SELECT observer_id, rg,
+           rank()   OVER (PARTITION BY event_id ORDER BY rg DESC) AS rk,
+           count(*) OVER (PARTITION BY event_id)                  AS n
+    FROM per_user
+  )
+  SELECT DISTINCT observer_id FROM ranked WHERE rg > 0 AND rk <= ceil(n * 0.1);
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_nom059_any()                    FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_endemic_mx()                    FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_habitat_count(text, integer)    FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_evidence_first(text)            FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_validation_given(integer)       FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_follower_count(integer)         FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_night_count(integer)            FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_event_participation()           FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.badge_eligible_event_top_decile()              FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_nom059_any()                    TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_endemic_mx()                    TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_habitat_count(text, integer)    TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_evidence_first(text)            TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_validation_given(integer)       TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_follower_count(integer)         TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_night_count(integer)            TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_event_participation()           TO service_role;
+GRANT  EXECUTE ON FUNCTION public.badge_eligible_event_top_decile()              TO service_role;
 
 -- recompute-user-stats (#713) refreshes its materialized views through this.
 -- REFRESH needs the view's owner, which service_role is not, hence DEFINER.

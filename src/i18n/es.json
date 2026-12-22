@@ -2316,7 +2316,7 @@
         "map": "Mapa",
         "timeline": "Línea de tiempo",
         "list_aria": "Vista de lista",
-        "map_aria": "Vista de mapa",
+        "map_aria": "Abrir el mapa de observaciones",
         "timeline_aria": "Vista de línea de tiempo"
       },
       "timeline": {
