@@ -19,6 +19,7 @@ import {
 import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
 import { saveOwnObservation } from './observation-write';
+import { errorMessage } from './error-message';
 
 export interface SyncResult {
   synced: number;
@@ -490,7 +491,7 @@ async function triggerIdentify(observationId: string): Promise<void> {
   }
 
   if (insertErr) {
-    const msg = insertErr instanceof Error ? insertErr.message : String((insertErr as {message?: string}).message ?? insertErr);
+    const msg = errorMessage(insertErr);
     await db.idQueue.update(observationId, {
       attempts: ((await db.idQueue.get(observationId))?.attempts ?? 0) + 1,
       last_error: 'identification insert failed: ' + msg,
@@ -636,7 +637,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
               maybeFireSurprise(rec.id);
             } catch (err) {
               failed++;
-              const msg = err instanceof Error ? err.message : String(err);
+              const msg = errorMessage(err);
               last_error = msg;
               console.warn('[rastrum] syncOne (upgraded guest) failed', rec.id, msg);
               await db.observations.update(rec.id, {
@@ -660,7 +661,7 @@ async function syncOutboxInner(): Promise<SyncResult> {
       maybeFireSurprise(rec.id);
     } catch (err) {
       failed++;
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       last_error = msg;
       console.warn('[rastrum] syncOne failed', rec.id, msg);
       await db.observations.update(rec.id, {

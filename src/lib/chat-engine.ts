@@ -11,6 +11,7 @@
 import { runTool, toolDefinitions, buildUpdateNotesAction } from './chat-tools';
 import type { ToolContext } from './chat-tools';
 import type { ChatAction } from './chat-tools';
+import { errorMessage } from './error-message';
 // NOTE: local-ai is dynamically imported below — a static import would
 // drag the ~5.8 MB WebLLM bundle into the initial load graph. The
 // static-import guard test enforces this.
@@ -94,7 +95,7 @@ async function* runOnce(
       if (c.delta) yield { type: 'text', delta: c.delta };
     }
   } catch (e) {
-    yield { type: 'engine_fallback', engine: 'llama', reason: e instanceof Error ? e.message : String(e) };
+    yield { type: 'engine_fallback', engine: 'llama', reason: errorMessage(e) };
     for await (const c of streamLlama(messages)) {
       if (c.delta) yield { type: 'text', delta: c.delta };
     }

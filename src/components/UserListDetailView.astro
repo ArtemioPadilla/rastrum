@@ -193,10 +193,13 @@ const labels = {
 
   async function fetchSuggestions(q: string) {
     const supabase = getSupabase();
+    const safeQ = q.replace(/[,()"'\\*]/g, ' ').trim();
+    if (!safeQ) return;
     const { data } = await supabase
       .from('taxa')
-      .select('id, scientific_name, name_en, name_es')
-      .or(`scientific_name.ilike.%${q}%,name_en.ilike.%${q}%,name_es.ilike.%${q}%`)
+      .select('id, scientific_name, name_en:common_name_en, name_es:common_name_es')
+      // Commas, parentheses and quotes are PostgREST filter syntax.
+      .or(`scientific_name.ilike.%${safeQ}%,common_name_en.ilike.%${safeQ}%,common_name_es.ilike.%${safeQ}%`)
       .limit(8);
     const rows = (data ?? []) as SuggestTaxon[];
     if (!rows.length) { suggestions.classList.add('hidden'); return; }
@@ -250,7 +253,7 @@ const labels = {
     const supabase = getSupabase();
     const { data } = await supabase
       .from('species_list_items')
-      .select('taxon_id, added_at, note, taxa:taxon_id(id, scientific_name, name_en, name_es, slug, hero_media_id)')
+      .select('taxon_id, added_at, note, taxa:taxon_id(id, scientific_name, name_en:common_name_en, name_es:common_name_es, slug, hero_media_id)')
       .eq('list_id', listId)
       .order('added_at', { ascending: false });
     items = (data ?? []) as TaxonRow[];

@@ -686,6 +686,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
 </style>
 
 <script>
+  import { errorMessage } from '../lib/error-message';
   import { parse as parseExif } from 'exifr';
   import { selfHealChunk } from '../lib/chunk-reload';
   import { syncOutbox, registerSyncTriggers } from '../lib/sync';
@@ -1311,7 +1312,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       }
     } catch (err) {
       if (selfHealChunk(err)) return;
-      if (status) status.textContent = err instanceof Error ? err.message : String(err);
+      if (status) status.textContent = errorMessage(err);
     } finally {
       btn.disabled = false;
     }
@@ -1580,7 +1581,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (selfHealChunk(err)) return;
       phiProgress?.classList.add('hidden');
       if (idAllFailed) {
-        idAllFailed.textContent = err instanceof Error ? err.message : String(err);
+        idAllFailed.textContent = errorMessage(err);
         idAllFailed.classList.remove('hidden');
       }
     } finally {
@@ -1648,7 +1649,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (selfHealChunk(err)) return;
       gemmaProgress?.classList.add('hidden');
       if (idAllFailed) {
-        idAllFailed.textContent = err instanceof Error ? err.message : String(err);
+        idAllFailed.textContent = errorMessage(err);
         idAllFailed.classList.remove('hidden');
       }
     } finally {
@@ -2816,7 +2817,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (successMsg) successMsg.textContent = observeStringsRT.draft_saved_offline;
     } catch (err) {
       if (errBox) {
-        errBox.textContent = err instanceof Error ? err.message : String(err);
+        errBox.textContent = errorMessage(err);
         errBox.classList.remove('hidden');
       }
     } finally {
@@ -2929,7 +2930,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
           syncFailedReason = res.last_error;
         }
       } catch (err) {
-        syncErrMsg = err instanceof Error ? err.message : String(err);
+        syncErrMsg = errorMessage(err);
         console.warn('[rastrum] sync failed or timed out:', err);
         /* row stays pending — will retry on next online event */
       }
@@ -2967,7 +2968,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       }
     }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       console.error('[rastrum] submit failed:', err);
       if (errBox) {
         errBox.textContent = isEsSubmit
@@ -3209,7 +3210,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
         originalBeforeTranslate = null;
       }, 10_000);
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : String(err));
+      setAiError(errorMessage(err));
     } finally {
       setAiProgress(null);
       trLabel.textContent = TRANSLATE_DEFAULT;
@@ -3277,7 +3278,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       if (mode === 'replace') notesEl.value = out;
       else notesEl.value = (notesEl.value.trim() + '\n\n' + out).trim();
     } catch (err) {
-      setAiError(err instanceof Error ? err.message : String(err));
+      setAiError(errorMessage(err));
     } finally {
       setAiProgress(null);
       narrativeBtn.disabled = false;

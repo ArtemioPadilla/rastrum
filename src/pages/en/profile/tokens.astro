@@ -74,6 +74,7 @@ const tr = t(lang) as any;
 </BaseLayout>
 
 <script>
+  import { errorMessage } from '../../../lib/error-message';
   import {getCachedSession, getSupabase} from '../../../lib/supabase';
   import { openConfirmDialog } from '../../../lib/confirm-dialog';
   import { showToast } from '../../../lib/toast';
@@ -182,7 +183,7 @@ const tr = t(lang) as any;
       (document.getElementById('token-name') as HTMLInputElement).value = '';
       loadTokens();
     } catch (err) {
-      showToast({ message: L.createFailedTmpl.replace('{msg}', String(err instanceof Error ? err.message : err)), variant: 'error' });
+      showToast({ message: L.createFailedTmpl.replace('{msg}', errorMessage(err)), variant: 'error' });
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Create token'; }
     }

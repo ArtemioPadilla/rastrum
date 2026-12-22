@@ -16,6 +16,7 @@
  * anon), so signed out those are neither offered nor run.
  */
 import { getSupabase } from './supabase';
+import { errorMessage } from './error-message';
 
 export type ToolResult =
   | { ok: true; data: unknown }
@@ -170,7 +171,7 @@ export function toolDefinitions(ctx?: ToolContext): string {
 
 /** A thrown RPC failure as a bare code: never the database's text. */
 function failureCode(e: unknown): ToolResult {
-  const msg = e instanceof Error ? e.message : String(e);
+  const msg = errorMessage(e);
   return msg.startsWith('NETWORK:') ? { error: 'network' } : { error: 'offline' };
 }
 

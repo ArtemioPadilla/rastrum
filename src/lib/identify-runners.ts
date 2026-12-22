@@ -11,6 +11,7 @@
 import type { IdentifierRunner, UnifiedIdResult } from './identify-cascade-client';
 import { parseVisionJson } from './identify-cascade-client';
 import { resolveAnthropicKey } from './anthropic-key';
+import { errorMessage } from './error-message';
 
 export type Locale = 'en' | 'es';
 
@@ -321,7 +322,7 @@ export function makePhiRunner(
       // WebGPU / MLC runtime errors brick the GPUDevice for the rest of
       // the session. Mark Phi as broken so subsequent cascade runs skip
       // it instead of repeatedly crashing.
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       if (/WebGPU|GPUValidation|BindGroup|Binding size|CommandBuffer/i.test(msg)) {
         if (typeof window !== 'undefined') {
           (window as { __rastrumPhiBroken?: boolean }).__rastrumPhiBroken = true;
@@ -414,7 +415,7 @@ export function makeGemmaRunner(
       const lastMarker = full.lastIndexOf('model\n');
       raw = (lastMarker >= 0 ? full.slice(lastMarker + 'model\n'.length) : full).trim();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = errorMessage(err);
       if (/WebGPU|GPUValidation|BindGroup|Binding size|CommandBuffer|JSEP|ORT/i.test(msg)) {
         if (typeof window !== 'undefined') {
           (window as { __rastrumGemmaBroken?: boolean }).__rastrumGemmaBroken = true;

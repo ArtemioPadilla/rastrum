@@ -13,6 +13,7 @@
  * step documented in `docs/runbooks/rotate-secret.md` (VAPID setup).
  */
 import {getCachedUser, getSupabase} from './supabase';
+import { errorMessage } from './error-message';
 
 export interface PushSetupResult {
   ok: boolean;
@@ -116,6 +117,6 @@ export async function disableStreakPush(): Promise<PushSetupResult> {
     }
     return { ok: true };
   } catch (err) {
-    return { ok: false, reason: 'unknown', message: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: 'unknown', message: errorMessage(err) };
   }
 }

@@ -20,6 +20,7 @@
 import { registry } from './registry';
 import type { IDResult, IdentifyInput, MediaKind } from './types';
 import { isFilteredFrameError } from './errors';
+import { errorMessage } from '../error-message';
 
 export const ACCEPT_THRESHOLD = 0.7;
 
@@ -150,7 +151,7 @@ export async function runCascade(input: IdentifyInput, opts: CascadeOptions): Pr
       }
       opts.onAttempt?.({ id: plugin.id, state: 'rejected', result });
     } catch (e) {
-      const errMsg = e instanceof Error ? e.message : String(e);
+      const errMsg = errorMessage(e);
       attempts.push({ id: plugin.id, ok: false, error: errMsg });
       if (isFilteredFrameError(e)) {
         opts.onAttempt?.({ id: plugin.id, state: 'filtered', reason: e.filtered_label });
