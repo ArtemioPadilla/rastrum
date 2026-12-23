@@ -914,10 +914,10 @@
       "no_attempts": "Aún no hay intentos de identificación."
     },
     "active_banner": {
-      "today_n": "Hoy {count} personas observan en {region} · únete",
-      "today_one": "Hoy 1 persona observa en {region} · únete",
-      "empty": "Todavía no hay obs en {region} hoy — abre la temporada",
-      "aria_label": "Observadores activos hoy",
+      "today_n": "En las últimas 24 horas, {count} personas observaron en {region} · únete",
+      "today_one": "En las últimas 24 horas, 1 persona observó en {region} · únete",
+      "empty": "No hay obs en {region} en las últimas 24 horas — abre la temporada",
+      "aria_label": "Observadores activos en las últimas 24 horas",
       "cta_join": "Únete",
       "cta_open": "Abre la temporada"
     },
@@ -2236,7 +2236,7 @@
   },
   "surprises": {
     "section_title": "Sorpresas de campo",
-    "section_hint": "De vez en cuando muestra una tarjeta tras una observación sincronizada: un dato curioso, un aviso de especie rara o cuántos otros observadores estuvieron activos hoy. Apagado por defecto. Tope de 1 al día. Las reglas son públicas.",
+    "section_hint": "De vez en cuando muestra una tarjeta tras una observación sincronizada: un dato curioso, un aviso de especie rara o cuántos otros observadores estuvieron activos en las últimas 24 horas. Apagado por defecto. Tope de 1 al día. Las reglas son públicas.",
     "toggle_label": "Activar sorpresas de campo",
     "toggle_off_status": "Apagado — no se mostrarán sorpresas.",
     "toggle_on_status": "Activado — máximo una sorpresa al día.",
@@ -2248,7 +2248,7 @@
     "kinds": {
       "dato_curioso_title": "Dato curioso",
       "rarito_title": "¡Rarito!",
-      "comunidad_activa_hoy_title": "Comunidad activa hoy"
+      "comunidad_activa_hoy_title": "Comunidad activa en las últimas 24 horas"
     }
   },
   "docs": {

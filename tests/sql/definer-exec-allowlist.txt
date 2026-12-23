@@ -63,3 +63,4 @@ public.update_observation_location(uuid,double precision,double precision)  # gr
 public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)  # grandfathered 2026-12-20, review
 public.upsert_project(text,text,text,text,text,text,jsonb)  # grandfathered 2026-12-20, review
 public.my_local_day()  # the caller's own calendar day as their streak counts it (member_day: their zone, else solar time where they last observed); answers nothing about anyone else and returns no zone or place
+public.my_calendar_buckets(integer)  # the caller's own observations per day of their own (heatmap on their own profile, the daily challenge's "done today"); nothing about anyone else, no zone or place

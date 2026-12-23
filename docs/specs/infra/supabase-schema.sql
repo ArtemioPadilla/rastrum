@@ -5822,6 +5822,47 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.members_day(uuid[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.members_day(uuid[]) TO service_role;
 
+-- The signed-in member's observations per day of their own (the heatmap on
+-- their own profile, and the daily challenge's "done today"), over the last
+-- p_days days (1-366). Their own only: profile_calendar_buckets, which others
+-- may read, keeps UTC days, because days in a member's zone would show
+-- others that zone.
+CREATE OR REPLACE FUNCTION public.my_calendar_buckets(p_days integer DEFAULT 365)
+RETURNS TABLE (bucket_date date, daily_count integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid   uuid := (SELECT auth.uid());
+  v_days  integer := LEAST(GREATEST(COALESCE(p_days, 365), 1), 366);
+  v_zone  text;
+  v_lng   double precision;
+  v_today date;
+BEGIN
+  IF v_uid IS NULL THEN RETURN; END IF;
+  v_zone := public.member_day_zone(v_uid);
+  IF v_zone IS NULL THEN v_lng := public.member_day_longitude(v_uid); END IF;
+  v_today := public.local_day(now(), v_zone, v_lng);
+  RETURN QUERY
+    SELECT d.day, COUNT(*)::int
+      FROM (
+        SELECT public.local_day(o.observed_at, v_zone, COALESCE(ST_X(o.location::geometry), v_lng)) AS day
+          FROM public.observations o
+         WHERE o.observer_id = v_uid
+           AND o.sync_status = 'synced'
+           AND o.observed_at > now() - make_interval(days => v_days + 1)
+           -- Always true for the owner; named for the private-profile check.
+           AND public.can_see_facet(v_uid, 'calendar_heatmap', v_uid)
+      ) d
+     -- No upper bound: without a zone each observation is dated at its own
+     -- longitude, so one far east can fall on the day after "today" here.
+     WHERE d.day > v_today - v_days
+     GROUP BY d.day;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.my_calendar_buckets(integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_calendar_buckets(integer) TO authenticated;
+
 -- 2) Partial indexes — every list query operates on an already-filtered
 -- set, so opted-out / private users add zero cost to anyone's query plan.
 CREATE INDEX IF NOT EXISTS idx_users_lb_obs_count ON public.users (observation_count DESC)
@@ -10485,7 +10526,10 @@ LANGUAGE sql STABLE PARALLEL SAFE AS $$
     FROM public.observations o
     JOIN public.users u ON u.id = o.observer_id
    WHERE o.sync_status = 'synced'
-     AND o.observed_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+     -- The last 24 hours: one window for everyone, whatever their zone
+     -- (a country can span several); "today" would differ per reader.
+     AND o.observed_at > now() - interval '24 hours'
+     AND o.observed_at <= now()
      AND u.hide_from_leaderboards = false
      AND (p_country IS NULL OR u.country_code = p_country);
 $$;
@@ -11244,8 +11288,32 @@ GRANT SELECT, INSERT ON public.surprise_events TO authenticated;
 
 -- ---- Helpers --------------------------------------------------------------
 
--- Today's count for the calling user. Used by the client to short-circuit
--- the picker before it hits any other RPC. Cheap (covered by the index).
+-- Surprises shown on the member's own day (member_day: their zone, else
+-- solar time where they last observed), for the 1-per-day cap.
+CREATE OR REPLACE FUNCTION public.surprises_on_member_day(p_user_id uuid)
+RETURNS integer
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_zone text := public.member_day_zone(p_user_id);
+  v_lng  double precision;
+BEGIN
+  IF v_zone IS NULL THEN v_lng := public.member_day_longitude(p_user_id); END IF;
+  RETURN (SELECT COUNT(*)::int
+            FROM public.surprise_events e
+           WHERE e.user_id = p_user_id
+             AND e.shown_at > now() - interval '2 days'
+             AND public.local_day(e.shown_at, v_zone, v_lng) = public.local_day(now(), v_zone, v_lng));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.surprises_on_member_day(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.surprises_on_member_day(uuid) TO service_role;
+
+-- Today's count for the calling user (their own day). Used by the client
+-- to short-circuit the picker before it hits any other RPC.
 CREATE OR REPLACE FUNCTION public.surprise_count_today()
 RETURNS integer
 LANGUAGE sql
@@ -11253,10 +11321,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT COUNT(*)::int
-    FROM public.surprise_events
-   WHERE user_id = auth.uid()
-     AND shown_at >= date_trunc('day', now() AT TIME ZONE 'UTC');
+  SELECT CASE WHEN auth.uid() IS NULL THEN 0 ELSE public.surprises_on_member_day(auth.uid()) END;
 $$;
 
 REVOKE ALL ON FUNCTION public.surprise_count_today() FROM PUBLIC;
@@ -11299,11 +11364,8 @@ BEGIN
     RAISE EXCEPTION 'Unknown surprise kind: %', p_kind;
   END IF;
 
-  -- 1×/day cap
-  SELECT COUNT(*) INTO v_count
-    FROM public.surprise_events
-   WHERE user_id = v_uid
-     AND shown_at >= date_trunc('day', now() AT TIME ZONE 'UTC');
+  -- 1×/day cap, on the member's own day
+  v_count := public.surprises_on_member_day(v_uid);
   IF v_count >= 1 THEN
     RETURN NULL;
   END IF;
@@ -13033,8 +13095,9 @@ GRANT EXECUTE ON FUNCTION public.check_github_scheduler_heartbeat(interval) TO s
 
 -- ====================================================================
 -- #852 — daily_challenge_for_user RPC
--- Returns ONE taxon per UTC day per user: region-filtered, rarity<=3,
--- deterministic via md5 seeding so device-refreshes get same result.
+-- Returns ONE taxon per day per user (the member's own day, member_day()):
+-- region-filtered, rarity<=3, deterministic via md5 seeding so
+-- device-refreshes get same result.
 -- ====================================================================
 CREATE OR REPLACE FUNCTION public.daily_challenge_for_user(p_user_id uuid)
 RETURNS TABLE (
@@ -13053,7 +13116,8 @@ SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_country_code text;
-  v_doy          int := EXTRACT(DOY FROM CURRENT_DATE)::int;
+  -- The member's own day, so the challenge changes at their midnight.
+  v_doy          int := EXTRACT(DOY FROM public.member_day(p_user_id))::int;
 BEGIN
   -- SECURITY DEFINER over a caller-supplied id: a signed-in user may only
   -- ask for their own challenge (the result reveals which taxa that user

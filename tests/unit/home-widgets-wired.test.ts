@@ -44,8 +44,10 @@ describe("challenge-completed probe is a bounded existence check, not a count HE
     expect(src).not.toMatch(/head:\s*true/);
   });
 
-  it('uses a bounded .limit(1) existence probe for the daily challenge', () => {
-    expect(src).toMatch(/\.gte\('observed_at', todayStart\.toISOString\(\)\)\s*\.limit\(1\)/);
-    expect(src).toMatch(/const completed = !!doneRows && doneRows\.length > 0/);
+  it('the daily challenge asks for at most two days of its own, by the member\'s day', () => {
+    expect(src).toMatch(/observedOnMyDay\(supabase\)/);
+    expect(src).toMatch(/const completed = done === true/);
+    const lib = readFileSync(join(__dirname, '../../src/lib/local-day.ts'), 'utf8');
+    expect(lib).toMatch(/loadMyDayCounts\(c, 2\)/);
   });
 });

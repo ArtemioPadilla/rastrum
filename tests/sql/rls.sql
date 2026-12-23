@@ -6863,3 +6863,198 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- [own-day] The daily challenge, the once-a-day surprise cap and the
+-- member's own heatmap follow the member's own day (member_day), on both
+-- sides of midnight UTC; the active-observers count is the last 24 hours.
+-- now() is fixed in a transaction, so times are placed on the member's
+-- local today and yesterday: Mexico (UTC-6) puts 18:00-24:00 on the next
+-- UTC day, Tokyo (UTC+9) puts 00:00-09:00 on the UTC day before.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  mx  uuid := 'a9100000-0000-4000-8000-0000000000a1';  -- America/Mexico_City
+  tk  uuid := 'a9100000-0000-4000-8000-0000000000a2';  -- Asia/Tokyo
+  ki  uuid := 'a9100000-0000-4000-8000-0000000000a3';  -- Pacific/Kiritimati (UTC+14)
+  pp  uuid := 'a9100000-0000-4000-8000-0000000000a4';  -- Pacific/Pago_Pago (UTC-11)
+  mx_today date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  tk_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (mx, 'od-mx@test.rastrum'), (tk, 'od-tk@test.rastrum'), (ki, 'od-ki@test.rastrum'), (pp, 'od-pp@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, timezone, surprises_opt_in, country_code, hide_from_leaderboards) VALUES
+    (mx, 'od_mx', 'America/Mexico_City', true, 'MX', false),
+    (tk, 'od_tk', 'Asia/Tokyo', true, 'JP', false),
+    (ki, 'od_ki', 'Pacific/Kiritimati', false, NULL, false),
+    (pp, 'od_pp', 'Pacific/Pago_Pago', false, NULL, false)
+  ON CONFLICT (id) DO UPDATE SET timezone = EXCLUDED.timezone, surprises_opt_in = EXCLUDED.surprises_opt_in,
+    country_code = EXCLUDED.country_code, hide_from_leaderboards = EXCLUDED.hide_from_leaderboards;
+
+  -- Mexico: yesterday 17:30 (23:30Z, that UTC day) and 19:00 (01:00Z, the
+  -- next UTC day) are both yesterday; one a minute ago is today.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (mx, ((mx_today - 1) + time '17:30') AT TIME ZONE 'America/Mexico_City', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+    (mx, ((mx_today - 1) + time '19:00') AT TIME ZONE 'America/Mexico_City', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+    (mx, now() - interval '1 minute', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced');
+  -- Tokyo: today 00:30 (15:30Z the UTC day before) is today.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (tk, LEAST(now(), (tk_today + time '00:30') AT TIME ZONE 'Asia/Tokyo'), ST_SetSRID(ST_MakePoint(139.69, 35.69), 4326)::geography, 'synced');
+
+  -- Surprises: Mexico's yesterday 23:00 (05:00Z today) is not today; Tokyo's
+  -- today 00:00:01 (the UTC day before) is.
+  INSERT INTO public.surprise_events (user_id, kind, shown_at) VALUES
+    (mx, 'dato_curioso', ((mx_today - 1) + time '23:00') AT TIME ZONE 'America/Mexico_City'),
+    (tk, 'dato_curioso', LEAST(now(), (tk_today + time '00:00:01') AT TIME ZONE 'Asia/Tokyo'));
+
+  -- Challenge candidates (no country: any region).
+  INSERT INTO public.taxa (scientific_name, kingdom, rarity_tier)
+  SELECT 'Odtest species ' || g, 'Animalia', 1 FROM generate_series(1, 25) g;
+END $$;
+
+DO $$
+DECLARE
+  mx  uuid := 'a9100000-0000-4000-8000-0000000000a1';
+  tk  uuid := 'a9100000-0000-4000-8000-0000000000a2';
+  mx_today date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  tk_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+  r record;
+  expected uuid;
+BEGIN
+  -- The surprise cap counts the member's own day.
+  IF public.surprises_on_member_day(mx) <> 0 THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: a surprise on Mexico''s yesterday evening (today in UTC) counts as today';
+  END IF;
+  IF public.surprises_on_member_day(tk) <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: a surprise just after Tokyo''s midnight (the UTC day before) does not count as today';
+  END IF;
+
+  -- The challenge changes at the member's midnight: Kiritimati (UTC+14) and
+  -- Pago Pago (UTC-11) are on different days from UTC, between them at any
+  -- hour, and each gets the pick of its own day.
+  FOR r IN SELECT * FROM (VALUES ('a9100000-0000-4000-8000-0000000000a3'::uuid), ('a9100000-0000-4000-8000-0000000000a4'::uuid)) AS t(u) LOOP
+    SELECT t.id INTO expected FROM public.taxa t
+     WHERE (t.rarity_tier IS NULL OR t.rarity_tier <= 3)
+     ORDER BY md5(r.u::text || EXTRACT(DOY FROM public.member_day(r.u))::int::text || t.id::text)
+     LIMIT 1;
+    IF (SELECT taxon_id FROM public.daily_challenge_for_user(r.u)) IS DISTINCT FROM expected THEN
+      RAISE EXCEPTION 'FAIL [own-day challenge]: % did not get the challenge of their own day', r.u;
+    END IF;
+  END LOOP;
+
+  -- Active observers: the last 24 hours, the same for everyone. Each
+  -- country here has one member; one more in Chile only observed 25 hours ago.
+  INSERT INTO auth.users (id, email) VALUES ('a9100000-0000-4000-8000-0000000000a5', 'od-cl@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, country_code, hide_from_leaderboards)
+  VALUES ('a9100000-0000-4000-8000-0000000000a5', 'od_cl', 'CL', false)
+  ON CONFLICT (id) DO UPDATE SET country_code = 'CL', hide_from_leaderboards = false;
+  INSERT INTO public.observations (observer_id, observed_at, sync_status)
+  VALUES ('a9100000-0000-4000-8000-0000000000a5', now() - interval '25 hours', 'synced');
+  IF public.community_active_observers_today('JP') <> 1 OR public.community_active_observers_today('MX') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day active]: an observation in the last 24 hours is not counted';
+  END IF;
+  IF public.community_active_observers_today('CL') <> 0 THEN
+    RAISE EXCEPTION 'FAIL [own-day active]: an observation 25 hours ago still counts';
+  END IF;
+  INSERT INTO public.observations (observer_id, observed_at, sync_status)
+  VALUES ('a9100000-0000-4000-8000-0000000000a5', now() - interval '23 hours', 'synced');
+  IF public.community_active_observers_today('CL') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day active]: an observation 23 hours ago is not counted';
+  END IF;
+END $$;
+
+-- The member's own heatmap, as the member.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a1';
+DO $$
+DECLARE
+  mx_today date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+BEGIN
+  IF (SELECT daily_count FROM public.my_calendar_buckets(7) WHERE bucket_date = mx_today - 1) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: Mexico''s yesterday 17:30 and 19:00 are not both yesterday';
+  END IF;
+  IF (SELECT daily_count FROM public.my_calendar_buckets(7) WHERE bucket_date = mx_today) IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: an observation a minute ago is not today';
+  END IF;
+  IF (SELECT count(*) FROM public.my_calendar_buckets(7)) <> 2 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: days other than yesterday and today, or another member''s';
+  END IF;
+  IF public.my_local_day() IS DISTINCT FROM mx_today THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: the page''s today is not the member''s';
+  END IF;
+  -- A one-day window is today only: the challenge's "done today".
+  IF (SELECT array_agg(bucket_date) FROM public.my_calendar_buckets(1)) IS DISTINCT FROM ARRAY[mx_today] THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: a one-day window is not today';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a2';
+DO $$
+DECLARE
+  tk_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+BEGIN
+  IF (SELECT array_agg(bucket_date) FROM public.my_calendar_buckets(2)) IS DISTINCT FROM ARRAY[tk_today] THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: Tokyo''s 00:30 (the UTC day before) is not today, or Mexico''s days show';
+  END IF;
+  -- The cap the page and the server share: one already today.
+  IF public.surprise_count_today() <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: surprise_count_today does not count Tokyo''s today';
+  END IF;
+  IF public.record_surprise_event(NULL, 'rarito', '{}'::jsonb) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: a second surprise on Tokyo''s today was recorded';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a1';
+DO $$
+BEGIN
+  -- Mexico's surprise was yesterday: today's is still allowed.
+  IF public.record_surprise_event(NULL, 'rarito', '{}'::jsonb) IS NULL THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: Mexico''s yesterday-evening surprise blocked today''s';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- No zone: each observation is dated at its own longitude, and none goes
+-- missing when one far east falls on the day after "today" where they are now.
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO auth.users (id, email) VALUES ('a9100000-0000-4000-8000-0000000000a6', 'od-nz@test.rastrum') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id, username) VALUES ('a9100000-0000-4000-8000-0000000000a6', 'od_nozone')
+ON CONFLICT (id) DO UPDATE SET timezone = NULL;
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+  ('a9100000-0000-4000-8000-0000000000a6', now() - interval '20 minutes', ST_SetSRID(ST_MakePoint(139.69, 35.69), 4326)::geography, 'synced'),
+  ('a9100000-0000-4000-8000-0000000000a6', now() - interval '1 minute', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a6';
+DO $$
+BEGIN
+  IF (SELECT sum(daily_count) FROM public.my_calendar_buckets(7)) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: an observation dated at its own longitude went missing';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Signed out: no heatmap of anyone.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.my_calendar_buckets(7);
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: a visitor can call my_calendar_buckets';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+ROLLBACK;

@@ -8,8 +8,8 @@ const isEs = lang === 'es';
   <h1>{isEs ? 'Sorpresas de campo' : 'Field surprises'}</h1>
   <p class="lead text-lg text-zinc-600 dark:text-zinc-400">
     {isEs
-      ? 'De vez en cuando, Rastrum puede mostrarte una pequeña tarjeta tras una observación: un dato curioso, un aviso de especie rara o cuántos otros observadores estuvieron activos hoy en tu región. Esta página explica exactamente cómo se decide y cómo apagarlo.'
-      : 'Now and then, after you log an observation, Rastrum may show you a small card: a fact, a rare-species call-out, or how many other observers were active today in your region. This page explains exactly how that is decided — and how to turn it off.'}
+      ? 'De vez en cuando, Rastrum puede mostrarte una pequeña tarjeta tras una observación: un dato curioso, un aviso de especie rara o cuántos otros observadores estuvieron activos en tu región en las últimas 24 horas. Esta página explica exactamente cómo se decide y cómo apagarlo.'
+      : 'Now and then, after you log an observation, Rastrum may show you a small card: a fact, a rare-species call-out, or how many other observers were active in your region in the last 24 hours. This page explains exactly how that is decided — and how to turn it off.'}
   </p>
 
   <h2>{isEs ? 'Por qué existe esto' : 'Why this exists'}</h2>
@@ -49,14 +49,14 @@ const isEs = lang === 'es';
       : 'rarito wins over the others when it fires — it is the most informative of the three.'}</li>
   </ul>
 
-  <h3><code>comunidad_activa_hoy</code> &mdash; {isEs ? 'comunidad activa hoy' : 'community active today'}</h3>
+  <h3><code>comunidad_activa_hoy</code> &mdash; {isEs ? 'comunidad activa en las últimas 24 horas' : 'community active in the last 24 hours'}</h3>
   <ul>
     <li><strong>{isEs ? 'Cuándo se dispara' : 'When it fires'}:</strong> {isEs
-      ? 'determinista, máximo 1 vez al día. Solo cuando hay 2 o más observadores activos en tu país hoy.'
-      : 'deterministic, max once per day. Only when there are 2 or more active observers in your country today.'}</li>
+      ? 'determinista, máximo 1 vez al día. Solo cuando hay 2 o más observadores activos en tu país en las últimas 24 horas.'
+      : 'deterministic, max once per day. Only when there are 2 or more active observers in your country in the last 24 hours.'}</li>
     <li><strong>{isEs ? 'Cómo se calcula' : 'How it is computed'}:</strong> {isEs
-      ? 'la función SQL community_active_observers_today() cuenta observadores únicos con observaciones sincronizadas hoy en tu país (ISO-3166), excluyendo perfiles que se ocultaron de leaderboards.'
-      : 'the SQL function community_active_observers_today() counts unique observers with synced observations today in your country (ISO-3166), excluding profiles that opted out of leaderboards.'}</li>
+      ? 'la función SQL community_active_observers_today() cuenta observadores únicos con observaciones sincronizadas hechas en las últimas 24 horas en tu país (ISO-3166), excluyendo perfiles que se ocultaron de leaderboards.'
+      : 'the SQL function community_active_observers_today() counts unique observers with synced observations made in the last 24 hours in your country (ISO-3166), excluding profiles that opted out of leaderboards.'}</li>
   </ul>
 
   <h2>{isEs ? 'Tope diario' : 'Daily cap'}</h2>
