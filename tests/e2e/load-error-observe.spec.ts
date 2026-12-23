@@ -82,3 +82,15 @@ test('local observation: a stored sync error is said plainly', async ({ page }) 
   await expect(page.locator('#local-obs-error')).toContainText("hasn't uploaded yet");
   await expect(page.locator('body')).not.toContainText('secret_table');
 });
+
+// The save's success message comes from a module loaded on demand. If it
+// cannot be fetched (offline before it was cached), the save still says so.
+test('a save confirms itself even when its success module cannot load', async ({ page }) => {
+  await page.route(/observe-after-save[^/]*\.js/, (route) => route.abort());
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  await dropAudioFile(page);
+  await page.locator('#obs2-audio-skip-continue').click({ timeout: 15_000 });
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-success')).toBeVisible();
+  await expect(page.locator('#obs2-success-link')).toContainText(/Saved as draft|Observation saved/);
+});

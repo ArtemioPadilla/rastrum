@@ -11,7 +11,7 @@ import { getSensitiveViewer } from '../sensitive-media-client';
 import { logLoadFailure } from '../load-error';
 import { memberNames } from '../member-name';
 import {
-  audio, coordinatesText, invite, isObscured, namedPlace, names, ownerLocation, peopleIds, photos, primaryIdentification, sharePath,
+  audio, coordinatesText, invite, isObscured, locationNote, namedPlace, names, ownerLocation, peopleIds, photos, primaryIdentification, sharePath,
   signInPath, speciesPath, status, suggestions, withNames, type MediaRow, type ObservationRow, type Point,
 } from './model';
 import { observationSelect } from './query';
@@ -158,7 +158,8 @@ function paintDetails(row: ObservationRow): void {
     show(`detail-${key}`, !!value);
   }
   show('obs-details', Object.values(values).some(Boolean));
-  show('sensitive', isObscured(row));
+  show('sensitive', locationNote(row) === 'coarser');
+  show('approximate', locationNote(row) === 'approximate');
   document.querySelector('[data-range-extension-pill]')?.classList.toggle('hidden', row.is_range_extension !== true);
 }
 

@@ -51,7 +51,10 @@ export type IDSource =
 
 export type SyncStatus = 'pending' | 'synced' | 'error' | 'draft';
 
-export type ObscureLevel = 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+/** The two public precisions an observer chooses between. */
+export type LocationPrecision = 'approx' | 'exact';
+
+export type ObscureLevel = 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
 
 export interface MediaFile {
   id: string;
@@ -129,6 +132,12 @@ export interface Observation {
    * queue (#1126). Does NOT affect consensus weighting.
    */
   reviewRequested?: boolean;
+  /**
+   * The public precision the observer chose for this observation: approx
+   * (about 1 km) or exact. Unset: the observer's profile default applies
+   * (the server decides, observation_location_privacy).
+   */
+  locationPrecision?: LocationPrecision;
 
   syncStatus: SyncStatus;
   syncedAt: string | null;
@@ -197,7 +206,7 @@ export interface ValidationQueueRow {
   observed_at: string;
   state_province: string | null;
   habitat: string | null;
-  obscure_level: 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+  obscure_level: ObscureLevel;
   primary_id_id: string | null;
   current_taxon_id: string | null;
   current_scientific_name: string | null;
