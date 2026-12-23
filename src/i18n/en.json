@@ -2402,7 +2402,13 @@
     "revoke_confirm": "Revoke this token? This cannot be undone.",
     "cancel": "Cancel",
     "revoke_failed": "Failed to revoke token.",
-    "create_failed_tmpl": "Failed to create token: {msg}"
+    "create_failed": {
+      "sign_in": "Your session has ended. Sign in again, then create the token.",
+      "scopes": "Choose at least one of the listed scopes, then try again.",
+      "admin_only": "The admin scope is for admins only. Untick it and try again.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "We couldn't create the token. Try again in a moment."
+    }
   },
   "explore_pages": {
     "recent": {

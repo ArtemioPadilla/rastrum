@@ -2402,7 +2402,13 @@
     "revoke_confirm": "¿Revocar este token? Esta acción no se puede deshacer.",
     "cancel": "Cancelar",
     "revoke_failed": "No se pudo revocar el token.",
-    "create_failed_tmpl": "No se pudo crear el token: {msg}"
+    "create_failed": {
+      "sign_in": "Tu sesión terminó. Vuelve a iniciar sesión y crea el token.",
+      "scopes": "Elige al menos uno de los permisos de la lista y vuelve a intentarlo.",
+      "admin_only": "El permiso de administración es solo para administradores. Desmárcalo y vuelve a intentarlo.",
+      "offline": "Sin conexión. Revisa tu internet y vuelve a intentarlo.",
+      "other": "No pudimos crear el token. Inténtalo de nuevo en un momento."
+    }
   },
   "explore_pages": {
     "recent": {
