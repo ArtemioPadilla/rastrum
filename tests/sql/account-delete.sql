@@ -225,6 +225,19 @@ BEGIN
   VALUES ('ad000000-0000-4000-8000-0000000000d9', d, 'near-miss: I am ' || sn || ', not @' || n || 'b, ok', 'near-miss ' || sn);
   INSERT INTO public.notifications (user_id, kind, payload)
   VALUES (c, 'reaction', jsonb_build_object(n, 'x', 'kind', n, 'tag', 'near-miss'));
+  -- E: another member whose username differs from A's only in case
+  -- (usernames are unique case-sensitively). Records about E stay.
+  INSERT INTO auth.users (id, email) VALUES ('ad000000-0000-4000-8000-00000000000e', 'del-e@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES ('ad000000-0000-4000-8000-00000000000e', upper(n))
+    ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username;
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, after, reason)
+  VALUES (d, 'role_grant', 'user', 'ad000000-0000-4000-8000-00000000000e',
+          jsonb_build_object('username', upper(n), 'tag', 'near-miss'), 'near-miss: banned @' || upper(n) || ' for spam');
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason, note)
+  VALUES (c, 'user', 'ad000000-0000-4000-8000-00000000000e', 'spam', 'near-miss: @' || upper(n) || ' keeps posting spam');
+  INSERT INTO public.notifications (user_id, kind, payload)
+  VALUES (c, 'reaction', jsonb_build_object('username', upper(n), 'tag', 'near-miss'));
   INSERT INTO public.activity_events (actor_id, kind, payload, visibility)
   VALUES (c, 'badge_earned', jsonb_build_object('status', n, 'tag', 'near-miss'), 'public');
   INSERT INTO public.surprise_events (user_id, kind, payload) VALUES (c, 'rarito', jsonb_build_object(n, n, 'tag', 'near-miss'));
@@ -240,7 +253,7 @@ $fx$;
 
 -- Every column of every base table in public that still names A, less what
 -- is allowed (with the reason). Names A: A's id anywhere; A's email or
--- @username as whole words (account_deletion_rx); A's username as the whole
+-- @username as whole words (account_deletion_rx; @username in exact case); A's username as the whole
 -- value of a username column, or under a username key in json. A bare
 -- username elsewhere, and a display name, are not unique to A and are not
 -- taken for A (common-10 checks the records tied to A). A table added
@@ -275,11 +288,11 @@ BEGIN
     IF col.ty = 'uuid' THEN
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $1::uuid)', col.t, col.k) INTO hit USING a_id;
     ELSIF col.ty IN ('text', 'character varying', 'character') THEN
-      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I, $1) > 0 OR %I ~* $2 OR %I ~* $3'
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I, $1) > 0 OR %I ~* $2 OR %I ~ $3'
                      ' OR ($5 AND %I = $4))', col.t, col.k, col.k, col.k, col.k)
         INTO hit USING a_id, rx_mail, rx_at, a_name, col.k LIKE '%username%';
     ELSE
-      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I::text, $1) > 0 OR %I::text ~* $2 OR %I::text ~* $3'
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I::text, $1) > 0 OR %I::text ~* $2 OR %I::text ~ $3'
                      ' OR (jsonb_typeof(to_jsonb(%I)) IN (''object'', ''array'') AND jsonb_path_exists(to_jsonb(%I),'
                      ' ''$.** ? (@.type() == "object").keyvalue() ? (@.key like_regex "(^|_)(username|handle)$" && @.value == $u)'','
                      ' jsonb_build_object(''u'', $4::text))))', col.t, col.k, col.k, col.k, col.k, col.k)
@@ -688,3 +701,18 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- The matching helpers on their own: @username in exact case (ana and Ana
+-- are two people), email in any case.
+DO $$
+DECLARE
+  id CONSTANT text := 'ad000000-0000-4000-8000-0000000000aa';
+BEGIN
+  IF public.account_deletion_names_text('banned @Ana for spam', id, 'ana@x.mx', 'ana')
+     OR NOT public.account_deletion_names_text('banned @ana for spam', id, 'ana@x.mx', 'ana')
+     OR NOT public.account_deletion_names_text('mail ANA@X.MX', id, 'ana@x.mx', 'ana')
+     OR public.account_deletion_scrub('banned @Ana for spam', 'ana@x.mx', 'ana', NULL) <> 'banned @Ana for spam'
+     OR public.account_deletion_scrub('banned @ana, ANA@X.MX', 'ana@x.mx', 'ana', NULL) <> 'banned former member, former member' THEN
+    RAISE EXCEPTION 'FAIL [match-1]: @username must match in exact case, email in any case';
+  END IF;
+END $$;

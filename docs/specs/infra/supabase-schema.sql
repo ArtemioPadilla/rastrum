@@ -22586,7 +22586,8 @@ GRANT EXECUTE ON FUNCTION public.media_folder_used_by_others(uuid, uuid) TO serv
 --   email     not after [alnum . _ % + -], not before [alnum -] or ".letter"
 --             (case-insensitive);
 --   @username the username charset ([A-Za-z0-9_]) on both sides, and not
---             inside an address;
+--             inside an address; exact case (usernames are unique only
+--             case-sensitively: ana and Ana are two people);
 --   name      a display name as a whole word (exact case).
 -- Group 1 is the character before the match, kept by the replacement.
 CREATE OR REPLACE FUNCTION public.account_deletion_rx(p_kind text, p_term text)
@@ -22615,7 +22616,7 @@ AS $$
   SELECT p_text IS NOT NULL AND (
     strpos(p_text, p_id) > 0
     OR coalesce(p_text ~* public.account_deletion_rx('email', p_email), false)
-    OR coalesce(p_text ~* public.account_deletion_rx('at', p_name), false));
+    OR coalesce(p_text ~ public.account_deletion_rx('at', p_name), false));
 $$;
 REVOKE ALL ON FUNCTION public.account_deletion_names_text(text, text, text, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.account_deletion_names_text(text, text, text, text) TO service_role;
@@ -22650,7 +22651,7 @@ BEGIN
   v_rx := public.account_deletion_rx('email', p_email);
   IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'gi'); END IF;
   v_rx := public.account_deletion_rx('at', p_name);
-  IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'gi'); END IF;
+  IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'g'); END IF;
   IF length(coalesce(p_shown, '')) >= 3 THEN
     v_out := regexp_replace(v_out, public.account_deletion_rx('name', p_shown), '\1former member', 'g');
   END IF;
