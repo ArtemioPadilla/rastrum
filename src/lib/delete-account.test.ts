@@ -70,6 +70,18 @@ describe('signing in again comes back here', () => {
   });
 });
 
+describe('the choice of mode', () => {
+  const c = readFileSync(resolve(__dirname, '../components/DeleteAccountSection.astro'), 'utf8');
+  it('has nothing preselected, is required, and is checked before sending', () => {
+    const radios = c.match(/<input type="radio" name="delete-mode"[^>]*>/g) ?? [];
+    expect(radios).toHaveLength(2);
+    expect(radios.some((r) => /\bchecked\b/.test(r))).toBe(false);
+    expect(radios.some((r) => /\brequired\b/.test(r))).toBe(true);
+    expect(c).not.toMatch(/\?\? 'anonymous'/);
+    expect(c).toMatch(/msg\.textContent = root\.dataset\.msgChoose/);
+  });
+});
+
 describe('Settings → Data offers it in both languages, after the export', () => {
   for (const page of ['src/pages/en/profile/settings/[tab].astro', 'src/pages/es/perfil/ajustes/[tab].astro']) {
     it(page, () => {
@@ -80,4 +92,16 @@ describe('Settings → Data offers it in both languages, after the export', () =
       expect(deleteAt).toBeGreaterThan(exportAt);
     });
   }
+});
+
+describe('the former-member account', () => {
+  it('is the one the schema defines, and the console does not count it as a person', async () => {
+    const { FORMER_MEMBER_ID } = await import('./former-member');
+    const schema = readFileSync(resolve(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
+    expect(schema).toContain(`AS $$ SELECT '${FORMER_MEMBER_ID}'::uuid $$;`);
+    const overview = readFileSync(resolve(__dirname, '../components/ConsoleOverviewView.astro'), 'utf8');
+    const userCounts = overview.match(/from\('users'\)\.select\('id', \{ count: 'exact', head: true \}\)[^\n]*/g) ?? [];
+    expect(userCounts.length).toBeGreaterThan(0);
+    for (const q of userCounts) expect(q).toContain(".neq('id', FORMER_MEMBER_ID)");
+  });
 });

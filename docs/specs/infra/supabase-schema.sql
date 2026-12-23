@@ -7957,6 +7957,13 @@ $$;
 REVOKE ALL ON FUNCTION public.platform_status_metrics() FROM public;
 GRANT EXECUTE ON FUNCTION public.platform_status_metrics() TO service_role;
 
+-- The account that holds what deleted accounts leave behind (account
+-- deletion, below); not a person, so counts of people leave it out.
+CREATE OR REPLACE FUNCTION public.former_member_id()
+RETURNS uuid LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$ SELECT 'f0000000-0000-4000-8000-000000000001'::uuid $$;
+
 -- Called by the MCP server's get_admin_metrics tool (scope: admin).
 -- The Edge Function also verifies the caller holds the admin role before
 -- invoking this, so the service_role-only grant is a second guard.
@@ -7966,9 +7973,10 @@ LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT jsonb_build_object(
-    'total_users',           (SELECT COUNT(*) FROM users),
-    'new_users_7d',          (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '7 days'),
-    'new_users_30d',         (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '30 days'),
+    -- The former-member account is not a person.
+    'total_users',           (SELECT COUNT(*) FROM users WHERE id <> public.former_member_id()),
+    'new_users_7d',          (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '7 days' AND id <> public.former_member_id()),
+    'new_users_30d',         (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '30 days' AND id <> public.former_member_id()),
     'total_observations',    (SELECT COUNT(*) FROM observations WHERE sync_status = 'synced'),
     'observations_7d',       (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '7 days' AND sync_status = 'synced'),
     'observations_30d',      (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '30 days' AND sync_status = 'synced'),
@@ -22378,10 +22386,7 @@ GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
 -- observations stay visible; it is left out of leaderboards, karma, badges,
 -- streaks, notifications, follows and blocks.
 -- ═══════════════════════════════════════════════════════════════════════════
-CREATE OR REPLACE FUNCTION public.former_member_id()
-RETURNS uuid LANGUAGE sql IMMUTABLE
-SET search_path = public, extensions, pg_temp
-AS $$ SELECT 'f0000000-0000-4000-8000-000000000001'::uuid $$;
+-- public.former_member_id() is defined above, before its first use.
 
 DO $former_member$
 DECLARE
@@ -22520,6 +22525,7 @@ ALTER TABLE public.account_deletion_queue ADD CONSTRAINT account_deletion_queue_
 ALTER TABLE public.account_deletion_queue ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.account_deletion_queue FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_deletion_queue TO service_role;
+REVOKE ALL ON SEQUENCE public.account_deletion_queue_id_seq FROM PUBLIC, anon, authenticated;
 GRANT USAGE, SELECT ON SEQUENCE public.account_deletion_queue_id_seq TO service_role;
 
 DO $$ BEGIN
@@ -22584,6 +22590,7 @@ DECLARE
   n_proj_deleted integer := 0;
   v_edits  jsonb;
   v_license text;
+  v_ban_col text;
 BEGIN
   IF p_mode NOT IN ('delete', 'anonymous') THEN
     RAISE EXCEPTION 'invalid_mode' USING ERRCODE = '22023';
@@ -22795,14 +22802,32 @@ BEGIN
   UPDATE public.trails SET creator_id = NULL WHERE creator_id = p_user_id;
   UPDATE public.community_themes SET creator_id = NULL WHERE creator_id = p_user_id;
   UPDATE public.taxon_traits SET updated_by = NULL WHERE updated_by = p_user_id;
+  -- Tables in the archive schema (leftovers kept for recovery, present only
+  -- where they were moved) are found through the catalog, not named: a
+  -- reference to a user that neither cascades nor nulls goes to former
+  -- member.
+  FOR r IN
+    SELECT c.conrelid::regclass AS rel, a.attname AS col
+      FROM pg_catalog.pg_constraint c
+      JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+     WHERE c.contype = 'f' AND c.confrelid = 'public.users'::regclass
+       AND c.confdeltype NOT IN ('c', 'n')
+       AND c.connamespace::regnamespace::text = 'archive'
+  LOOP
+    EXECUTE format('UPDATE %s SET %I = $1 WHERE %I = $2', r.rel, r.col, r.col) USING fm, p_user_id;
+  END LOOP;
 
   -- Everything else of theirs goes with the profile (ON DELETE CASCADE).
   DELETE FROM public.users WHERE id = p_user_id;
   -- The auth account waits in the queue; until then it cannot sign in
   -- (signing in would re-create a profile). Supabase only: CI has no column.
-  IF EXISTS (SELECT 1 FROM information_schema.columns
-              WHERE table_schema = 'auth' AND table_name = 'users' AND column_name = 'banned_until') THEN
-    EXECUTE 'UPDATE auth.users SET banned_until = ''2999-01-01'' WHERE id = $1' USING p_user_id;
+  -- The column name comes from the catalog, so the statement is only
+  -- built where the column exists (a literal one would be checked against
+  -- CI's stand-in).
+  SELECT c.column_name INTO v_ban_col FROM information_schema.columns c
+   WHERE c.table_schema = 'auth' AND c.table_name = 'users' AND c.column_name = 'banned_until';
+  IF v_ban_col IS NOT NULL THEN
+    EXECUTE format('UPDATE auth.users SET %I = %L WHERE id = $1', v_ban_col, '2999-01-01') USING p_user_id;
   END IF;
 
   INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, after)

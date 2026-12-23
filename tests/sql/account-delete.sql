@@ -156,8 +156,61 @@ BEGIN
   UPDATE public.observations SET hidden_by = a WHERE id = 'ad000000-0000-4000-8000-0000000000c1';
   INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, ip, user_agent)
   VALUES (a, 'role_grant', 'user', c::text, 'test', '10.0.0.1', 'UA');
+  -- The archived leftover, where this database has it (production; CI after
+  -- its drift step): A last changed a row.
+  IF to_regclass('archive.cascade_config') IS NOT NULL THEN
+    EXECUTE 'INSERT INTO archive.cascade_config (key, updated_by) VALUES (''del-test'', $1)' USING a;
+  END IF;
 END;
 $fx$;
+
+-- Every column of every base table in public that still holds A's id,
+-- username, display name or email after the deletion, less what is allowed
+-- (with the reason). A table added later that keeps a person shows up here.
+CREATE OR REPLACE FUNCTION pg_temp.leftovers(p_mode text) RETURNS text[]
+LANGUAGE plpgsql AS $lo$
+DECLARE
+  a_id    CONSTANT text := 'ad000000-0000-4000-8000-00000000000a';
+  a_name  CONSTANT text := 'del_a';
+  a_shown CONSTANT text := 'Alice Leaving';
+  a_mail  CONSTANT text := 'del-a@test.rastrum';
+  allowed text[] := ARRAY[
+    -- The queue holds the keys and the auth account still to remove.
+    'account_deletion_queue.value'
+  ] || CASE WHEN p_mode = 'anonymous' THEN ARRAY[
+    -- Kept photos stay at their keys (observations/<id>/…) until the
+    -- follow-up moves them; the page says so.
+    'media_files.url', 'media_files.thumbnail_url'
+  ] ELSE ARRAY[]::text[] END;
+  col record;
+  hit boolean;
+  found text[] := '{}';
+BEGIN
+  FOR col IN
+    SELECT c.table_name AS t, c.column_name AS k, c.data_type AS ty
+      FROM information_schema.columns c
+      JOIN information_schema.tables tb ON tb.table_schema = c.table_schema AND tb.table_name = c.table_name
+     WHERE c.table_schema = 'public' AND tb.table_type = 'BASE TABLE'
+       AND (c.data_type IN ('uuid', 'text', 'character varying', 'character', 'jsonb', 'json', 'ARRAY'))
+  LOOP
+    IF col.ty = 'uuid' THEN
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $1::uuid)', col.t, col.k) INTO hit USING a_id;
+    ELSIF col.ty IN ('text', 'character varying', 'character') THEN
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $2 OR strpos(%I, $1) > 0 OR strpos(%I, $3) > 0 OR strpos(%I, $4) > 0)',
+                     col.t, col.k, col.k, col.k, col.k)
+        INTO hit USING a_id, a_name, a_shown, a_mail;
+    ELSE
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I::text, $1) > 0 OR strpos(%I::text, $2) > 0 OR strpos(%I::text, $3) > 0 OR strpos(%I::text, $4) > 0)',
+                     col.t, col.k, col.k, col.k, col.k)
+        INTO hit USING a_id, '"' || a_name || '"', a_shown, a_mail;
+    END IF;
+    IF hit AND NOT (col.t || '.' || col.k) = ANY (allowed) THEN
+      found := found || (col.t || '.' || col.k);
+    END IF;
+  END LOOP;
+  RETURN found;
+END;
+$lo$;
 
 -- Every row of B, C and D that the deletion must leave as it was. Columns
 -- that change by design are left out and checked on their own: consensus on
@@ -293,6 +346,11 @@ BEGIN
   res := public.delete_account(a, p_mode);
   IF res->>'status' <> 'already_deleted' OR pg_temp.others_snapshot() IS DISTINCT FROM (SELECT s FROM before_snap) THEN
     RAISE EXCEPTION 'FAIL [common-7 %]: a second call was not a no-op: %', p_mode, res;
+  END IF;
+
+  -- Test common-8: nothing in public still names A, outside the allowlist.
+  IF cardinality(pg_temp.leftovers(p_mode)) > 0 THEN
+    RAISE EXCEPTION 'FAIL [common-8 %]: still naming the deleted person: %', p_mode, pg_temp.leftovers(p_mode);
   END IF;
 END;
 $chk$;
@@ -563,3 +621,52 @@ BEGIN
 END $$;
 
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Every foreign key to a user that neither cascades nor nulls is one
+-- delete_account handles (it would otherwise refuse the deletion, or keep
+-- the person). A new one fails here until it is handled and listed.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  handled CONSTANT text[] := ARRAY[
+    'admin_action_proposals.approver_id', 'admin_anomalies.acknowledged_by', 'admin_anomalies.actor_id',
+    'admin_audit.actor_id', 'admin_webhooks.created_by', 'app_feature_flags.updated_by',
+    'archive.cascade_config.updated_by', 'ban_appeals.reviewer_id', 'featured_observers.picked_by_admin',
+    'function_errors.acknowledged_by', 'identifications.validated_by', 'institutional_affiliations.verified_by_admin',
+    'karma_config.updated_by', 'observations.hidden_by', 'places.created_by', 'user_bans.banned_by',
+    'user_bans.revoked_by', 'user_expertise.verified_by', 'user_roles.granted_by', 'users.credentialed_by'];
+  body text := pg_get_functiondef('public.delete_account(uuid,text)'::regprocedure);
+  r record;
+BEGIN
+  FOR r IN
+    SELECT c.conrelid::regclass::text AS t, a.attname::text AS k
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+     WHERE c.contype = 'f' AND c.confrelid IN ('public.users'::regclass, 'auth.users'::regclass)
+       AND c.confdeltype NOT IN ('c', 'n')
+       AND c.connamespace::regnamespace::text NOT IN ('auth', 'storage')
+  LOOP
+    IF NOT (r.t || '.' || r.k) = ANY (handled) THEN
+      RAISE EXCEPTION 'FAIL [fk-1]: %.% references a user without CASCADE or SET NULL and is not handled by delete_account', r.t, r.k;
+    END IF;
+    -- Archived tables are handled through the catalog (their names may not
+    -- appear in a public function), the rest by name.
+    IF r.t LIKE 'archive.%' THEN
+      IF strpos(body, $q$c.connamespace::regnamespace::text = 'archive'$q$) = 0 THEN
+        RAISE EXCEPTION 'FAIL [fk-2]: delete_account does not handle archived %.%', r.t, r.k;
+      END IF;
+    ELSIF strpos(body, r.t) = 0 OR strpos(body, r.k) = 0 THEN
+      RAISE EXCEPTION 'FAIL [fk-2]: delete_account does not name %.%', r.t, r.k;
+    END IF;
+  END LOOP;
+END $$;
+
+-- The former-member account is not counted as a person.
+DO $$
+BEGIN
+  IF (public.admin_platform_metrics()->>'total_users')::bigint
+       <> (SELECT count(*) FROM public.users WHERE id <> public.former_member_id()) THEN
+    RAISE EXCEPTION 'FAIL [count-1]: former member counted among users';
+  END IF;
+END $$;

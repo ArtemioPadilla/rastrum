@@ -86,5 +86,11 @@ no notifications, karma, badges or streaks.
 
 `tests/sql/account-delete.sql` (db-validate, ephemeral Postgres only) runs
 both modes on a fixture with other people's rows and checks theirs are
-unchanged. Edge Function tests stub Supabase and R2. Nothing in tests or CI
+unchanged. After each mode it scans every uuid, text and json column of
+every base table in public for the person's id, username, display name and
+email; only the queue (and, in anonymous mode, photo addresses) may still hold
+one. It also checks that every foreign key to a user that neither cascades
+nor nulls is on its list and named by `delete_account`: a new one fails there
+until the function handles it. Counts of people (`admin_platform_metrics`,
+the console overview) leave the former-member account out. Edge Function tests stub Supabase and R2. Nothing in tests or CI
 calls a real project.

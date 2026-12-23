@@ -19,6 +19,7 @@ const d = t(lang).settings.data;
   data-msg-failed={d.delete_failed}
   data-msg-unknown={d.delete_unknown}
   data-msg-done={d.delete_done}
+  data-msg-choose={d.delete_choose}
   data-msg-probably-done={d.delete_probably_done}
   data-label-working={d.delete_working}
   data-label-button={d.delete_button}
@@ -31,8 +32,8 @@ const d = t(lang).settings.data;
     <fieldset>
       <legend class="text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-2">{d.delete_choice_label}</legend>
       <label class="flex items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300 mb-2">
-        <input type="radio" name="delete-mode" value="anonymous" checked class="mt-0.5" />
-        <span>{d.delete_choice_anonymous}</span>
+        <input type="radio" name="delete-mode" value="anonymous" required class="mt-0.5" />
+        <span>{d.delete_choice_anonymous} {d.delete_choice_anonymous_photos}</span>
       </label>
       <label class="flex items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
         <input type="radio" name="delete-mode" value="delete" class="mt-0.5" />
@@ -88,7 +89,14 @@ const d = t(lang).settings.data;
     e.preventDefault();
     if (!root || !msg || !submit) return;
     const username = (document.getElementById('delete-account-username') as HTMLInputElement).value.trim();
-    const mode = ((form.querySelector('input[name="delete-mode"]:checked') as HTMLInputElement | null)?.value ?? 'anonymous') as DeleteMode;
+    // Nothing is preselected: on a choice that can't be undone the person picks.
+    const picked = (form.querySelector('input[name="delete-mode"]:checked') as HTMLInputElement | null)?.value;
+    if (picked !== 'delete' && picked !== 'anonymous') {
+      msg.textContent = root.dataset.msgChoose ?? '';
+      msg.classList.remove('hidden');
+      return;
+    }
+    const mode: DeleteMode = picked;
     msg.classList.add('hidden');
     reauth?.classList.add('hidden');
     submit.disabled = true;
