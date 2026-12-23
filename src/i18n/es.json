@@ -1114,6 +1114,15 @@
       "message": "Este registro está a ~{km} km del rango conocido en GBIF y Rastrum. ¿Es correcto? Puede ser un descubrimiento (una extensión de rango), un ejemplar escapado o cultivado, o una identificación equivocada.",
       "confirm": "Es correcto, guardar",
       "review": "Revisar"
+    },
+    "dedupe": {
+      "similar": "Guardaste una foto parecida el {date}.",
+      "keep": "Conservarla",
+      "remove": "Quitar esta foto",
+      "confirm_title": "¿Quitar esta foto?",
+      "confirm_message": "También se borran las notas y el nombre que escribiste para esta observación.",
+      "confirm_yes": "Quitarla",
+      "confirm_no": "Volver"
     }
   },
   "obs_detail": {
