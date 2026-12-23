@@ -364,15 +364,23 @@ jobs:
 
       # Functions taken out of service stay deployed until deleted. Each name
       # in infra/retired-functions.txt that the gateway still serves is
-      # deleted, then must answer 404. Nothing to delete is a clean no-op.
-      # Names and status codes only.
+      # deleted, then must be gone. Gone means the gateway's own 404
+      # (sb-error-code: NOT_FOUND), not a 404 a function answers itself.
+      # Nothing to delete is a clean no-op. Names and status codes only.
       - name: Remove retired functions
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           base="https://${PROJECT_REF}.supabase.co/functions/v1"
-          status() { curl -s -o /dev/null -w "%{http_code}" --max-time 15 "$base/$1" || echo 000; }
-          names=$(grep -vE '^\s*(#|$)' infra/retired-functions.txt | awk '{print $1}')
+          hdr="$RUNNER_TEMP/retired-headers"
+          # Prints 404 only for the gateway's NOT_FOUND; 000 when unreachable.
+          status() {
+            local c
+            c=$(curl -s -o /dev/null -D "$hdr" -w "%{http_code}" --max-time 15 "$base/$1") || c=000
+            if [ "$c" = "404" ] && ! grep -qi '^sb-error-code: *NOT_FOUND' "$hdr"; then c=404-from-function; fi
+            printf '%s' "${c:-000}"
+          }
+          names=$( { grep -vE '^\s*(#|$)' infra/retired-functions.txt || true; } | awk '{print $1}')
           failed=""
           for fn in $names; do
             if ! [[ "$fn" =~ ^[a-z][a-z0-9-]*$ ]] || [ -d "supabase/functions/$fn" ]; then

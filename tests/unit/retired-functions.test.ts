@@ -44,8 +44,7 @@ function stepRun(name: string): string {
 describe('the retired-functions list', () => {
   const list = entries(readFileSync(join(ROOT, LIST), 'utf8'));
 
-  it('names each function once, with a reason', () => {
-    expect(list.length).toBeGreaterThan(0);
+  it('names each function once, with a reason (it may be empty)', () => {
     for (const e of list) {
       expect(e.name, e.name).toMatch(/^[a-z][a-z0-9-]*$/);
       expect(e.reason.length, `${e.name} needs a reason`).toBeGreaterThan(0);
@@ -76,15 +75,21 @@ describe('Remove retired functions (the step script)', () => {
     mkdirSync(join(dir, 'infra'));
     mkdirSync(join(dir, 'supabase/functions/identify'), { recursive: true });
     writeFileSync(join(dir, LIST), '# comment\n\nold-a   gone for good\nold-b   also gone\n');
-    // curl: the next status for a function, from $FAKE/<name> (one per line;
-    // the last one repeats). Records every call.
+    // curl: the next answer for a function, from $FAKE/<name> (one per line;
+    // the last one repeats): a status, "gw404" for the gateway's own 404, or
+    // "000" for no connection (printed, then exit 7, as real curl does).
+    // Records every call.
     writeFileSync(join(fake, 'curl'), `#!/usr/bin/env bash
-url="\${@: -1}"; fn="\${url##*/}"
+url="\${@: -1}"; fn="\${url##*/}"; hdr=""
+while [ $# -gt 0 ]; do [ "$1" = "-D" ] && hdr="$2"; shift; done
 echo "curl $fn" >> "$FAKE/calls"
 f="$FAKE/$fn"
 code=$(head -n1 "$f"); [ "$(wc -l < "$f")" -gt 1 ] && sed -i 1d "$f"
-[ "$code" = "000" ] && exit 7
+: > "$hdr"
+if [ "$code" = "gw404" ]; then printf 'HTTP/2 404\r\nsb-error-code: NOT_FOUND\r\n' > "$hdr"; code=404; fi
 printf '%s' "$code"
+[ "$code" = "000" ] && exit 7
+exit 0
 `, { mode: 0o755 });
     writeFileSync(join(fake, 'supabase'), `#!/usr/bin/env bash
 echo "supabase $*" >> "$FAKE/calls"
@@ -100,7 +105,7 @@ exit 0
   function run() {
     const r = spawnSync('bash', ['-e', '-c', stepRun('Remove retired functions')], {
       cwd: dir, encoding: 'utf8',
-      env: { PATH: `${fake}:${process.env.PATH}`, FAKE: fake, PROJECT_REF: 'ref' },
+      env: { PATH: `${fake}:${process.env.PATH}`, FAKE: fake, PROJECT_REF: 'ref', RUNNER_TEMP: dir },
     });
     const calls = existsSync(join(fake, 'calls')) ? readFileSync(join(fake, 'calls'), 'utf8').trim().split('\n') : [];
     return { status: r.status, out: r.stdout + r.stderr, calls };
@@ -108,7 +113,7 @@ exit 0
   const deletes = (calls: string[]) => calls.filter((c) => c.startsWith('supabase'));
 
   it('with nothing deployed, deletes nothing and passes', () => {
-    codes('old-a', '404'); codes('old-b', '404');
+    codes('old-a', 'gw404'); codes('old-b', 'gw404');
     const r = run();
     expect(r.status, r.out).toBe(0);
     expect(deletes(r.calls)).toEqual([]);
@@ -116,7 +121,7 @@ exit 0
   });
 
   it('deletes a function still served, for this project, and checks it is 404 after', () => {
-    codes('old-a', '401', '401', '404'); codes('old-b', '404');
+    codes('old-a', '401', '401', 'gw404'); codes('old-b', 'gw404');
     const r = run();
     expect(r.status, r.out).toBe(0);
     expect(deletes(r.calls)).toEqual(['supabase functions delete old-a --project-ref ref --yes']);
@@ -125,7 +130,7 @@ exit 0
   });
 
   it('fails when a delete fails, and still tries the others', () => {
-    codes('old-a', '401'); codes('old-b', '401', '404');
+    codes('old-a', '401'); codes('old-b', '401', 'gw404');
     writeFileSync(join(fake, 'delete-fails'), '');
     const r = run();
     expect(r.status).not.toBe(0);
@@ -134,18 +139,32 @@ exit 0
   });
 
   it('fails when a deleted function still answers', () => {
-    codes('old-a', '401'); codes('old-b', '404');
+    codes('old-a', '401'); codes('old-b', 'gw404');
     const r = run();
     expect(r.status).not.toBe(0);
     expect(r.out).toContain('::error::old-a still answers 401 after delete');
   });
 
   it('fails when the gateway cannot be reached, without deleting', () => {
-    codes('old-a', '000'); codes('old-b', '404');
+    codes('old-a', '000'); codes('old-b', 'gw404');
     const r = run();
     expect(r.status).not.toBe(0);
     expect(r.out).toContain('::error::could not reach the gateway for old-a');
     expect(deletes(r.calls)).toEqual([]);
+  });
+
+  it('deletes a function that answers 404 itself, not the gateway', () => {
+    codes('old-a', '404', 'gw404'); codes('old-b', 'gw404');
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(deletes(r.calls)).toEqual(['supabase functions delete old-a --project-ref ref --yes']);
+  });
+
+  it('passes with an empty list', () => {
+    writeFileSync(join(dir, LIST), '# nothing retired\n\n');
+    const r = run();
+    expect(r.status, r.out).toBe(0);
+    expect(r.calls).toEqual([]);
   });
 
   it('refuses a listed name whose folder exists', () => {
