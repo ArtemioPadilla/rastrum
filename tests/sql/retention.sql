@@ -5,8 +5,10 @@
 -- run deletes only old rows; keeps unacknowledged errors and anomalies, audit
 -- rows a proposal points to and NOM-059 audit rows; deletes AI usage in
 -- whole months after rewriting their monthly totals; only service_role may
--- call it. Run in db-validate
--- after schema apply, rolled back.
+-- call it. Then the nightly job, retention_sweep_nightly(): a row one day
+-- inside each limit stays and one day past goes; member content is never in
+-- scope; a table over the cap keeps every row and is reported as held in
+-- the heartbeat. Run in db-validate after schema apply, rolled back.
 
 \set ON_ERROR_STOP on
 \timing off
@@ -155,6 +157,201 @@ BEGIN
 END
 $t$;
 
+ROLLBACK;
+
+-- ── The nightly job ────────────────────────────────────────────────────────
+BEGIN;
+SET LOCAL timezone = 'UTC';
+INSERT INTO auth.users (id, email) VALUES
+  ('a9000000-0000-0000-0000-0000000000d1', 'ret-night-1@example.test'),
+  ('a9000000-0000-0000-0000-0000000000d2', 'ret-night-2@example.test')
+ON CONFLICT (id) DO NOTHING;
+
+-- Each limit, from the sweep's own list: one row a day inside it ('in'),
+-- one a day past it ('out').
+CREATE TEMP TABLE ret_lim (tbl text PRIMARY KEY, keep interval);
+INSERT INTO ret_lim SELECT table_name, keep_for FROM public.retention_sweep();
+
+-- Member content, old enough to be past every limit. It must all stay.
+INSERT INTO public.observations (id, observer_id, observed_at, created_at, location, sync_status)
+VALUES ('a9000000-0000-0000-0000-0000000000e1', 'a9000000-0000-0000-0000-0000000000d1',
+        now() - interval '5 years', now() - interval '5 years', 'SRID=4326;POINT(-99.2 19.0)', 'synced');
+INSERT INTO public.media_files (observation_id, media_type, url, created_at) VALUES
+  ('a9000000-0000-0000-0000-0000000000e1', 'photo', 'https://media.rastrum.org/observations/ret/1.jpg', now() - interval '5 years');
+INSERT INTO public.identifications (observation_id, scientific_name, source, confidence, is_primary, created_at) VALUES
+  ('a9000000-0000-0000-0000-0000000000e1', 'Retentio vetus', 'human', 0.9, true, now() - interval '5 years');
+INSERT INTO public.observation_comments (observation_id, author_id, body, created_at) VALUES
+  ('a9000000-0000-0000-0000-0000000000e1', 'a9000000-0000-0000-0000-0000000000d2', 'ret old', now() - interval '5 years');
+
+INSERT INTO public.function_errors (function_name, code, acknowledged_at, created_at)
+SELECT 'ret-night', v.tag, now(), now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('in', interval '1 day'), ('out', interval '-1 day')) v(tag, shift)
+ WHERE l.tbl = 'function_errors';
+INSERT INTO public.admin_anomalies (kind, window_start, window_end, event_count, acknowledged_at, created_at)
+SELECT 'ret-night-' || v.tag, now(), now(), 1, now(), now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('in', interval '1 day'), ('out', interval '-1 day')) v(tag, shift)
+ WHERE l.tbl = 'admin_anomalies';
+INSERT INTO public.admin_webhooks (id, url, events, secret, created_by) VALUES
+  ('a9000000-0000-0000-0000-0000000000f1', 'https://hooks.example.test/ret', ARRAY['user_ban'], 'x',
+   'a9000000-0000-0000-0000-0000000000d1');
+INSERT INTO public.admin_webhook_deliveries (webhook_id, event, payload, attempted_at)
+SELECT 'a9000000-0000-0000-0000-0000000000f1', 'ret-night-' || v.tag, '{}'::jsonb, now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('in', interval '1 day'), ('out', interval '-1 day')) v(tag, shift)
+ WHERE l.tbl = 'admin_webhook_deliveries';
+INSERT INTO public.gc_orphan_media_log (prefix, scanned, run_at)
+SELECT 'ret-night-' || v.tag, 0, now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('in', interval '1 day'), ('out', interval '-1 day')) v(tag, shift)
+ WHERE l.tbl = 'gc_orphan_media_log';
+INSERT INTO public.api_usage (date, provider)
+SELECT (now() - l.keep + v.shift)::date, 'ret-night-' || v.tag
+  FROM ret_lim l, (VALUES ('in', interval '1 day'), ('out', interval '-1 day')) v(tag, shift)
+ WHERE l.tbl = 'api_usage';
+INSERT INTO public.rate_limit_buckets (actor_id, updated_at)
+SELECT v.actor, now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('a9000000-0000-0000-0000-0000000000d1'::uuid, interval '1 day'),
+                          ('a9000000-0000-0000-0000-0000000000d2'::uuid, interval '-1 day')) v(actor, shift)
+ WHERE l.tbl = 'rate_limit_buckets'
+ON CONFLICT (actor_id) DO UPDATE SET updated_at = EXCLUDED.updated_at;
+INSERT INTO public.surprise_events (user_id, kind, shown_at)
+SELECT v.who, 'rarito', now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('a9000000-0000-0000-0000-0000000000d1'::uuid, interval '1 day'),
+                          ('a9000000-0000-0000-0000-0000000000d2'::uuid, interval '-1 day')) v(who, shift)
+ WHERE l.tbl = 'surprise_events';
+-- Two past the limit here, so a cap of one holds this table back.
+INSERT INTO public.activity_events (actor_id, kind, created_at)
+SELECT v.who, 'badge_earned', now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('a9000000-0000-0000-0000-0000000000d1'::uuid, interval '1 day'),
+                          ('a9000000-0000-0000-0000-0000000000d2'::uuid, interval '-1 day'),
+                          ('a9000000-0000-0000-0000-0000000000d2'::uuid, interval '-2 days')) v(who, shift)
+ WHERE l.tbl = 'activity_events';
+INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, created_at)
+SELECT 'a9000000-0000-0000-0000-0000000000d1', 'user_ban', 'user', 'ret-night-' || v.tag, 'ret-night', now() - l.keep + v.shift
+  FROM ret_lim l, (VALUES ('in', interval '1 day'), ('out', interval '-1 day')) v(tag, shift)
+ WHERE l.tbl = 'admin_audit';
+-- AI usage goes in whole UTC months: the first moment of the month the limit
+-- falls in stays, the day before it goes.
+INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+  ('a9000000-0000-0000-0000-00000000d0c1', 'a9000000-0000-0000-0000-0000000000d1',
+   'anthropic', 'api_key', 'ret-night', gen_random_uuid());
+INSERT INTO public.sponsorships (id, sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap) VALUES
+  ('a9000000-0000-0000-0000-00000000d5c1', 'a9000000-0000-0000-0000-0000000000d1',
+   'a9000000-0000-0000-0000-0000000000d2', 'a9000000-0000-0000-0000-00000000d0c1', 'anthropic', 100);
+INSERT INTO public.ai_usage (sponsorship_id, sponsor_id, beneficiary_id, provider, tokens_in, tokens_out, occurred_at)
+SELECT 'a9000000-0000-0000-0000-00000000d5c1', 'a9000000-0000-0000-0000-0000000000d1',
+       'a9000000-0000-0000-0000-0000000000d2', 'anthropic', 1, 1, date_trunc('month', now() - l.keep) + v.shift
+  FROM ret_lim l, (VALUES (interval '0'), (interval '-1 day')) v(shift)
+ WHERE l.tbl = 'ai_usage';
+
+-- With a cap of one, the table with two rows past its limit is held back.
+SET LOCAL rastrum.retention_max_rows = 1;
+CREATE TEMP TABLE ret_night AS SELECT public.retention_sweep_nightly() AS d;
+
+DO $t$
+DECLARE
+  d jsonb := (SELECT d FROM ret_night);
+  hb public.job_heartbeats%ROWTYPE;
+  n bigint;
+  s text;
+BEGIN
+  -- Member content is never in scope: not listed, and all of it still here.
+  IF (SELECT array_agg(tbl ORDER BY tbl) FROM ret_lim) IS DISTINCT FROM ARRAY[
+       'activity_events', 'admin_anomalies', 'admin_audit', 'admin_webhook_deliveries', 'ai_usage',
+       'api_usage', 'function_errors', 'gc_orphan_media_log', 'rate_limit_buckets', 'surprise_events'] THEN
+    RAISE EXCEPTION 'nightly: the sweep covers %, not the agreed tables', (SELECT array_agg(tbl ORDER BY tbl) FROM ret_lim);
+  END IF;
+  -- The limits the owner approved (docs/runbooks/data-retention.md, the
+  -- privacy page): the rows below are placed around these.
+  IF EXISTS (
+       (SELECT tbl, keep FROM ret_lim
+        EXCEPT SELECT * FROM (VALUES
+          ('rate_limit_buckets', interval '30 days'), ('surprise_events', interval '30 days'),
+          ('function_errors', interval '90 days'), ('admin_anomalies', interval '90 days'),
+          ('admin_webhook_deliveries', interval '90 days'), ('gc_orphan_media_log', interval '90 days'),
+          ('api_usage', interval '90 days'), ('activity_events', interval '1 year'),
+          ('ai_usage', interval '13 months'), ('admin_audit', interval '2 years')) a(tbl, keep))) THEN
+    RAISE EXCEPTION 'nightly: a limit differs from the approved one: %',
+      (SELECT string_agg(tbl || ' ' || keep, ', ') FROM ret_lim);
+  END IF;
+  IF (SELECT count(*) FROM public.observations WHERE id = 'a9000000-0000-0000-0000-0000000000e1') <> 1
+     OR (SELECT count(*) FROM public.media_files WHERE observation_id = 'a9000000-0000-0000-0000-0000000000e1') <> 1
+     OR (SELECT count(*) FROM public.identifications WHERE observation_id = 'a9000000-0000-0000-0000-0000000000e1') <> 1
+     OR (SELECT count(*) FROM public.observation_comments WHERE observation_id = 'a9000000-0000-0000-0000-0000000000e1') <> 1 THEN
+    RAISE EXCEPTION 'nightly: member content was deleted';
+  END IF;
+
+  -- One day inside stays, one day past goes.
+  SELECT string_agg(code, ',') INTO s FROM public.function_errors WHERE function_name = 'ret-night';
+  IF s IS DISTINCT FROM 'in' THEN RAISE EXCEPTION 'nightly: function_errors left %, want in', s; END IF;
+  SELECT string_agg(kind, ',') INTO s FROM public.admin_anomalies WHERE kind LIKE 'ret-night-%';
+  IF s IS DISTINCT FROM 'ret-night-in' THEN RAISE EXCEPTION 'nightly: admin_anomalies left %', s; END IF;
+  SELECT string_agg(event, ',') INTO s FROM public.admin_webhook_deliveries WHERE event LIKE 'ret-night-%';
+  IF s IS DISTINCT FROM 'ret-night-in' THEN RAISE EXCEPTION 'nightly: admin_webhook_deliveries left %', s; END IF;
+  SELECT string_agg(prefix, ',') INTO s FROM public.gc_orphan_media_log WHERE prefix LIKE 'ret-night-%';
+  IF s IS DISTINCT FROM 'ret-night-in' THEN RAISE EXCEPTION 'nightly: gc_orphan_media_log left %', s; END IF;
+  SELECT string_agg(provider, ',') INTO s FROM public.api_usage WHERE provider LIKE 'ret-night-%';
+  IF s IS DISTINCT FROM 'ret-night-in' THEN RAISE EXCEPTION 'nightly: api_usage left %', s; END IF;
+  SELECT string_agg(actor_id::text, ',') INTO s FROM public.rate_limit_buckets
+   WHERE actor_id IN ('a9000000-0000-0000-0000-0000000000d1', 'a9000000-0000-0000-0000-0000000000d2');
+  IF s IS DISTINCT FROM 'a9000000-0000-0000-0000-0000000000d1' THEN RAISE EXCEPTION 'nightly: rate_limit_buckets left %', s; END IF;
+  SELECT string_agg(user_id::text, ',') INTO s FROM public.surprise_events
+   WHERE user_id IN ('a9000000-0000-0000-0000-0000000000d1', 'a9000000-0000-0000-0000-0000000000d2');
+  IF s IS DISTINCT FROM 'a9000000-0000-0000-0000-0000000000d1' THEN RAISE EXCEPTION 'nightly: surprise_events left %', s; END IF;
+  SELECT string_agg(target_id, ',') INTO s FROM public.admin_audit WHERE reason = 'ret-night';
+  IF s IS DISTINCT FROM 'ret-night-in' THEN RAISE EXCEPTION 'nightly: admin_audit left %', s; END IF;
+  SELECT count(*) INTO n FROM public.ai_usage WHERE sponsorship_id = 'a9000000-0000-0000-0000-00000000d5c1';
+  IF n <> 1 THEN RAISE EXCEPTION 'nightly: % ai_usage rows left, want 1 (the month the limit falls in)', n; END IF;
+
+  -- Held: over the cap, nothing deleted from it, and reported.
+  SELECT count(*) INTO n FROM public.activity_events
+   WHERE actor_id IN ('a9000000-0000-0000-0000-0000000000d1', 'a9000000-0000-0000-0000-0000000000d2')
+     AND created_at < now() - interval '300 days';
+  IF n <> 3 THEN RAISE EXCEPTION 'nightly: activity_events over the cap lost rows (% left, want 3)', n; END IF;
+  IF d->'held' IS DISTINCT FROM '["activity_events"]'::jsonb THEN
+    RAISE EXCEPTION 'nightly: held = %, want ["activity_events"]', d->'held';
+  END IF;
+  IF d->'tables'->'activity_events' IS DISTINCT FROM '{"older": 2, "deleted": 0}'::jsonb
+     OR d->'tables'->'function_errors' IS DISTINCT FROM '{"older": 1, "deleted": 1}'::jsonb
+     OR (d->>'max_rows')::bigint <> 1 THEN
+    RAISE EXCEPTION 'nightly: counts %', d;
+  END IF;
+  SELECT * INTO hb FROM public.job_heartbeats WHERE job = 'retention-sweep-nightly';
+  IF hb.detail IS DISTINCT FROM d OR hb.last_ok_at < now() - interval '1 minute' THEN
+    RAISE EXCEPTION 'nightly: heartbeat not written (%)', hb.detail;
+  END IF;
+  -- The stale-artefact rule reads a held table as no result (ops-heartbeat red).
+  IF EXISTS (SELECT 1 FROM public.job_heartbeats WHERE job = 'retention-sweep-nightly'
+              AND coalesce(jsonb_array_length(detail->'held'), 0) = 0) THEN
+    RAISE EXCEPTION 'nightly: the heartbeat rule would read this run as fine';
+  END IF;
+
+  IF has_function_privilege('anon', 'public.retention_sweep_nightly()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.retention_sweep_nightly()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a client can execute retention_sweep_nightly';
+  END IF;
+END
+$t$;
+
+-- Under the cap again, the held rows go and nothing is held.
+SET LOCAL rastrum.retention_max_rows = 100000;
+DO $t$
+DECLARE
+  d jsonb := public.retention_sweep_nightly();
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.activity_events
+   WHERE actor_id IN ('a9000000-0000-0000-0000-0000000000d1', 'a9000000-0000-0000-0000-0000000000d2')
+     AND created_at < now() - interval '300 days';
+  IF n <> 1 THEN RAISE EXCEPTION 'nightly under the cap: % activity_events left, want 1', n; END IF;
+  IF d->'held' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'nightly under the cap: held = %', d->'held'; END IF;
+  IF public.retention_max_rows() <> 100000 THEN RAISE EXCEPTION 'cap not read from the session'; END IF;
+END
+$t$;
+RESET rastrum.retention_max_rows;
+DO $t$
+BEGIN
+  IF public.retention_max_rows() <> 100000 THEN RAISE EXCEPTION 'default cap is %, want 100000', public.retention_max_rows(); END IF;
+END
+$t$;
 ROLLBACK;
 
 \echo 'retention: ok'

@@ -12853,7 +12853,8 @@ GRANT SELECT, INSERT, UPDATE ON public.job_heartbeats TO service_role;
 -- report a job that simply has not had its first run yet; a job that never
 -- writes is reported one window later. Later applies change nothing.
 INSERT INTO public.job_heartbeats (job, last_ok_at)
-VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now())
+VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now()),
+       ('retention-sweep-nightly', now())
 ON CONFLICT (job) DO NOTHING;
 
 -- Daily, from pg_cron (plain SQL, no Edge Function): is GitHub's scheduler
@@ -22560,11 +22561,17 @@ SELECT public.recompute_probable_taxa_cache();
 SELECT public.refresh_taxon_ranges();
 
 -- ============================================================
--- Retention sweep (draft, waiting for the owner's decision)
+-- Retention sweep
 -- ============================================================
 -- Deletes rows older than each table's limit. Dry run is the default: it
--- only counts. Nothing schedules it; deleting needs p_apply => true from
--- service_role. Not swept, on purpose: karma_events (recompute_consensus
+-- only counts. Deleting needs p_apply => true from service_role; the one
+-- caller that passes it is retention_sweep_nightly() below, run daily by
+-- pg_cron ('retention-sweep-nightly', cron-schedules.sql). Member content
+-- (observations, photos, identifications, comments) is never in scope.
+-- A guard against a bad run (a wrong clock, a wrong limit): a table that
+-- would lose more than retention_max_rows() rows loses none, and the
+-- nightly job reports it as held, which turns its heartbeat red.
+-- Not swept, on purpose: karma_events (recompute_consensus
 -- checks first_in_rastrum against all history, so deleting would award
 -- karma again), dwc_export_log (Wrapped and the impact page list every
 -- export), notifications (prune_old_notifications already runs),
@@ -22577,6 +22584,20 @@ SELECT public.refresh_taxon_ranges();
 -- ai_usage goes in whole months, after its monthly totals are rewritten
 -- from the rows (the nightly rollup only ever adds one day). Months are UTC
 -- months, as in the rollup, whatever the caller's session time zone.
+
+-- The most rows one sweep may delete from one table: far more than a day's
+-- worth of any swept table at this database's size, far less than a whole
+-- table. A session may lower it (rastrum.retention_max_rows) for tests.
+CREATE OR REPLACE FUNCTION public.retention_max_rows()
+RETURNS bigint
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT coalesce(nullif(current_setting('rastrum.retention_max_rows', true), '')::bigint, 100000);
+$$;
+REVOKE ALL ON FUNCTION public.retention_max_rows() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_max_rows() TO service_role;
+
 CREATE OR REPLACE FUNCTION public.retention_sweep(p_apply boolean DEFAULT false)
 RETURNS TABLE (table_name text, keep_for interval, older_rows bigint, deleted bigint)
 LANGUAGE plpgsql SECURITY DEFINER
@@ -22587,6 +22608,7 @@ DECLARE
   r record;
   v_where text;
   v_n bigint;
+  v_max bigint := public.retention_max_rows();
 BEGIN
   FOR r IN
     SELECT * FROM (VALUES
@@ -22612,7 +22634,8 @@ BEGIN
     keep_for   := r.keep;
     older_rows := v_n;
     deleted    := 0;
-    IF p_apply AND v_n > 0 THEN
+    -- Over the cap: this table keeps every row, and deleted stays 0.
+    IF p_apply AND v_n > 0 AND v_n <= v_max THEN
       IF r.tbl = 'ai_usage' THEN
         EXECUTE format(
           'INSERT INTO public.ai_usage_monthly (sponsorship_id, year_month, calls, tokens_in, tokens_out)
@@ -22633,6 +22656,40 @@ $retention_sweep$;
 
 REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
+
+-- The nightly run ('retention-sweep-nightly'): deletes, then leaves its
+-- job_heartbeats row with counts per table and the tables held back over
+-- the cap. A held table makes the ops heartbeat report the job
+-- (scripts/sql/heartbeat-stale-artefacts.sql). Counts and names only.
+CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r       record;
+  v_max   bigint := public.retention_max_rows();
+  v_tbls  jsonb := '{}'::jsonb;
+  v_held  text[] := '{}';
+  v_out   jsonb;
+BEGIN
+  FOR r IN SELECT * FROM public.retention_sweep(true) LOOP
+    v_tbls := v_tbls || jsonb_build_object(r.table_name,
+                jsonb_build_object('older', r.older_rows, 'deleted', r.deleted));
+    IF r.older_rows > v_max THEN
+      v_held := v_held || r.table_name;
+    END IF;
+  END LOOP;
+  v_out := jsonb_build_object('tables', v_tbls, 'held', to_jsonb(v_held), 'max_rows', v_max);
+  INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+  VALUES ('retention-sweep-nightly', now(), v_out)
+  ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
+  RETURN v_out;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.retention_sweep_nightly() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_sweep_nightly() TO service_role;
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Delete my account (docs/runbooks/account-deletion.md).

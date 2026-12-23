@@ -256,6 +256,16 @@ const deleteHref = getLocalizedPath(lang, routes.profileSettingsData[lang] + '/'
   </ol>
   <p>{isEs ? 'Lo que otras personas ya descargaron bajo la licencia que elegiste no podemos retirarlo.' : 'We cannot take back what other people already downloaded under the licence you chose.'}</p>
 
+  <h2 id="retention">{isEs ? 'Cuánto tiempo guardamos los registros' : 'How long records are kept'}</h2>
+  <p>{isEs ? 'Tus observaciones, fotos, identificaciones y comentarios se guardan hasta que tú los elimines. Los demás registros se eliminan solos, cada noche, al cumplir su plazo:' : 'Your observations, photos, identifications and comments are kept until you delete them. Other records are deleted automatically, every night, once they reach their limit:'}</p>
+  <ul>
+    <li>{isEs ? 'Registros técnicos (errores ya revisados, límites de uso, entregas y limpiezas, conteos diarios de servicios externos, sorpresas mostradas): de 30 a 90 días.' : 'Technical records (errors already reviewed, usage limits, deliveries and clean-ups, daily counts of outside services, surprises shown): 30 to 90 days.'}</li>
+    <li>{isEs ? 'Actividad en los feeds: 1 año.' : 'Activity in the feeds: 1 year.'}</li>
+    <li>{isEs ? 'Uso de IA: 13 meses; los totales por mes se conservan.' : 'AI usage: 13 months; the monthly totals are kept.'}</li>
+    <li>{isEs ? 'Registros de administración: 2 años.' : 'Admin records: 2 years.'}</li>
+  </ul>
+  <p>{isEs ? 'Se guardan más tiempo los errores que nadie ha revisado todavía y los pocos registros de administración que siguen haciendo falta (una decisión aprobada por dos personas, un estado NOM-059 puesto a mano).' : 'Kept longer: errors nobody has reviewed yet, and the few admin records still needed (a decision approved by two people, a NOM-059 status set by hand).'}</p>
+
   <h2>{isEs ? 'Cookies y almacenamiento local' : 'Cookies and local storage'}</h2>
   <p>{isEs ? 'Rastrum usa ' : 'Rastrum uses '}<code>localStorage</code>{isEs ? ' (no cookies) para:' : ' (not cookies) for:'}</p>
   <ul>

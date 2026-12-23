@@ -36,6 +36,10 @@ WITH artefacts(jobname, what, last_at, max_age, nonempty_only) AS (
      (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'enrich-environment-nightly'), interval '26 hours', false),
   ('nom059-lists-daily', 'job_heartbeats.last_ok_at',
      (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'nom059-lists-daily'), interval '26 hours', false),
+  -- A table held back over its cap counts as no result: the row shows none.
+  ('retention-sweep-nightly', 'job_heartbeats.last_ok_at, no table held over its cap',
+     (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'retention-sweep-nightly'
+        AND coalesce(jsonb_array_length(detail->'held'), 0) = 0), interval '26 hours', false),
   ('github-scheduler-watch-daily', 'job_heartbeats.last_ok_at (github-scheduler-watch)',
      (SELECT last_ok_at FROM public.job_heartbeats WHERE job = 'github-scheduler-watch'), interval '26 hours', false),
   ('gc_orphan_media', 'gc_orphan_media_log.run_at',

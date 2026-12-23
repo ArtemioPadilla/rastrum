@@ -7,7 +7,7 @@ SELECT cron.schedule(j, '0 * * * *', 'SELECT 1')
                     'recompute-taxa-cache-nightly', 'sync-gbif-regional-baseline-nightly',
                     'admin-health-digest-weekly', 'refresh-taxon-ranges-weekly', 'gc_orphan_media',
                     'refresh-conservation-status', 'enrich-environment-nightly',
-                    'github-scheduler-watch-daily']) AS j;
+                    'github-scheduler-watch-daily', 'retention-sweep-nightly']) AS j;
 -- A switched-off job is not checked, however old its artefact.
 UPDATE cron.job SET active = false WHERE jobname = 'refresh-conservation-status';
 
@@ -20,6 +20,10 @@ INSERT INTO public.api_usage (date, provider) VALUES (current_date - 5, 'plantne
 -- seeds both rows, so these overwrite them)
 INSERT INTO public.job_heartbeats (job, last_ok_at) VALUES ('enrich-environment-nightly', now() - interval '2 days')
 ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at;
+-- stale: the retention sweep ran an hour ago but held a table back over its cap
+INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+VALUES ('retention-sweep-nightly', now() - interval '1 hour', '{"held":["activity_events"],"tables":{},"max_rows":1}')
+ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
 -- fresh: the pg_cron watcher ran an hour ago
 INSERT INTO public.job_heartbeats (job, last_ok_at) VALUES ('github-scheduler-watch', now() - interval '1 hour')
 ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at;

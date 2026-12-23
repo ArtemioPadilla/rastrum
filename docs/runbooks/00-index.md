@@ -30,6 +30,7 @@ high-level system view.
 |---|---|
 | [`auth.md`](auth.md) | Magic link, Google/GitHub OAuth, email OTP, passkey, sign-out-everywhere — supported methods table + load-bearing invariants (`flowType:'pkce'`, `resolveObserverRef()`, `onAuthChange`) + cross-refs to known pitfalls. |
 | [`account-deletion.md`](account-deletion.md) | "Delete my account": `delete-account` EF, `delete_account()` RPC, the R2/auth queue and its hourly drain, the former-member account, what happens to each kind of row. |
+| [`data-retention.md`](data-retention.md) | Nightly retention sweep: what is deleted after how long, the per-table cap that holds a bad run back, the heartbeat, the dry run, pausing it. |
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails (also indexed under Operator hygiene). |
 
 ## Research workflow (Modules 28-32, v1.2)
