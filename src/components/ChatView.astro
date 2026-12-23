@@ -105,10 +105,11 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     CHAT_SYSTEM_PROMPT,
     type Locale as ChatLocale,
   } from '../lib/local-ai-helpers';
-  import { buildChatSuggestions, type ChatSuggestion } from '../lib/chat-suggestions';
-  import type { CascadeCandidate } from '../lib/chat-attachment-helpers';
-  // Needed only once something is attached or saved: load it then.
+  import type { CascadeCandidate, ChatSuggestion } from '../lib/chat-attachment-helpers';
+  // Loaded beside the page script rather than in it (the page has a size
+  // budget). The suggestion chips appear once it is here.
   const attachmentHelpers = () => import('../lib/chat-attachment-helpers');
+  let helpersMod: Awaited<ReturnType<typeof attachmentHelpers>> | null = null;
   import { withoutLocation } from '../lib/media-location';
   import {
     appendTurn,
@@ -345,11 +346,12 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     const commonName = best
       ? (isEs ? best.common_name_es ?? best.common_name_en ?? null : best.common_name_en ?? best.common_name_es ?? null)
       : null;
-    const suggestions = buildChatSuggestions({
+    const suggestions = helpersMod?.buildChatSuggestions({
       locale: docLocale,
       scientificName: best?.scientific_name ?? null,
       commonName,
-    });
+    }) ?? [];
+    if (suggestions.length === 0) return '';
     const label = i18nGet('suggestions-label');
     const chips = suggestions.map((s, sIdx) => `
       <button
@@ -372,11 +374,11 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     const commonName = best
       ? (isEs ? best.common_name_es ?? best.common_name_en ?? null : best.common_name_en ?? best.common_name_es ?? null)
       : null;
-    return buildChatSuggestions({
+    return helpersMod?.buildChatSuggestions({
       locale: docLocale,
       scientificName: best?.scientific_name ?? null,
       commonName,
-    });
+    }) ?? [];
   }
 
   function renderAttachmentPreview(att: ChatAttachment): string {
@@ -415,6 +417,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         const turn = conversation[idx];
         if (!turn?.cascadeResult) return;
         const best = turn.cascadeResult.best;
+        const observePath = i18nGet('observe-path') || (isEs ? '/es/observar/' : '/en/observe/');
         const { buildPendingObservation, pluginIdToObservationSource, PENDING_OBSERVATION_KEY } = await attachmentHelpers();
         const payload = buildPendingObservation({
           blob_url: turn.cascadeResult.attachmentBlobUrl,
@@ -426,7 +429,6 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           kind: turn.cascadeResult.attachmentKind,
         });
         try { sessionStorage.setItem(PENDING_OBSERVATION_KEY, payload); } catch { /* private mode */ }
-        const observePath = i18nGet('observe-path') || (isEs ? '/es/observar/' : '/en/observe/');
         window.location.href = observePath;
       });
     });
@@ -717,6 +719,10 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     }
   }
   refreshState();
+  void attachmentHelpers().then((m) => {
+    helpersMod = m;
+    if (conversation.length) paintConversation();
+  }, () => { /* best effort: the chips stay hidden */ });
 
   /**
    * Load the Phi-vision engine silently when its weights are already cached.
