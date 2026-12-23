@@ -67,6 +67,16 @@ describe('buildBatchRow', () => {
     expect(r2.datetime).toBe('2025-12-31T23:59:59.000Z');
   });
 
+  it('applies the camera offset to the EXIF date, as Observe does', () => {
+    const row = buildBatchRow(fakeFile(), { DateTimeOriginal: '2026:12:03 07:15:00', OffsetTimeOriginal: '-06:00' });
+    expect(row.datetime).toBe('2026-12-03T13:15:00.000Z');
+  });
+
+  it('ignores a camera date in the future or before 1970', () => {
+    expect(buildBatchRow(fakeFile(), { DateTimeOriginal: '2999:01:01 00:00:00', OffsetTimeOriginal: '+00:00' }).datetime).toBeNull();
+    expect(buildBatchRow(fakeFile(), { DateTimeOriginal: '1969:12:31 23:00:00', OffsetTimeOriginal: '+00:00' }).datetime).toBeNull();
+  });
+
   it('rejects unparseable strings without throwing', () => {
     const row = buildBatchRow(fakeFile(), { DateTimeOriginal: 'not-a-date' });
     expect(row.datetime).toBeNull();

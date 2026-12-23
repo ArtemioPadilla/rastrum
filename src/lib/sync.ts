@@ -20,6 +20,7 @@ import {
 import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
 import { saveOwnObservation } from './observation-write';
+import { observedAtFor } from './photo-meta';
 import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
 import { oneAtATime } from './one-at-a-time';
@@ -203,7 +204,7 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
   const serverRow = {
     id:              obs.id,
     observer_id:     observerRef.id,
-    observed_at:     obs.createdAt,
+    observed_at:     observedAtFor(obs),
     location:        `SRID=4326;POINT(${obs.location.lng} ${obs.location.lat})`,
     accuracy_m:      obs.location.accuracyM,
     altitude_m:      obs.location.altitudeM,
@@ -231,8 +232,8 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
     device_os:       obs.deviceOs,
     ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
   };
-  // A retry never overwrites a precision changed on the server since.
-  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id', 'obscure_level_requested'] });
+  // A retry never overwrites a precision or a date changed on the server since.
+  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id', 'obscure_level_requested', 'observed_at'] });
 
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —
@@ -338,7 +339,7 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
       const png = await renderObservationOgPng({
         scientificName: obs.identification.scientificName || '',
         commonName:     obs.identification.commonNameEs || obs.identification.commonNameEn,
-        observedAt:     obs.createdAt,
+        observedAt:     observedAtFor(obs),
         photoUrl:       primaryBlob.upload_url,
         meta:           [obs.habitat, obs.weather].filter(Boolean).join(' · '),
       });

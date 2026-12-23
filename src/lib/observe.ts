@@ -28,8 +28,10 @@ export interface ObservationDraft {
   /** Optional explicit id; defaults to a fresh UUID. */
   id?: string;
   observerRef: ObserverRef;
-  /** ISO 8601 string. Defaults to "now". */
+  /** ISO 8601 string, when it was saved. Defaults to "now". */
   createdAt?: string;
+  /** ISO 8601 string, when it was seen (the photo's date or the person's). Unset = createdAt. */
+  observedAt?: string | null;
   media: MediaInput[];
   /** Index into `media` of the primary photo. Defaults to 0. */
   primaryPhotoIndex?: number;
@@ -93,6 +95,7 @@ export function buildObservation(draft: ObservationDraft): Observation {
     id,
     observerRef: draft.observerRef,
     createdAt,
+    ...(draft.observedAt ? { observedAt: draft.observedAt } : {}),
     photos,
     primaryPhotoIndex: draft.primaryPhotoIndex ?? 0,
     location: draft.location,

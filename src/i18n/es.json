@@ -1121,6 +1121,25 @@
       "confirm_message": "También se borran las notas y el nombre que escribiste para esta observación.",
       "confirm_yes": "Quitarla",
       "confirm_no": "Volver"
+    },
+    "when_where": {
+      "date_label": "Fecha",
+      "date_now": "Ahora, al guardar",
+      "from_photo": "de la foto",
+      "from_you": "elegida por ti",
+      "from_gps": "donde estás ahora",
+      "from_map": "elegido en el mapa",
+      "change": "Cambiar",
+      "change_date_aria": "Cambiar la fecha",
+      "date_input_label": "Fecha y hora de la observación",
+      "date_invalid": "Elige una fecha entre 1970 y ahora.",
+      "ask": "Esta foto es del {date} y no dice dónde se tomó. ¿Fue aquí?",
+      "ask_here": "Sí, aquí",
+      "ask_map": "Elegir en el mapa",
+      "no_place": "Sin lugar todavía",
+      "finding_here": "Buscando dónde estás…",
+      "dates_differ": "Estas fotos son de días distintos; la fecha es la de la primera.",
+      "places_differ": "Estas fotos se tomaron a más de 1 km entre sí; el lugar es el de la primera."
     }
   },
   "obs_detail": {

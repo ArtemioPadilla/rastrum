@@ -367,6 +367,26 @@ describe('syncOutbox retries work that already reached the server', () => {
     expect('obscure_level_requested' in patch).toBe(false);
   });
 
+  it("the photo's date is the observed date; an old outbox row without one still syncs with its save time", async () => {
+    const dated = await queue({ observedAt: '2026-11-03T13:15:00.000Z' });
+    const old = await queue();
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 2, failed: 0 });
+    const sent = (id: string) => be.calls('POST', '/rest/v1/observations')
+      .map((r) => (Array.isArray(r.body) ? r.body[0] : r.body) as Record<string, unknown>)
+      .find((b) => b.id === id)!;
+    expect(sent(dated).observed_at).toBe('2026-11-03T13:15:00.000Z');
+    expect(sent(old).observed_at).toBe('2026-12-01T15:00:00.000Z');
+  });
+
+  it('a retry never sends the date again, so a later edit on the server stays', async () => {
+    const id = await queue({ observedAt: '2026-11-03T13:15:00.000Z' });
+    be.tables.observations.push({ id, observer_id: USER_ID, observed_at: '2026-11-04T09:00:00.000Z' });
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    const patch = be.calls('PATCH', '/rest/v1/observations').at(-1)!.body as Record<string, unknown>;
+    expect('observed_at' in patch).toBe(false);
+    expect(serverObs(id)[0].observed_at).toBe('2026-11-04T09:00:00.000Z');
+  });
+
   it('syncing again after success sends nothing new', async () => {
     const id = await queue();
     await sync.syncOutbox();

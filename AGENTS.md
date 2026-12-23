@@ -604,7 +604,7 @@ Node-only deps (`exifr`, AWS SDK). The CLI authenticates with an
 Two contracts that must stay aligned:
 
 1. **EXIF parsing parity with the PWA** — `cli/src/exif.ts` mirrors
-   `exifLocation()` in `QuickObserveCapture.astro` for property-name fallback
+   `exifPlace()` in `src/lib/photo-meta.ts` for property-name fallback
    (`latitude` / `Latitude` / `GPSLatitude`) and the (0,0)
    null-island rejection.
 2. **Project auto-tagging happens server-side** via M29's trigger.

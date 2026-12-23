@@ -22,6 +22,7 @@ const isEs = lang === "es";
 const tr = t(lang);
 
 const observeStr = tr.observe as Record<string, string>;
+const ww = tr.observe.when_where;
 const habitats = HABITATS;
 const weathers = WEATHERS;
 ---
@@ -211,13 +212,43 @@ const weathers = WEATHERS;
     <!-- Location — Skip button removed (#942 PR7 redo). Users without GPS
          can still pick a location via the map; the bull-island sentinel
          (0,0) shortcut was a 5th exit creating choice paralysis. -->
+    <!-- When: the photo's own date, else "now"; the person can change it. -->
+    <div id="obs2-when">
+      <p id="obs2-when-label" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{ww.date_label}</p>
+      <div class="flex flex-wrap items-center gap-x-2">
+        <span id="obs2-when-text" class="text-sm text-zinc-700 dark:text-zinc-300">{ww.date_now}</span>
+        <button type="button" id="obs2-when-change" aria-expanded="false" aria-controls="obs2-when-edit"
+          aria-label={ww.change_date_aria}
+          class="min-h-[44px] min-w-[44px] px-2 text-sm text-emerald-700 dark:text-emerald-400 underline">{ww.change}</button>
+      </div>
+      <div id="obs2-when-edit" class="hidden">
+        <label for="obs2-observed-at" class="sr-only">{ww.date_input_label}</label>
+        <input type="datetime-local" id="obs2-observed-at" min="1970-01-01T00:00" aria-describedby="obs2-when-error"
+          class="min-h-[44px] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 text-sm" />
+        <p id="obs2-when-error" role="alert" class="hidden mt-1 text-xs text-red-700 dark:text-red-400"></p>
+      </div>
+    </div>
+
     <div>
       <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">
         {isEs ? "Ubicación" : "Location"}
       </label>
-      <div id="obs2-gps-status" class="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
-        {isEs ? "Obteniendo GPS..." : "Acquiring GPS..."}
+      <div class="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-zinc-600 dark:text-zinc-400">
+        <span id="obs2-gps-status">{isEs ? "Obteniendo GPS..." : "Acquiring GPS..."}</span>
+        <span id="obs2-where-src"></span>
       </div>
+      <!-- An old photo with no place: ask instead of using where the person is now. -->
+      <div id="obs2-where-ask" role="group" aria-labelledby="obs2-where-ask-text"
+        class="hidden mb-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3">
+        <p id="obs2-where-ask-text" class="text-sm text-amber-900 dark:text-amber-200"></p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button type="button" id="obs2-where-here"
+            class="min-h-[44px] px-4 rounded-lg bg-emerald-700 text-white text-sm font-medium">{ww.ask_here}</button>
+          <button type="button" id="obs2-where-map"
+            class="min-h-[44px] px-4 rounded-lg border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-800 dark:text-zinc-200">{ww.ask_map}</button>
+        </div>
+      </div>
+      <p id="obs2-when-note" aria-live="polite" class="hidden mb-2 text-xs text-zinc-600 dark:text-zinc-300"></p>
       <MapPicker mode="edit" lang={lang} pickerId="obs2-map" initialCoords={null} />
       <LocationPrecisionField lang={lang} id="obs2-precision" />
     </div>
@@ -414,7 +445,19 @@ const isEs = lang === 'es';
 const tr = t(lang);
 
 let pipelineState: PipelineState | null = null;
-let location: { lat: number; lng: number; accuracyM: number; altitudeM: number | null; capturedFrom: 'gps' | 'manual' } | null = null;
+type ObsLocation = { lat: number; lng: number; accuracyM: number; altitudeM: number | null; capturedFrom: 'gps' | 'exif' | 'manual' };
+let location: ObsLocation | null = null;
+// Where and when, kept apart so each source can be shown and outranked:
+// a map pick > the photo's own GPS > where the person is now (liveFix).
+// An old photo with no place asks before liveFix is used (placeHere).
+let liveFix: ObsLocation | null = null;
+let photoMeta: import('../lib/observe-when-where').FilesMeta | null = null;
+let photoMetaRun = 0;
+let placeHere = false;
+let manualObservedAt: string | null = null;
+let whenInvalid = false;
+/** An old photo with no place, not yet answered: the status line belongs to the question. */
+const asking = () => !!photoMeta?.askWhere && !placeHere;
 let bestResult: { scientific_name: string; common_name_en: string | null; confidence: number; source: string } | null = null;
 let identifyErrorReason: string | null = null;
 let cardAttempts: import('../lib/identify-cascade-client').IdentifyAttempt[] = [];
@@ -912,6 +955,7 @@ document.addEventListener('rastrum:files-dropped', async (e: Event) => {
     blobUrl: URL.createObjectURL(f),
   }));
   photoPraise(pipelineFiles);
+  readWhenWhere(pipelineFiles);
 
   // Detect available runners
   const runners = await detectRunners();
@@ -1271,40 +1315,24 @@ function updatePipelineUI() {
 // ── GPS ────────────────────────────────────────────────────────────────────
 function startGPS() {
   if (!navigator.geolocation) {
-    if (gpsStatus) gpsStatus.textContent = isEs ? 'GPS no disponible' : 'GPS not available';
+    if (!location && !asking() && gpsStatus) gpsStatus.textContent = isEs ? 'GPS no disponible' : 'GPS not available';
     return;
   }
-  if (gpsStatus) gpsStatus.textContent = isEs ? 'Obteniendo GPS...' : 'Acquiring GPS...';
+  if (!location && !asking() && gpsStatus) gpsStatus.textContent = isEs ? 'Obteniendo GPS...' : 'Acquiring GPS...';
   navigator.geolocation.getCurrentPosition(
     pos => {
-      // The observer's explicit map pick is sovereign over a late GPS fix.
-      if (location?.capturedFrom === 'manual') return;
-      location = {
+      liveFix = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accuracyM: pos.coords.accuracy,
         altitudeM: pos.coords.altitude,
         capturedFrom: 'gps',
       };
-      if (gpsStatus) gpsStatus.textContent = `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)} (±${Math.round(location.accuracyM)}m)`;
-      // Notify map picker. The obs2 picker is mode="edit", which only
-      // listens to `rastrum:mappicker-set-initial` (`-set` hydrates
-      // view-mode pickers and is a silent no-op here).
-      window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
-        detail: { id: 'obs2-map', coords: { lat: location.lat, lng: location.lng } },
-      }));
-      // Notify contextual chip strip (#723) — only on the first GPS fix per visit.
-      window.dispatchEvent(new CustomEvent('rastrum:observe-location-ready', {
-        detail: { lat: location.lat, lng: location.lng },
-      }));
-      // Update location node
-      if (pipelineState) {
-        const locNode = pipelineState.nodes.find(n => n.kind === 'location');
-        if (locNode) setNodeState(pipelineState, locNode.id, 'done');
-      }
+      applyLocation();
     },
     (err) => {
-      if (location) return; // a map pick already resolved the location
+      // The photo or a map pick already resolved the location, or the page is asking where it was.
+      if (location || asking()) return;
       const msg = err.code === 1
         ? (isEs ? 'Permiso de ubicación denegado — usa el mapa para elegir' : 'Location permission denied — use the map to pick one')
         : (isEs ? 'No se pudo obtener ubicación — usa el mapa para elegir' : 'Could not get location — use the map to pick one');
@@ -1313,6 +1341,113 @@ function startGPS() {
     { enableHighAccuracy: true, timeout: 20000 },
   );
 }
+
+const whereSrc = document.getElementById('obs2-where-src');
+const ww = tr.observe.when_where;
+
+/** The location the form will save, from the best source available now. */
+function applyLocation() {
+  // The observer's explicit map pick is sovereign over the photo and a late GPS fix.
+  if (location?.capturedFrom === 'manual') return;
+  // Until the photos are read, a GPS fix waits: an old photo may have its own place.
+  if (!photoMeta) return;
+  const ask = asking();
+  const next: ObsLocation | null = photoMeta.place
+    ? { ...photoMeta.place, capturedFrom: 'exif' }
+    : ask ? null : liveFix;
+  void whenWhere().then((m) => m.paintAsk(ask && photoMeta ? photoMeta.takenAt : null)).catch(() => {});
+  if (!next) {
+    location = null;
+    if (ask && gpsStatus) gpsStatus.textContent = ww.no_place;
+    else if (placeHere && gpsStatus) gpsStatus.textContent = ww.finding_here;
+    if (whereSrc) whereSrc.textContent = '';
+    return;
+  }
+  const changed = !location || location.lat !== next.lat || location.lng !== next.lng;
+  location = next;
+  paintLocation(location);
+  if (!changed) return;
+  // The obs2 picker is mode="edit", which only listens to
+  // `rastrum:mappicker-set-initial` (`-set` hydrates view-mode pickers).
+  window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
+    detail: { id: 'obs2-map', coords: { lat: location.lat, lng: location.lng } },
+  }));
+  // Notify contextual chip strip (#723).
+  window.dispatchEvent(new CustomEvent('rastrum:observe-location-ready', {
+    detail: { lat: location.lat, lng: location.lng },
+  }));
+  if (pipelineState) {
+    const locNode = pipelineState.nodes.find(n => n.kind === 'location');
+    if (locNode) setNodeState(pipelineState, locNode.id, 'done');
+  }
+}
+
+function paintLocation(loc: ObsLocation) {
+  const acc = loc.capturedFrom === 'gps' ? ` (±${Math.round(loc.accuracyM)}m)` : '';
+  if (gpsStatus) gpsStatus.textContent = `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}${acc}`;
+  if (whereSrc) {
+    whereSrc.textContent = '· ' + (loc.capturedFrom === 'exif' ? ww.from_photo : loc.capturedFrom === 'manual' ? ww.from_map : ww.from_gps);
+  }
+}
+
+// ── When and where from the photos (loaded only when a photo arrives) ─────
+let whenWhereMod: Promise<typeof import('../lib/observe-when-where')> | null = null;
+const whenWhere = () => (whenWhereMod ??= import('../lib/observe-when-where').catch((err) => { whenWhereMod = null; throw err; }));
+const NO_META = { takenAt: null, place: null, datesDiffer: false, placesDiffer: false, askWhere: false };
+
+/** Reads the photos' own date and place; anything unreadable counts as none. */
+function readWhenWhere(files: ReadonlyArray<PipelineFile>) {
+  const run = ++photoMetaRun;
+  photoMeta = null;
+  placeHere = false;
+  manualObservedAt = null;
+  whenInvalid = false;
+  const done = (meta: typeof photoMeta) => {
+    if (run !== photoMetaRun) return;
+    photoMeta = meta ?? NO_META;
+    void whenWhere().then((m) => {
+      m.paintWhen(photoMeta?.takenAt ?? null, photoMeta?.takenAt ? 'photo' : 'now');
+      m.paintDiffer(photoMeta);
+    }).catch(() => {});
+    applyLocation();
+  };
+  if (!files.some((f) => f.kind === 'photo')) return done(NO_META);
+  whenWhere().then((m) => m.readFilesMeta(files)).then(done, () => done(NO_META));
+}
+
+/** The date the observation records: the person's, else the photo's, else when it is saved. */
+const observedAtForSave = () => manualObservedAt ?? photoMeta?.takenAt ?? null;
+
+document.getElementById('obs2-when-change')?.addEventListener('click', () => {
+  const edit = document.getElementById('obs2-when-edit');
+  const btn = document.getElementById('obs2-when-change');
+  if (edit && !edit.classList.contains('hidden')) {
+    edit.classList.add('hidden');
+    btn?.setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const iso = observedAtForSave();
+  void whenWhere().then((m) => m.openWhenEditor(iso ? Date.parse(iso) : Date.now())).catch(() => {});
+});
+
+document.getElementById('obs2-observed-at')?.addEventListener('change', () => {
+  void whenWhere().then((m) => {
+    const v = m.readWhenInput();
+    whenInvalid = v === 'invalid';
+    if (v === 'invalid') return;
+    manualObservedAt = v;
+    const iso = observedAtForSave();
+    m.paintWhen(iso, manualObservedAt ? 'manual' : iso ? 'photo' : 'now');
+  }).catch(() => {});
+});
+
+const openMapPicker = () => document.querySelector<HTMLButtonElement>('[data-mappicker-open="obs2-map"]')?.click();
+document.getElementById('obs2-where-map')?.addEventListener('click', openMapPicker);
+document.getElementById('obs2-where-here')?.addEventListener('click', () => {
+  placeHere = true;
+  applyLocation();
+  if (!liveFix) startGPS();
+});
 
 // Map pick from the edit-mode MapPicker (pickerId "obs2-map"). This is the
 // only location path for observers without GPS — the promise in the
@@ -1328,7 +1463,8 @@ window.addEventListener('rastrum:mappicker-save', (ev) => {
     altitudeM: null,
     capturedFrom: 'manual',
   };
-  if (gpsStatus) gpsStatus.textContent = `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`;
+  paintLocation(location);
+  void whenWhere().then((m) => m.paintAsk(null)).catch(() => {});
   // Sync the picker's initial coords so re-opening the modal centers on
   // the pick instead of the default Mexico view.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
@@ -1415,6 +1551,8 @@ identifyDoneBtn?.addEventListener('click', () => {
 postForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!pipelineState) return;
+  // A date typed out of range is not saved as the previous one: the error stays, the form waits.
+  if (whenInvalid) { document.getElementById('obs2-observed-at')?.focus(); return; }
   if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = isEs ? 'Guardando...' : 'Saving...'; }
   if (errorEl) errorEl.classList.add('hidden');
 
@@ -1487,6 +1625,7 @@ postForm?.addEventListener('submit', async (e) => {
       reviewRequested,
       isRangeExtension,
       locationPrecision: readPrecision('obs2-precision'),
+      observedAt: observedAtForSave(),
     });
     document.dispatchEvent(new Event('rastrum:obs-saved'));
     // Funnel count only: no location, species or ids. PostHog exists only
@@ -1529,6 +1668,14 @@ postForm?.addEventListener('submit', async (e) => {
 // ── New observation ────────────────────────────────────────────────────────
 document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   location = null;
+  liveFix = null;
+  photoMeta = null;
+  photoMetaRun++;
+  placeHere = false;
+  manualObservedAt = null;
+  whenInvalid = false;
+  if (whereSrc) whereSrc.textContent = '';
+  if (whenWhereMod) void whenWhereMod.then((m) => m.resetWhenWhere()).catch(() => {});
   photoPraise();
   // Clear the picker's stale pin from the previous observation.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
@@ -1571,6 +1718,7 @@ async function resumePipeline(state: PipelineState) {
   pipelineState = state;
   pipelineSection?.classList.remove('hidden');
   updatePipelineUI();
+  readWhenWhere(state.files);
   startGPS();
 
   if (pipelineCanResume(state.status)) {

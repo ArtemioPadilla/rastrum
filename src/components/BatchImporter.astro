@@ -426,7 +426,8 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
     for (const file of list) {
       let exif: unknown = null;
       try {
-        exif = await parseExif(file, { gps: true, tiff: true, exif: true });
+        // Raw values so a date keeps its own offset (photo-meta.ts).
+        exif = await parseExif(file, { gps: true, tiff: true, exif: true, reviveValues: false });
       } catch { /* non-fatal */ }
       const row = buildBatchRow(
         { name: file.name, size: file.size, type: file.type },
@@ -563,7 +564,7 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
       try {
         await saveObservationToOutbox({
           observerRef: ref,
-          createdAt: r.datetime ?? new Date().toISOString(),
+          observedAt: r.datetime,
           media: [{
             blobId: crypto.randomUUID(),
             blob: r.file,
