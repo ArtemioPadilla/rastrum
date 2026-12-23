@@ -434,7 +434,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
     signedIn?.classList.remove('hidden');
 
-    const name = profile.display_name || profile.username || user.email?.split('@')[0] || 'Observer';
+    const name = profile.display_name || profile.username || 'Observer';
     if (displayName) displayName.textContent = name;
     if (usernameAt) usernameAt.textContent = profile.username ? '@' + profile.username : (user.email ?? '');
 

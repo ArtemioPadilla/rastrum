@@ -11,6 +11,7 @@ dist/
 playwright-report/
 test-results/
 .lighthouseci/
+lhci-scores/
 audit-screenshots/
 
 # Vitest coverage artifacts (floor lives in tests/coverage-floor.txt)

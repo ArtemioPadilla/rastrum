@@ -27,9 +27,11 @@ on:
         type: choice
         options:
           - all
+          - account-deletion-drain
           - admin
           - api
           - award-badges
+          - delete-account
           - delete-observation
           - delete-photo
           - email-unsubscribe
@@ -56,7 +58,6 @@ on:
           - share-card
           - sponsorships
           - streak-push
-          - stripe-webhook
           - sync-error
           - sync-gbif-regional-baseline
           - tokens
@@ -249,7 +250,7 @@ jobs:
           # anon key, which Edge Functions reject when JWT verification is
           # enabled. These MUST be deployed with --no-verify-jwt.
           # Update this list when adding new cron-triggered functions.
-          CRON_ONLY="recompute-streaks award-badges gc-orphan-media plantnet-monitor recompute-user-stats streak-push retry-unidentified enrich-taxon refresh-taxon-ranges kairos-fire recompute-taxa-cache weekly-digest refresh-conservation-status sync-gbif-regional-baseline weekly-expert-lottery"
+          CRON_ONLY="recompute-streaks award-badges gc-orphan-media plantnet-monitor recompute-user-stats streak-push retry-unidentified enrich-taxon refresh-taxon-ranges kairos-fire recompute-taxa-cache weekly-digest refresh-conservation-status sync-gbif-regional-baseline weekly-expert-lottery account-deletion-drain"
           echo "cron_only=$CRON_ONLY" >> "$GITHUB_OUTPUT"
 
       - name: Deploy

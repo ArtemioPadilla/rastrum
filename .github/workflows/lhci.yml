@@ -66,12 +66,16 @@ jobs:
         # value to record.
         run: node scripts/ratchet.mjs lighthouse .lighthouseci
 
-      - name: Upload LHCI artifacts
+      - name: Scores and assertion results
+        # The full reports stay on the runner: artifacts of this repository
+        # are public. Page paths, scores and assertion numbers only.
+        if: always()
+        run: node scripts/lhci-scores.mjs .lighthouseci lhci-scores
+
+      - name: Upload scores
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lighthouseci
-          path: .lighthouseci/
-          # The folder name starts with a dot; without this nothing uploads.
-          include-hidden-files: true
+          path: lhci-scores/
           retention-days: 14

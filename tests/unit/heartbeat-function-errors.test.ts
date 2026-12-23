@@ -125,6 +125,8 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
          ('react', 'rate_limited', '{"severity":"warn"}', 'x', now() - interval '1 hour', NULL),
          ('follow', 'rate_limited', '{}', 'x', now() - interval '1 hour', NULL),
          ('identify', 'unhandled_exception', '{"severity":"error"}', 'x', now() - interval '1 hour', NULL),
+         ('follow', 'unhandled_exception', '{"severity":"error"}', 'TypeError: private detail', now() - interval '1 hour', NULL),
+         ('react', 'unhandled_exception', '{"severity":"error"}', 'Maria Lopez: private detail', now() - interval '1 hour', NULL),
          ('plantnet-monitor', 'plantnet_usage_unparsed', '{"severity":"error","reason":"wrong_day"}', 'x', now() - interval '2 hours', NULL),
          ('plantnet-monitor', 'plantnet_usage_unparsed', '{"severity":"error","reason":"Leaked Body: 5000 left"}', 'x', now() - interval '3 hours', NULL);`,
     ]));
@@ -177,9 +179,17 @@ describe.skipIf(!available)('ops-heartbeat function_errors queries', () => {
       'identify/unhandled_exception x2',
       // no reason + a reason that is not an enum token: grouped, reason not shown
       'plantnet-monitor/plantnet_usage_unparsed x2',
+      'follow/unhandled_exception(type=TypeError) x1',
       'plantnet-monitor/plantnet_quota_low x1',
       'plantnet-monitor/plantnet_usage_unparsed(reason=wrong_day) x1',
+      'react/unhandled_exception x1',
     ]);
+  });
+
+  it('shows the class of an unhandled error, never its message', () => {
+    const out = psql(['-f', SINGLE]);
+    expect(out).toContain('(type=TypeError)');
+    expect(out).not.toMatch(/Maria|private detail/);
   });
 
   it('shows a reason only when it is a fixed enum token, never free text', () => {

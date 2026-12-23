@@ -361,7 +361,7 @@
       "title": "Governance and licensing",
       "lede": "Decisions are made in the open, by the people who do the work.",
       "license_title": "License",
-      "license_body": "Code is MIT-licensed. The server (deployed Edge Functions) is AGPL-3.0 — if you run a public Rastrum instance with modifications, you must share those modifications. Each observation carries its own Creative Commons license, chosen by the contributor (CC BY, CC BY-NC, or CC0).",
+      "license_body": "All the code is MIT-licensed: you can use, change and share it, keeping the licence notice. Each observation carries its own Creative Commons license, chosen by the contributor (CC BY, CC BY-NC, or CC0).",
       "decisions_title": "How decisions get made",
       "decisions_body": "Roadmap items live as GitHub Issues with public labels. Anyone can open an issue, comment, or send a pull request. Architectural changes go through a written spec under docs/specs/modules/ before code lands. The maintainer has the final call when no consensus emerges, but the bias is always toward shipping the most-debated path.",
       "contribute_title": "How to contribute",
@@ -384,7 +384,7 @@
     }
   },
   "footer": {
-    "license": "AGPL-3.0 License",
+    "license": "MIT License",
     "source": "Source on GitHub",
     "tagline": "Biodiversity, observed in your language.",
     "description_short": "Open-source biodiversity observation for Latin America.",
@@ -397,7 +397,7 @@
     "links": {
       "github_issues": "Issues ↗",
       "github_discussions": "Discussions ↗",
-      "license_summary": "MIT (code) · AGPL-3.0 (server) · CC observations",
+      "license_summary": "MIT (code) · CC observations",
       "privacy": "Privacy",
       "terms": "Terms",
       "faq": "FAQ",
@@ -549,13 +549,7 @@
     "onnx_base_cached": "Cached on this device",
     "onnx_base_not_downloaded": "Not downloaded",
     "onnx_base_attribution": "Model: TensorFlow Model Garden (Apache-2.0). ImageNet labels are English common names — treat results as hints, not research-grade IDs.",
-    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable.",
-    "speciesnet_section": "SpeciesNet (species classifier, on-device)",
-    "speciesnet_hint": "Distilled species classifier (~100 MB) for camera-trap photos. Pairs with MegaDetector — detector finds animals, SpeciesNet identifies the species. Runs entirely on this device.",
-    "speciesnet_download": "Download SpeciesNet (~100 MB)",
-    "speciesnet_delete": "Delete from device",
-    "speciesnet_attribution": "Distilled SpeciesNet ONNX. License depends on training data.",
-    "speciesnet_weights_url_missing": "Weights are not hosted yet — set PUBLIC_SPECIESNET_WEIGHTS_URL to enable."
+    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable."
   },
   "signin": {
     "confirm": {
@@ -701,6 +695,10 @@
     "username": "Username",
     "username_hint": "3–30 chars, letters/numbers/underscore only",
     "display_name": "Display name",
+    "display_name_placeholder": "Add the name you want others to see",
+    "display_name_hint": "Optional. Without one, people see your @username.",
+    "display_name_from_email": "This name was taken from your email address when you signed up. You can keep it, change it or clear it.",
+    "display_name_from_email_dismiss": "Got it",
     "bio": "Bio",
     "bio_placeholder": "A few words about you (optional)",
     "region_primary": "Primary region",
@@ -1114,6 +1112,15 @@
       "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
       "confirm": "It is right, save it",
       "review": "Review"
+    },
+    "dedupe": {
+      "similar": "You saved a similar photo on {date}.",
+      "keep": "Keep it",
+      "remove": "Remove this photo",
+      "confirm_title": "Remove this photo?",
+      "confirm_message": "The notes and name you entered for this observation are cleared too.",
+      "confirm_yes": "Remove it",
+      "confirm_no": "Go back"
     }
   },
   "obs_detail": {
@@ -1620,7 +1627,7 @@
   },
   "team": {
     "title": "Open Source",
-    "description": "Rastrum is AGPL-3.0-licensed and community-driven. Every observation, every validation, every line of code strengthens the global biodiversity knowledge commons."
+    "description": "Rastrum is MIT-licensed and community-driven. Every observation, every validation, every line of code strengthens the global biodiversity knowledge commons."
   },
   "how_it_works": {
     "title": "How It Works",
@@ -1745,6 +1752,7 @@
       "kind_follow_accepted": "{{actor}} accepted your follow request",
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
+      "kind_project_owner": "You are now the owner of a project: its owner left Rastrum",
       "kind_ops_watch_stale": "GitHub has not run the ops heartbeat for over a day, so Rastrum's scheduled checks may have stopped. Open GitHub Actions to look.",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
       "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
@@ -1792,7 +1800,7 @@
     },
     "cards": {
       "more_actions": "More actions",
-      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. You can undo this in Settings → Privacy.",
+      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. Any follow between you ends, and unblocking does not restore it. You can unblock in Settings → Privacy.",
       "block_user_confirm_title": "Block this user?",
       "block_user_success": "User blocked.",
       "block_user_error": "Could not block. Try again.",
@@ -2751,7 +2759,29 @@
       "import_camera_trap_link": "Open camera-trap importer",
       "export_title": "Export",
       "export_subtitle": "Download your observations as Darwin Core CSV or DwC-A ZIP for GBIF.",
-      "export_link": "Open exporter"
+      "export_link": "Open exporter",
+      "delete_title": "Delete my account",
+      "delete_intro": "This removes your account and your personal data: profile, sign-in, API tokens, saved keys, sponsorships, follows, comments, reactions and notifications. If you want a copy, download your data first.",
+      "delete_export_link": "Download my data",
+      "delete_choice_label": "Your observations",
+      "delete_choice_delete": "Delete them, with their photos and the identifications and comments other people left on them.",
+      "delete_choice_anonymous": "Keep them without my name. They stay public under “former member”, at their public location, without notes or device details.",
+      "delete_ids_note": "Either way, identifications you made on other people's observations are deleted and no longer count toward their community ID.",
+      "delete_final": "This can't be undone. Backup copies, where any are kept, age out within 90 days.",
+      "delete_username_label": "Type your username to confirm",
+      "delete_button": "Delete my account",
+      "delete_working": "Deleting…",
+      "delete_reauth": "For your safety, sign in again and come back here within 10 minutes.",
+      "delete_reauth_link": "Sign in again",
+      "delete_mismatch": "That isn't your username.",
+      "delete_no_username": "Choose a username in your profile first, then come back.",
+      "delete_last_admin": "You are the only permanent admin. Give someone else the admin role with no expiry date (Console → Roles), then try again.",
+      "delete_rate_limited": "Too many tries. Wait a few minutes and try again.",
+      "delete_failed": "Your account could not be deleted, and nothing was changed. Try again later.",
+      "delete_unknown": "We could not confirm the deletion. Try again in a few minutes: if it went through, trying again finishes it.",
+      "delete_probably_done": "We could not confirm it, and your session is no longer accepted: your account was most likely deleted. If you can still sign in, try again.",
+      "delete_choose": "Choose what happens to your observations.",
+      "delete_done": "Your account has been deleted."
     },
     "developer": {
       "tokens_title": "API Tokens",
@@ -2787,11 +2817,11 @@
     "preview_hidden": "hidden",
     "nuclear_button": "Make my entire profile private",
     "nuclear_confirm_title": "Hide everything?",
-    "nuclear_confirm_body": "This sets every facet to private and your profile to signed-in only. Other naturalists can still verify your account exists when reviewing community votes, but no widget will be visible.",
+    "nuclear_confirm_body": "This sets every facet to private and your profile to private: only followers you approve (and moderators) see your profile and observations, and your observations leave the community validation queue. People who already follow you stay followers.",
     "nuclear_confirm_confirm": "Yes, hide everything",
     "nuclear_confirm_cancel": "Cancel",
     "private_profile_empty_title": "This profile is private",
-    "private_profile_empty_body": "The owner has not made any public information available. Try a different observer, or browse public observations.",
+    "private_profile_empty_body": "Only followers this person approves can see it. You can ask to follow.",
     "not_found_title": "Profile not found",
     "not_found_body": "We couldn't find an observer with that username. Check the spelling, or browse public observations to discover others.",
     "not_found_cta": "Browse recent observations →",
@@ -2800,6 +2830,13 @@
     "saved_toast": "Privacy saved",
     "save_failed_toast": "Could not save — try again",
     "owner_only_badge": "Only you see this",
+    "profile_private_lines": [
+      "Only your followers see your observations, stats and connections. The moderation team can too.",
+      "You leave leaderboards and search. The monthly ranking can take up to 6 hours to update.",
+      "People who follow you now stay; block someone to remove them. New followers need your approval.",
+      "Your observations leave other people's validation queue, so only your followers can identify them.",
+      "Identifications you give others still show your username."
+    ],
     "facet": {
       "profile": {
         "label": "Public profile",
@@ -4363,16 +4400,6 @@
     "footer_suffix": "· rastrum.org",
     "title_suffix": "— Field Guide | Rastrum"
   },
-  "pit_landing": {
-    "meta_title_detail": "Rastrum — Territorial Information Point",
-    "meta_description_detail": "You've arrived at a Rastrum Territorial Information Point. Record your biodiversity observation here.",
-    "meta_title_index": "Rastrum — Territorial Information Points",
-    "meta_description_index": "Territorial Information Points (PITs) are scannable QR-coded landmarks that let visitors record biodiversity observations on the spot.",
-    "not_found": "PIT not found.",
-    "back_to_explore": "Explore Rastrum",
-    "no_slug_heading": "No PIT specified",
-    "no_slug_body": "Open this page by scanning a PIT's QR code, or pick one from the Explore page."
-  },
   "user_list_detail": {
     "loading": "Loading…",
     "not_found": "List not found.",
@@ -4551,5 +4578,13 @@
     "sponsoring_subtitle": "Your AI keys saved on the server, and the sponsorships and pools you already have.",
     "pool_cap_no_raise": "The total can be lowered, not raised: Rastrum no longer takes new donations to the pool.",
     "personal_not_set": "Key saved. To use it for your own identifications, tick “Use for my own identifications” on it."
+  },
+  "privacy_presets": {
+    "desc": {
+      "open_scientist": "Anyone can see your profile, your observations, your name and your activity.",
+      "researcher": "Anyone can see your observations; your name, area and activity only people who are signed in.",
+      "private_observer": "Only followers you approve (and moderators) see your profile and observations, and they leave the community validation queue."
+    },
+    "keep_current": "Your current settings stay as they are unless you pick one"
   }
 }

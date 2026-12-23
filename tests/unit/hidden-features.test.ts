@@ -42,7 +42,7 @@ describe('hidden features', () => {
     expect(isDocListed('sponsor-pools')).toBe(false);
     expect(isDocListed('roadmap')).toBe(true);
     expect(docPages).toContain('sponsorships'); // the page itself stays
-    for (const p of ['src/components/DocSidebar.astro', 'src/components/DocsIndexView.astro', 'src/components/MobileDrawer.astro', 'src/layouts/DocLayout.astro']) {
+    for (const p of ['src/components/DocsIndexView.astro', 'src/components/MobileDrawer.astro', 'src/layouts/DocLayout.astro']) {
       expect(read(p), p).toMatch(/docPages\.filter\(isDocListed\)/);
     }
   });

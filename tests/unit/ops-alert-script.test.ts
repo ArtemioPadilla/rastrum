@@ -29,7 +29,14 @@ args="$*"
 printf '%s\\n' "\${args//$'\\n'/⏎}" >> "$FAKE/calls.log"
 case "$args" in
   *rerun-failed-jobs*) exit "\${FAKE_RERUN_EXIT:-0}" ;;
-  "api repos/o/r/issues?labels=ops-alert&state=open&per_page=100") cat "$FAKE/issues.json" ;;
+  "api repos/o/r/issues?labels=ops-alert&state=open&per_page=100")
+    # The first FAKE_BAD_READS answers are an API error, as gh prints one.
+    n=$(cat "$FAKE/bad-reads" 2>/dev/null || echo 0)
+    if [ "$n" -lt "\${FAKE_BAD_READS:-0}" ]; then
+      echo $((n + 1)) > "$FAKE/bad-reads"
+      echo '{"message":"Server Error","status":"502"}'; exit 1
+    fi
+    cat "$FAKE/issues.json" ;;
   "api repos/o/r/issues/"*" --jq .comments") echo 3 ;;
   "api repos/o/r/actions/workflows?per_page=100") cat "$FAKE/workflows.json" ;;
   "api repos/o/r/actions/workflows/"*"/runs?"*)
@@ -54,6 +61,7 @@ function run(mode: 'event' | 'reconcile', env: Record<string, string> = {}) {
       PATH: `${fake}:${process.env.PATH}`,
       FAKE: fake,
       REPO: 'o/r',
+      GH_READ_DELAYS: '0 0 0',
       ...env,
     },
   });
@@ -164,6 +172,20 @@ describe.skipIf(!hasTools)('scripts/ops-alert.sh', () => {
     it('adds no line when the run has no Undeployed annotation', () => {
       const r = run('event', failure('Deploy to GitHub Pages'));
       expect(writes(r.calls)[0]).not.toContain('Not deployed');
+    });
+
+    it('still alerts when GitHub answers the first reads with an error', () => {
+      const r = run('event', { ...failure('db-apply (push)'), FAKE_BAD_READS: '3' });
+      expect(r.status).toBe(0);
+      expect(writes(r.calls)).toHaveLength(1);
+      expect(writes(r.calls)[0]).toContain('title=ops-alert: db-apply (push)');
+    });
+
+    it('fails, writing nothing, when the open alerts can never be read', () => {
+      const r = run('event', { ...failure('db-apply (push)'), FAKE_BAD_READS: '99' });
+      expect(r.status).not.toBe(0);
+      expect(writes(r.calls)).toHaveLength(0);
+      expect(r.out).toContain('GitHub API read failed after every retry');
     });
 
     it('does nothing on a green run with no alert open', () => {

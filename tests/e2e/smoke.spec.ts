@@ -1,4 +1,5 @@
 import { test, expect, type Page, type ConsoleMessage } from '@playwright/test';
+import { maskLogText } from './log-mask';
 
 // Mirrors src/i18n/utils.ts `routes` — the canonical list of public top-level
 // pages we care about. Keep in sync if `routes` changes.
@@ -58,9 +59,10 @@ const H1_OPTIONAL = new Set(['/en/profile/', '/es/perfil/']);
 async function loadAndCheck(page: Page, path: string) {
   const consoleErrors: string[] = [];
   page.on('console', msg => {
-    if (!shouldIgnoreConsole(msg)) consoleErrors.push(`[${msg.type()}] ${msg.text()}`);
+    // The failure message lands in a public CI log: masked, not raw.
+    if (!shouldIgnoreConsole(msg)) consoleErrors.push(maskLogText(`[${msg.type()}] ${msg.text()}`));
   });
-  page.on('pageerror', err => consoleErrors.push(`[pageerror] ${err.message}`));
+  page.on('pageerror', err => consoleErrors.push(maskLogText(`[pageerror] ${err.message}`)));
 
   const response = await page.goto(path, { waitUntil: 'domcontentloaded' });
   expect(response, `Navigation to ${path} returned no response`).not.toBeNull();

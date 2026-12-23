@@ -115,6 +115,7 @@ const firstObsDemoTryCta = onb.first_obs_demo_try_cta ?? 'Try it yourself \u2192
 const presetOpen = onb.preset_open_scientist ?? 'Open scientist';
 const presetResearcher = onb.preset_researcher_recommended ?? 'Researcher (recommended)';
 const presetPrivate = onb.preset_private_observer ?? 'Private observer';
+const presetDesc = tr.privacy_presets.desc;
 ---
 
 <!--
@@ -139,6 +140,10 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   data-label-preset-open={presetOpen}
   data-label-preset-researcher={presetResearcher}
   data-label-preset-private={presetPrivate}
+  data-desc-preset-open={presetDesc.open_scientist}
+  data-desc-preset-researcher={presetDesc.researcher}
+  data-desc-preset-private={presetDesc.private_observer}
+  data-label-preset-keep={tr.privacy_presets.keep_current}
   data-step-count="7"
   data-label-first-obs-demo-cascade={firstObsDemoCascadeLabel}
   data-label-first-obs-demo-plantnet={firstObsDemoPlantnet}
@@ -226,8 +231,9 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       </div>
     )}
 
-    <!-- Navigation footer -->
-    <div class="mt-5 flex items-center justify-between gap-2">
+    <!-- Navigation footer. Below sm the dots take their own row, so Skip,
+         Back and Next fit a 320 px phone in either language. -->
+    <div class="mt-5 flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
       <button
         id="onb-skip"
         type="button"
@@ -236,7 +242,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
 
       <div
         id="onb-dots"
-        class="flex items-center gap-1.5"
+        class="order-first flex w-full items-center justify-center gap-1.5 sm:order-none sm:w-auto"
         role="group"
         aria-label="Tour progress"
       >
@@ -249,7 +255,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
         <span class="onb-dot w-2 h-2 rounded-full" data-i="6"></span>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="ml-auto flex shrink-0 items-center gap-2">
         <button
           id="onb-back"
           type="button"
@@ -456,7 +462,7 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
     try { localStorage.setItem(SEEN_KEY, SEEN_VAL); } catch { /* noop */ }
   }
 
-  // Guards: persistPreset() calls persistOnboardingDone() when the user
+  // Guards: a saved privacy pick calls persistOnboardingDone() when the user
   // picks a preset (they may close the modal before reaching the last step).
   // hide() ALSO calls it when the modal actually closes. Both paths are safe
   // because the UPDATE is idempotent — writing now() twice is a no-op effect.
@@ -559,96 +565,51 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   }
 
   const PRESET_KEYS = ['open_scientist', 'researcher', 'private_observer'] as const;
-  const PRESET_DEFS: Record<typeof PRESET_KEYS[number], Record<string, 'public' | 'signed_in' | 'private'>> = {
-    open_scientist: {
-      profile: 'public', real_name: 'public', bio: 'public', location: 'public',
-      stats_counts: 'public', observation_map: 'public', calendar_heatmap: 'public',
-      taxonomic_donut: 'public', top_species: 'public', streak: 'public',
-      badges: 'public', activity_feed: 'public', validation_rep: 'public',
-      obs_list: 'public', watchlist: 'private', goals: 'private',
-      karma_total: 'public', expertise: 'public', pokedex: 'public',
-    },
-    researcher: {
-      profile: 'public', real_name: 'signed_in', bio: 'public', location: 'signed_in',
-      stats_counts: 'public', observation_map: 'public', calendar_heatmap: 'public',
-      taxonomic_donut: 'public', top_species: 'public', streak: 'signed_in',
-      badges: 'public', activity_feed: 'signed_in', validation_rep: 'public',
-      obs_list: 'public', watchlist: 'private', goals: 'private',
-      karma_total: 'public', expertise: 'public', pokedex: 'public',
-    },
-    private_observer: {
-      profile: 'signed_in', real_name: 'private', bio: 'private', location: 'private',
-      stats_counts: 'private', observation_map: 'private', calendar_heatmap: 'private',
-      taxonomic_donut: 'private', top_species: 'private', streak: 'private',
-      badges: 'private', activity_feed: 'private', validation_rep: 'private',
-      obs_list: 'private', watchlist: 'private', goals: 'private',
-      karma_total: 'private', expertise: 'private', pokedex: 'private',
-    },
-  };
   const PRESET_LABELS = {
     open_scientist:   dialog.dataset.labelPresetOpen       ?? 'Open scientist',
     researcher:       dialog.dataset.labelPresetResearcher ?? 'Researcher (recommended)',
     private_observer: dialog.dataset.labelPresetPrivate    ?? 'Private observer',
   } as const;
-  const PRIVACY_PRESET_KEY = 'rastrum.onboarding.privacyPreset';
-  let chosenPreset: typeof PRESET_KEYS[number] = 'researcher';
-
-  async function persistPreset(preset: typeof PRESET_KEYS[number]): Promise<void> {
-    chosenPreset = preset;
-    try { localStorage.setItem(PRIVACY_PRESET_KEY, preset); } catch { /* noop */ }
-    let sb;
-    try { sb = getSupabase(); } catch { return; }
-    try {
-      // Warm the session before PATCH (#1155 pattern).
-      const session = await getCachedSession();
-      if (!session) return;
-      const { error } = await sb.from('users').update({ profile_privacy: PRESET_DEFS[preset] }).eq('id', session.user.id);
-      // The person chose who sees their profile: if that wasn't saved, say so.
-      if (error) {
-        logLoadFailure('onboarding privacy preset', error);
-        showToast({ message: dialog.dataset.labelActionError ?? '', variant: 'error' });
-        return;
-      }
-      invalidateMyProfile();
-      persistOnboardingDone().catch(() => { /* env not configured */ });
-    } catch { /* env not configured / column missing — fail closed */ }
-  }
-
-  function setPresetButtonActive(btn: HTMLButtonElement, active: boolean): void {
-    btn.classList.toggle('border-emerald-600', active);
-    btn.classList.toggle('bg-emerald-50', active);
-    btn.classList.toggle('dark:bg-emerald-900/30', active);
-    btn.classList.toggle('text-emerald-900', active);
-    btn.classList.toggle('dark:text-emerald-100', active);
-    btn.classList.toggle('ring-2', active);
-    btn.classList.toggle('ring-emerald-500', active);
-    btn.classList.toggle('border-zinc-300', !active);
-    btn.classList.toggle('dark:border-zinc-700', !active);
-    btn.classList.toggle('text-zinc-700', !active);
-    btn.classList.toggle('dark:text-zinc-300', !active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-  }
+  // Who sees what under each preset, shown before choosing.
+  const PRESET_DESCS = {
+    open_scientist:   dialog.dataset.descPresetOpen       ?? '',
+    researcher:       dialog.dataset.descPresetResearcher ?? '',
+    private_observer: dialog.dataset.descPresetPrivate    ?? '',
+  } as const;
+  type PresetKey = typeof PRESET_KEYS[number];
+  // The step only writes a choice the person makes. Reading what the
+  // account has, saving (one save after another) and the rules live in
+  // onboarding-privacy.ts, loaded with the step.
+  let tappedPreset: PresetKey | null = null;
+  const privacy = () => import('../lib/onboarding-privacy');
+  let privacyMod: Awaited<ReturnType<typeof privacy>> | null = null;
+  const saveOpts = { error: dialog.dataset.labelActionError ?? '', done: persistOnboardingDone };
+  // The module itself didn't load: the pick isn't saved either, so say so.
+  const saveFailed = (err: unknown) => {
+    logLoadFailure('onboarding privacy preset', err);
+    showToast({ message: saveOpts.error, variant: 'error' });
+  };
 
   function renderPresetButtons(container: HTMLElement): void {
     container.innerHTML = '';
     const wrap = document.createElement('div');
     wrap.className = 'mt-3 flex flex-col gap-1.5';
-    // Hydrate any prior choice from localStorage (replay-tour case) so the
-    // researcher default doesn't silently overwrite a user's earlier pick.
-    try {
-      const stored = localStorage.getItem(PRIVACY_PRESET_KEY);
-      if (stored === 'open_scientist' || stored === 'researcher' || stored === 'private_observer') {
-        chosenPreset = stored;
-      }
-    } catch { /* noop */ }
     for (const key of PRESET_KEYS) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.preset = key;
-      btn.className = 'text-left text-xs px-3 py-2 rounded-md border transition-colors flex items-center justify-between gap-2';
+      btn.className = 'text-left text-xs px-3 py-2 rounded-md border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 transition-colors flex items-center justify-between gap-2';
+      btn.setAttribute('aria-pressed', 'false');
+      const text = document.createElement('span');
+      text.className = 'flex flex-col';
       const labelSpan = document.createElement('span');
       labelSpan.textContent = PRESET_LABELS[key];
-      btn.appendChild(labelSpan);
+      const descSpan = document.createElement('span');
+      descSpan.dataset.presetDesc = '';
+      descSpan.className = 'mt-0.5 text-[11px] leading-snug font-normal text-zinc-600 dark:text-zinc-300';
+      descSpan.textContent = PRESET_DESCS[key];
+      text.append(labelSpan, descSpan);
+      btn.appendChild(text);
       // The recommended pick wears a check mark even when it isn't the
       // *selected* one, so the affordance reads "this is the suggested
       // default" without ambiguity.
@@ -659,28 +620,26 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
         check.className = 'text-emerald-700 dark:text-emerald-400 font-bold';
         btn.appendChild(check);
       }
-      setPresetButtonActive(btn, key === chosenPreset);
       btn.addEventListener('click', () => {
-        wrap.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((b) => {
-          setPresetButtonActive(b, b === btn);
-        });
-        // Persist immediately to localStorage so the user's pick survives
-        // the rest of the tour (and a "Next" click on this step takes the
-        // chosen preset, not the silent default).
-        try { localStorage.setItem(PRIVACY_PRESET_KEY, key); } catch { /* noop */ }
-        persistPreset(key).catch(() => { /* env not configured */ });
+        tappedPreset = key;
+        privacyMod?.paintPrivacyStep(wrap, key);
+        void privacy().then((m) => m.pickPreset(key, saveOpts)).catch(saveFailed);
       });
       wrap.appendChild(btn);
     }
-    // Mirror the auto-default into localStorage so a user who clicks Next
-    // without touching the buttons still ends up with the researcher pick
-    // recorded — matching the visual "pre-selected" affordance.
-    try {
-      if (!localStorage.getItem(PRIVACY_PRESET_KEY)) {
-        localStorage.setItem(PRIVACY_PRESET_KEY, chosenPreset);
-      }
-    } catch { /* noop */ }
+    const keep = document.createElement('p');
+    keep.dataset.presetKeep = '';
+    keep.className = 'hidden mt-1 text-[11px] text-zinc-600 dark:text-zinc-300';
+    keep.textContent = dialog.dataset.labelPresetKeep ?? '';
+    wrap.appendChild(keep);
     container.appendChild(wrap);
+
+    void privacy().then(async (m) => {
+      privacyMod = m;
+      m.paintPrivacyStep(wrap, tappedPreset);
+      await m.readSavedPrivacy();
+      if (wrap.isConnected) m.paintPrivacyStep(wrap, tappedPreset);
+    }).catch(() => { /* a tap still saves its pick */ });
   }
 
   function clearPresetButtons(container: HTMLElement): void {
@@ -857,12 +816,14 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   }
 
   nextBtn.addEventListener('click', () => {
-    // Leaving the privacy_preset step: take the chosen (or default
-    // researcher) preset as a confirmed pick so the DB matches what the
-    // user saw highlighted on the card. persistPreset() is idempotent.
+    // Leaving the privacy step: a tapped pick that didn't save is tried
+    // again; without a pick, only an account still on the database default
+    // takes the highlighted recommendation. A matrix the person set is
+    // never written over.
     const leavingStep = STEPS[current];
     if (leavingStep?.kind === 'privacy_preset') {
-      persistPreset(chosenPreset).catch(() => { /* env not configured */ });
+      void privacy().then((m) => m.leavePrivacyStep(tappedPreset, saveOpts))
+        .catch(() => { /* no module: a tap already said it wasn't saved */ });
     }
     if (current === 0) { go(1); return; }
     if (current >= TOTAL - 1) { hide(); return; }
@@ -930,9 +891,9 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   window.addEventListener('rastrum:replay-onboarding', () => {
     try {
       localStorage.removeItem(SEEN_KEY);
-      localStorage.removeItem(PRIVACY_PRESET_KEY);
     } catch { /* noop */ }
-    chosenPreset = 'researcher';
+    tappedPreset = null;
+    privacyMod?.resetSavedPrivacy();
     show();
   });
 

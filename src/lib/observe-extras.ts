@@ -67,3 +67,9 @@ export async function showPhotoPraise(
   el.textContent = label;
   el.classList.remove('hidden');
 }
+
+/** Everything Observe does when its photos change: praise and the repeat check. */
+export function onPhotos(files?: ReadonlyArray<{ kind: string; file: File }>): void {
+  void showPhotoPraise(files);
+  void import('./observe-duplicate').then((m) => m.checkDuplicatePhoto(files)).catch(() => {});
+}

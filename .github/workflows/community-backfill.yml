@@ -75,13 +75,16 @@ jobs:
           body="${response%$'\n'*}"
           status="${response##*$'\n'}"
 
-          echo "::group::Response"
+          # Codes and counts only: the body is never printed (Actions logs
+          # of this repository are public; the function keeps messages in
+          # function_errors).
           echo "HTTP $status"
-          echo "$body"
-          echo "::endgroup::"
+          code=$(echo "$body" | grep -oE '"error"[[:space:]]*:[[:space:]]*"[a-z_]{1,40}"' | grep -oE '"[a-z_]+"$' | tr -d '"' || true)
+          views=$(echo "$body" | grep -oE '"mv_[a-z_]{1,60}"[[:space:]]*:[[:space:]]*"(ok|error)"' | tr -d '" ' | tr '\n' ' ' || true)
+          [ -n "$views" ] && echo "materialized views: $views"
 
           if [ "$status" != "200" ]; then
-            echo "::error::Edge Function returned HTTP $status"
+            echo "::error::Edge Function returned HTTP $status${code:+ ($code)}"
             exit 1
           fi
 

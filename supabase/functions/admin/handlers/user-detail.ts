@@ -23,6 +23,13 @@ export interface UserDetailResult {
   }>;
 }
 
+/** What the audit row records about a read: the fields read, never their
+ *  values (the values go back to the caller only, in `result`). */
+export const USER_DETAIL_FIELDS_READ = [
+  'email', 'email_confirmed_at', 'created_at', 'last_sign_in_at',
+  'identities.provider', 'identities.email', 'identities.created_at', 'identities.last_sign_in_at',
+] as const;
+
 export const userDetailHandler: ActionHandler<Payload> = {
   op: 'user_pii_read',
   requiredRole: 'moderator',
@@ -39,7 +46,7 @@ export const userDetailHandler: ActionHandler<Payload> = {
       const found = (data?.users ?? []).find(
         u => u.email?.toLowerCase() === payload.email!.toLowerCase(),
       );
-      if (!found) throw new Error(`No user found with email ${payload.email}`);
+      if (!found) throw new Error('No user found with that email');
       userId = found.id;
     }
 
@@ -65,7 +72,7 @@ export const userDetailHandler: ActionHandler<Payload> = {
 
     return {
       before: null,
-      after:  result,
+      after:  { fields_read: [...USER_DETAIL_FIELDS_READ], identities: result.identities.length },
       target: { type: 'user', id: u.id },
       result,
     };

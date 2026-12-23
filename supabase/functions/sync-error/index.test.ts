@@ -153,6 +153,22 @@ Deno.test('sync-error: body over the cap → 413 before anything is touched', as
   assert(pulled < 10, `read ${pulled} chunks`);
 });
 
+Deno.test('sync-error: a connection that drops mid-body → 400, not a thrown 500', async () => {
+  const f = fresh();
+  let sent = false;
+  const dropped = new ReadableStream<Uint8Array>({
+    pull(c) {
+      if (sent) { c.error(new TypeError('error reading a body from connection')); return; }
+      sent = true;
+      c.enqueue(new TextEncoder().encode('{"error_mess'));
+    },
+  });
+  const r = await post(f, dropped);
+  assertEquals(r.status, 400);
+  assertEquals(r.json, { error: 'body_unreadable' });
+  assertEquals(f.rateInserts.length + stored(f).length, 0);
+});
+
 Deno.test('sync-error: invalid JSON and schema violations → 400 without echo', async () => {
   const cases: Array<[unknown, string]> = [
     [[], 'invalid_body'],
