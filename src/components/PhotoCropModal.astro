@@ -33,7 +33,9 @@ const obs = (tr as unknown as { observe: Record<string, string> }).observe;
   aria-labelledby="rastrum-crop-title"
   data-lang={lang}
 >
-  <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-zinc-900 ring-1 ring-zinc-200 dark:ring-zinc-800 shadow-2xl overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
+  <!-- max-h-full + overflow-y-auto: on a short screen (a 720 px laptop) the
+       buttons scroll into reach instead of sitting below the window. -->
+  <div class="w-full max-w-lg max-h-full overflow-y-auto rounded-2xl bg-white dark:bg-zinc-900 ring-1 ring-zinc-200 dark:ring-zinc-800 shadow-2xl animate-in fade-in slide-in-from-bottom-4 duration-200">
     <header class="px-5 py-4 border-b border-zinc-100 dark:border-zinc-800">
       <h2 id="rastrum-crop-title" class="text-base font-semibold text-zinc-900 dark:text-zinc-100">
         {obs.crop_title}
