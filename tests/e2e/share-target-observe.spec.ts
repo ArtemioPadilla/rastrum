@@ -73,6 +73,31 @@ test.describe('English', () => {
     }
   });
 
+  test('chat\'s "Save as observation": the photo is in the form and the species is offered, not taken', async ({ page, context }) => {
+    const site = await serveDist();
+    await context.route((url) => url.origin !== site.origin, (route) => route.abort());
+    await dismissConsent(page);
+    try {
+      await page.goto(`${site.origin}/en/chat/`);
+      const photo = (await jpeg(page)).toString('base64');
+      // What handOffToObserve leaves behind before it navigates.
+      await page.evaluate(async ([name, b64]) => {
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const cache = await caches.open(name);
+        await cache.put('/share-target-stash/0', new Response(new Blob([bytes], { type: 'image/jpeg' }), {
+          headers: { 'Content-Type': 'image/jpeg', 'X-Rastrum-File-Name': 'chat-photo.jpeg' },
+        }));
+        await cache.put('/share-target-stash/meta', new Response(JSON.stringify({ v: 1, at: Date.now(), n: 1 })));
+      }, [CACHE, photo] as const);
+      await page.goto(`${site.origin}/en/observe/?species=Puma%20concolor&name=Puma`);
+      await expect(page.locator('#dz-previews img[alt="chat-photo.jpeg"]')).toBeVisible();
+      await expect(page.locator('#obs2-suggested-banner')).toContainText('Puma');
+      await expect(page.locator('#obs2-taxon-input')).not.toHaveValue('Puma concolor');
+    } finally {
+      await site.close();
+    }
+  });
+
   test('a stash left from another day is dropped, not put in the form', async ({ page, context }) => {
     const site = await serveDist();
     await context.route((url) => url.origin !== site.origin, (route) => route.abort());

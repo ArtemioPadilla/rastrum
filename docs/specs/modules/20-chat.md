@@ -149,13 +149,14 @@ observations agree on the quality bar.
    `<dialog>` if not cached) and finally Claude Haiku BYO. Audio with no
    confident match has no fallback — the page surfaces the cascade's
    alternates instead.
-6. **Save handoff.** The "Save as observation" button writes a
-   `PendingObservation` JSON blob to
-   `sessionStorage[rastrum.pendingObservation]` and navigates to
-   `/observe`. The form picks up the blob URL, MIME, top species,
-   confidence and pre-fills its fields. See
-   `src/lib/chat-attachment-helpers.ts → buildPendingObservation /
-   parsePendingObservation`.
+6. **Save handoff.** The "Save as observation" button stashes the
+   attachment in Cache Storage and opens `/observe/?species=…&name=…`.
+   Observe takes the file in like a picked one and offers the species as a
+   suggestion it asks about before saving it as the person's own ID; the
+   stash is cleared once the observation is saved. Photos shared from
+   another app arrive the same way (`public/sw.js`). See
+   `src/lib/chat-attachment-helpers.ts → handOffToObserve` and
+   `src/lib/observe-handoff.ts`.
 
 ---
 
@@ -164,8 +165,8 @@ observations agree on the quality bar.
 | File | Purpose |
 |---|---|
 | `src/components/ChatView.astro` | UI shell, composer, conversation log, inline scripts. ~925 lines. |
-| `src/lib/chat-attachment-helpers.ts` | Pure helpers: prompt builders, `PENDING_OBSERVATION_KEY`, `pluginIdToObservationSource`. Side-effect free for unit tests. |
-| `src/lib/chat-attachment-helpers.test.ts` | Vitest coverage for both prompt builders and the pending-observation round-trip. |
+| `src/lib/chat-attachment-helpers.ts` | Prompt builders, suggestion chips and `handOffToObserve`. |
+| `src/lib/chat-attachment-helpers.test.ts` | Vitest coverage for both prompt builders, the chips and the handoff to Observe. |
 | `src/pages/{en,es}/chat.astro` | Locale-paired entry points; both render `<ChatView lang />`. |
 | `src/lib/identifiers/cascade.ts` | The cascade engine the page calls. |
 | `src/lib/local-ai.ts` | `loadTextEngine` (Llama) + `loadVisionEngine` (Phi-vision) + cache helpers. |
@@ -217,11 +218,9 @@ server-side chat with pgvector RAG; that is a separate spec.
     alternates filtering, locale-aware language hint, common-name
     selection, confidence "below 40%" guard.
   - `buildVisionFallbackPrompt` — locale + user text inclusion.
-  - `buildPendingObservation` / `parsePendingObservation` — round-trip
-    through JSON, defensive parsing of malformed blobs, kind enum
-    enforcement.
-  - `pluginIdToObservationSource` — every plugin id maps to a valid
-    `IDSource` value.
+  - `handOffToObserve` — the attachment is stashed for Observe, the
+    species goes as a suggestion, and Observe still opens if the file
+    cannot be read.
 
 The browser-side surface (mic capture, dialog, streaming Llama tokens)
 is intentionally not unit-tested. Light Playwright smoke coverage in

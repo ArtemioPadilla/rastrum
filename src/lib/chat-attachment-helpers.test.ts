@@ -1,14 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   buildCascadeInterpretationPrompt,
   buildVisionFallbackPrompt,
-  buildPendingObservation,
   buildChatSuggestions,
-  parsePendingObservation,
-  pluginIdToObservationSource,
-  PENDING_OBSERVATION_KEY,
+  handOffToObserve,
   type CascadeCandidate,
 } from './chat-attachment-helpers';
+import { readHandoff } from './observe-handoff';
+import { FakeCacheStorage } from '../../tests/helpers/sw-harness';
 
 const photoTopMatch: CascadeCandidate = {
   scientific_name: 'Quetzalus mocinno',
@@ -114,77 +113,39 @@ describe('chat-attachment-helpers · vision fallback prompt', () => {
   });
 });
 
-describe('chat-attachment-helpers · pending observation handoff', () => {
-  it('round-trips a typical photo payload', () => {
-    const payload = {
-      blob_url: 'blob:https://rastrum.org/abcd-1234',
-      mime_type: 'image/jpeg',
-      scientific_name: 'Quetzalus mocinno',
-      confidence: 0.82,
-      source: 'plantnet',
-      common_name: 'Quetzal',
-      kind: 'photo' as const,
-    };
-    const raw = buildPendingObservation(payload);
-    const back = parsePendingObservation(raw);
-    expect(back).toEqual(payload);
+describe('chat-attachment-helpers · Save as observation', () => {
+  const realCaches = (globalThis as { caches?: unknown }).caches;
+  beforeEach(() => {
+    (globalThis as { caches?: unknown }).caches = new FakeCacheStorage();
+    vi.stubGlobal('fetch', async () => new Response(new Blob(['jpeg-bytes'], { type: 'image/jpeg' })));
+  });
+  afterEach(() => {
+    (globalThis as { caches?: unknown }).caches = realCaches;
+    vi.unstubAllGlobals();
   });
 
-  it('round-trips an audio payload', () => {
-    const payload = {
-      blob_url: 'blob:https://rastrum.org/feed-feed',
-      mime_type: 'audio/webm',
-      scientific_name: 'Trogon caligatus',
-      confidence: 0.65,
-      source: 'birdnet_lite',
-      common_name: null,
-      kind: 'audio' as const,
-    };
-    const raw = buildPendingObservation(payload);
-    expect(parsePendingObservation(raw)).toEqual(payload);
+  it('stashes the photo for Observe and passes the species as a suggestion', async () => {
+    const href = await handOffToObserve({
+      blobUrl: 'blob:https://rastrum.org/abcd', mime: 'image/jpeg', kind: 'photo',
+      scientificName: 'Pharomachrus mocinno', commonName: 'Quetzal', observePath: '/es/observar/',
+    });
+    expect(href).toBe('/es/observar/?species=Pharomachrus+mocinno&name=Quetzal');
+    const h = await readHandoff();
+    expect(h?.files.map((f) => [f.name, f.type])).toEqual([['chat-photo.jpeg', 'image/jpeg']]);
   });
 
-  it('returns null for malformed json / missing fields / wrong kind', () => {
-    expect(parsePendingObservation(null)).toBeNull();
-    expect(parsePendingObservation('')).toBeNull();
-    expect(parsePendingObservation('{not json')).toBeNull();
-    expect(parsePendingObservation('{}')).toBeNull();
-    expect(parsePendingObservation(JSON.stringify({ blob_url: 'x', kind: 'video' }))).toBeNull();
-    expect(parsePendingObservation(JSON.stringify({ blob_url: '', kind: 'photo' }))).toBeNull();
+  it('with no species, just Observe; a sound keeps its type', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new Blob(['ogg'], { type: 'audio/webm' })));
+    const href = await handOffToObserve({ blobUrl: 'blob:x', mime: 'audio/webm;codecs=opus', kind: 'audio', observePath: '/en/observe/' });
+    expect(href).toBe('/en/observe/');
+    expect((await readHandoff())?.files[0]).toMatchObject({ name: 'chat-audio.webm', type: 'audio/webm;codecs=opus' });
   });
 
-  it('coerces missing optional fields to safe defaults', () => {
-    const raw = JSON.stringify({ blob_url: 'blob:foo', kind: 'photo' });
-    const v = parsePendingObservation(raw);
-    expect(v).not.toBeNull();
-    expect(v!.scientific_name).toBe('');
-    expect(v!.confidence).toBe(0);
-    expect(v!.source).toBe('human');
-    expect(v!.common_name).toBeNull();
-    expect(v!.mime_type).toBe('application/octet-stream');
-  });
-
-  it('exposes a stable storage key', () => {
-    expect(PENDING_OBSERVATION_KEY).toBe('rastrum.pendingObservation');
-  });
-});
-
-describe('chat-attachment-helpers · plugin id → IDSource', () => {
-  it('preserves direct equivalents', () => {
-    expect(pluginIdToObservationSource('plantnet')).toBe('plantnet');
-    expect(pluginIdToObservationSource('claude_haiku')).toBe('claude_haiku');
-    expect(pluginIdToObservationSource('claude_sonnet')).toBe('claude_sonnet');
-  });
-
-  it('collapses on-device plugins to onnx_offline', () => {
-    expect(pluginIdToObservationSource('webllm_phi35_vision')).toBe('onnx_offline');
-    expect(pluginIdToObservationSource('birdnet_lite')).toBe('onnx_offline');
-    expect(pluginIdToObservationSource('onnx_efficientnet_lite0')).toBe('onnx_offline');
-  });
-
-  it('falls back to human for unknown plugins', () => {
-    expect(pluginIdToObservationSource('made_up_plugin')).toBe('human');
-    expect(pluginIdToObservationSource('')).toBe('human');
+  it('if the file cannot be read, Observe still opens with the suggestion', async () => {
+    vi.stubGlobal('fetch', async () => { throw new TypeError('revoked'); });
+    const href = await handOffToObserve({ blobUrl: 'blob:gone', mime: 'image/jpeg', kind: 'photo', scientificName: 'Puma concolor', observePath: '/en/observe/' });
+    expect(href).toBe('/en/observe/?species=Puma+concolor');
+    expect(await readHandoff()).toBeNull();
   });
 });
 

@@ -6,13 +6,11 @@
  *     Llama-3.2-1B after the identifier cascade returns a structured result.
  *   - `buildVisionFallbackPrompt(...)` — for the Claude Haiku vision-LLM
  *     fallback when the cascade fails.
- *   - `buildPendingObservation(...)` / `parsePendingObservation(...)` — the
- *     payload contract between the chat page and the observe form, stored
- *     in sessionStorage under `PENDING_OBSERVATION_KEY`.
+ *   - `handOffToObserve(...)` — "Save as observation": the attachment goes
+ *     where Observe takes it in (observe-handoff.ts).
  */
 import type { Locale } from './local-ai-helpers';
-
-export const PENDING_OBSERVATION_KEY = 'rastrum.pendingObservation';
+import { stashHandoff } from './observe-handoff';
 
 export type AttachmentKind = 'photo' | 'audio';
 
@@ -177,70 +175,35 @@ export function buildChatSuggestions(ctx: SuggestionContext): ChatSuggestion[] {
 
 // ───────────────────────── Observe-page handoff ─────────────────────────
 
-/** Payload stored in sessionStorage under `PENDING_OBSERVATION_KEY`. */
-export interface PendingObservation {
-  /** Object URL or data URL the observe form fetches into a Blob. */
-  blob_url: string;
-  /** MIME type of the attachment (e.g. 'image/jpeg', 'audio/webm'). */
-  mime_type: string;
-  /** Best identification from the cascade. May be empty if cascade failed. */
-  scientific_name: string;
-  confidence: number;
-  source: string;
-  common_name: string | null;
+export interface ObserveHandoff {
+  /** The attachment's object URL, alive for as long as the chat page is. */
+  blobUrl: string;
+  mime: string;
   kind: AttachmentKind;
-}
-
-export function buildPendingObservation(p: PendingObservation): string {
-  return JSON.stringify(p);
-}
-
-export function parsePendingObservation(raw: string | null | undefined): PendingObservation | null {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw) as Partial<PendingObservation>;
-    if (!v || typeof v !== 'object') return null;
-    if (typeof v.blob_url !== 'string' || v.blob_url.trim() === '') return null;
-    if (v.kind !== 'photo' && v.kind !== 'audio') return null;
-    return {
-      blob_url: v.blob_url,
-      mime_type: typeof v.mime_type === 'string' ? v.mime_type : 'application/octet-stream',
-      scientific_name: typeof v.scientific_name === 'string' ? v.scientific_name : '',
-      confidence: typeof v.confidence === 'number' ? v.confidence : 0,
-      source: typeof v.source === 'string' ? v.source : 'human',
-      common_name: typeof v.common_name === 'string' ? v.common_name : null,
-      kind: v.kind,
-    };
-  } catch {
-    return null;
-  }
+  scientificName?: string | null;
+  commonName?: string | null;
+  /** Observe's path in the page's language, e.g. '/es/observar/'. */
+  observePath: string;
 }
 
 /**
- * Map a cascade plugin id to the `Observation['identification']['source']`
- * union accepted by the observe form / database (`IDSource` in types.ts).
- * Falls back to 'human' so unknown plugins still satisfy the type contract.
- *
- * Plugins that don't have a dedicated IDSource value (BirdNET-Lite,
- * Phi-3.5-vision, ONNX-base) collapse to the closest equivalent. The chat
- * page handoff uses this only as a default — the user can still edit the
- * field on the observe form before saving.
+ * Chat's "Save as observation". The attachment is stashed for Observe, which
+ * takes it in like a picked file; the species goes as `?species=&name=`, a
+ * suggestion Observe asks about before saving it as the person's own ID
+ * (observe-species-param.ts), so a machine guess is never saved as theirs.
+ * Returns where to go. If the file cannot be stashed, Observe still opens
+ * with the suggestion.
  */
-export function pluginIdToObservationSource(pluginId: string):
-  | 'plantnet' | 'claude_haiku' | 'claude_sonnet' | 'onnx_offline' | 'human' {
-  switch (pluginId) {
-    case 'plantnet':
-      return 'plantnet';
-    case 'claude_haiku':
-      return 'claude_haiku';
-    case 'claude_sonnet':
-      return 'claude_sonnet';
-    case 'webllm_phi35_vision':
-    case 'onnx_gemma4_vision':
-    case 'onnx_efficientnet_lite0':
-    case 'birdnet_lite':
-      return 'onnx_offline';
-    default:
-      return 'human';
-  }
+export async function handOffToObserve(o: ObserveHandoff): Promise<string> {
+  try {
+    const blob = await (await fetch(o.blobUrl)).blob();
+    const type = o.mime || blob.type;
+    const ext = (type.split('/')[1] ?? '').split(/[;+]/)[0] || (o.kind === 'audio' ? 'webm' : 'jpg');
+    await stashHandoff([new File([blob], `chat-${o.kind}.${ext}`, { type })]);
+  } catch { /* the suggestion still goes */ }
+  const sci = (o.scientificName ?? '').trim();
+  if (!sci) return o.observePath;
+  const q = new URLSearchParams({ species: sci });
+  if (o.commonName?.trim()) q.set('name', o.commonName.trim());
+  return `${o.observePath}?${q}`;
 }
