@@ -45,3 +45,11 @@ describe('smoke-model-assets.sh', () => {
     expect(out).not.toMatch(/127\.0\.0\.1|curl:/);
   });
 });
+
+describe('karma-audit.yml', () => {
+  it('prints counts and totals, no member ids or id prefixes', () => {
+    const wf = read('.github/workflows/karma-audit.yml');
+    expect(wf).not.toMatch(/\bid::text|left\(\s*id\b|\bAS id_prefix\b/i);
+    expect(wf).toMatch(/top5_karma/);
+  });
+});
