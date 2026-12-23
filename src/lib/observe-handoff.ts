@@ -106,18 +106,25 @@ export async function readHandoff(now = Date.now()): Promise<Handoff | null> {
     else unusable.push(name);
   }
   if (!files.length && !unusable.length) { await clearHandoff(); return null; }
-  if (!meta.d) await writeMeta(cache, { ...meta, d: 1 });
   return { files, unusable, more: Math.max(0, Math.floor(meta.more ?? 0)), offered: meta.d === 1 };
+}
+
+/** Records that the waiting files have been put in the form once. */
+async function markOffered(): Promise<void> {
+  const cache = await caches.open(HANDOFF_CACHE);
+  const raw = await (await cache.match(`${STASH}/meta`))?.json().catch(() => null);
+  const meta = parseMeta(raw, Date.now());
+  if (meta && meta !== 'stale') await writeMeta(cache, { ...meta, d: 1 });
 }
 
 /**
  * Observe's side: put what is waiting into the form as if it had been picked
  * (`rastrum:files-dropped`, so previews, praise, the repeat check and the
  * pipeline all run), say in words what it could not take, and clear the stash
- * when the observation is saved (`rastrum:obs-saved`). Until then a reload
- * brings the files back: the first time by themselves, later behind an
- * Add / Discard banner, so a share left unsaved is not identified again on
- * every visit.
+ * when the observation holding them is saved (`rastrum:obs-saved` after
+ * they went in). Until then a reload brings the files back: the first time by
+ * themselves, later behind an Add / Discard banner, so a share left unsaved is
+ * not identified again on every visit, and saving something else leaves it.
  */
 export async function deliverHandoff(doc: Document = document): Promise<Handoff | null> {
   const h = await readHandoff();
@@ -131,18 +138,21 @@ export async function deliverHandoff(doc: Document = document): Promise<Handoff 
     note.classList.remove('hidden');
   }
   if (!h.files.length) { await clearHandoff(); return h; }
-  // However the files reach the form (here, the resume banner, a new pick),
-  // the next save ends the share.
-  doc.addEventListener('rastrum:obs-saved', () => { void clearHandoff().catch(() => {}); }, { once: true });
-  const take = () => doc.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: h.files } }));
+  const take = () => {
+    doc.addEventListener('rastrum:obs-saved', () => { void clearHandoff().catch(() => {}); }, { once: true });
+    doc.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: h.files } }));
+  };
   const waiting = doc.getElementById('obs2-handoff-waiting');
-  if (!h.offered || !waiting) { take(); return h; }
+  if (!h.offered || !waiting) { take(); await markOffered().catch(() => {}); return h; }
   // The resume banner would offer the same share without its files (a reload
-  // drops them): this banner has them, so it alone is shown.
+  // drops them): this banner has them, so it alone is shown. The flag stops
+  // the resume code from showing it if it answers after this.
   const latest = await import('./pipeline-engine').then((m) => m.loadPipelineState('__latest__')).catch(() => null);
   const names = (xs: string[]) => [...xs].sort().join('\n');
-  if (latest && names(latest.files.map((f) => (f as { fileName?: string }).fileName ?? f.file?.name ?? '')) === names(h.files.map((f) => f.name))) {
-    doc.getElementById('obs2-resume-banner')?.classList.add('hidden');
+  const resume = doc.getElementById('obs2-resume-banner');
+  if (resume && latest && names(latest.files.map((f) => (f as { fileName?: string }).fileName ?? f.file?.name ?? '')) === names(h.files.map((f) => f.name))) {
+    resume.dataset.handoff = '1';
+    resume.classList.add('hidden');
   }
   waiting.classList.remove('hidden');
   waiting.querySelector('[data-handoff="add"]')?.addEventListener('click', () => { waiting.classList.add('hidden'); take(); }, { once: true });

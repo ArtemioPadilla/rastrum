@@ -839,7 +839,8 @@ const idCard          = document.getElementById('obs2-id-card');
 (async () => {
   try {
     const db = await loadPipelineState('__latest__');
-    if (db && pipelineCanResume(db.status)) {
+    // data-handoff: the same share is offered with its files (observe-handoff.ts).
+    if (db && pipelineCanResume(db.status) && !resumeBanner?.dataset.handoff) {
       resumeBanner?.classList.remove('hidden');
       document.getElementById('obs2-resume-btn')?.addEventListener('click', () => {
         resumePipeline(db);

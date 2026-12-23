@@ -6,6 +6,8 @@
  * the same fake Cache Storage, so the layout they share cannot drift.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { loadServiceWorker, FakeCache, type SwHarness } from '../helpers/sw-harness';
 
 const latestPipeline = vi.hoisted(() => ({ value: null as null | { files: Array<{ fileName: string }> } }));
@@ -150,12 +152,25 @@ describe('Observe takes them in and clears the stash only once saved', () => {
     expect(dropped).toHaveBeenCalledTimes(1);
   });
 
-  it('offered again: saving the same files another way (the resume banner) still ends the share', async () => {
+  it('offered again and not taken: saving another observation leaves the share waiting', async () => {
     await share([['image', jpeg('a.jpg')]]);
     await deliverHandoff();
+    // Fresh page: what the first visit registered is gone.
+    const fresh = document.implementation.createHTMLDocument('');
+    fresh.body.innerHTML = '<div id="obs2-handoff-waiting" class="hidden"><button data-handoff="add"></button></div>';
+    await deliverHandoff(fresh);
+    fresh.dispatchEvent(new Event('rastrum:obs-saved'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(await stashKeys()).toHaveLength(2);
+  });
+
+  it('read but never put in the form (the page closed first): the next visit still adds it by itself', async () => {
+    await share([['image', jpeg('a.jpg')]]);
+    await readHandoff();
+    const dropped = vi.fn();
+    document.addEventListener('rastrum:files-dropped', dropped);
     await deliverHandoff();
-    document.dispatchEvent(new Event('rastrum:obs-saved'));
-    await vi.waitFor(async () => expect(await stashKeys()).toEqual([]));
+    expect(dropped).toHaveBeenCalledTimes(1);
   });
 
   it('offered again: the resume banner for the same share gives way to this one, another one stays', async () => {
@@ -168,6 +183,7 @@ describe('Observe takes them in and clears the stash only once saved', () => {
     latestPipeline.value = { files: [{ fileName: 'b.jpg' }, { fileName: 'a.jpg' }] };
     await deliverHandoff();
     expect(resume.classList.contains('hidden')).toBe(true);
+    expect(resume.dataset.handoff).toBe('1');
   });
 
   it('only unusable files: says so in words, puts nothing in the form, clears', async () => {
@@ -180,6 +196,13 @@ describe('Observe takes them in and clears the stash only once saved', () => {
     expect(note.textContent).toBe('Cannot use photos.zip.');
     expect(dropped).not.toHaveBeenCalled();
     expect(await stashKeys()).toEqual([]);
+  });
+});
+
+describe('Observe\'s own resume banner', () => {
+  it('does not show itself for a share the handoff banner is offering', () => {
+    const src = readFileSync(join(__dirname, '../../src/components/ObserveView2.astro'), 'utf8');
+    expect(src).toMatch(/if \(db && pipelineCanResume\(db\.status\) && !resumeBanner\?\.dataset\.handoff\) \{\s*resumeBanner\?\.classList\.remove\('hidden'\);/);
   });
 });
 
