@@ -465,6 +465,16 @@ describe('syncOutbox retries work that already reached the server', () => {
       expect(after.data.observedAt).toBe('2026-12-03T13:15:00.000Z');
     });
 
+    it('a stored photo that cannot be read holds back only its own row', async () => {
+      const stuck = await put('pending', 'old-gps.jpg');
+      const other = await queue();
+      vi.spyOn(NodeBlob.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('NotReadableError'));
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+      expect(sent(other)).toBeDefined();
+      expect(sent(stuck)).toBeUndefined();
+      expect((await db.observations.get(stuck))?.data.observedAtPending).toBe(true);
+    });
+
     it('while the reader cannot load, nothing goes out with the save time instead', async () => {
       vi.doMock('exifr', () => { throw new Error('chunk failed'); });
       await load();

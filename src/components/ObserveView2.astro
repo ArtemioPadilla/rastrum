@@ -458,6 +458,8 @@ let whenInvalid = false;
 let photoMetaPending: Promise<void> | null = null;
 // Save shows the "was it here?" question once before saving without a place.
 let askedAtSave = false;
+// The reader could not load for the current photos (not the same as "no date or place").
+let photoReadFailed = false;
 /** An old photo with no place, not yet answered: the status line belongs to the question. */
 const asking = () => !!photoMeta?.askWhere && !placeHere && location?.capturedFrom !== 'manual';
 let bestResult: { scientific_name: string; common_name_en: string | null; confidence: number; source: string } | null = null;
@@ -1352,7 +1354,8 @@ function applyLocation() {
   // The observer's explicit map pick is sovereign over the photo and a late GPS fix.
   if (location?.capturedFrom === 'manual') return;
   // Until the photos are read, a GPS fix waits: an old photo may have its own place.
-  if (!photoMeta) return;
+  // If the reader cannot load, the fix is shown (and saved, held for the sync to check).
+  if (!photoMeta) { if (photoReadFailed && liveFix) paintLocation(liveFix); return; }
   const ask = asking();
   const next: ObsLocation | null = photoMeta.place
     ? { ...photoMeta.place, capturedFrom: 'exif' }
@@ -1417,8 +1420,15 @@ function readWhenWhere(files: ReadonlyArray<PipelineFile>) {
     applyLocation();
   };
   askedAtSave = false;
+  photoReadFailed = false;
   if (!files.some((f) => f.kind === 'photo')) { photoMetaPending = null; return done(NO_META); }
-  photoMetaPending = whenWhere().then((m) => m.readFilesMeta(files)).then(done, () => done(NO_META));
+  // A reader that cannot load is not "no date or place": photoMeta stays
+  // null, so Save keeps the observation for the sync to read (observedAtPending).
+  photoMetaPending = whenWhere().then((m) => m.readFilesMeta(files)).then(done, () => {
+    if (run !== photoMetaRun) return;
+    photoReadFailed = true;
+    if (liveFix && !location) paintLocation(liveFix);
+  });
 }
 
 /** Waits up to `ms` for the photos' date and place; true when they were read. */
@@ -1704,6 +1714,8 @@ document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   liveFix = null;
   photoMeta = null;
   photoMetaRun++;
+  photoMetaPending = null;
+  photoReadFailed = false;
   placeHere = false;
   manualObservedAt = null;
   whenInvalid = false;

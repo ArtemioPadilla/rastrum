@@ -6,9 +6,14 @@
  */
 import { photoMetaFromExif, type PhotoMeta } from './photo-meta';
 
+/**
+ * A photo opened with no usable date or place gives nulls; a reader that
+ * cannot load (offline before it was cached, a stale chunk) rejects, so the
+ * caller can wait for it instead of taking "now and here" (photo-date-later.ts).
+ */
 export async function readPhotoMeta(file: Blob | ArrayBuffer, now: number = Date.now()): Promise<PhotoMeta> {
+  const { parse } = await import('exifr');
   try {
-    const { parse } = await import('exifr');
     const exif = await parse(file, { gps: true, tiff: true, exif: true, reviveValues: false }) as Record<string, unknown> | undefined;
     return photoMetaFromExif(exif, now);
   } catch {

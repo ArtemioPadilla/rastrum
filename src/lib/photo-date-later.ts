@@ -24,39 +24,45 @@ export async function readPhotosLater(record: ObservationRecord): Promise<{ rec:
   } catch {
     return { rec: record, read: false };
   }
-  const db = getDB();
-  const obs = record.data;
-  // "Old" and "in the future" are judged at the moment it was saved, not now.
-  const savedAt = Date.parse(obs.createdAt) || Date.now();
-  const order = new Map(obs.photos.map((p, i) => [p.id, i]));
-  const blobs = (await db.mediaBlobs.where('observation_id').equals(record.id).toArray())
-    .filter((b) => b.mime_type.startsWith('image/') && b.blob)
-    .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
-  // Bytes, not the Blob: the stored Blob may come from another realm than exifr's check.
-  const meta = combinePhotoMeta(await Promise.all(blobs.map(async (b) => read.readPhotoMeta(await b.blob.arrayBuffer(), savedAt))));
+  // A stored photo that cannot be read now (evicted, a storage error) only holds
+  // this row back; the rest of the outbox goes on.
+  try {
+    const db = getDB();
+    const obs = record.data;
+    // "Old" and "in the future" are judged at the moment it was saved, not now.
+    const savedAt = Date.parse(obs.createdAt) || Date.now();
+    const order = new Map(obs.photos.map((p, i) => [p.id, i]));
+    const blobs = (await db.mediaBlobs.where('observation_id').equals(record.id).toArray())
+      .filter((b) => b.mime_type.startsWith('image/') && b.blob)
+      .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity));
+    // Bytes, not the Blob: the stored Blob may come from another realm than exifr's check.
+    const meta = combinePhotoMeta(await Promise.all(blobs.map(async (b) => read.readPhotoMeta(await b.blob.arrayBuffer(), savedAt))));
 
-  // Applied to the row as it is now: the person may have changed it while the photos were read.
-  let out = record;
-  await db.transaction('rw', db.observations, async () => {
-    const cur = await db.observations.get(record.id);
-    if (!cur) return;
-    out = cur;
-    if (!cur.data.observedAtPending) return;
-    const data: Observation = { ...cur.data, observedAtPending: false };
-    if (meta.takenAt && !data.observedAt) data.observedAt = meta.takenAt;
-    let sync_status = cur.sync_status;
-    if (data.location.capturedFrom !== 'manual') {
-      if (meta.place) data.location = { ...meta.place, capturedFrom: 'exif' };
-      else if (askWhereTaken(meta, savedAt)) {
-        data.location = NO_PLACE;
-        sync_status = 'draft';
-        data.syncStatus = 'draft';
+    // Applied to the row as it is now: the person may have changed it while the photos were read.
+    let out = record;
+    await db.transaction('rw', db.observations, async () => {
+      const cur = await db.observations.get(record.id);
+      if (!cur) return;
+      out = cur;
+      if (!cur.data.observedAtPending) return;
+      const data: Observation = { ...cur.data, observedAtPending: false };
+      if (meta.takenAt && !data.observedAt) data.observedAt = meta.takenAt;
+      let sync_status = cur.sync_status;
+      if (data.location.capturedFrom !== 'manual') {
+        if (meta.place) data.location = { ...meta.place, capturedFrom: 'exif' };
+        else if (askWhereTaken(meta, savedAt)) {
+          data.location = NO_PLACE;
+          sync_status = 'draft';
+          data.syncStatus = 'draft';
+        }
       }
-    }
-    out = { ...cur, data, sync_status };
-    await db.observations.update(record.id, { data, sync_status });
-  });
-  return { rec: out, read: true };
+      out = { ...cur, data, sync_status };
+      await db.observations.update(record.id, { data, sync_status });
+    });
+    return { rec: out, read: true };
+  } catch {
+    return { rec: record, read: false };
+  }
 }
 
 /** The row to sync now, with its photos read; null while it must wait (reader not loaded, or no place). */

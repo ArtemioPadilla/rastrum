@@ -338,3 +338,35 @@ authTest("the pending list shows the photo's date, not the day it was saved", as
   await expect(list).toContainText(new Date(TAKEN_AT).toLocaleDateString('es'));
   await expect(list).not.toContainText(new Date('2026-12-22T09:00:00Z').toLocaleDateString('es'));
 });
+
+test('a reader that cannot load is not "no date or place": saved held for the sync, which reads it once the reader loads', async ({ page }) => {
+  // The chunk with exifr fails, as a stale chunk after a deploy or offline before it was cached would.
+  await page.route('**/_astro/*.js', async (route) => {
+    const res = await route.fetch();
+    const body = await res.text();
+    if (body.includes('Invalid input argument')) return route.abort();
+    return route.fulfill({ response: res, body });
+  });
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('old-gps.jpg'));
+  await expect(page.locator('#obs2-save-btn')).toBeVisible({ timeout: 15_000 });
+  // The form does not claim anything came from the photo.
+  await expect(page.locator('#obs2-when-text')).toHaveText('Now, when you save');
+  await expect(page.locator('#obs2-where-src')).not.toContainText('from the photo');
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-success')).toBeVisible({ timeout: 10_000 });
+
+  const held = await readRows(page);
+  expect(held[0].sync_status).toBe('draft');
+  expect(held[0].data.observedAtPending).toBe(true);
+  expect(held[0].data.observedAt).toBeUndefined();
+
+  // Next visit, the reader loads: the sync reads the stored photo.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await mockIdentify(page);
+  await page.reload();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const rows = await rowsWhen(page, (r) => r.data.observedAtPending === false);
+  expect(rows[0].data.observedAt).toBe(TAKEN_AT);
+  expect(rows[0].data.location.capturedFrom).toBe('exif');
+});
