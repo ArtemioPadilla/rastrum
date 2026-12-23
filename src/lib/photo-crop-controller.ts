@@ -14,8 +14,10 @@ export type CropResult =
  * confirms ("use"), keeps the original ("skip"), or backs out
  * ("cancel"). Resolves immediately with `{ kind: 'skip', file }` when
  * the modal isn't mounted (graceful fallback for SSR / missing
- * BaseLayout).
+ * BaseLayout) or another photo's crop is still open.
  */
+let pending = false;
+
 export function openCropModal(file: File): Promise<CropResult> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') {
@@ -23,10 +25,14 @@ export function openCropModal(file: File): Promise<CropResult> {
       return;
     }
     const modal = document.getElementById('rastrum-crop-modal');
-    if (!modal) {
+    // One at a time: every opener listens for the same result event, so a
+    // second open (a tap while the modal's code is still loading) would be
+    // answered with the first photo's crop. It keeps its photo instead.
+    if (!modal || pending) {
       resolve({ kind: 'skip', file });
       return;
     }
+    pending = true;
 
     let settled = false;
     const handler = (ev: Event) => {
@@ -37,6 +43,7 @@ export function openCropModal(file: File): Promise<CropResult> {
       // ignore subsequent ones once we've settled.
       if (settled) return;
       settled = true;
+      pending = false;
       window.removeEventListener('rastrum:cropmodal-result', handler);
       if (detail.kind === 'use' && detail.file) {
         resolve({ kind: 'use', file: detail.file });
