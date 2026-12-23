@@ -4115,7 +4115,6 @@
   },
   "observe2": {
     "heading": "Registrar observación",
-    "classic_link": "Usar formulario clásico",
     "pipeline_heading": "Procesando archivos",
     "pipeline_ready": "Listo para guardar",
     "pipeline_processing": "Identificando especies...",
