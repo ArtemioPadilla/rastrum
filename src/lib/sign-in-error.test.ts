@@ -9,6 +9,7 @@ describe('signInFailure', () => {
     ['request limit', api(429, 'over_request_rate_limit'), 'rate_limited'],
     ['a bare 429', { status: 429 }, 'rate_limited'],
     ['an expired code', api(403, 'otp_expired', 'Token has expired or is invalid'), 'bad_code'],
+    ['an expired code known only by its code', api(403, 'otp_expired', 'x'), 'bad_code'],
     ['a wrong code without a code field', { status: 403, message: 'Token has expired or is invalid' }, 'bad_code'],
     ['no network', { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, 'offline'],
     ['a fetch TypeError', new TypeError('Failed to fetch'), 'offline'],
