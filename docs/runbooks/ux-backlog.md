@@ -38,8 +38,8 @@ with a 3px stroke; arc length proportional to confidence; color graded
 emerald (≥85%) → amber (50–85%) → red (<50%). The `i` info popover
 keeps the numeric % for users who care.
 
-**Effort:** ~1 hour. **Files:** `IdentifyView` / `ObservationForm`
-result card, new `<ConfidenceRing>` component.
+**Effort:** ~1 hour. **Files:** `IdentifyView` / `ObserveView2`
+result card, a new confidence-ring component.
 
 ### `ux-quick-taxon-chips`
 **Five icons under the photo upload area** (🌿 plant · 🐦 bird · 🐾
@@ -50,7 +50,7 @@ plant first, wasting latency on PlantNet 403s for non-plant photos.
 The chip is also a *user-mental-model* signal — "you tell us what you
 saw, we identify it" beats "we'll guess what kind of thing this is."
 
-**Effort:** ~3 hours. **Files:** `ObservationForm` photo block,
+**Effort:** ~3 hours. **Files:** `ObserveView2` photo block,
 `runParallelIdentify` accepts a `taxonHint` arg, `identify-runners.ts`
 filters runners by hint.
 
@@ -73,7 +73,7 @@ copy-to-clipboard on desktop. Critical for the family-launch viral
 loop — if dad takes a photo of a hummingbird and shares to the family
 WhatsApp, the OG card lands clean.
 
-**Effort:** ~2 hours. **Files:** `ObservationForm` result card,
+**Effort:** ~2 hours. **Files:** `ObserveView2` result card,
 `/profile/observations` row.
 
 ---
@@ -89,7 +89,7 @@ EXIF GPS (already extracted) or stays manual. Ship as a real first-class
 state on `observations.sync_status` so the UI can surface "5 drafts
 need location" on the profile.
 
-**Effort:** ~3 hours. **Files:** `ObservationForm` submit handler,
+**Effort:** ~3 hours. **Files:** `ObserveView2` submit handler,
 `syncOutbox` draft handling, `MyObservationsView` filter chip.
 
 ### `ux-onboarding-tour`

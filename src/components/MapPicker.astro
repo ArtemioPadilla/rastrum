@@ -465,7 +465,7 @@ const initialLng  = initialCoords?.lng ?? '';
   document.querySelectorAll<HTMLElement>('[data-mappicker-mode="edit"]').forEach((el) => initEditPicker(el));
   document.querySelectorAll<HTMLElement>('[data-mappicker-mode="view"]').forEach((el) => { void initViewPicker(el); });
 
-  // Consumers (e.g. ObservationForm) can update the initial coords used by an
+  // A host page can update the initial coords used by an
   // edit-mode picker before the user re-opens the modal. Dispatch
   //   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
   //     detail: { id, coords: { lat, lng } | null }

@@ -1621,7 +1621,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 
     /** This chat page with ?attach=<kind>:<id>, to come back to after sign-in. */
     function returnPathFor(target: { kind: string; id: string }): string {
-      // Same shape as AskRastrumButton's links: kind:id, each part encoded.
+      // kind:id, each part encoded.
       return `${location.pathname}?attach=${encodeURIComponent(target.kind)}:${encodeURIComponent(target.id)}`;
     }
 

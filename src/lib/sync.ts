@@ -495,7 +495,7 @@ function maybeFireSurprise(observationId: string): void {
 }
 
 // Local-AI prefs extracted to ./local-ai-prefs.ts (#583). Re-exported for
-// backwards compat with consumers (ObservationForm) importing from sync.ts.
+// backwards compat with consumers importing from sync.ts.
 export {
   hasShownLocalAIDownloadWarning,
   markLocalAIDownloadWarningShown,
@@ -630,8 +630,8 @@ async function triggerIdentify(observationId: string): Promise<void> {
   }
 
   // Emit rastrum:photo-praise-refresh after primary_taxon_id is materialised
-  // by sync_primary_id_trigger. Keyed by observationId so ObservationForm can
-  // refresh the badge for only the photos belonging to this observation.
+  // by sync_primary_id_trigger. Keyed by observationId so a page can refresh
+  // the badge for only the photos belonging to this observation.
   // Only fires for cascade winners (server-side accepted). Safe to no-op if
   // the user has already navigated away.
   if (typeof window !== 'undefined') {

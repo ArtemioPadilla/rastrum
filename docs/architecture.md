@@ -86,7 +86,7 @@ are placeholder pages as of this sync; `/profile/watchlist` issues a 301 to
 ### 1. Observation submit (online)
 
 ```
-ObservationForm.astro (browser)
+ObserveView2.astro / QuickObserveCapture.astro (browser)
     │ exifr extracts GPS + DateTimeOriginal
     │ navigator.geolocation refines (two-pass, fast → high-accuracy)
     ▼
@@ -146,7 +146,7 @@ server-side cascade via the `identify` Edge Function.
 ### 3. Audio identification (BirdNET)
 
 ```
-ObservationForm.astro
+ObserveView2.astro (src/lib/audio-recorder.ts)
     │ MediaRecorder ≤ 30 s WAV
     ▼
 sync.ts uploads .wav to R2 with media_type=audio

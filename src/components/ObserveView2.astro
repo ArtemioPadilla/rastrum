@@ -1441,7 +1441,7 @@ postForm?.addEventListener('submit', async (e) => {
 
     // No GPS fix and no map pick → save as a draft (sync engine skips it
     // until a location is added) instead of syncing a (0,0) null-island
-    // record that ExploreMap filters out. Mirrors QuickObserveSheet.
+    // record that ExploreMap filters out.
     const savedAsDraft = !location;
 
     // Far outside the species' known range (#742): ask once, never block.

@@ -26,7 +26,7 @@ M22 community-validation queue.
 | `refresh_taxon_ranges()` SECURITY DEFINER worker | same file |
 | `refresh-taxon-ranges` Edge Function | `supabase/functions/refresh-taxon-ranges/index.ts` |
 | Pure helpers + RPC client | `src/lib/outlier-alert.ts` |
-| Submit-time wiring | `src/components/ObservationForm.astro` (search for `checkOutlier`) |
+| Submit-time wiring | `src/lib/observe-extras.ts` (search for `checkOutlier`), used by `src/components/ObserveView2.astro` |
 | Pill on detail page | `src/components/ShareObsView.astro` (`[data-range-extension-pill]`) |
 | Pill in personal list | `src/components/MyObservationsView.astro` (`labelRangeExtensionPill`) |
 | Cron schedule | `docs/specs/infra/cron-schedules.sql` (#13) |
@@ -115,7 +115,7 @@ public. No private location data flows through the path.
 
 - [Module 22 — Community Validation](../specs/modules/22-community-validation.md)
   — the "review queue" the confirmed range extensions land on.
-- [Module 06 — Export](../specs/modules/06-export.md) — the
+- [Module 06 — Darwin Core export](../specs/modules/06-darwin-core.md) — the
   `is_range_extension` flag is preserved in DwC export so downstream
   consumers can filter / weight it.
 - [`falta-dex.md`](falta-dex.md) — the original "Option A: use Rastrum

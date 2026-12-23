@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, normalize } from 'node:path';
 
 const guide = readFileSync('AGENTS.md', 'utf8');
 
@@ -68,5 +68,36 @@ describe('AGENTS.md is the only agent guide', () => {
     for (const f of ['AGENTS.md', 'README.md', 'CONTRIBUTING.md']) {
       expect(readFileSync(f, 'utf8').match(/~?\d[\d,]* (?:tests|pages) today/g), f).toBeNull();
     }
+  });
+});
+
+/**
+ * The runbooks and the architecture overview point to files too, and drift
+ * the same way when code is removed. Dated audits, docs/superpowers and the
+ * CHANGELOG are history and are not checked.
+ */
+describe('runbooks and the architecture overview name only files that exist', () => {
+  /** Named because they are not in the repo: created at run time. */
+  const GENERATED = new Set(['import-log.json']);
+  const docs = ['docs/architecture.md',
+    ...readdirSync('docs/runbooks').filter((f) => f.endsWith('.md')).map((f) => `docs/runbooks/${f}`)];
+  const tracked = new Set(execFileSync('git', ['ls-files'], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n').map((f) => basename(f)));
+
+  it('paths from the repository root', () => {
+    const missing = docs.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/`([\w./{},*<>-]+\/[\w./{},*<>-]*)`/g)]
+      .map((m) => m[1]).filter((p) => ROOTS.test(p) && !variants(p).every(present)).map((p) => `${f}: ${p}`));
+    expect([...new Set(missing)]).toEqual([]);
+  });
+
+  it('links, relative to the document', () => {
+    const missing = docs.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/\]\((?!https?:|mailto:)([^)#\s]+)/g)]
+      .map((m) => m[1]).filter((p) => !present(normalize(join(dirname(f), p)))).map((p) => `${f}: ${p}`));
+    expect([...new Set(missing)]).toEqual([]);
+  });
+
+  it('file names', () => {
+    const missing = docs.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/`([\w-]+\.(?:astro|ts|sql|sh|yml|json|md|mjs|js))`/g)]
+      .map((m) => m[1]).filter((n) => !tracked.has(n) && !GENERATED.has(n)).map((n) => `${f}: ${n}`));
+    expect([...new Set(missing)]).toEqual([]);
   });
 });

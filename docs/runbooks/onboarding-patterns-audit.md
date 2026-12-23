@@ -141,7 +141,7 @@ before it actually counts.
 | **Education in context** (Cake Equity, Todoist) | Spotlight tooltips on real DOM elements (FAB, header nav). | (1) 4 of 4 spotlight steps are broken (see "Verified broken"). (2) Even when fixed, this is still the **pop-up overlay** pattern Mural REPLACED to get +10% week-1 retention. Calling it "context" was generous. | Fix the spotlights first. Then add a real "education in context": empty-state hints inside Observe / Explore / Profile when the user lands there for the first time. |
 | **Personalization with effect** (privacy preset) | Step 5 writes `users.profile_privacy` immediately on click. | The user clicks "Researcher" and the tour just advances. No "your profile shows: real name, location, streak" preview. The write is invisible. | After preset selection, render a 2-row preview of what's now public/signed-in/private. ~20 LOC. |
 | **First-obs demo within tour** (Endel / Bitepal "your plan is ready") | Tour step 3 renders a fake cascade card. | Card is hardcoded *Quercus robur — Oak 87%* (lines 60–61). Same content for a birder, a herpetologist, a marine biologist. Endel/Bitepal show YOUR data; this is a screenshot. | Use the user's `interests` (does not exist yet — see "Multi-intent picker" below) to pick a species the user actually cares about. Until interests exist, at least vary by detected device locale: oak for EN, encino for ES-MX, etc. |
-| **Funnel instrumentation** | `onboarding:signed_up`, `:first_observation`, `:first_follow`, `:first_comment` fire from client code. | Per [`onboarding-funnel.md`](onboarding-funnel.md) line 86: `first_id_accepted`, `7d_return`, `30d_return` → "cron not yet created — v1.5 follow-up". Verified: `supabase/functions/onboarding-events/` does not exist. **4 of 7 events fire; 3 silently don't.** | Create the EF + cron schedule. The SQL queries to find new accepted IDs, 7-day returns, and 30-day returns are straightforward. |
+| **Funnel instrumentation** | `onboarding:signed_up`, `:first_observation`, `:first_follow`, `:first_comment` fire from client code. | Per [`onboarding-funnel.md`](onboarding-funnel.md) line 86: `first_id_accepted`, `7d_return`, `30d_return` → "cron not yet created — v1.5 follow-up". Verified: there is no `onboarding-events` Edge Function. **4 of 7 events fire; 3 silently don't.** | Create the EF + cron schedule. The SQL queries to find new accepted IDs, 7-day returns, and 30-day returns are straightforward. |
 
 ### ✅ Things that genuinely work
 
@@ -180,7 +180,7 @@ work.
    - `resolveTarget` visibility check (1 line)
    - Add the 4 missing `data-tour` attributes
    - Add e2e regression test that asserts each step's spotlight lands on a visible non-corner element
-1. **Wire the 3 missing funnel events** — create `supabase/functions/onboarding-events/` + cron schedule. Until this lands, retention analysis can't see past day 0.
+1. **Wire the 3 missing funnel events** — create an `onboarding-events` Edge Function + cron schedule. Until this lands, retention analysis can't see past day 0.
 2. **Personalize what's already half-personalized** — first-obs demo picks a species from device locale; privacy preset shows a preview after selection.
 3. **Onboarding checklist** (Mural pattern).
 4. **Pre-permission priming** (Brilliant pattern).
