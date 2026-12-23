@@ -53,7 +53,7 @@ const ME = '22222222-2222-4222-8222-222222222222';
 const OTHER = '33333333-3333-4333-8333-333333333333';
 const MY_OBS = '11111111-1111-4111-8111-111111111111';
 const THEIR_OBS = '44444444-4444-4444-8444-444444444444';
-/** A folder other people's media rows use: a deleted account's old id. */
+/** A kept folder: a deleted account's old id. */
 const KEPT = '66666666-6666-4666-8666-666666666666';
 let folderCheckFails = false;
 
@@ -65,10 +65,10 @@ async function sign(body: Record<string, unknown>): Promise<{ status: number; si
     const url = new URL(req.url);
     const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
     if (url.pathname === '/auth/v1/user') return ok({ id: ME, aud: 'authenticated' });
-    if (url.pathname === '/rest/v1/rpc/media_folder_used_by_others') {
+    if (url.pathname === '/rest/v1/rpc/media_folder_kept') {
       if (folderCheckFails) return new Response(JSON.stringify({ message: 'down' }), { status: 500 });
-      const b = await req.json() as { p_folder: string; p_user: string };
-      return ok(b.p_user === ME && (b.p_folder === KEPT || b.p_folder === THEIR_OBS));
+      const b = await req.json() as { p_folder: string };
+      return ok(b.p_folder === KEPT);
     }
     if (url.pathname === '/rest/v1/observations') {
       const id = url.searchParams.get('id')?.replace(/^eq\./, '');
@@ -129,7 +129,7 @@ Deno.test({ name: 'get-upload-url: og cards only for the caller\'s own observati
   assertEquals((await sign({ key: `avatars/${ME}/x.png`, contentType: 'image/png' })).status, 200);
 });
 
-Deno.test({ name: 'get-upload-url: a folder other people\'s photos use is refused, even as the caller\'s observation id', sanitizeOps: false, sanitizeResources: false }, async () => {
+Deno.test({ name: 'get-upload-url: a kept folder is refused, even as the caller\'s observation id', sanitizeOps: false, sanitizeResources: false }, async () => {
   // The caller owns an observation whose id is KEPT; before, that made the
   // folder theirs.
   assertEquals((await sign({ key: `observations/${KEPT}/kept.jpg`, contentType: 'image/jpeg', size: 10 })).status, 403);

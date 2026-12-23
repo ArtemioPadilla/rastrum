@@ -59,22 +59,22 @@ Deno.test('delete-observation: POST without Authorization → 401', async () => 
 // real Supabase project and a real R2 bucket. TODO: integration test.
 Deno.test.ignore('delete-observation: happy path deletes obs + R2 blobs', () => {});
 
-function fakeDb(opts: { user?: boolean; usedByOthers?: boolean | 'error' }) {
+function fakeDb(opts: { user?: boolean; kept?: boolean | 'error' }) {
   return {
     from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: opts.user ? { id: 'u' } : null, error: null }) }) }) }),
-    rpc: () => Promise.resolve(opts.usedByOthers === 'error'
+    rpc: () => Promise.resolve(opts.kept === 'error'
       ? { data: null, error: { message: 'down' } }
-      : { data: opts.usedByOthers ?? false, error: null }),
+      : { data: opts.kept ?? false, error: null }),
   } as unknown as Parameters<typeof folderIsSomeoneElses>[0];
 }
 
-Deno.test('delete-observation: a folder is someone else\'s if a user has that id or others\' photos use it', async () => {
-  assertEquals(await folderIsSomeoneElses(fakeDb({ user: true }), 'x', 'me'), true);
+Deno.test('delete-observation: a folder is someone else\'s if a user has that id or it is a kept folder', async () => {
+  assertEquals(await folderIsSomeoneElses(fakeDb({ user: true }), 'x'), true);
   // The caller's observation id equals a deleted account's old id: its
   // kept photos are not the caller's to delete.
-  assertEquals(await folderIsSomeoneElses(fakeDb({ usedByOthers: true }), 'x', 'me'), true);
-  assertEquals(await folderIsSomeoneElses(fakeDb({}), 'x', 'me'), false);
+  assertEquals(await folderIsSomeoneElses(fakeDb({ kept: true }), 'x'), true);
+  assertEquals(await folderIsSomeoneElses(fakeDb({}), 'x'), false);
   let threw = false;
-  try { await folderIsSomeoneElses(fakeDb({ usedByOthers: 'error' }), 'x', 'me'); } catch { threw = true; }
+  try { await folderIsSomeoneElses(fakeDb({ kept: 'error' }), 'x'); } catch { threw = true; }
   assertEquals(threw, true);
 });

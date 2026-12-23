@@ -49,8 +49,10 @@ interface World {
   restored?: string[];
   /** ids that are users.id values. */
   userIds?: string[];
-  /** folders other people's media rows point into. */
-  othersFolders?: string[];
+  /** keys other media rows reference, by the observer of their observation. */
+  otherBy?: Record<string, string>;
+  /** kept (former-member) folders. */
+  keptFolders?: string[];
   objects?: Record<string, R2Object[]>;
   failRefs?: boolean;
   failRemove?: string[];
@@ -64,17 +66,19 @@ function setup(w: World) {
   const removed: string[] = [];
   const purged: string[] = [];
   const hardDeleted: string[][] = [];
-  const rechecks: Array<{ key: string; excludeMediaId?: string }> = [];
+  const rechecks: Array<{ key: string; excludeMediaId?: string; owner?: string | null }> = [];
   const store: GcStore = {
     softDeletedRows: () => Promise.resolve(w.soft ?? []),
     allReferencedKeys: () => w.failRefs ? Promise.reject(new Error('db')) : Promise.resolve(new Set(w.referenced ?? [])),
-    isReferenced: (key, { excludeMediaId }) => {
-      rechecks.push({ key, excludeMediaId });
-      return Promise.resolve((w.other ?? []).includes(key));
+    isReferenced: (key, { excludeMediaId, owner }) => {
+      rechecks.push({ key, excludeMediaId, ...(owner !== undefined ? { owner } : {}) });
+      const by = w.otherBy?.[key];
+      const counted = by !== undefined && (!owner || by === owner || by === 'former-member');
+      return Promise.resolve((w.other ?? []).includes(key) || counted);
     },
     stillSoftDeleted: (id) => Promise.resolve(!(w.restored ?? []).includes(id)),
     isUserId: (id) => Promise.resolve((w.userIds ?? []).includes(id)),
-    folderUsedByOthers: (folder) => Promise.resolve((w.othersFolders ?? []).includes(folder)),
+    folderKept: (folder) => Promise.resolve((w.keptFolders ?? []).includes(folder)),
     hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
     observationHasMedia: (id) => Promise.resolve(w.observationIds ? w.observationIds.includes(id) : true),
   };
@@ -151,13 +155,14 @@ Deno.test('phase 1 deletes url + thumbnail, then hard-deletes the row', async ()
   assertEquals(report.soft_deleted.rows_hard_deleted, 1);
 });
 
-Deno.test('phase 1 keeps an object any other row references (any state); this row still goes', async () => {
+Deno.test('phase 1 keeps an object another counted row references (any state); this row still goes', async () => {
   const w = setup({ soft: [row('r1', 'observations/o1/a.jpg', 8)], other: ['observations/o1/a.jpg'] });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
   assertEquals(w.removed, []);
   assertEquals(w.hardDeleted, [['r1']]);
   assertEquals(report.soft_deleted.kept_other_reference, 1);
-  assertEquals(w.rechecks, [{ key: 'observations/o1/a.jpg', excludeMediaId: 'r1' }]);
+  // Asked about the row's own observer: other people's rows do not count.
+  assertEquals(w.rechecks, [{ key: 'observations/o1/a.jpg', excludeMediaId: 'r1', owner: 'user-1' }]);
 });
 
 Deno.test('phase 1: a row restored since the read is left alone (objects and row)', async () => {
@@ -197,14 +202,26 @@ Deno.test('phase 1: an observation folder named after another user is foreign (s
   assertEquals(own.removed, ['observations/attacker/mine.jpg']);
 });
 
-Deno.test('phase 1: a folder other people\'s photos use is foreign, though no user has that id', async () => {
+Deno.test('phase 1: another person\'s row at a removed photo does not keep it; the owner\'s or a kept row does', async () => {
+  const key = 'observations/o1/a.jpg';
+  const planted = setup({ soft: [row('r1', key, 8)], otherBy: { [key]: 'user-2' } });
+  await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, planted.store, planted.storage);
+  assertEquals(planted.removed, [key]);
+  for (const by of ['user-1', 'former-member']) {
+    const kept = setup({ soft: [row('r1', key, 8)], otherBy: { [key]: by } });
+    await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, kept.store, kept.storage);
+    assertEquals(kept.removed, [], by);
+  }
+});
+
+Deno.test('phase 1: a kept folder is foreign, though no user has that id', async () => {
   // A deleted account's kept photos stay under its old id; an observation
   // can be given that id.
   const kept = 'old-account-id';
   const w = setup({
     soft: [row('r1', `observations/${kept}/other.jpg`, 9, undefined, { observation_id: kept, observer_id: 'attacker' })],
     userIds: ['attacker'],
-    othersFolders: [kept],
+    keptFolders: [kept],
   });
   const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
   assertEquals(w.removed, []);
@@ -424,6 +441,24 @@ Deno.test('store: restore check and hard delete both require deleted_at at or be
   await withPostgrest(() => countResponse(0), async (store) => {
     assertEquals(await store.stillSoftDeleted('r1', cutoff), false);
   });
+});
+
+Deno.test('store.isReferenced with an owner counts only that observer\'s and kept media rows', async () => {
+  const seen: string[] = [];
+  await withPostgrest((u) => {
+    if (u.pathname === '/rest/v1/media_files') seen.push(u.search);
+    return new Response(null, { status: 200, headers: { 'content-range': '*/0' } });
+  }, async (store) => {
+    assertEquals(await store.isReferenced('observations/a/b.jpg', { excludeMediaId: 'r1', owner: 'user-1' }), false);
+    await store.isReferenced('observations/a/b.jpg', {});
+  });
+  const withOwner = seen.slice(0, 2).map(decodeURIComponent);
+  for (const q of withOwner) {
+    assert(q.includes('observations!inner(observer_id)'), q);
+    assert(q.includes('observations.observer_id=in.(user-1,f0000000-0000-4000-8000-000000000001)'), q);
+  }
+  // Without an owner (the orphan re-check) every row counts.
+  for (const q of seen.slice(2).map(decodeURIComponent)) assert(!q.includes('observer_id'), q);
 });
 
 Deno.test('store.isReferenced: a failed re-check throws instead of saying "unreferenced"', async () => {

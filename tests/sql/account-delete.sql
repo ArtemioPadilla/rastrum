@@ -81,6 +81,11 @@ BEGIN
   INSERT INTO public.observations (id, observer_id, observed_at, location, obscure_level, notes, sync_status) VALUES
     ('ad000000-0000-4000-8000-0000000000b1', b, now() - interval '2 days', 'SRID=4326;POINT(-99.1 19.4)', 'none', 'B note', 'synced'),
     ('ad000000-0000-4000-8000-0000000000c1', c, now() - interval '2 days', 'SRID=4326;POINT(-99.15 19.45)', 'none', 'C note', 'synced');
+  -- B points a row of their own at A's photo (any address can be stored on
+  -- one's own observation): it must not keep A's photo from being deleted.
+  INSERT INTO public.media_files (observation_id, media_type, url) VALUES
+    ('ad000000-0000-4000-8000-0000000000b1', 'photo',
+     'https://media.rastrum.org/observations/ad000000-0000-4000-8000-00000000000a/2.jpg');
 
   -- Identifications: on B's b1 a primary machine one, A, C and D; B on A's a1.
   -- A is a verified expert in t2, so A's dissent (weight 3) outweighs C and D
@@ -268,12 +273,13 @@ DECLARE
   rx_at   CONSTANT text := public.account_deletion_rx('at', a_name);
   allowed text[] := ARRAY[
     -- The queue holds the keys and the auth account still to remove.
-    'account_deletion_queue.value'
-  ] || CASE WHEN p_mode = 'anonymous' THEN ARRAY[
-    -- Kept photos stay at their keys (observations/<id>/…) until the
-    -- follow-up moves them; the page says so.
+    'account_deletion_queue.value',
+    -- Addresses: kept photos stay at their keys (observations/<id>/…) until
+    -- the follow-up moves them (anonymous mode; the page says so), and
+    -- other people's own rows may hold any address, theirs included (B's
+    -- row at A's photo below); those rows are B's.
     'media_files.url', 'media_files.thumbnail_url'
-  ] ELSE ARRAY[]::text[] END;
+  ];
   col record;
   hit boolean;
   found text[] := '{}';
@@ -654,11 +660,12 @@ BEGIN
     (old, 'photo', 'https://media.rastrum.org/observations/' || old || '/mine.jpg', NULL,
      CASE WHEN p_mode = 'anonymous' THEN now() END);
 
-  -- Test kept-1: the folder reads as someone else's to A; an unused one
-  -- as nobody's.
-  IF NOT public.media_folder_used_by_others(old, a)
-     OR public.media_folder_used_by_others('ad000000-0000-4000-8000-0000000000ef', a) THEN
-    RAISE EXCEPTION 'FAIL [kept-1 %]: media_folder_used_by_others is wrong', p_mode;
+  -- Test kept-1: the old id's folder is a kept folder; A's own folder is
+  -- not, though B's row points into it; an unused one is not.
+  IF NOT public.media_folder_kept(old)
+     OR public.media_folder_kept(a)
+     OR public.media_folder_kept('ad000000-0000-4000-8000-0000000000ef') THEN
+    RAISE EXCEPTION 'FAIL [kept-1 %]: media_folder_kept is wrong', p_mode;
   END IF;
 
   res := public.delete_account(a, p_mode);
@@ -716,3 +723,37 @@ BEGIN
     RAISE EXCEPTION 'FAIL [match-1]: @username must match in exact case, email in any case';
   END IF;
 END $$;
+
+-- B points a row of their own at A's photo, then B leaves anonymously: that
+-- row is deleted, not handed to former member (which would make A's folder
+-- a kept folder). A then deletes: A's photo is queued.
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+SELECT pg_temp.account_delete_fixture();
+DO $$
+DECLARE
+  a CONSTANT uuid := 'ad000000-0000-4000-8000-00000000000a';
+  b CONSTANT uuid := 'ad000000-0000-4000-8000-00000000000b';
+  res jsonb;
+BEGIN
+  res := public.delete_account(b, 'anonymous');
+  IF EXISTS (SELECT 1 FROM public.media_files
+              WHERE url = 'https://media.rastrum.org/observations/' || a || '/2.jpg'
+                AND observation_id = 'ad000000-0000-4000-8000-0000000000b1')
+     OR public.media_folder_kept(a) THEN
+    RAISE EXCEPTION 'FAIL [planted-1]: a row at someone else''s photo was handed to former member';
+  END IF;
+  -- B's own photos (none here) would pass; the observation itself does.
+  IF (SELECT observer_id FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000b1')
+       IS DISTINCT FROM public.former_member_id() THEN
+    RAISE EXCEPTION 'FAIL [planted-1]: B''s observation was not kept';
+  END IF;
+  res := public.delete_account(a, 'delete');
+  IF NOT EXISTS (SELECT 1 FROM public.account_deletion_queue
+                  WHERE batch = (res->>'batch')::uuid AND kind = 'r2_object'
+                    AND value = 'observations/' || a || '/2.jpg') THEN
+    RAISE EXCEPTION 'FAIL [planted-2]: A''s photo was kept by a row someone else planted';
+  END IF;
+END $$;
+ROLLBACK;

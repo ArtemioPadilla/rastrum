@@ -60,17 +60,17 @@ type FolderClient = Pick<ReturnType<typeof createClient>, 'from' | 'rpc'>;
 
 /**
  * Whether observations/<id>/ is not the caller's to empty: <id> is some
- * user's id, or someone else's media rows point into it (a deleted
- * account's kept photos stay under its old id, which an observation id can
- * be made to equal). Throws when either answer is missing.
+ * user's id, or it is a deleted account's kept folder (kept photos stay
+ * under its old id, which an observation id can be made to equal). Throws
+ * when either answer is missing.
  */
-export async function folderIsSomeoneElses(db: FolderClient, id: string, callerId: string): Promise<boolean> {
+export async function folderIsSomeoneElses(db: FolderClient, id: string): Promise<boolean> {
   const { data, error } = await db.from('users').select('id').eq('id', id).maybeSingle();
   if (error) throw new Error('users lookup failed');
   if (data) return true;
-  const { data: inUse, error: useErr } = await db.rpc('media_folder_used_by_others', { p_folder: id, p_user: callerId });
-  if (useErr || typeof inUse !== 'boolean') throw new Error('folder lookup failed');
-  return inUse;
+  const { data: kept, error: keptErr } = await db.rpc('media_folder_kept', { p_folder: id });
+  if (keptErr || typeof kept !== 'boolean') throw new Error('folder lookup failed');
+  return kept;
 }
 
 export async function handler(req: Request): Promise<Response> {
@@ -132,7 +132,7 @@ export async function handler(req: Request): Promise<Response> {
       { observation_id: obsId, observer_id: user.id },
       mediaHosts(env('R2_PUBLIC_URL'), true),
       {
-        isUserId: (id) => folderIsSomeoneElses(supaAdmin, id, user.id),
+        isUserId: (id) => folderIsSomeoneElses(supaAdmin, id),
         isKeyUsedElsewhere: async (spellings) => {
           const count = async (table: string, column: string, pattern: string): Promise<number> => {
             let q;

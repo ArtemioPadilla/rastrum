@@ -99,6 +99,8 @@ describe('the former-member account', () => {
     const { FORMER_MEMBER_ID } = await import('./former-member');
     const schema = readFileSync(resolve(__dirname, '../../docs/specs/infra/supabase-schema.sql'), 'utf8');
     expect(schema).toContain(`AS $$ SELECT '${FORMER_MEMBER_ID}'::uuid $$;`);
+    const shared = readFileSync(resolve(__dirname, '../../supabase/functions/_shared/former-member.ts'), 'utf8');
+    expect(shared).toContain(`'${FORMER_MEMBER_ID}'`);
     const overview = readFileSync(resolve(__dirname, '../components/ConsoleOverviewView.astro'), 'utf8');
     const userCounts = overview.match(/from\('users'\)\.select\('id', \{ count: 'exact', head: true \}\)[^\n]*/g) ?? [];
     expect(userCounts.length).toBeGreaterThan(0);

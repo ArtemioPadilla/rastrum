@@ -22744,13 +22744,15 @@ AS $$
     FROM (SELECT substring(p_url FROM '^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/media/([^?#]+)') AS k) s;
 $$;
 
--- Whether any media row of an observation p_user does not own points into
--- observations/<p_folder>/ (R2, r2.dev or Storage address). A folder named
--- after an observation id or a user id that is gone (a deleted account's
--- kept photos stay under observations/<their old id>/) belongs to whoever
--- still uses it: the upload, delete and gc functions ask this before
--- treating the folder as the caller's. Service role only.
-CREATE OR REPLACE FUNCTION public.media_folder_used_by_others(p_folder uuid, p_user uuid)
+-- Whether observations/<p_folder>/ is a deleted account's kept folder: a
+-- media row of a former-member observation points into it (R2, r2.dev or
+-- Storage address). Kept photos stay under the account's old id, which an
+-- observation id can be made to equal, so the upload, delete and gc
+-- functions ask this before treating such a folder as the caller's. Only
+-- former-member rows count: anyone can store any address on their own
+-- observation, and no client can create a former-member row. Service role
+-- only.
+CREATE OR REPLACE FUNCTION public.media_folder_kept(p_folder uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
@@ -22759,12 +22761,12 @@ AS $$
       FROM public.media_files m
       JOIN public.observations o ON o.id = m.observation_id
       CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(u)
-     WHERE o.observer_id IS DISTINCT FROM p_user
+     WHERE o.observer_id = public.former_member_id()
        AND x.u IS NOT NULL
        AND coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) LIKE 'observations/' || p_folder::text || '/%');
 $$;
-REVOKE ALL ON FUNCTION public.media_folder_used_by_others(uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.media_folder_used_by_others(uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION public.media_folder_kept(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.media_folder_kept(uuid) TO service_role;
 
 -- Matching a deleted person in other people's records. Each pattern has
 -- whole-word boundaries for its kind, so a longer name or address that
@@ -22939,9 +22941,10 @@ BEGIN
     SELECT 'storage_object', public.media_storage_key(url), obs FROM media
   )
   -- A folder observations/<id>/ is theirs only when <id> is their user id
-  -- or one of their observations, and no media row of anyone else's
-  -- observation points into it (a deleted account's kept photos live under
-  -- its old id, which an observation id can be made to equal).
+  -- or one of their observations, and it is not a deleted account's kept
+  -- folder (kept photos live under the old id, which an observation id can
+  -- be made to equal). Other people's own rows are not asked: anyone can
+  -- store any address, and that must not keep someone's photo.
   INSERT INTO public.account_deletion_queue (batch, kind, value)
   SELECT DISTINCT v_batch, k.kind, k.key FROM keys k
   WHERE k.key IS NOT NULL
@@ -22950,14 +22953,15 @@ BEGIN
       OR ((k.key LIKE 'observations/' || p_user_id || '/%'
            OR (k.obs IS NOT NULL AND k.key LIKE 'observations/' || k.obs || '/%'
                AND NOT EXISTS (SELECT 1 FROM public.users u2 WHERE u2.id = k.obs)))
-          AND NOT public.media_folder_used_by_others(
+          AND NOT coalesce(public.media_folder_kept(
                 CASE WHEN split_part(k.key, '/', 2) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-                     THEN split_part(k.key, '/', 2)::uuid END, p_user_id)))
-    -- Never a key that a media row of anyone else's observation uses.
+                     THEN split_part(k.key, '/', 2)::uuid END), false)))
+    -- Never a key a kept (former-member) photo uses.
     AND NOT EXISTS (
       SELECT 1 FROM public.media_files m3
+       JOIN public.observations o3 ON o3.id = m3.observation_id
        CROSS JOIN LATERAL (VALUES (m3.url), (m3.thumbnail_url)) y(u)
-       WHERE NOT (m3.observation_id = ANY (v_obs)) AND y.u IS NOT NULL
+       WHERE o3.observer_id = fm AND y.u IS NOT NULL
          AND coalesce(public.media_url_key(y.u), public.media_storage_key(y.u)) = k.key);
   INSERT INTO public.account_deletion_queue (batch, kind, value) VALUES (v_batch, 'auth_user', p_user_id::text);
 
@@ -23023,6 +23027,23 @@ BEGIN
       FROM public.observations o
      WHERE o.id = i.observation_id AND o.observer_id = p_user_id AND i.validated_by = p_user_id;
     DELETE FROM public.media_files WHERE observation_id = ANY (v_obs) AND deleted_at IS NOT NULL;
+    -- What passes to former member makes its folder a kept folder, so only
+    -- photos in their own folders pass: a row whose address is on our
+    -- storage but in someone else's folder (any address can be stored on
+    -- one's own observation) is deleted instead. Outside addresses stay.
+    -- Before the observations change hands, so their folders are not yet
+    -- kept ones.
+    DELETE FROM public.media_files m
+     WHERE m.observation_id = ANY (v_obs)
+       AND EXISTS (
+         SELECT 1
+           FROM (VALUES (m.url), (m.thumbnail_url)) x(u)
+           CROSS JOIN LATERAL (SELECT coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) AS k) kk
+          WHERE kk.k IS NOT NULL
+            AND NOT (kk.k LIKE 'observations/' || p_user_id || '/%'
+                     OR (kk.k LIKE 'observations/' || m.observation_id || '/%'
+                         AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = m.observation_id)
+                         AND NOT public.media_folder_kept(m.observation_id))));
     UPDATE public.media_files m
        SET exif_data = NULL, device_make = NULL, device_model = NULL, original_filename = NULL,
            gps_lat = NULL, gps_lng = NULL, gps_alt = NULL, gps_direction_deg = NULL

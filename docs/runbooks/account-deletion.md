@@ -45,12 +45,17 @@ sees the first gone and is refused.
 
 **Whose objects.** A key goes to the queue only from the person's own folders,
 `avatars/<their id>/` and `observations/<their id or one of their
-observations>/`, and never when a media row of anyone else's observation
-points into that folder or uses that key. A deleted account's kept photos stay
-under `observations/<its old id>/`, an id no user has any more; an observation
-id can be made to equal it, so `media_folder_used_by_others(folder, user)`
-decides. get-upload-url, delete-observation and gc-orphan-media ask it too
-before treating such a folder as the caller's.
+observations>/`, and never from a deleted account's kept folder or a key a kept
+photo uses. A deleted account's kept photos stay under `observations/<its old
+id>/`, an id no user has any more, and an observation id can be made to equal
+it; `media_folder_kept(folder)` (a former-member media row points into it)
+decides. get-upload-url, delete-observation and gc-orphan-media ask it too.
+Other people's own rows are never asked: anyone can store any address on their
+own observation, so such a row neither keeps someone's photo nor blocks their
+uploads, and gc's soft-deleted pass counts only the owner's and kept rows.
+In anonymous mode only rows in the person's own folders pass to former member
+(that is what makes a folder kept); a row with an address on our storage in
+someone else's folder is deleted instead. Outside addresses stay.
 
 When the auth account goes, the drain also removes the rate-limit bucket a
 retry may have written and clears `function_errors.actor_id` for it (neither
@@ -89,6 +94,9 @@ Anything left unreferenced in their R2 folders is removed by
 - **Display names are not unique.** A display name is replaced only in a
   record already tied to the person; the same name in any other record is
   someone else's and stays.
+- **Revoking an admin role while the last other admin deletes their
+  account** at the same moment (or the expiry job firing then) does not take
+  the deletion's lock, and could leave no admin. Follow-up.
 - **Research grade.** `recompute_consensus` only promotes, so research grade
   that was reached with the person's vote stays after it is removed.
 
