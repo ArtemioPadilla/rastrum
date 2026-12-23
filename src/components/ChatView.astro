@@ -105,16 +105,10 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     CHAT_SYSTEM_PROMPT,
     type Locale as ChatLocale,
   } from '../lib/local-ai-helpers';
-  import {
-    buildCascadeInterpretationPrompt,
-    buildVisionFallbackPrompt,
-    buildPendingObservation,
-    buildChatSuggestions,
-    pluginIdToObservationSource,
-    PENDING_OBSERVATION_KEY,
-    type CascadeCandidate,
-    type ChatSuggestion,
-  } from '../lib/chat-attachment-helpers';
+  import { buildChatSuggestions, type ChatSuggestion } from '../lib/chat-suggestions';
+  import type { CascadeCandidate } from '../lib/chat-attachment-helpers';
+  // Needed only once something is attached or saved: load it then.
+  const attachmentHelpers = () => import('../lib/chat-attachment-helpers');
   import { withoutLocation } from '../lib/media-location';
   import {
     appendTurn,
@@ -416,11 +410,12 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 
   function wireBubbleActions() {
     historyEl?.querySelectorAll<HTMLButtonElement>('button[data-save-obs]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const idx = Number(btn.dataset.saveObs);
         const turn = conversation[idx];
         if (!turn?.cascadeResult) return;
         const best = turn.cascadeResult.best;
+        const { buildPendingObservation, pluginIdToObservationSource, PENDING_OBSERVATION_KEY } = await attachmentHelpers();
         const payload = buildPendingObservation({
           blob_url: turn.cascadeResult.attachmentBlobUrl,
           mime_type: turn.cascadeResult.attachmentMime,
@@ -1045,7 +1040,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     // src/lib/local-ai.ts → prepareImageForPhi.
     const dataUrl = await lib.prepareImageForPhi(rawDataUrl, 336);
     const engine = await lib.loadVisionEngine(() => {});
-    const prompt = buildVisionFallbackPrompt({ userText, locale: docLocale });
+    const prompt = (await attachmentHelpers()).buildVisionFallbackPrompt({ userText, locale: docLocale });
     const reply = await engine.chat.completions.create({
       messages: [{
         role: 'user',
@@ -1072,7 +1067,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
       if (!m) return null;
       const [, mediaType, base64] = m;
-      const prompt = buildVisionFallbackPrompt({ userText, locale: docLocale });
+      const prompt = (await attachmentHelpers()).buildVisionFallbackPrompt({ userText, locale: docLocale });
       const ac = new AbortController();
       const t = setTimeout(() => ac.abort(), 25_000);
       const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -1389,7 +1384,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   ): Promise<void> {
     const lib = await import('../lib/local-ai');
     const engine = await lib.loadTextEngine(() => {});
-    const prompt = buildCascadeInterpretationPrompt({
+    const prompt = (await attachmentHelpers()).buildCascadeInterpretationPrompt({
       kind: att.kind, userText, locale: docLocale, best, alternates,
     });
     let assembled = '';
