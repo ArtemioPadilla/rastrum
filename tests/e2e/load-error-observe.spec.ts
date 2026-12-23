@@ -92,5 +92,5 @@ test('a save confirms itself even when its success module cannot load', async ({
   await page.locator('#obs2-audio-skip-continue').click({ timeout: 15_000 });
   await page.locator('#obs2-save-btn').click();
   await expect(page.locator('#obs2-success')).toBeVisible();
-  await expect(page.locator('#obs2-success-link')).toContainText(/Saved as draft|Observation saved/);
+  await expect(page.locator('#obs2-success-link')).toContainText(/without a place|Observation saved/);
 });
