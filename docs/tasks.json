@@ -1924,24 +1924,22 @@
         {
           "label_en": "Train MobileNetV3-Small (or equivalent) on iWildCam 2022 categories (~250 species)",
           "label_es": "Entrenar MobileNetV3-Small (o equivalente) en categorías de iWildCam 2022 (~250 especies)",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Quantise to INT8 ONNX, target ~100 MB",
           "label_es": "Cuantizar a INT8 ONNX, objetivo ~100 MB",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Sibling plugin in src/lib/identifiers/ following birdnet-cache pattern",
           "label_es": "Plugin hermano en src/lib/identifiers/ siguiendo el patrón birdnet-cache",
-          "status": "done",
-          "ref_en": "src/lib/identifiers/speciesnet.ts",
-          "ref_es": "src/lib/identifiers/speciesnet.ts"
+          "status": "on_hold"
         },
         {
           "label_en": "Cascade ordering: prefer for evidence_type=camera_trap when MegaDetector found an animal",
           "label_es": "Orden del cascade: preferir para evidence_type=camera_trap cuando MegaDetector encontró un animal",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -2132,7 +2130,7 @@
         {
           "label_en": "Trail recording UI (start/stop, waypoints)",
           "label_es": "UI de grabación de sendero",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Per-trail observation linking (FK trail_id)",
@@ -2144,14 +2142,12 @@
         {
           "label_en": "Diversity metrics per trail (S, H', D)",
           "label_es": "Métricas de diversidad por sendero",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Trail detail page + map render",
           "label_es": "Página de detalle + render en mapa",
-          "status": "done",
-          "ref_en": "src/components/TrailDetailView.astro",
-          "ref_es": "src/components/TrailDetailView.astro"
+          "status": "on_hold"
         }
       ]
     },
@@ -2171,26 +2167,22 @@
         {
           "label_en": "/{lang}/pit/<slug>/ page (obs in polygon)",
           "label_es": "Página por PIT con observaciones",
-          "status": "done",
-          "ref_en": "src/components/PitLandingView.astro",
-          "ref_es": "src/components/PitLandingView.astro"
+          "status": "on_hold"
         },
         {
           "label_en": "QR generator for printing",
           "label_es": "Generador QR para impresión",
-          "status": "done",
-          "ref_en": "src/components/PitLandingView.astro",
-          "ref_es": "src/components/PitLandingView.astro"
+          "status": "on_hold"
         },
         {
           "label_en": "NFC tag write protocol docs",
           "label_es": "Documentación de protocolo NFC",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Stats: visitors + species recorded at PIT",
           "label_es": "Estadísticas por PIT",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
@@ -2275,26 +2267,22 @@
         {
           "label_en": "Cover map, species list, diversity stats",
           "label_es": "Mapa, lista de especies, stats",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Bilingual templates",
           "label_es": "Plantillas bilingües",
-          "status": "done",
-          "ref_en": "src/pages/{en,es}/explore*/*/field-guide",
-          "ref_es": "src/pages/{en,es}/explore*/*/field-guide"
+          "status": "on_hold"
         },
         {
           "label_en": "Cover page with trail map snapshot (MapLibre static image API)",
           "label_es": "Portada con snapshot del mapa del sendero",
-          "status": "planned"
+          "status": "on_hold"
         },
         {
           "label_en": "Species checklist table with thumbnails, scientific + common names, confidence",
           "label_es": "Tabla checklist de especies con miniaturas y nombres",
-          "status": "done",
-          "ref_en": "src/components/TrailFieldGuideView.astro",
-          "ref_es": "src/components/TrailFieldGuideView.astro"
+          "status": "on_hold"
         },
         {
           "label_en": "Edge Function endpoint for on-demand PDF generation with auth check",
@@ -2304,7 +2292,7 @@
         {
           "label_en": "Download button in ExportView component alongside CSV options",
           "label_es": "Boton de descarga en ExportView junto a opciones CSV",
-          "status": "planned"
+          "status": "on_hold"
         }
       ]
     },
