@@ -5,7 +5,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from './supabase';
 
-const BATCH = 500;
+const BATCH = 200; // member_profiles() answers at most 200 ids per call
 
 export interface MemberProfile {
   id: string;

@@ -3379,7 +3379,7 @@ GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, s
 -- signed-in readers only. Use this,
 -- not the users columns, wherever a page reads these fields of a member
 -- (own row included): the columns are to be revoked from client roles.
--- At most 500 ids. The pages still apply each field's facet
+-- At most 200 ids per call. The pages still apply each field's facet
 -- (can_see_facets).
 -- Some of these columns are added further down: body checks off around it.
 SET check_function_bodies = off;
@@ -3427,7 +3427,7 @@ AS $$
          CASE WHEN c.id IS NULL THEN u.following_count END
     FROM public.users u
     LEFT JOIN closed c ON c.id = u.id
-   WHERE u.id = ANY (p_ids[1:500]);
+   WHERE u.id = ANY (p_ids[1:200]);
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;

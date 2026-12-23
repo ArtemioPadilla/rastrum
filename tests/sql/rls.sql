@@ -6399,6 +6399,12 @@ BEGIN
   IF (SELECT count(*) FROM public.member_profiles(ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 600)))) <> 0 THEN
     RAISE EXCEPTION 'FAIL [member-profiles]: unknown ids returned rows';
   END IF;
+  -- At most 200 ids per call: P is the 201st and does not come back.
+  IF EXISTS (SELECT 1 FROM public.member_profiles(
+               ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 200))
+               || ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid])) THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: more than 200 ids answered in one call';
+  END IF;
 END $$;
 RESET ROLE;
 
@@ -6412,6 +6418,30 @@ BEGIN
     RAISE EXCEPTION 'FAIL [member-profiles]: an accepted follower misses the private profile''s fields';
   END IF;
 END $$;
+RESET ROLE;
+-- A follower the member blocked gets the closed answer, like a stranger.
+-- (Seeded as the superuser with no caller, as a block made before blocks
+-- deleted follows: the follow row is still there.)
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a8000000-0000-0000-0000-0000000000a1', 'a8000000-0000-0000-0000-0000000000a2');
+INSERT INTO public.follows (follower_id, followee_id, status)
+VALUES ('a8000000-0000-0000-0000-0000000000a2', 'a8000000-0000-0000-0000-0000000000a1', 'accepted')
+ON CONFLICT DO NOTHING;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT bio FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a blocked follower sees the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a8000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a8000000-0000-0000-0000-0000000000a2';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a6';
 DO $$
 BEGIN
@@ -6419,6 +6449,11 @@ BEGIN
     RAISE EXCEPTION 'FAIL [member-profiles]: a moderator misses the private profile''s fields';
   END IF;
 END $$;
+RESET ROLE;
+CREATE TEMP TABLE _mp_counts ON COMMIT DROP AS
+  SELECT (SELECT count(*) FROM public.notifications) AS n_notif, (SELECT count(*) FROM public.karma_events) AS n_karma;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a1';
 DO $$
 DECLARE r record;
@@ -6428,5 +6463,23 @@ BEGIN
     RAISE EXCEPTION 'FAIL [member-profiles]: the owner misses their own fields';
   END IF;
 END $$;
+-- Remove follower (the follow function's `remove`, as the followee): the
+-- follow goes, and no notification or karma event is written (counted as
+-- the superuser, who sees every row).
+DO $$
+BEGIN
+  DELETE FROM public.follows
+   WHERE follower_id = 'a8000000-0000-0000-0000-0000000000a2' AND followee_id = 'a8000000-0000-0000-0000-0000000000a1';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: the followee could not remove a follower';
+  END IF;
+END $$;
 RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.notifications) <> (SELECT n_notif FROM pg_temp._mp_counts)
+     OR (SELECT count(*) FROM public.karma_events) <> (SELECT n_karma FROM pg_temp._mp_counts) THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: removing a follower wrote a notification or karma event';
+  END IF;
+END $$;
 ROLLBACK;
