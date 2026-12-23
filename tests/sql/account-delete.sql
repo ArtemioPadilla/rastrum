@@ -348,6 +348,11 @@ BEGIN
     RAISE EXCEPTION 'FAIL [common-7 %]: a second call was not a no-op: %', p_mode, res;
   END IF;
 
+  -- Test common-9: until the drain removes it, the auth account is banned.
+  IF NOT EXISTS (SELECT 1 FROM auth.users WHERE id = a AND banned_until > now() + interval '100 years') THEN
+    RAISE EXCEPTION 'FAIL [common-9 %]: the auth account is not banned while it waits in the queue', p_mode;
+  END IF;
+
   -- Test common-8: nothing in public still names A, outside the allowlist.
   IF cardinality(pg_temp.leftovers(p_mode)) > 0 THEN
     RAISE EXCEPTION 'FAIL [common-8 %]: still naming the deleted person: %', p_mode, pg_temp.leftovers(p_mode);

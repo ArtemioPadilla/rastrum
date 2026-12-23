@@ -22590,7 +22590,6 @@ DECLARE
   n_proj_deleted integer := 0;
   v_edits  jsonb;
   v_license text;
-  v_ban_col text;
 BEGIN
   IF p_mode NOT IN ('delete', 'anonymous') THEN
     RAISE EXCEPTION 'invalid_mode' USING ERRCODE = '22023';
@@ -22820,15 +22819,8 @@ BEGIN
   -- Everything else of theirs goes with the profile (ON DELETE CASCADE).
   DELETE FROM public.users WHERE id = p_user_id;
   -- The auth account waits in the queue; until then it cannot sign in
-  -- (signing in would re-create a profile). Supabase only: CI has no column.
-  -- The column name comes from the catalog, so the statement is only
-  -- built where the column exists (a literal one would be checked against
-  -- CI's stand-in).
-  SELECT c.column_name INTO v_ban_col FROM information_schema.columns c
-   WHERE c.table_schema = 'auth' AND c.table_name = 'users' AND c.column_name = 'banned_until';
-  IF v_ban_col IS NOT NULL THEN
-    EXECUTE format('UPDATE auth.users SET %I = %L WHERE id = $1', v_ban_col, '2999-01-01') USING p_user_id;
-  END IF;
+  -- (signing in would re-create a profile).
+  UPDATE auth.users SET banned_until = '2999-01-01' WHERE id = p_user_id;
 
   INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, after)
   VALUES (fm, 'account_delete', 'user', NULL, 'self_service',
