@@ -22768,21 +22768,23 @@ $$;
 REVOKE ALL ON FUNCTION public.media_folder_kept(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.media_folder_kept(uuid) TO service_role;
 
--- Whether anything still points at an object key (exact key, as
--- media_url_key / media_storage_key read it): a media row's url or
--- thumbnail_url, or an admin-set image (avatar, featured photo, institution
--- logo, badge art). The account-deletion drain asks before deleting the old
--- key of a moved photo. Service role only.
+-- Whether an object key is still in use (exact key, as media_url_key /
+-- media_storage_key read it) by something members cannot write: a kept
+-- (former-member) media row's url or thumbnail_url, or a staff-set image
+-- (featured photo, institution logo, badge art). Members' own media rows and
+-- avatars never count: anyone can store any address, and that must not keep
+-- a photo at an address that names its old account. The account-deletion
+-- drain asks before deleting the old key of a moved photo. Service role only.
 CREATE OR REPLACE FUNCTION public.media_key_in_use(p_key text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
   SELECT EXISTS (
            SELECT 1 FROM public.media_files m
+             JOIN public.observations o ON o.id = m.observation_id
             CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(u)
-            WHERE x.u IS NOT NULL
+            WHERE o.observer_id = public.former_member_id() AND x.u IS NOT NULL
               AND coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) = p_key)
-      OR EXISTS (SELECT 1 FROM public.users WHERE public.media_url_key(avatar_url) = p_key)
       OR EXISTS (SELECT 1 FROM public.featured_observers WHERE public.media_url_key(custom_photo_url) = p_key)
       OR EXISTS (SELECT 1 FROM public.institutions WHERE public.media_url_key(logo_url) = p_key)
       OR EXISTS (SELECT 1 FROM public.badges WHERE public.media_url_key(art_url) = p_key);

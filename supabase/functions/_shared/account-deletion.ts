@@ -39,8 +39,9 @@ export interface DrainOps {
   /** Point a media row's column from one key to another, only if it still
    *  holds the first: 'moved', or 'gone' (row deleted or changed). */
   pointMediaAt(mediaId: string, column: MediaColumn, from: string, to: string): Promise<'moved' | 'gone'>;
-  /** Whether anything still points at the key, exactly: a media row or an
-   *  admin-set image (media_key_in_use). Keys as stored in addresses. */
+  /** Whether the key is still in use, exactly, by something members cannot
+   *  write: a kept media row or a staff-set image (media_key_in_use). Keys
+   *  as stored in addresses. */
   stillReferenced(key: string): Promise<boolean>;
   /** Add a row to the queue (an old key to delete after a move). */
   enqueue(batch: string, kind: 'r2_object' | 'storage_object', value: string): Promise<void>;
@@ -136,12 +137,14 @@ async function moveRow(row: QueueRow, ops: DrainOps): Promise<number> {
 }
 
 /** A Storage copy error: the destination already there (a retry after a
- *  copy that went through) is a copy; a missing source is 'missing'. */
+ *  copy that went through) is a copy; only a missing source object is
+ *  'missing'. Anything else, a missing bucket included, is an error: a
+ *  misconfiguration must not repoint rows to addresses that do not exist. */
 export function storageCopyOutcome(error: { message?: string; statusCode?: string | number }): 'copied' | 'missing' {
   const status = String(error.statusCode ?? '');
   const msg = (error.message ?? '').toLowerCase();
   if (status === '409' || msg.includes('already exists')) return 'copied';
-  if (status === '404' || msg.includes('not found')) return 'missing';
+  if (status === '404' && msg.includes('object not found') && !msg.includes('bucket')) return 'missing';
   throw new Error('storage_copy_failed');
 }
 

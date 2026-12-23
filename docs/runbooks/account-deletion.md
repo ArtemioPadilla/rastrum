@@ -63,7 +63,9 @@ as an `r2_move` / `storage_move` to `observations/<new folder>/…`, one new
 folder per observation derived from the deletion's random batch. The drain
 copies it (R2: a confirmed CopyObjectResult), points the media row at the
 copy only if the row still holds the old key, and only then queues the old
-key for deletion, once no media row points at it. If the row is gone or
+key for deletion, once `media_key_in_use` says nothing members cannot write
+still uses it (a kept media row, a featured photo, a logo, badge art; members'
+own rows and avatars never keep it). If the row is gone or
 changed, the copy is removed. A retry after a partial move finds it done.
 Photos already under their observation's own folder are not moved (that
 address names the observation, not the person).

@@ -767,12 +767,24 @@ DO $$
 DECLARE
   a CONSTANT text := 'ad000000-0000-4000-8000-00000000000a';
 BEGIN
+  -- Kept (former-member) photos and staff-set images count, exactly; what
+  -- members write (their own media rows, their avatar) never does.
+  UPDATE public.observations SET observer_id = public.former_member_id()
+   WHERE id = 'ad000000-0000-4000-8000-0000000000a2';
+  UPDATE public.users SET avatar_url = 'https://media.rastrum.org/observations/' || a || '/planted.jpg'
+   WHERE id = 'ad000000-0000-4000-8000-00000000000b';
+  INSERT INTO public.media_files (observation_id, media_type, url) VALUES
+    ('ad000000-0000-4000-8000-0000000000b1', 'photo', 'https://media.rastrum.org/observations/' || a || '/planted2.jpg');
+  UPDATE public.badges SET art_url = 'https://media.rastrum.org/observations/' || a || '/art.png'
+   WHERE key = (SELECT key FROM public.badges ORDER BY key LIMIT 1);
   IF NOT public.media_key_in_use('observations/' || a || '/2.jpg')
      OR public.media_key_in_use('observations/' || a || '/2.jp')
      OR public.media_key_in_use('observations/' || a)
-     OR NOT public.media_key_in_use('avatars/' || a || '/me.jpg')
-     OR public.media_key_in_use('avatars/' || a || '/me.jpg.webp') THEN
-    RAISE EXCEPTION 'FAIL [inuse-1]: media_key_in_use must match exact keys from media rows and images';
+     OR public.media_key_in_use('observations/' || a || '/planted.jpg')
+     OR public.media_key_in_use('observations/' || a || '/planted2.jpg')
+     OR public.media_key_in_use('avatars/' || a || '/me.jpg')
+     OR ((SELECT count(*) FROM public.badges) > 0 AND NOT public.media_key_in_use('observations/' || a || '/art.png')) THEN
+    RAISE EXCEPTION 'FAIL [inuse-1]: media_key_in_use must count exact kept and staff-set keys only';
   END IF;
 END $$;
 ROLLBACK;

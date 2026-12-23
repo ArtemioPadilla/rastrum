@@ -322,9 +322,14 @@ Deno.test('move: object names are decoded; addresses and queue values keep the s
 Deno.test('storageCopyOutcome: already there is a copy, a missing source is missing, else an error', () => {
   assertEquals(storageCopyOutcome({ statusCode: '409', message: 'The resource already exists' }), 'copied');
   assertEquals(storageCopyOutcome({ statusCode: 404, message: 'Object not found' }), 'missing');
-  let threw = false;
-  try { storageCopyOutcome({ statusCode: 500, message: 'boom' }); } catch { threw = true; }
-  assertEquals(threw, true);
+  // A missing bucket is a misconfiguration, never a missing photo: it must
+  // not repoint rows to addresses that do not exist.
+  for (const e of [{ statusCode: 500, message: 'boom' }, { statusCode: 404, message: 'Bucket not found' },
+                   { statusCode: '404', message: 'not found' }]) {
+    let threw = false;
+    try { storageCopyOutcome(e); } catch { threw = true; }
+    assertEquals(threw, true, e.message);
+  }
 });
 
 Deno.test('move: Storage photos move within Storage and queue a Storage key', async () => {
