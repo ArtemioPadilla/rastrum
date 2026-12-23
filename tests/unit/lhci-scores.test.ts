@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-// @ts-expect-error plain .mjs script, no type declarations
 import { pagePath, scoreRows, assertionRows, summaryMarkdown } from '../../scripts/lhci-scores.mjs';
 
 const MARK = ['m4rk', 'er'].join('');
