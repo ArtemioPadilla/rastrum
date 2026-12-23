@@ -221,6 +221,12 @@ const item = map[key];
   chosen. The precise point is readable only by its observer
   (`get_own_observation_locations`); there is no researcher path.
   Runbook: [`docs/runbooks/location-precision.md`](docs/runbooks/location-precision.md).
+- **A private profile opens to approved followers and staff only.** Every
+  reader of a member's observations, stats or connections applies
+  `profiles_closed_to()` (policies: `<col> NOT IN (SELECT
+  public.profiles_closed_to((SELECT auth.uid())))`) or its one-member form
+  `profile_closed_to()`; a new list or search leaves private profiles out.
+  Runbook: [`docs/runbooks/private-profiles.md`](docs/runbooks/private-profiles.md).
 
 ### Schema security invariants
 
