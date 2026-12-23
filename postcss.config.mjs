@@ -143,12 +143,6 @@ export const oklabAsHex = {
   },
 };
 
-// Tailwind 4 puts its output in cascade layers (theme, base, components,
-// utilities). CSS outside a layer beats every layered rule whatever its
-// specificity, so the pages' own styles (BaseLayout's <style is:global>, a
-// component's <style>) would win over utilities they lose to today. Tailwind 3
-// wrote no layers: specificity and order decided. This removes the layer
-// wrappers and keeps the rules in the same order.
 // text-* in Tailwind 4 sets `line-height: var(--tw-leading, <size's>)`, so a
 // leading-* anywhere on the element wins, also over `md:text-lg`. In Tailwind 3
 // text-* set the line height itself and the later rule won: `text-base
@@ -176,9 +170,37 @@ export const hiddenNotImportant = {
   },
 };
 
+// Tailwind 4 puts its output in cascade layers (theme, base, components,
+// utilities). CSS outside a layer beats every layered rule whatever its
+// specificity, so the pages' own styles (BaseLayout's <style is:global>, a
+// component's <style>) would win over utilities they lose to today. Tailwind 3
+// wrote no layers: specificity and order decided. This removes the layer
+// wrappers and writes the rules in the layers' declared order (a layer's
+// blocks can be spread out, as in `astro dev`), where the first layer
+// statement or block was.
 export const withoutLayers = {
   postcssPlugin: 'without-layers',
   OnceExit(root) {
+    const order = [];
+    const blocks = new Map();
+    let anchor = null;
+    for (const node of [...root.nodes]) {
+      if (node.type !== 'atrule' || node.name !== 'layer') continue;
+      const names = node.params.split(',').map((n) => n.trim()).filter(Boolean);
+      for (const n of names) if (!order.includes(n)) order.push(n);
+      if (node.nodes) {
+        const name = names[0] ?? '';
+        if (!blocks.has(name)) blocks.set(name, []);
+        blocks.get(name).push(...node.nodes);
+      }
+      if (!anchor) anchor = node;
+      else node.remove();
+    }
+    if (!anchor) return;
+    const rules = order.flatMap((n) => blocks.get(n) ?? []);
+    for (const [n, list] of blocks) if (!order.includes(n)) rules.push(...list);
+    anchor.replaceWith(rules);
+    // Nested layers (inside @media or @supports) keep their place.
     root.walkAtRules('layer', (at) => {
       if (at.nodes && at.nodes.length) at.replaceWith(at.nodes);
       else at.remove();

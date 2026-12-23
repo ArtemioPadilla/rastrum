@@ -138,6 +138,14 @@ describe('postcss.config.mjs output fixes', () => {
     expect(out).toBe('a{color:red}.p-1{padding:1px}@media (width>=40rem){.sm\\:p-2{padding:2px}}@supports (x:y){*{--tw-a:0}}');
   });
 
+  it('writes the layers in their declared order, also when a layer\'s blocks are spread out (astro dev)', async () => {
+    const out = await run(withoutLayers,
+      '@layer properties;@layer theme, base, components, utilities;'
+      + '@layer utilities{.p-4{padding:1rem}}@layer base{a{color:red}}@layer components{.prose{color:blue}}'
+      + '@layer utilities{.m-1{margin:1px}}@layer properties{@supports (x:y){*{--tw-a:0}}}@property --tw-a{syntax:"*"}');
+    expect(out).toBe('@supports (x:y){*{--tw-a:0}}a{color:red}.prose{color:blue}.p-4{padding:1rem}.m-1{margin:1px}@property --tw-a{syntax:"*"}');
+  });
+
   it('writes oklab() back as the sRGB hex Tailwind 3 shipped', async () => {
     // The values Tailwind's minifier writes for white/90, zinc-900/50 and sky-500/5.
     expect(oklabToHex(1, 0, 5.96046e-8, 0.9)).toBe('#ffffffe6');
