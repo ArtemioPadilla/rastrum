@@ -61,3 +61,65 @@ describe('community-backfill.yml', () => {
     expect(wf).not.toMatch(/(cat|printf\s+'%s\\n'?)\s+"?\$body"?\s*$/m);
   });
 });
+
+// A failing statement makes psql print DETAIL (the whole row, or the key),
+// CONTEXT and the statement line with any substituted value. Against
+// production every psql runs with VERBOSITY=terse (message only, for steps
+// whose NOTICE lines are their report) or sqlstate (the error code only).
+const VERBOSE_OK = /-v\s+'?VERBOSITY=(terse|sqlstate)\b|'VERBOSITY=(terse|sqlstate)'/;
+// Scripts that are handed the production URL, and how.
+const PROD_SCRIPTS = ['scripts/backup-db.sh', 'scripts/check-seed.sh', 'scripts/import-conanp.ts'];
+// Scripts run in a step that has the URL but that open no database
+// themselves (they read files or stdin). A new script in such a step must be
+// put in one list or the other.
+const NO_DATABASE = [
+  'scripts/heartbeat-new-jobs.sh',
+  'scripts/maintainer-digest.ts',
+  'scripts/plantnet-benchmark.ts',
+  'scripts/schema-drift.ts',
+  'scripts/schema-drift-default-acl.sh',
+];
+
+function logicalLines(text: string): string[] {
+  return text.replace(/\\\n\s*/g, ' ').split('\n');
+}
+
+describe('psql against production prints no row, detail or statement', () => {
+  it('every psql on $SUPABASE_DB_URL in a workflow sets VERBOSITY', () => {
+    const missing: string[] = [];
+    let seen = 0;
+    for (const f of workflowFiles) {
+      for (const line of logicalLines(read(join('.github', 'workflows', f)))) {
+        if (!/\bpsql\s/.test(line) || !line.includes('$SUPABASE_DB_URL')) continue;
+        seen++;
+        if (!VERBOSE_OK.test(line)) missing.push(`${f}: ${line.trim().slice(0, 100)}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
+    expect(missing).toEqual([]);
+  });
+
+  it('every script a workflow hands the production URL to is checked here', () => {
+    const handed = new Set<string>();
+    for (const f of workflowFiles) {
+      const text = read(join('.github', 'workflows', f));
+      for (const line of logicalLines(text)) {
+        if (!line.includes('$SUPABASE_DB_URL')) continue;
+        for (const m of line.matchAll(/scripts\/[\w./-]+\.(?:sh|ts|mjs)/g)) handed.add(m[0]);
+      }
+      // A step whose env carries the URL and runs a script reads it itself.
+      for (const step of text.split(/\n\s*- (?:name|uses):/)) {
+        if (!/SUPABASE_DB_URL:\s*\$\{\{\s*secrets\.SUPABASE_DB_URL/.test(step)) continue;
+        for (const m of step.matchAll(/(?:bash|tsx@[\d.]+|node)\s+(scripts\/[\w./-]+\.(?:sh|ts|mjs))/g)) handed.add(m[1]);
+      }
+    }
+    const unchecked = [...handed].filter((s) => !PROD_SCRIPTS.includes(s) && !NO_DATABASE.includes(s));
+    expect(unchecked).toEqual([]);
+  });
+
+  it.each(PROD_SCRIPTS)('%s sets VERBOSITY on every psql', (script) => {
+    const calls = logicalLines(read(script)).filter((l) => /\bpsql\b['"]?[\s,]/.test(l) && !/^\s*(#|\/\/|\*)/.test(l));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c, c.trim()).toMatch(VERBOSE_OK);
+  });
+});

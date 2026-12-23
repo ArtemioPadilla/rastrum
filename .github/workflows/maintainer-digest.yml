@@ -62,13 +62,13 @@ jobs:
           # Monday of the last complete ISO week, UTC.
           week_start=$(date -u -d "$(date -u +%F) -$(( $(date -u +%u) - 1 + 7 )) days" +%F)
           export PGOPTIONS='-c statement_timeout=60s -c TimeZone=UTC'
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At -v week_start="$week_start" \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 -X -At -v week_start="$week_start" \
             -f scripts/sql/maintainer-digest.sql > "$RUNNER_TEMP/mdigest-db.json"
           # Optional section: a failure here only blanks the gc line.
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 -X -At \
             -f scripts/sql/maintainer-digest-gc.sql > "$RUNNER_TEMP/mdigest-gc.json" \
             || { echo "::warning::gc-orphan-media report could not be read"; : > "$RUNNER_TEMP/mdigest-gc.json"; }
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 -X -At \
             -f scripts/sql/maintainer-digest-plantnet.sql > "$RUNNER_TEMP/mdigest-plantnet.json" \
             || { echo "::warning::PlantNet benchmark could not be read"; : > "$RUNNER_TEMP/mdigest-plantnet.json"; }
           echo "database sections read"

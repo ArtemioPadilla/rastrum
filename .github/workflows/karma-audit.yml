@@ -32,7 +32,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Weekly consensus_win / consensus_loss counts"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT date_trunc('week', created_at) AS week,
                        reason,
@@ -48,7 +48,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Avg win delta by rarity_bucket"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT rarity_bucket,
                        round(avg(delta), 2) AS avg_delta,
@@ -64,7 +64,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Users in grace vs exited grace"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT count(*) FILTER (WHERE grace_until > now())           AS in_grace,
                        count(*) FILTER (WHERE grace_until <= now()
@@ -91,7 +91,7 @@ jobs:
           echo "::endgroup::"
 
           echo "::group::Top-5 taxa by user_expertise coverage"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT taxon_id, count(*) AS users
                 FROM public.user_expertise
@@ -105,7 +105,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Negative-karma user count"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT count(*) AS negative_karma_users
                 FROM public.users
