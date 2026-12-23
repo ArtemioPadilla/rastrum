@@ -100,6 +100,7 @@ const consoleHref = (key: ConsoleRoute) => getLocalizedPath(lang, routes[key][la
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
+  import { FORMER_MEMBER_ID } from '../lib/former-member';
   import { escapeHtml as escHtml } from '../lib/escape';
   import { logLoadFailure } from '../lib/load-error';
   import { countOrNull, dash, runWithRetry } from '../lib/console-load';
@@ -189,8 +190,9 @@ const consoleHref = (key: ConsoleRoute) => getLocalizedPath(lang, routes[key][la
       pendingExperts,
       quotaRow,
     ] = await Promise.all([
-      supabase.from('users').select('id', { count: 'exact', head: true }),
-      supabase.from('users').select('id', { count: 'exact', head: true }).gte('joined_at', sevenDaysAgo),
+      // The former-member account (account deletion) is not a person.
+      supabase.from('users').select('id', { count: 'exact', head: true }).neq('id', FORMER_MEMBER_ID),
+      supabase.from('users').select('id', { count: 'exact', head: true }).gte('joined_at', sevenDaysAgo).neq('id', FORMER_MEMBER_ID),
       supabase.from('observations').select('id', { count: 'exact', head: true }),
       // Research-grade count: identifications that are primary + research_grade
       supabase.from('identifications').select('id', { count: 'exact', head: true }).eq('is_primary', true).eq('is_research_grade', true),

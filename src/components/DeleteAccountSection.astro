@@ -1,0 +1,129 @@
+---
+/**
+ * "Delete my account" on Settings → Data (EN/ES identical, lang only).
+ * docs/runbooks/account-deletion.md.
+ */
+import { t, type Locale } from '../i18n/utils';
+interface Props { lang: Locale; exportHref: string; signInHref: string }
+const { lang, exportHref, signInHref } = Astro.props;
+const d = t(lang).settings.data;
+---
+<section
+  id="delete-account"
+  class="rounded-lg border border-red-300 dark:border-red-900 p-5"
+  data-msg-reauth={d.delete_reauth}
+  data-msg-mismatch={d.delete_mismatch}
+  data-msg-no-username={d.delete_no_username}
+  data-msg-last-admin={d.delete_last_admin}
+  data-msg-rate-limited={d.delete_rate_limited}
+  data-msg-failed={d.delete_failed}
+  data-msg-unknown={d.delete_unknown}
+  data-msg-done={d.delete_done}
+  data-msg-choose={d.delete_choose}
+  data-msg-probably-done={d.delete_probably_done}
+  data-label-working={d.delete_working}
+  data-label-button={d.delete_button}
+  data-home={`/${lang}/`}
+>
+  <h2 class="text-base font-semibold text-red-700 dark:text-red-400 mb-1">{d.delete_title}</h2>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300 mb-3">{d.delete_intro}</p>
+  <a href={exportHref} class="inline-flex mb-4 text-sm font-medium text-emerald-800 dark:text-emerald-400 underline">{d.delete_export_link}</a>
+  <form id="delete-account-form" class="space-y-4">
+    <fieldset>
+      <legend class="text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-2">{d.delete_choice_label}</legend>
+      <label class="flex items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300 mb-2">
+        <input type="radio" name="delete-mode" value="anonymous" required class="mt-0.5" />
+        <span>{d.delete_choice_anonymous} {d.delete_choice_anonymous_photos}</span>
+      </label>
+      <label class="flex items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <input type="radio" name="delete-mode" value="delete" class="mt-0.5" />
+        <span>{d.delete_choice_delete}</span>
+      </label>
+    </fieldset>
+    <p class="text-sm text-zinc-600 dark:text-zinc-300">{d.delete_ids_note}</p>
+    <p class="text-sm font-medium text-zinc-900 dark:text-zinc-100">{d.delete_final}</p>
+    <div>
+      <label for="delete-account-username" class="block text-sm font-medium text-zinc-900 dark:text-zinc-100 mb-1">{d.delete_username_label}</label>
+      <input id="delete-account-username" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="64"
+        class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" />
+    </div>
+    <p id="delete-account-message" class="hidden text-sm text-red-700 dark:text-red-400" role="alert"></p>
+    <a id="delete-account-reauth" href={signInHref} class="hidden text-sm font-medium text-emerald-800 dark:text-emerald-400 underline">{d.delete_reauth_link}</a>
+    <button id="delete-account-submit" type="submit" class="rounded-lg bg-red-700 hover:bg-red-800 px-4 py-2 text-sm font-semibold text-white">{d.delete_button}</button>
+  </form>
+</section>
+
+<script>
+  import { clearLocalData, requestAccountDeletion, type DeleteMode, type DeleteOutcome } from '../lib/delete-account';
+
+  const root = document.getElementById('delete-account');
+  const form = document.getElementById('delete-account-form') as HTMLFormElement | null;
+  const msg = document.getElementById('delete-account-message');
+  const reauth = document.getElementById('delete-account-reauth');
+  const submit = document.getElementById('delete-account-submit') as HTMLButtonElement | null;
+  const messages: Record<Exclude<DeleteOutcome, 'done'>, string | undefined> = {
+    reauth: root?.dataset.msgReauth,
+    mismatch: root?.dataset.msgMismatch,
+    no_username: root?.dataset.msgNoUsername,
+    last_admin: root?.dataset.msgLastAdmin,
+    rate_limited: root?.dataset.msgRateLimited,
+    failed: root?.dataset.msgFailed,
+    unknown: root?.dataset.msgUnknown,
+    probably_done: root?.dataset.msgProbablyDone,
+  };
+
+  // Signing in again needs signing out first (the sign-in page sends a
+  // signed-in visitor away), and coming back here after.
+  let lastUnknown = false;
+  reauth?.addEventListener('click', async (e) => {
+    e.preventDefault();
+    const target = (reauth as HTMLAnchorElement).href;
+    try {
+      const { getSupabase } = await import('../lib/supabase');
+      await getSupabase().auth.signOut({ scope: 'local' });
+    } catch { /* go to sign-in anyway */ }
+    window.location.assign(`${target}?next=${encodeURIComponent(window.location.pathname)}`);
+  });
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!root || !msg || !submit) return;
+    const username = (document.getElementById('delete-account-username') as HTMLInputElement).value.trim();
+    // Nothing is preselected: on a choice that can't be undone the person picks.
+    const picked = (form.querySelector('input[name="delete-mode"]:checked') as HTMLInputElement | null)?.value;
+    if (picked !== 'delete' && picked !== 'anonymous') {
+      msg.textContent = root.dataset.msgChoose ?? '';
+      msg.classList.remove('hidden');
+      return;
+    }
+    const mode: DeleteMode = picked;
+    msg.classList.add('hidden');
+    reauth?.classList.add('hidden');
+    submit.disabled = true;
+    submit.textContent = root.dataset.labelWorking ?? '';
+    const { getSupabase } = await import('../lib/supabase');
+    const { data } = await getSupabase().auth.getSession();
+    const token = data.session?.access_token;
+    const outcome: DeleteOutcome = token
+      ? await requestAccountDeletion(import.meta.env.PUBLIC_SUPABASE_URL, token, mode, username, fetch, lastUnknown)
+      : 'reauth';
+    lastUnknown = outcome === 'unknown';
+    if (outcome === 'done') {
+      msg.textContent = root.dataset.msgDone ?? '';
+      msg.classList.remove('hidden');
+      try { await getSupabase().auth.signOut({ scope: 'local' }); } catch { /* the account is gone */ }
+      try {
+        const { getDB } = await import('../lib/db');
+        await getDB().delete();
+      } catch { /* nothing stored offline */ }
+      clearLocalData();
+      window.location.assign(root.dataset.home ?? '/');
+      return;
+    }
+    msg.textContent = messages[outcome] ?? '';
+    msg.classList.remove('hidden');
+    if (outcome === 'reauth') reauth?.classList.remove('hidden');
+    submit.disabled = false;
+    submit.textContent = root.dataset.labelButton ?? '';
+  });
+</script>
