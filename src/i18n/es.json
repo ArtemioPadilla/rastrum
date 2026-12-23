@@ -458,7 +458,7 @@
     "sign_in": "Iniciar sesión",
     "sign_out": "Cerrar sesión",
     "sign_in_title": "Iniciar sesión en Rastrum",
-    "sign_in_subtitle": "Te enviamos un enlace mágico por correo. Sin contraseñas.",
+    "sign_in_subtitle": "Te enviaremos un enlace mágico por correo. Sin contraseñas.",
     "email_label": "Correo electrónico",
     "email_placeholder": "tu@ejemplo.com",
     "send_link": "Enviar enlace mágico",
