@@ -52,6 +52,8 @@ The last admin is refused (`last_admin`) until someone else holds the role.
 | Projects they own | longest-standing member becomes owner (notified, without the leaver's name); else former member if others' observations are in it; else deleted | same, and a project holding their kept observations goes to former member |
 | Sponsoring | sponsorships, requests, pools, credentials and their Vault secrets deleted | same |
 | Who-did-this columns (bans, roles, hidden observations, audit actor …) | former member | same |
+| Records about them (audit target, proposals, reports, anomalies, webhook deliveries, function errors, appeals and bans of others) | kept: their id reads former member, snapshots and payloads that name them are cleared, their email, @username and display name in free text read "former member"; op, time, actor and reason stay | same |
+| Others' notifications, feed items, surprises and cached yearly summaries that name them | deleted | same |
 | Avatar, share cards | deleted from R2 | same |
 | Everything else of theirs | deleted (profile row cascade) | same |
 | Auth account, sessions, identities | deleted (auth admin API) | same |
@@ -66,6 +68,8 @@ Anything left unreferenced in their R2 folders is removed by
   photo's address still holds the former account's id. Moving them needs an
   object copy the vendored S3 client does not include; tracked as a
   follow-up.
+- **Mentions by other people.** Comments, notes and observation text that
+  other people wrote stay as written, including an @mention of the person.
 - **Research grade.** `recompute_consensus` only promotes, so research grade
   that was reached with the person's vote stays after it is removed.
 

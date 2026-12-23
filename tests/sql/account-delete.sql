@@ -156,6 +156,40 @@ BEGIN
   UPDATE public.observations SET hidden_by = a WHERE id = 'ad000000-0000-4000-8000-0000000000c1';
   INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, ip, user_agent)
   VALUES (a, 'role_grant', 'user', c::text, 'test', '10.0.0.1', 'UA');
+  -- Records about A (A as the target, or named in someone else's row): they
+  -- stay, without A. Covered: admin_audit (target_id, before, after,
+  -- reason), admin_action_proposals (target_id, payload, reason),
+  -- admin_anomalies (details, ack_notes), admin_webhook_deliveries (payload,
+  -- error), function_errors (context, error_message, ack_notes), reports
+  -- (target_id, note), ban_appeals (message, reviewer_note), user_bans
+  -- (reason) of others; others' notifications, activity_events,
+  -- surprise_events and wrapped_cache that name A go.
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, before, after, reason)
+  VALUES (d, 'role_grant', 'user', a::text,
+          jsonb_build_object('email', 'del-a@test.rastrum', 'username', 'del_a'),
+          jsonb_build_object('user_id', a), 'asked by @del_a, Alice Leaving (del-a@test.rastrum)');
+  INSERT INTO public.admin_action_proposals (proposer_id, op, target_type, target_id, payload, reason)
+  VALUES (d, 'role_grant', 'user', a::text, jsonb_build_object('user_id', a), 'grant Alice Leaving a role');
+  INSERT INTO public.admin_anomalies (kind, window_start, window_end, event_count, details, ack_notes)
+  VALUES ('bulk_hide', now() - interval '1 hour', now(), 3, jsonb_build_object('user_id', a), 'seen, @del_a');
+  INSERT INTO public.admin_webhooks (id, url, events, secret, created_by)
+  VALUES ('ad000000-0000-4000-8000-0000000000d7', 'https://hooks.test/x', ARRAY['role_grant'], gen_random_uuid()::text, d);
+  INSERT INTO public.admin_webhook_deliveries (webhook_id, event, payload, error)
+  VALUES ('ad000000-0000-4000-8000-0000000000d7', 'role_grant', jsonb_build_object('target_id', a), 'timeout for del-a@test.rastrum');
+  INSERT INTO public.function_errors (function_name, code, context, error_message, ack_notes)
+  VALUES ('test', 'x', jsonb_build_object('user', a), 'failed for del-a@test.rastrum', 'Alice Leaving again');
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason, note)
+  VALUES (b, 'user', a, 'spam', 'user @del_a keeps posting this');
+  INSERT INTO public.user_bans (id, user_id, reason, banned_by)
+  VALUES ('ad000000-0000-4000-8000-0000000000d8', c, 'spam, like @del_a', d);
+  INSERT INTO public.ban_appeals (ban_id, appellant_id, message, reviewer_note)
+  VALUES ('ad000000-0000-4000-8000-0000000000d8', c, 'I am not the same as Alice Leaving, please lift it', 'checked against @del_a');
+  INSERT INTO public.notifications (user_id, kind, payload) VALUES (b, 'reaction', jsonb_build_object('follower_id', a));
+  INSERT INTO public.activity_events (actor_id, kind, payload, visibility)
+  VALUES (b, 'badge_earned', jsonb_build_object('with', a), 'public');
+  INSERT INTO public.surprise_events (user_id, kind, payload) VALUES (b, 'rarito', jsonb_build_object('from', 'del_a'));
+  INSERT INTO public.wrapped_cache (user_id, year, payload) VALUES (b, 2026, jsonb_build_object('top_identifier', 'del_a'));
+
   -- The archived leftover, where this database has it (production; CI after
   -- its drift step): A last changed a row.
   IF to_regclass('archive.cascade_config') IS NOT NULL THEN
@@ -196,8 +230,9 @@ BEGIN
     IF col.ty = 'uuid' THEN
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $1::uuid)', col.t, col.k) INTO hit USING a_id;
     ELSIF col.ty IN ('text', 'character varying', 'character') THEN
-      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $2 OR strpos(%I, $1) > 0 OR strpos(%I, $3) > 0 OR strpos(%I, $4) > 0)',
-                     col.t, col.k, col.k, col.k, col.k)
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $2 OR strpos(%I, $1) > 0 OR strpos(%I, $3) > 0'
+                     ' OR strpos(lower(%I), $4) > 0 OR strpos(lower(%I), ''@'' || $2) > 0)',
+                     col.t, col.k, col.k, col.k, col.k, col.k)
         INTO hit USING a_id, a_name, a_shown, a_mail;
     ELSE
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I::text, $1) > 0 OR strpos(%I::text, $2) > 0 OR strpos(%I::text, $3) > 0 OR strpos(%I::text, $4) > 0)',
@@ -246,8 +281,8 @@ LANGUAGE sql AS $snap$
     UNION ALL
     SELECT 'n ' || (to_jsonb(n) - 'read_at')::text FROM public.notifications n
      WHERE n.user_id IN (SELECT id FROM others) AND n.kind <> 'project_owner'
-       AND n.payload->>'actor_id' IS DISTINCT FROM 'ad000000-0000-4000-8000-00000000000a'
-       AND n.payload->>'commenter_id' IS DISTINCT FROM 'ad000000-0000-4000-8000-00000000000a'
+       -- one that names A goes, by design
+       AND strpos(n.payload::text, 'ad000000-0000-4000-8000-00000000000a') = 0
     UNION ALL
     SELECT 'r ' || (to_jsonb(r) - 'granted_by')::text FROM public.user_roles r WHERE r.user_id IN (SELECT id FROM others)
   ) s;
@@ -351,6 +386,21 @@ BEGIN
   -- Test common-9: until the drain removes it, the auth account is banned.
   IF NOT EXISTS (SELECT 1 FROM auth.users WHERE id = a AND banned_until > now() + interval '100 years') THEN
     RAISE EXCEPTION 'FAIL [common-9 %]: the auth account is not banned while it waits in the queue', p_mode;
+  END IF;
+
+  -- Test common-10: records about A stay, without A: same op and actor,
+  -- target former member, reason kept with A's name replaced.
+  IF NOT EXISTS (SELECT 1 FROM public.admin_audit
+                  WHERE actor_id = 'ad000000-0000-4000-8000-00000000000d' AND op = 'role_grant'
+                    AND target_id = fm::text AND before IS NULL AND after IS NULL
+                    AND reason = 'asked by former member, former member (former member)')
+     OR NOT EXISTS (SELECT 1 FROM public.reports WHERE target_type = 'user' AND target_id = fm
+                     AND note = 'user former member keeps posting this')
+     OR NOT EXISTS (SELECT 1 FROM public.admin_action_proposals WHERE target_id = fm::text
+                     AND reason = 'grant former member a role' AND payload = '{}'::jsonb)
+     OR NOT EXISTS (SELECT 1 FROM public.ban_appeals
+                     WHERE message = 'I am not the same as former member, please lift it') THEN
+    RAISE EXCEPTION 'FAIL [common-10 %]: a record about A was lost or still names A', p_mode;
   END IF;
 
   -- Test common-8: nothing in public still names A, outside the allowlist.

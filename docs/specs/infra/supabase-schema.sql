@@ -22393,7 +22393,7 @@ DECLARE
   fm CONSTANT uuid := public.former_member_id();
   v_col text;
   v_val text;
-  v_signed_in CONSTANT text := 'authent' || 'icated';
+  v_signed_in CONSTANT text := 'authenticated';
   v_instance  CONSTANT text := '00000000-0000-0000-0000-000000000000';
 BEGIN
   INSERT INTO auth.users (id) VALUES (fm) ON CONFLICT (id) DO NOTHING;
@@ -22558,6 +22558,43 @@ AS $$
     FROM (SELECT substring(p_url FROM '^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/media/([^?#]+)') AS k) s;
 $$;
 
+-- Whether a value (text, or json as text) names a person: their id, their
+-- email, their username as a json string or as @username.
+CREATE OR REPLACE FUNCTION public.account_deletion_mentions(p_text text, p_id text, p_email text, p_name text)
+RETURNS boolean LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p_text IS NOT NULL AND (
+    strpos(p_text, p_id) > 0
+    OR (coalesce(p_email, '') <> '' AND strpos(lower(p_text), lower(p_email)) > 0)
+    OR (coalesce(p_name, '') <> '' AND (strpos(p_text, '"' || p_name || '"') > 0
+                                        OR strpos(lower(p_text), '@' || lower(p_name)) > 0)));
+$$;
+REVOKE ALL ON FUNCTION public.account_deletion_mentions(text, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_mentions(text, text, text, text) TO service_role;
+
+-- Free text with each term (an email, an @username, a display name) as a
+-- whole word replaced by "former member".
+CREATE OR REPLACE FUNCTION public.account_deletion_scrub(p_text text, p_terms text[])
+RETURNS text LANGUAGE plpgsql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_out  text := p_text;
+  v_term text;
+BEGIN
+  IF p_text IS NULL THEN RETURN NULL; END IF;
+  FOREACH v_term IN ARRAY coalesce(p_terms, '{}') LOOP
+    CONTINUE WHEN v_term IS NULL OR length(v_term) < 3;
+    v_out := regexp_replace(v_out,
+      '(^|[^[:alnum:]_])' || regexp_replace(v_term, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?=$|[^[:alnum:]_])',
+      '\1former member', 'gi');
+  END LOOP;
+  RETURN v_out;
+END $$;
+REVOKE ALL ON FUNCTION public.account_deletion_scrub(text, text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_scrub(text, text[]) TO service_role;
+
 -- delete_account(user, mode): the database step of deleting an account, in
 -- one transaction. mode 'delete' removes their observations; 'anonymous'
 -- keeps them under the former-member account, at their public location and
@@ -22590,6 +22627,11 @@ DECLARE
   n_proj_deleted integer := 0;
   v_edits  jsonb;
   v_license text;
+  v_id      CONSTANT text := p_user_id::text;
+  v_name    text;
+  v_shown   text;
+  v_email   text;
+  v_terms   text[];
 BEGIN
   IF p_mode NOT IN ('delete', 'anonymous') THEN
     RAISE EXCEPTION 'invalid_mode' USING ERRCODE = '22023';
@@ -22612,7 +22654,10 @@ BEGIN
     RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
   END IF;
 
-  SELECT observer_license INTO v_license FROM public.users WHERE id = p_user_id;
+  SELECT observer_license, username, display_name INTO v_license, v_name, v_shown
+    FROM public.users WHERE id = p_user_id;
+  SELECT email INTO v_email FROM auth.users WHERE id = p_user_id;
+  v_terms := array_remove(ARRAY[v_email, '@' || v_name, v_shown], NULL);
   SELECT coalesce(array_agg(id), '{}') INTO v_obs FROM public.observations WHERE observer_id = p_user_id;
   n_obs := cardinality(v_obs);
 
@@ -22765,16 +22810,66 @@ BEGIN
   END LOOP;
   DELETE FROM public.sponsor_credentials WHERE user_id = p_user_id;
 
-  -- Other people's notifications and activity that name them.
-  DELETE FROM public.notifications
-   WHERE payload->>'actor_id' = p_user_id::text OR payload->>'commenter_id' = p_user_id::text;
-  DELETE FROM public.activity_events WHERE subject_id = p_user_id;
+  -- Other people's notifications, feed items, surprises and cached
+  -- summaries that name them go (they would point at nobody).
+  DELETE FROM public.notifications WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
+  DELETE FROM public.activity_events
+   WHERE subject_id = p_user_id OR public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
+  DELETE FROM public.surprise_events WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
+  DELETE FROM public.wrapped_cache WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
   DELETE FROM public.rate_limit_buckets WHERE actor_id = p_user_id;
   DELETE FROM public.sync_failures WHERE user_id = p_user_id;
   DELETE FROM public.ai_errors_log WHERE beneficiary_id = p_user_id;
   UPDATE public.function_errors SET actor_id = NULL WHERE actor_id = p_user_id;
   UPDATE public.admin_action_proposals SET status = 'expired'
-   WHERE status = 'pending' AND target_id = p_user_id::text;
+   WHERE status = 'pending' AND target_id = v_id;
+
+  -- Moderation and admin records about them stay, without them: their id
+  -- reads former member, snapshots and payloads that name them are
+  -- cleared, and their email, @username and display name in free text read
+  -- "former member". Op, time, actor and the rest of the reason stay.
+  UPDATE public.admin_audit
+     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END, before = NULL, after = NULL
+   WHERE target_id = v_id
+      OR public.account_deletion_mentions(before::text, v_id, v_email, v_name)
+      OR public.account_deletion_mentions(after::text, v_id, v_email, v_name);
+  UPDATE public.admin_audit SET reason = public.account_deletion_scrub(reason, v_terms)
+   WHERE reason IS DISTINCT FROM public.account_deletion_scrub(reason, v_terms);
+  UPDATE public.admin_action_proposals
+     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END, payload = '{}'::jsonb
+   WHERE target_id = v_id OR public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
+  UPDATE public.admin_action_proposals SET reason = public.account_deletion_scrub(reason, v_terms)
+   WHERE reason IS DISTINCT FROM public.account_deletion_scrub(reason, v_terms);
+  UPDATE public.admin_anomalies SET details = '{}'::jsonb
+   WHERE public.account_deletion_mentions(details::text, v_id, v_email, v_name);
+  UPDATE public.admin_anomalies SET ack_notes = public.account_deletion_scrub(ack_notes, v_terms)
+   WHERE ack_notes IS DISTINCT FROM public.account_deletion_scrub(ack_notes, v_terms);
+  UPDATE public.admin_webhook_deliveries SET payload = '{}'::jsonb
+   WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
+  UPDATE public.admin_webhook_deliveries SET error = public.account_deletion_scrub(error, v_terms)
+   WHERE error IS DISTINCT FROM public.account_deletion_scrub(error, v_terms);
+  UPDATE public.function_errors SET context = '{}'::jsonb
+   WHERE public.account_deletion_mentions(context::text, v_id, v_email, v_name);
+  UPDATE public.function_errors
+     SET error_message = public.account_deletion_scrub(error_message, v_terms),
+         ack_notes = public.account_deletion_scrub(ack_notes, v_terms)
+   WHERE error_message IS DISTINCT FROM public.account_deletion_scrub(error_message, v_terms)
+      OR ack_notes IS DISTINCT FROM public.account_deletion_scrub(ack_notes, v_terms);
+  UPDATE public.reports SET target_id = fm WHERE target_type = 'user' AND target_id = p_user_id;
+  UPDATE public.reports SET note = public.account_deletion_scrub(note, v_terms)
+   WHERE note IS DISTINCT FROM public.account_deletion_scrub(note, v_terms);
+  UPDATE public.ban_appeals
+     SET message = public.account_deletion_scrub(message, v_terms),
+         reviewer_note = public.account_deletion_scrub(reviewer_note, v_terms)
+   WHERE appellant_id <> p_user_id
+     AND (message IS DISTINCT FROM public.account_deletion_scrub(message, v_terms)
+          OR reviewer_note IS DISTINCT FROM public.account_deletion_scrub(reviewer_note, v_terms));
+  UPDATE public.user_bans
+     SET reason = public.account_deletion_scrub(reason, v_terms),
+         revoke_reason = public.account_deletion_scrub(revoke_reason, v_terms)
+   WHERE user_id <> p_user_id
+     AND (reason IS DISTINCT FROM public.account_deletion_scrub(reason, v_terms)
+          OR revoke_reason IS DISTINCT FROM public.account_deletion_scrub(revoke_reason, v_terms));
 
   -- Who did this, in moderation and admin history: former member.
   UPDATE public.observations SET hidden_by = fm WHERE hidden_by = p_user_id;
