@@ -49,15 +49,20 @@ export async function clearHandoff(): Promise<void> {
 export async function stashHandoff(files: File[], now = Date.now()): Promise<void> {
   const cache = await caches.open(HANDOFF_CACHE);
   for (const r of await cache.keys()) await cache.delete(r);
-  for (let i = 0; i < files.length; i++) {
-    await cache.put(`${STASH}/${i}`, new Response(files[i], {
-      headers: {
-        'Content-Type': files[i].type || 'application/octet-stream',
-        'X-Rastrum-File-Name': encodeURIComponent(files[i].name || `shared-${i + 1}`),
-      },
-    }));
+  try {
+    for (let i = 0; i < files.length; i++) {
+      await cache.put(`${STASH}/${i}`, new Response(files[i], {
+        headers: {
+          'Content-Type': files[i].type || 'application/octet-stream',
+          'X-Rastrum-File-Name': encodeURIComponent(files[i].name || `shared-${i + 1}`),
+        },
+      }));
+    }
+    await writeMeta(cache, { v: 1, at: now, n: files.length });
+  } catch (err) {
+    await clearHandoff();
+    throw err;
   }
-  await writeMeta(cache, { v: 1, at: now, n: files.length });
 }
 
 export interface Handoff {
@@ -81,7 +86,11 @@ export async function readHandoff(now = Date.now()): Promise<Handoff | null> {
   if (typeof caches === 'undefined') return null;
   const cache = await caches.open(HANDOFF_CACHE);
   const metaRes = await cache.match(`${STASH}/meta`);
-  if (!metaRes) return null;
+  if (!metaRes) {
+    // Files with no meta: a write that stopped part way. Never readable.
+    if ((await cache.keys()).length) await clearHandoff();
+    return null;
+  }
   const meta = parseMeta(await metaRes.json().catch(() => null), now);
   if (!meta || meta === 'stale') { await clearHandoff(); return null; }
   const files: File[] = [];
@@ -122,12 +131,19 @@ export async function deliverHandoff(doc: Document = document): Promise<Handoff 
     note.classList.remove('hidden');
   }
   if (!h.files.length) { await clearHandoff(); return h; }
-  const take = () => {
-    doc.addEventListener('rastrum:obs-saved', () => { void clearHandoff().catch(() => {}); }, { once: true });
-    doc.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: h.files } }));
-  };
+  // However the files reach the form (here, the resume banner, a new pick),
+  // the next save ends the share.
+  doc.addEventListener('rastrum:obs-saved', () => { void clearHandoff().catch(() => {}); }, { once: true });
+  const take = () => doc.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: h.files } }));
   const waiting = doc.getElementById('obs2-handoff-waiting');
   if (!h.offered || !waiting) { take(); return h; }
+  // The resume banner would offer the same share without its files (a reload
+  // drops them): this banner has them, so it alone is shown.
+  const latest = await import('./pipeline-engine').then((m) => m.loadPipelineState('__latest__')).catch(() => null);
+  const names = (xs: string[]) => [...xs].sort().join('\n');
+  if (latest && names(latest.files.map((f) => (f as { fileName?: string }).fileName ?? f.file?.name ?? '')) === names(h.files.map((f) => f.name))) {
+    doc.getElementById('obs2-resume-banner')?.classList.add('hidden');
+  }
   waiting.classList.remove('hidden');
   waiting.querySelector('[data-handoff="add"]')?.addEventListener('click', () => { waiting.classList.add('hidden'); take(); }, { once: true });
   waiting.querySelector('[data-handoff="discard"]')?.addEventListener('click', () => {

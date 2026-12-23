@@ -328,25 +328,32 @@ async function stashSharedFiles(req) {
   // Observe takes up to 50 at a time (MAX_FILES in observe-handoff.ts) and
   // says how many more were shared.
   const kept = files.slice(0, 50);
+  // Nothing to keep (a link or text only): a share still waiting stays.
+  if (!kept.length) return;
   const cache = await caches.open(SHARE_TARGET_CACHE);
   for (const r of await cache.keys()) await cache.delete(r);
-  for (let i = 0; i < kept.length; i++) {
-    await cache.put(`${SHARE_STASH}/${i}`, new Response(kept[i], {
-      headers: {
-        'Content-Type': kept[i].type || 'application/octet-stream',
-        'X-Rastrum-File-Name': encodeURIComponent(kept[i].name || `shared-${i + 1}`),
-      },
-    }));
+  try {
+    for (let i = 0; i < kept.length; i++) {
+      await cache.put(`${SHARE_STASH}/${i}`, new Response(kept[i], {
+        headers: {
+          'Content-Type': kept[i].type || 'application/octet-stream',
+          'X-Rastrum-File-Name': encodeURIComponent(kept[i].name || `shared-${i + 1}`),
+        },
+      }));
+    }
+    await cache.put(`${SHARE_STASH}/meta`, new Response(JSON.stringify({
+      v: 1,
+      at: Date.now(),
+      n: kept.length,
+      more: files.length - kept.length,
+      title: String(formData.get('title') ?? ''),
+      text: String(formData.get('text') ?? ''),
+    }), { headers: { 'Content-Type': 'application/json' } }));
+  } catch (err) {
+    // Storage full or the share cut off: leave no half share behind.
+    for (const r of await cache.keys()) await cache.delete(r);
+    throw err;
   }
-  if (!kept.length) return;
-  await cache.put(`${SHARE_STASH}/meta`, new Response(JSON.stringify({
-    v: 1,
-    at: Date.now(),
-    n: kept.length,
-    more: files.length - kept.length,
-    title: String(formData.get('title') ?? ''),
-    text: String(formData.get('text') ?? ''),
-  }), { headers: { 'Content-Type': 'application/json' } }));
 }
 
 self.addEventListener('fetch', (event) => {

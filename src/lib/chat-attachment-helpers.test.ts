@@ -6,7 +6,7 @@ import {
   handOffToObserve,
   type CascadeCandidate,
 } from './chat-attachment-helpers';
-import { readHandoff } from './observe-handoff';
+import { readHandoff, stashHandoff } from './observe-handoff';
 import { FakeCacheStorage } from '../../tests/helpers/sw-harness';
 
 const photoTopMatch: CascadeCandidate = {
@@ -147,6 +147,12 @@ describe('chat-attachment-helpers · Save as observation', () => {
     expect(await readHandoff()).toBeNull();
     vi.stubGlobal('fetch', async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }));
     await handOffToObserve({ blobUrl: 'blob:x', mime: '', kind: 'photo', observePath: '/en/observe/' });
+    expect(await readHandoff()).toBeNull();
+  });
+
+  it('a chat handoff that keeps no file never lets an earlier share open with its species', async () => {
+    await stashHandoff([new File(['x'], 'shared-earlier.jpg', { type: 'image/jpeg' })]);
+    await handOffToObserve({ blobUrl: '', mime: 'image/jpeg', kind: 'photo', scientificName: 'Agave', observePath: '/en/observe/' });
     expect(await readHandoff()).toBeNull();
   });
 

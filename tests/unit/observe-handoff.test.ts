@@ -6,7 +6,10 @@
  * the same fake Cache Storage, so the layout they share cannot drift.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { loadServiceWorker, type SwHarness } from '../helpers/sw-harness';
+import { loadServiceWorker, FakeCache, type SwHarness } from '../helpers/sw-harness';
+
+const latestPipeline = vi.hoisted(() => ({ value: null as null | { files: Array<{ fileName: string }> } }));
+vi.mock('../../src/lib/pipeline-engine', () => ({ loadPipelineState: async () => latestPipeline.value }));
 import {
   HANDOFF_CACHE, MAX_AGE_MS, STASH, deliverHandoff, isUsable, parseMeta, readHandoff, stashHandoff,
 } from '../../src/lib/observe-handoff';
@@ -17,7 +20,8 @@ const realCaches = (globalThis as { caches?: unknown }).caches;
 beforeEach(() => {
   sw = loadServiceWorker();
   (globalThis as { caches?: unknown }).caches = sw.caches;
-  document.body.innerHTML = '<p id="obs2-handoff-unusable" class="hidden" data-template="Cannot use {files}." data-more="{n} more not added."></p>'
+  latestPipeline.value = null;
+  document.body.innerHTML = '<div id="obs2-resume-banner"></div><p id="obs2-handoff-unusable" class="hidden" data-template="Cannot use {files}." data-more="{n} more not added."></p>'
     + '<div id="obs2-handoff-waiting" class="hidden"><button data-handoff="add"></button><button data-handoff="discard"></button></div>';
 });
 afterEach(() => {
@@ -60,9 +64,24 @@ describe('the service worker keeps what is shared', () => {
     expect(h?.more).toBe(2);
   });
 
-  it('a share with no file still opens Observe and leaves nothing behind', async () => {
+  it('a share with no file still opens Observe and leaves a share already waiting alone', async () => {
     const res = await share([['text', 'just words']]);
     expect(new URL(res.headers.get('location')!).pathname).toBe('/en/observe/');
+    expect(await stashKeys()).toEqual([]);
+    await share([['image', jpeg('waiting.jpg')]]);
+    await share([['url', 'https://example.org']]);
+    expect((await readHandoff())?.files.map((f) => f.name)).toEqual(['waiting.jpg']);
+  });
+
+  it('a share cut off part way leaves nothing behind', async () => {
+    const cache = await sw.caches.open(HANDOFF_CACHE);
+    const put = FakeCache.prototype.put;
+    let calls = 0;
+    cache.put = async function (req, res) {
+      if (++calls === 2) throw new DOMException('full', 'QuotaExceededError');
+      return put.call(this, req, res);
+    };
+    await share([['image', jpeg('a.jpg')], ['image', jpeg('b.jpg')]]);
     expect(await stashKeys()).toEqual([]);
   });
 });
@@ -88,8 +107,11 @@ describe('Observe reads what the service worker kept', () => {
     expect(await stashKeys()).toEqual([]);
   });
 
-  it('nothing waiting is nothing to do', async () => {
+  it('nothing waiting is nothing to do; files with no meta are cleared', async () => {
     expect(await readHandoff()).toBeNull();
+    await (await sw.caches.open(HANDOFF_CACHE)).put(`${STASH}/0`, new Response('orphan'));
+    expect(await readHandoff()).toBeNull();
+    expect(await stashKeys()).toEqual([]);
   });
 });
 
@@ -126,6 +148,26 @@ describe('Observe takes them in and clears the stash only once saved', () => {
     (waiting.querySelector('[data-handoff="discard"]') as HTMLButtonElement).click();
     await vi.waitFor(async () => expect(await stashKeys()).toEqual([]));
     expect(dropped).toHaveBeenCalledTimes(1);
+  });
+
+  it('offered again: saving the same files another way (the resume banner) still ends the share', async () => {
+    await share([['image', jpeg('a.jpg')]]);
+    await deliverHandoff();
+    await deliverHandoff();
+    document.dispatchEvent(new Event('rastrum:obs-saved'));
+    await vi.waitFor(async () => expect(await stashKeys()).toEqual([]));
+  });
+
+  it('offered again: the resume banner for the same share gives way to this one, another one stays', async () => {
+    await share([['image', jpeg('a.jpg')], ['image', jpeg('b.jpg')]]);
+    await deliverHandoff();
+    const resume = document.getElementById('obs2-resume-banner')!;
+    latestPipeline.value = { files: [{ fileName: 'other.jpg' }] };
+    await deliverHandoff();
+    expect(resume.classList.contains('hidden')).toBe(false);
+    latestPipeline.value = { files: [{ fileName: 'b.jpg' }, { fileName: 'a.jpg' }] };
+    await deliverHandoff();
+    expect(resume.classList.contains('hidden')).toBe(true);
   });
 
   it('only unusable files: says so in words, puts nothing in the form, clears', async () => {

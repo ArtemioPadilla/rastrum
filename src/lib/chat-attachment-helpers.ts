@@ -10,7 +10,7 @@
  *     where Observe takes it in (observe-handoff.ts).
  */
 import type { Locale } from './local-ai-helpers';
-import { stashHandoff } from './observe-handoff';
+import { clearHandoff, stashHandoff } from './observe-handoff';
 
 export type AttachmentKind = 'photo' | 'audio';
 
@@ -204,7 +204,10 @@ export async function handOffToObserve(o: ObserveHandoff): Promise<string> {
     if (!type.startsWith(o.kind === 'audio' ? 'audio/' : 'image/')) throw new Error('not the attachment');
     const ext = (type.split('/')[1] ?? '').split(/[;+]/)[0] || (o.kind === 'audio' ? 'webm' : 'jpg');
     await stashHandoff([new File([blob], `chat-${o.kind}.${ext}`, { type })]);
-  } catch { /* the suggestion still goes */ }
+  } catch {
+    // The suggestion still goes, but never with files from an earlier share.
+    await clearHandoff().catch(() => {});
+  }
   const sci = (o.scientificName ?? '').trim();
   if (!sci) return o.observePath;
   const q = new URLSearchParams({ species: sci });

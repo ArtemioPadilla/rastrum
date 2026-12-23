@@ -69,6 +69,8 @@ test.describe('English', () => {
       // Not saved: a reload offers them again instead of adding them by itself.
       await page.reload();
       await expect(page.locator('#obs2-handoff-waiting')).toBeVisible();
+      // One offer for one share: not also the resume banner, whose copy lost the files.
+      await expect(page.locator('#obs2-resume-banner')).toBeHidden();
       await expect(page.locator('#dz-previews img')).toHaveCount(0);
       await page.locator('#obs2-handoff-waiting [data-handoff="add"]').click();
       await expect(page.locator('#dz-previews img')).toHaveCount(2);
