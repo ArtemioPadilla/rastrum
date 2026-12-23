@@ -16,6 +16,7 @@ describe('signInFailure', () => {
     ['no passkey', new Error('No passkey registered on this account.'), 'no_passkey'],
     ['a passkey prompt closed', new Error('Passkey verification cancelled'), 'cancelled'],
     ['WebAuthn NotAllowedError', Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' }), 'cancelled'],
+    ['email codes turned off (no code was sent)', api(422, 'otp_disabled', 'Signups not allowed for otp'), 'other'],
     ['a server error', api(500, 'unexpected_failure', 'Database error saving new user'), 'other'],
     ['nothing useful', null, 'other'],
   ])('%s', (_n, err, kind) => {

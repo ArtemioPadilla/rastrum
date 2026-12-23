@@ -26,10 +26,11 @@ const CODE_KIND: Record<string, SponsorErrorKind> = {
   not_authenticated: 'sign_in',
   session_token_corrupted_please_sign_in_again: 'sign_in',
   no_auth: 'sign_in',
+  // The function's answer when the person's session token is not valid.
+  invalid_token: 'sign_in',
   label_already_in_use: 'label_taken',
   subscription_token_not_accepted: 'subscription_token',
   unrecognized_secret_prefix: 'key_refused',
-  invalid_token: 'key_refused',
   validation_failed: 'key_refused',
   provider_mismatch: 'key_refused',
   invalid_endpoint: 'bad_endpoint',

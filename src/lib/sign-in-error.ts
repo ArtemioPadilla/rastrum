@@ -15,7 +15,7 @@ export type SignInFailure =
   | 'other';
 
 const RATE_CODES = new Set(['over_email_send_rate_limit', 'over_request_rate_limit', 'over_sms_send_rate_limit']);
-const CODE_CODES = new Set(['otp_expired', 'otp_disabled']);
+const CODE_CODES = new Set(['otp_expired']);
 const EMAIL_CODES = new Set(['email_address_invalid', 'email_address_not_authorized']);
 
 export function signInFailure(err: unknown, online = typeof navigator === 'undefined' || navigator.onLine !== false): SignInFailure {

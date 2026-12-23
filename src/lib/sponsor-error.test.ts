@@ -17,6 +17,7 @@ describe('sponsorError', () => {
     ['patchSponsorship: three_strike', 'three_strike'],
     ['approveRequest: sponsor_only', 'not_allowed'],
     ['not_authenticated', 'sign_in'],
+    ['rotateCredential: invalid_token', 'sign_in'],
     ['rejectRequest: 500', 'other'],
     ['duplicate key value violates unique constraint', 'other'],
   ])('%s', (msg, kind) => {
