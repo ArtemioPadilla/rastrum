@@ -1808,7 +1808,19 @@
       "request_reject_aria": "Rechazar la solicitud de {{actor}}",
       "request_accepted": "Aceptaste la solicitud de {{actor}}",
       "request_rejected": "Rechazaste la solicitud de {{actor}}",
-      "request_failed": "No se pudo actualizar esta solicitud. Inténtalo de nuevo."
+      "request_failed": "No se pudo actualizar esta solicitud. Inténtalo de nuevo.",
+      "kind_comment": "{{actor}} comentó tu observación",
+      "kind_comment_reply": "{{actor}} respondió a tu comentario",
+      "kind_mention": "{{actor}} te mencionó",
+      "kind_identification": "Hay una identificación nueva en tu observación",
+      "kind_badge": "Ganaste una insignia nueva. Mírala en tu perfil",
+      "kind_digest": "Tu resumen está listo. Míralo en tu perfil",
+      "kind_ban_received": "Tu cuenta está suspendida. Motivo: {{reason}}. Abre esto para ver los detalles y apelar.",
+      "kind_ban_received_no_reason": "Tu cuenta está suspendida. Abre esto para ver los detalles y apelar.",
+      "kind_ban_lifted": "Se levantó tu suspensión. Puedes volver a participar.",
+      "kind_appeal_rejected": "Revisamos tu apelación y la suspensión sigue. Nota de quien la revisó: {{note}}",
+      "kind_appeal_rejected_no_note": "Revisamos tu apelación y la suspensión sigue. Abre esto para ver tus apelaciones.",
+      "kind_unknown": "Tienes un aviso nuevo."
     },
     "report": {
       "button": "Reportar",

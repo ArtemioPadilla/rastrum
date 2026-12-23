@@ -1808,7 +1808,19 @@
       "request_reject_aria": "Reject {{actor}}'s follow request",
       "request_accepted": "You accepted {{actor}}'s request",
       "request_rejected": "You rejected {{actor}}'s request",
-      "request_failed": "Could not update this request. Please try again."
+      "request_failed": "Could not update this request. Please try again.",
+      "kind_comment": "{{actor}} commented on your observation",
+      "kind_comment_reply": "{{actor}} replied to your comment",
+      "kind_mention": "{{actor}} mentioned you",
+      "kind_identification": "There is a new identification on your observation",
+      "kind_badge": "You earned a new badge. See it on your profile",
+      "kind_digest": "Your summary is ready. See it on your profile",
+      "kind_ban_received": "Your account is suspended. Reason: {{reason}}. Open this to see the details and to appeal.",
+      "kind_ban_received_no_reason": "Your account is suspended. Open this to see the details and to appeal.",
+      "kind_ban_lifted": "Your suspension has been lifted. You can take part again.",
+      "kind_appeal_rejected": "Your appeal was reviewed and the suspension stays. Reviewer's note: {{note}}",
+      "kind_appeal_rejected_no_note": "Your appeal was reviewed and the suspension stays. Open this to see your appeals.",
+      "kind_unknown": "You have a new notice."
     },
     "report": {
       "button": "Report",
