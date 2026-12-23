@@ -73,6 +73,10 @@ export interface Observation {
   observedAt?: string | null;
   /** Saved before its photos were read: the sync reads the date (and a draft's place) from the stored photo. */
   observedAtPending?: boolean;
+  /** Why a draft has no place: its old photo carries none, so the device's position was not used (photo-date-later.ts). */
+  placeMissing?: 'photo_elsewhere';
+  /** The place was given by the person on this device (a draft's place step): the photos' own place never replaces it. */
+  placeFromPerson?: boolean;
 
   photos: MediaFile[];
   primaryPhotoIndex: number;

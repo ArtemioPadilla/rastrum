@@ -17,6 +17,8 @@ export interface ToastOptions {
   variant?: ToastVariant;
   /** 0 = sticky (manual dismiss only). Default 4000ms. */
   durationMs?: number;
+  /** A link after the sentence, to where the person can act on it. */
+  link?: { href: string; label: string };
 }
 
 export const TOAST_CONTAINER_ID = 'rastrum-toast-container';
@@ -74,6 +76,13 @@ export function showToast(opts: ToastOptions): void {
   const text = document.createElement('span');
   text.className = 'flex-1';
   text.textContent = opts.message;
+  if (opts.link) {
+    const a = document.createElement('a');
+    a.href = opts.link.href;
+    a.textContent = opts.link.label;
+    a.className = 'ml-1 underline font-semibold';
+    text.append(' ', a);
+  }
   el.appendChild(text);
 
   const dismissBtn = document.createElement('button');
