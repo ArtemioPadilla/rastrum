@@ -14,7 +14,6 @@
  *   birdnet_lite            → birdnet-{download,delete,status,progress}
  *   onnx_efficientnet_lite0 → onnx-base-{download,delete,status,progress}
  *   camera_trap_megadetector → megadetector-{download,delete,status,progress}
- *   speciesnet_distilled    → speciesnet-{download,delete,status,progress}
  */
 import type { Identifier } from './identifiers/types';
 import type { ModelCacheStatus } from './local-ai';
@@ -35,7 +34,6 @@ export const ON_DEVICE_DL_PREFIX: Readonly<Record<string, string>> = {
   birdnet_lite: 'birdnet',
   onnx_efficientnet_lite0: 'onnx-base',
   camera_trap_megadetector: 'megadetector',
-  speciesnet_distilled: 'speciesnet',
 };
 
 export interface ActiveSponsorship {

@@ -1657,58 +1657,22 @@ RESET ROLE;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
--- merge_user_accounts(): service_role only. It is SECURITY DEFINER, rewrites
--- any two users' data and trusts its p_actor argument.
+-- merge_user_accounts() is retired: an apply drops it, and nothing can call
+-- it. Its 'user.merge' audit_op value stays for the audit rows it wrote.
 -- ────────────────────────────────────────────────────────────────────────────
-BEGIN;
-
--- Test merge_user_accounts-1: anon cannot execute it.
-SET LOCAL ROLE anon;
-DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test merge_user_accounts-1: the function is gone; the enum value is not.
 DO $$
 BEGIN
-  BEGIN
-    PERFORM public.merge_user_accounts(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'rls test');
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-1]: anon executed merge_user_accounts()';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-END $$;
-RESET ROLE;
-
--- Test merge_user_accounts-2: authenticated cannot execute it.
-SET LOCAL ROLE authenticated;
-DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
-SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
-DO $$
-BEGIN
-  BEGIN
-    PERFORM public.merge_user_accounts(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'rls test');
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-2]: authenticated executed merge_user_accounts()';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-END $$;
-RESET ROLE;
-
--- Test merge_user_accounts-3: grants as intended; search_path pins pg_temp.
-DO $$
-BEGIN
-  IF has_function_privilege('anon', 'public.merge_user_accounts(uuid, uuid, uuid, text)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.merge_user_accounts(uuid, uuid, uuid, text)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-3]: anon or authenticated holds EXECUTE on merge_user_accounts()';
-  END IF;
-  IF NOT has_function_privilege('service_role', 'public.merge_user_accounts(uuid, uuid, uuid, text)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-3]: service_role lost EXECUTE on merge_user_accounts()';
+  IF to_regprocedure('public.merge_user_accounts(uuid, uuid, uuid, text)') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [merge_user_accounts-1]: merge_user_accounts() still exists after apply';
   END IF;
   IF NOT EXISTS (
-    SELECT 1 FROM pg_proc
-     WHERE oid = 'public.merge_user_accounts(uuid, uuid, uuid, text)'::regprocedure
-       AND 'search_path=public, auth, pg_temp' = ANY (proconfig)
+    SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+     WHERE t.typname = 'audit_op' AND e.enumlabel = 'user.merge'
   ) THEN
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-3]: search_path is not public, auth, pg_temp';
+    RAISE EXCEPTION 'FAIL [merge_user_accounts-1]: audit_op lost user.merge, so old audit rows would break';
   END IF;
 END $$;
-
-ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- Signed-in-only SECURITY DEFINER functions are not executable by anon (the

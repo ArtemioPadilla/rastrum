@@ -75,17 +75,14 @@
 | `docsSurprises` | /en/docs/surprises | /es/docs/sorpresas | anon | R | — | never |  |
 | `explore` | /en/explore | /es/explorar | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreMap` | /en/explore/map | /es/explorar/mapa | anon | R | — | 2026-05-16 | #1113 |
-| `explorePits` | /en/explore/pits | /es/explorar/pits | anon | R | — | 2026-05-17 |  |
 | `explorePlaces` | /en/explore/places | /es/explorar/lugares | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `explorePlacesCompare` | /en/explore/places/compare | /es/explorar/lugares/comparar | anon | R | — | never |  |
 | `exploreRecent` | /en/explore/recent | /es/explorar/recientes | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreSpecies` | /en/explore/species | /es/explorar/especies | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreSpeciesDetail` | /en/explore/species | /es/explorar/especies | anon | R | — | 2026-05-17 |  |
-| `exploreTrails` | /en/explore/trails | /es/explorar/senderos | anon | R | — | 2026-05-17 |  |
 | `exploreValidate` | /en/explore/validate | /es/explorar/validar | authed | R+W | — | 2026-05-16 |  |
 | `exploreWatchlist` | /en/explore/watchlist | /es/explorar/seguimiento | authed | R | journey-watchlist-rare-species-alert.spec.ts | 2026-05-17 |  |
 | `faq` | /en/faq | /es/preguntas-frecuentes | anon | R | — | 2026-05-17 |  |
-| `fieldGuide` | /en/explore/trails/field-guide | /es/explorar/senderos/guia-de-campo | anon | R | — | 2026-05-17 | #1130 |
 | `home` | /en | /es | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `identify` | /en/observe | /es/observar | anon | R+W | — | 2026-05-17 |  |
 | `identifyLegacy` | /en/identify | /es/identificar | anon | R | — | never |  |
@@ -93,7 +90,6 @@
 | `leaderboard` | /en/community/leaderboard | /es/comunidad/tabla-de-lideres | anon | R | — | 2026-05-17 |  |
 | `metrics` | /en/metrics | /es/metricas | anon | R | — | never |  |
 | `observe` | /en/observe | /es/observar | anon | R+W | journey-observer-first-obs.spec.ts | 2026-05-16 |  |
-| `observeClassic` | /en/observe/classic | /es/observar/clasico | anon | R+W | — | never |  |
 | `privacy` | /en/privacy | /es/privacidad | anon | R | — | 2026-05-17 |  |
 | `profile` | /en/profile | /es/perfil | authed | R | — | 2026-05-17 |  |
 | `profileAdminExperts` | /en/profile/admin/experts | /es/perfil/admin/expertos | authed | R | — | 2026-05-17 |  |

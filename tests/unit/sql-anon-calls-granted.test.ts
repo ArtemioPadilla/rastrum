@@ -59,7 +59,6 @@ describe('tests/sql anon calls are to functions production lets anon run', () =>
       'can_see_facet', 'community_active_observers_today', 'region_species_pool_size', 'falta_dex_summary',
     ]));
     // Negative tests (expect insufficient_privilege) are not positive calls.
-    expect(calls.map((c) => c.fn)).not.toContain('merge_user_accounts');
     expect(calls.map((c) => c.fn)).not.toContain('get_own_observation_locations');
   });
 

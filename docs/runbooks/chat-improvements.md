@@ -91,6 +91,6 @@ fallthrough on unknown kinds.
   `generateGemmaText`.
 - **Helpers:** `src/lib/chat-bubble-html.ts` (escapeHtml,
   entityChipHtml, canonicalEntityUrl), `src/lib/parse-attach-querystring.ts`.
-- **Components:** `src/components/ChatEntityPicker.astro`,
-  `src/components/AskRastrumButton.astro`. ChatView + MobileDrawer
-  modified in-place.
+- **Components:** `src/components/ChatEntityPicker.astro`. ChatView +
+  MobileDrawer modified in-place. (An `AskRastrumButton.astro` was never
+  mounted and was removed in 2026-12.)

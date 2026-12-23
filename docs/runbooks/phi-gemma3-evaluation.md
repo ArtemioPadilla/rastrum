@@ -85,7 +85,7 @@ Gemma 4 E2B at ~500 MB is **well within** the ≤2 GB mobile OPFS target. ✅
 
 ### 2.3 License Check
 
-Apache 2.0 — compatible with Rastrum's MIT/AGPL dual-license split. No field-of-use
+Apache 2.0 — compatible with Rastrum's MIT license. No field-of-use
 restrictions. ✅
 
 ---

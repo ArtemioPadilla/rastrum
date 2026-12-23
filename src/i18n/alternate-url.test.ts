@@ -55,11 +55,10 @@ describe('getAlternateUrl', () => {
   });
 
   it('uses the longest mapped prefix', () => {
-    expect(getAlternateUrl('/en/explore/trails/field-guide/x/', 'es')).toBe('/es/explorar/senderos/guia-de-campo/x/');
+    expect(getAlternateUrl('/en/explore/places/compare/x/', 'es')).toBe('/es/explorar/lugares/comparar/x/');
   });
 
   it('maps the asymmetric pairs found in the 2026-12 audit', () => {
-    expect(getAlternateUrl('/en/observe/classic/', 'es')).toBe('/es/observar/clasico/');
     expect(getAlternateUrl('/es/explorar/lugares/comparar/', 'en')).toBe('/en/explore/places/compare/');
     expect(getAlternateUrl('/en/docs/surprises/', 'es')).toBe('/es/docs/sorpresas/');
     expect(getAlternateUrl('/es/perfil/u/seguidores/', 'en')).toBe('/en/profile/u/followers/');

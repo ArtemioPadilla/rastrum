@@ -7772,10 +7772,9 @@ DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'webhook_replay';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- Admin dispatcher ops that had no enum value, so their audit insert could
--- never succeed. 'user.merge' keeps the dotted spelling both writers use
--- (the handler and merge_user_accounts()). merge_user_accounts() still
--- references missing tables and a missing admin_audit.payload column (owner
--- follow-up). Guarded by tests/unit/admin-audit-op-enum.test.ts.
+-- never succeed. 'user.merge' keeps its dotted spelling; the action is
+-- retired but the value stays for the audit rows that carry it. Guarded by
+-- tests/unit/admin-audit-op-enum.test.ts.
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -8386,96 +8385,11 @@ CREATE POLICY gc_orphan_media_log_admin_read ON public.gc_orphan_media_log
   USING (public.has_role(auth.uid(), 'admin'));
 
 GRANT SELECT, INSERT ON public.gc_orphan_media_log TO service_role;
--- ── merge_user_accounts RPC (#284) ──────────────────────────────────────────
--- Rewrites all FK references from discard_user to keep_user in a single
--- transaction. Called only from the user-merge admin handler.
--- SECURITY DEFINER so it can write to auth.users (soft-delete discard).
-
-CREATE OR REPLACE FUNCTION public.merge_user_accounts(
-  p_keep    uuid,
-  p_discard uuid,
-  p_actor   uuid,
-  p_reason  text
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, auth, pg_temp
-AS $$
-DECLARE
-  v_summary jsonb := '{}'::jsonb;
-  v_count   int;
-BEGIN
-  IF p_keep = p_discard THEN
-    RAISE EXCEPTION 'keep and discard must differ';
-  END IF;
-
-  -- Verify both users exist
-  IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_keep) THEN
-    RAISE EXCEPTION 'keep user not found: %', p_keep;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_discard) THEN
-    RAISE EXCEPTION 'discard user not found: %', p_discard;
-  END IF;
-
-  -- Rewrite FK references table by table
-  UPDATE public.observations    SET observer_id  = p_keep WHERE observer_id  = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('observations', v_count);
-
-  UPDATE public.identifications SET validated_by = p_keep WHERE validated_by = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('identifications_validated', v_count);
-
-  UPDATE public.comments        SET user_id      = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('comments', v_count);
-
-  UPDATE public.follows         SET follower_id  = p_keep WHERE follower_id  = p_discard;
-  UPDATE public.follows         SET followee_id  = p_keep WHERE followee_id  = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('follows', v_count);
-
-  UPDATE public.reactions       SET user_id      = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('reactions', v_count);
-
-  -- For badges: delete duplicates in the discard user first, then update
-  DELETE FROM public.user_badges
-  WHERE user_id = p_discard
-    AND badge_key IN (SELECT badge_key FROM public.user_badges WHERE user_id = p_keep);
-  UPDATE public.user_badges SET user_id = p_keep WHERE user_id = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('badges', v_count);
-
-  UPDATE public.watchlist_entries SET user_id    = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('watchlist', v_count);
-
-  UPDATE public.projects        SET owner_id     = p_keep WHERE owner_id     = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('projects', v_count);
-
-  -- Soft-delete the discarded account
-  UPDATE public.users SET
-    username     = 'deleted_merged_' || left(p_discard::text, 8),
-    display_name = '[Merged account]',
-    deleted_at   = now()
-  WHERE id = p_discard;
-
-  -- Audit log
-  INSERT INTO public.admin_audit (actor_id, op, payload, reason)
-  VALUES (p_actor, 'user.merge', jsonb_build_object(
-    'keep_user_id',    p_keep,
-    'discard_user_id', p_discard,
-    'summary',         v_summary
-  ), p_reason);
-
-  RETURN v_summary;
-END;
-$$;
-
-GRANT EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
+-- ── merge_user_accounts (retired) ───────────────────────────────────────────
+-- Merging two accounts is no longer offered: no console screen used it and
+-- the function referenced tables that do not exist. Its 'user.merge'
+-- audit_op value stays, so audit rows it wrote remain readable.
+DROP FUNCTION IF EXISTS public.merge_user_accounts(uuid, uuid, uuid, text);
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Migration: extend identifications.source CHECK to cover client-side
@@ -12674,11 +12588,6 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM authenticated;
 GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
 
--- merge_user_accounts() rewrites any two users' data and trusts its p_actor
--- argument, so only the admin dispatcher (service_role) may call it.
-REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
-
 -- recheck_pending_research_grade() is the daily research-grade catch-up
 -- (cron-only).
 REVOKE EXECUTE ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon, authenticated;
@@ -12930,7 +12839,8 @@ GRANT SELECT, INSERT, UPDATE ON public.job_heartbeats TO service_role;
 -- report a job that simply has not had its first run yet; a job that never
 -- writes is reported one window later. Later applies change nothing.
 INSERT INTO public.job_heartbeats (job, last_ok_at)
-VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now())
+VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now()),
+       ('retention-sweep-nightly', now())
 ON CONFLICT (job) DO NOTHING;
 
 -- Daily, from pg_cron (plain SQL, no Edge Function): is GitHub's scheduler
@@ -22639,11 +22549,26 @@ SELECT public.recompute_probable_taxa_cache();
 SELECT public.refresh_taxon_ranges();
 
 -- ============================================================
--- Retention sweep (draft, waiting for the owner's decision)
+-- Retention sweep
 -- ============================================================
 -- Deletes rows older than each table's limit. Dry run is the default: it
--- only counts. Nothing schedules it; deleting needs p_apply => true from
--- service_role. Not swept, on purpose: karma_events (recompute_consensus
+-- only counts. Deleting needs p_apply => true from service_role; the one
+-- caller that passes it is retention_sweep_nightly() below, run daily by
+-- pg_cron ('retention-sweep-nightly', cron-schedules.sql). Member content
+-- (observations, photos, identifications, comments) is never in scope.
+-- A guard against a bad run (a wrong clock, a wrong limit, a long pause): a
+-- table loses none of its rows (deleted is NULL for it), and the nightly
+-- job reports it as held, which turns its heartbeat red, when it has more
+-- than 100 rows more than 7 days past their limit and those are more than a
+-- quarter of the table, or when the run would delete more than
+-- retention_max_rows() rows. A nightly run never leaves rows a week past
+-- their limit, so a burst that expires together passes; many such rows
+-- mean something is wrong. ai_usage goes by whole months: there it is rows
+-- more than one month and 7 days past the month boundary. After a long
+-- pause a person may release named tables for one session
+-- (rastrum.retention_release, docs/runbooks/data-retention.md); the
+-- absolute ceiling still applies to them.
+-- Not swept, on purpose: karma_events (recompute_consensus
 -- checks first_in_rastrum against all history, so deleting would award
 -- karma again), dwc_export_log (Wrapped and the impact page list every
 -- export), notifications (prune_old_notifications already runs),
@@ -22656,6 +22581,20 @@ SELECT public.refresh_taxon_ranges();
 -- ai_usage goes in whole months, after its monthly totals are rewritten
 -- from the rows (the nightly rollup only ever adds one day). Months are UTC
 -- months, as in the rollup, whatever the caller's session time zone.
+
+-- The most rows one sweep may delete from one table, whatever its share: an
+-- absolute ceiling above the relative guard. A session may change it
+-- (rastrum.retention_max_rows), for tests or a release.
+CREATE OR REPLACE FUNCTION public.retention_max_rows()
+RETURNS bigint
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT coalesce(nullif(current_setting('rastrum.retention_max_rows', true), '')::bigint, 100000);
+$$;
+REVOKE ALL ON FUNCTION public.retention_max_rows() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_max_rows() TO service_role;
+
 CREATE OR REPLACE FUNCTION public.retention_sweep(p_apply boolean DEFAULT false)
 RETURNS TABLE (table_name text, keep_for interval, older_rows bigint, deleted bigint)
 LANGUAGE plpgsql SECURITY DEFINER
@@ -22666,6 +22605,10 @@ DECLARE
   r record;
   v_where text;
   v_n bigint;
+  v_far bigint;
+  v_total bigint;
+  v_max bigint := public.retention_max_rows();
+  v_release text[] := string_to_array(nullif(current_setting('rastrum.retention_release', true), ''), ',');
 BEGIN
   FOR r IN
     SELECT * FROM (VALUES
@@ -22691,7 +22634,22 @@ BEGIN
     keep_for   := r.keep;
     older_rows := v_n;
     deleted    := 0;
-    IF p_apply AND v_n > 0 THEN
+    v_far := 0;
+    IF p_apply AND v_n > 100 THEN
+      EXECUTE format('SELECT count(*) FROM public.%I t WHERE %s', r.tbl,
+        CASE WHEN r.tbl = 'ai_usage'
+             THEN format('t.occurred_at < date_trunc(''month'', now() - %L::interval) - interval ''1 month 7 days''', r.keep)
+             ELSE format('t.%I < now() - %L::interval - interval ''7 days''', r.col, r.keep)
+                  || COALESCE(' AND ' || r.extra, '')
+        END) INTO v_far;
+      EXECUTE format('SELECT count(*) FROM public.%I', r.tbl) INTO v_total;
+    END IF;
+    -- Held: this table keeps every row, and deleted is NULL.
+    IF p_apply AND v_n > 0 AND (
+         v_n > v_max
+         OR (v_far > 100 AND v_far * 4 > v_total AND NOT r.tbl = ANY (coalesce(v_release, '{}')))) THEN
+      deleted := NULL;
+    ELSIF p_apply AND v_n > 0 THEN
       IF r.tbl = 'ai_usage' THEN
         EXECUTE format(
           'INSERT INTO public.ai_usage_monthly (sponsorship_id, year_month, calls, tokens_in, tokens_out)
@@ -22712,6 +22670,40 @@ $retention_sweep$;
 
 REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
+
+-- The nightly run ('retention-sweep-nightly'): deletes, then leaves its
+-- job_heartbeats row with counts per table and the tables held back by the
+-- guard (deleted NULL). A held table makes the ops heartbeat report the job
+-- (scripts/sql/heartbeat-stale-artefacts.sql). Counts and names only.
+CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r       record;
+  v_max   bigint := public.retention_max_rows();
+  v_tbls  jsonb := '{}'::jsonb;
+  v_held  text[] := '{}';
+  v_out   jsonb;
+BEGIN
+  FOR r IN SELECT * FROM public.retention_sweep(true) LOOP
+    v_tbls := v_tbls || jsonb_build_object(r.table_name,
+                jsonb_build_object('older', r.older_rows, 'deleted', r.deleted));
+    IF r.deleted IS NULL THEN
+      v_held := v_held || r.table_name;
+    END IF;
+  END LOOP;
+  v_out := jsonb_build_object('tables', v_tbls, 'held', to_jsonb(v_held), 'max_rows', v_max);
+  INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+  VALUES ('retention-sweep-nightly', now(), v_out)
+  ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
+  RETURN v_out;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.retention_sweep_nightly() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_sweep_nightly() TO service_role;
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Delete my account (docs/runbooks/account-deletion.md).
@@ -23396,3 +23388,94 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.delete_account(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_account(uuid, text) TO service_role;
+
+-- ============================================================
+-- Names and emails copied into old rows
+-- ============================================================
+-- Two kinds of old row held a copy of a person's name or email:
+--   1. notifications.payload: actor_display_name and actor_handle, read by an
+--      earlier inbox. Nothing writes them now; the inbox shows the actor's
+--      current name through member_names() (tests/unit/no-copied-names.test.ts).
+--   2. admin_audit rows of user_pii_read written before the audit kept field
+--      names only: after (or before) held the email values read. Those values
+--      go; who looked (actor_id), at whom (target_type, target_id), when
+--      (created_at), why (reason) and which fields were seen stay, the last as
+--      fields_read, the list the rows written today carry.
+-- Only those keys and those rows change: read_at, created_at and every other
+-- key or column stay as they are. A row without them is not touched, so a
+-- replay changes nothing. admin_audit has no client write grant and no trigger
+-- on UPDATE; this runs as the table owner and changes no grant or policy.
+-- Returns counts only. tests/sql/copied-names.sql.
+CREATE OR REPLACE FUNCTION public.pii_read_without_values(snap jsonb)
+RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH k(pii) AS (SELECT ARRAY['email', 'display_name', 'full_name', 'name', 'username']),
+  ids AS (
+    SELECT CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN snap -> 'identities' ELSE '[]'::jsonb END AS a
+     WHERE jsonb_typeof(snap) = 'object'
+  )
+  SELECT CASE
+    WHEN snap IS NULL OR jsonb_typeof(snap) <> 'object' OR snap ? 'fields_read' THEN snap
+    WHEN NOT (snap ?| k.pii OR EXISTS (
+           SELECT 1 FROM jsonb_array_elements(ids.a) e
+            WHERE jsonb_typeof(e) = 'object' AND e ?| k.pii)) THEN snap
+    ELSE (snap - k.pii)
+      || CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN jsonb_build_object('identities', (
+           SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(e) = 'object' THEN e - k.pii ELSE e END ORDER BY o), '[]'::jsonb)
+             FROM jsonb_array_elements(ids.a) WITH ORDINALITY AS x(e, o))) ELSE '{}'::jsonb END
+      || jsonb_build_object('fields_read', coalesce((
+           SELECT jsonb_agg(f ORDER BY coalesce(array_position(ARRAY[
+                    'email', 'email_confirmed_at', 'created_at', 'last_sign_in_at',
+                    'identities.provider', 'identities.email', 'identities.created_at',
+                    'identities.last_sign_in_at'], f), 1000), f)
+             FROM (
+               SELECT key AS f FROM jsonb_object_keys(snap) key WHERE key NOT IN ('id', 'identities')
+               UNION
+               SELECT 'identities.' || key
+                 FROM jsonb_array_elements(ids.a) e,
+                      jsonb_object_keys(CASE WHEN jsonb_typeof(e) = 'object' THEN e ELSE '{}'::jsonb END) key
+             ) fields), '[]'::jsonb))
+  END
+  FROM k LEFT JOIN ids ON true
+$$;
+
+CREATE OR REPLACE FUNCTION public.remove_copied_names()
+RETURNS jsonb
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  copied_keys CONSTANT text[] := ARRAY['actor_display_name', 'actor_handle'];
+  n_notifications int;
+  n_audit int;
+BEGIN
+  UPDATE public.notifications
+     SET payload = payload - copied_keys
+   WHERE jsonb_typeof(payload) = 'object' AND payload ?| copied_keys;
+  GET DIAGNOSTICS n_notifications = ROW_COUNT;
+
+  UPDATE public.admin_audit
+     SET before = public.pii_read_without_values(before),
+         after  = public.pii_read_without_values(after)
+   WHERE op = 'user_pii_read'
+     AND (public.pii_read_without_values(before) IS DISTINCT FROM before
+          OR public.pii_read_without_values(after) IS DISTINCT FROM after);
+  GET DIAGNOSTICS n_audit = ROW_COUNT;
+
+  RETURN jsonb_build_object('notifications', n_notifications, 'admin_audit', n_audit);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pii_read_without_values(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.remove_copied_names() FROM PUBLIC, anon, authenticated;
+
+DO $copied_names$
+DECLARE r jsonb;
+BEGIN
+  r := public.remove_copied_names();
+  RAISE NOTICE 'copied names removed: % notification(s), % audit row(s)',
+    r ->> 'notifications', r ->> 'admin_audit';
+END
+$copied_names$;

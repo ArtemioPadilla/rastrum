@@ -361,7 +361,7 @@
       "title": "Governance and licensing",
       "lede": "Decisions are made in the open, by the people who do the work.",
       "license_title": "License",
-      "license_body": "Code is MIT-licensed. The server (deployed Edge Functions) is AGPL-3.0 — if you run a public Rastrum instance with modifications, you must share those modifications. Each observation carries its own Creative Commons license, chosen by the contributor (CC BY, CC BY-NC, or CC0).",
+      "license_body": "All the code is MIT-licensed: you can use, change and share it, keeping the licence notice. Each observation carries its own Creative Commons license, chosen by the contributor (CC BY, CC BY-NC, or CC0).",
       "decisions_title": "How decisions get made",
       "decisions_body": "Roadmap items live as GitHub Issues with public labels. Anyone can open an issue, comment, or send a pull request. Architectural changes go through a written spec under docs/specs/modules/ before code lands. The maintainer has the final call when no consensus emerges, but the bias is always toward shipping the most-debated path.",
       "contribute_title": "How to contribute",
@@ -384,7 +384,7 @@
     }
   },
   "footer": {
-    "license": "AGPL-3.0 License",
+    "license": "MIT License",
     "source": "Source on GitHub",
     "tagline": "Biodiversity, observed in your language.",
     "description_short": "Open-source biodiversity observation for Latin America.",
@@ -397,7 +397,7 @@
     "links": {
       "github_issues": "Issues ↗",
       "github_discussions": "Discussions ↗",
-      "license_summary": "MIT (code) · AGPL-3.0 (server) · CC observations",
+      "license_summary": "MIT (code) · CC observations",
       "privacy": "Privacy",
       "terms": "Terms",
       "faq": "FAQ",
@@ -549,13 +549,7 @@
     "onnx_base_cached": "Cached on this device",
     "onnx_base_not_downloaded": "Not downloaded",
     "onnx_base_attribution": "Model: TensorFlow Model Garden (Apache-2.0). ImageNet labels are English common names — treat results as hints, not research-grade IDs.",
-    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable.",
-    "speciesnet_section": "SpeciesNet (species classifier, on-device)",
-    "speciesnet_hint": "Distilled species classifier (~100 MB) for camera-trap photos. Pairs with MegaDetector — detector finds animals, SpeciesNet identifies the species. Runs entirely on this device.",
-    "speciesnet_download": "Download SpeciesNet (~100 MB)",
-    "speciesnet_delete": "Delete from device",
-    "speciesnet_attribution": "Distilled SpeciesNet ONNX. License depends on training data.",
-    "speciesnet_weights_url_missing": "Weights are not hosted yet — set PUBLIC_SPECIESNET_WEIGHTS_URL to enable."
+    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable."
   },
   "signin": {
     "confirm": {
@@ -1633,7 +1627,7 @@
   },
   "team": {
     "title": "Open Source",
-    "description": "Rastrum is AGPL-3.0-licensed and community-driven. Every observation, every validation, every line of code strengthens the global biodiversity knowledge commons."
+    "description": "Rastrum is MIT-licensed and community-driven. Every observation, every validation, every line of code strengthens the global biodiversity knowledge commons."
   },
   "how_it_works": {
     "title": "How It Works",
@@ -4127,7 +4121,6 @@
   },
   "observe2": {
     "heading": "Log observation",
-    "classic_link": "Use classic form",
     "pipeline_heading": "Processing your files",
     "pipeline_ready": "Ready to save",
     "pipeline_processing": "Identifying species...",
@@ -4374,53 +4367,6 @@
     "settings_status_on": "Analytics are on.",
     "settings_status_off": "Analytics are off.",
     "settings_dnt": "Your browser asks sites not to track you (Do Not Track), so analytics stay off."
-  },
-  "trail_detail": {
-    "not_found": "Trail not found.",
-    "created": "Created",
-    "public": "Public",
-    "private": "Private",
-    "species": "Species",
-    "observations": "Observations",
-    "waypoints_stat": "Waypoints",
-    "name": "Name",
-    "obs": "Obs",
-    "no_waypoints": "No waypoints recorded yet.",
-    "field_guide": "Field Guide"
-  },
-  "field_guide": {
-    "page_title": "Field Guide — Rastrum",
-    "print_button": "Print / Save as PDF",
-    "back_link": "Back to trail",
-    "loading": "Loading field guide…",
-    "not_found": "Trail not found.",
-    "subtitle": "Rastrum · Field Guide",
-    "created": "Created",
-    "species": "Species",
-    "observations": "Observations",
-    "waypoints": "Waypoints",
-    "km": "km",
-    "waypoints_heading": "Trail Waypoints",
-    "notes_heading": "Field Notes",
-    "col_num": "#",
-    "col_name": "Name",
-    "col_lat": "Lat",
-    "col_lng": "Lng",
-    "col_obs": "Obs",
-    "no_waypoints": "No waypoints recorded.",
-    "footer_generated": "Rastrum · Field guide generated",
-    "footer_suffix": "· rastrum.org",
-    "title_suffix": "— Field Guide | Rastrum"
-  },
-  "pit_landing": {
-    "meta_title_detail": "Rastrum — Territorial Information Point",
-    "meta_description_detail": "You've arrived at a Rastrum Territorial Information Point. Record your biodiversity observation here.",
-    "meta_title_index": "Rastrum — Territorial Information Points",
-    "meta_description_index": "Territorial Information Points (PITs) are scannable QR-coded landmarks that let visitors record biodiversity observations on the spot.",
-    "not_found": "PIT not found.",
-    "back_to_explore": "Explore Rastrum",
-    "no_slug_heading": "No PIT specified",
-    "no_slug_body": "Open this page by scanning a PIT's QR code, or pick one from the Explore page."
   },
   "user_list_detail": {
     "loading": "Loading…",

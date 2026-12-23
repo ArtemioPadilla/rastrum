@@ -7,7 +7,7 @@
 # Default privileges grant every new function to authenticated, so a definer
 # function that only revokes from PUBLIC stays callable by every signed-in
 # user. A new definer function must either be revoked from authenticated by
-# name (see merge_user_accounts) or be listed here with a reason it is safe
+# name (see grant_role) or be listed here with a reason it is safe
 # for signed-in users.
 #
 # This list only shrinks: check 4 also fails on an entry that no longer

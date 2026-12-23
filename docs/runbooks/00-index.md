@@ -30,6 +30,7 @@ high-level system view.
 |---|---|
 | [`auth.md`](auth.md) | Magic link, Google/GitHub OAuth, email OTP, passkey, sign-out-everywhere — supported methods table + load-bearing invariants (`flowType:'pkce'`, `resolveObserverRef()`, `onAuthChange`) + cross-refs to known pitfalls. |
 | [`account-deletion.md`](account-deletion.md) | "Delete my account": `delete-account` EF, `delete_account()` RPC, the R2/auth queue and its hourly drain, the former-member account, what happens to each kind of row. |
+| [`data-retention.md`](data-retention.md) | Nightly retention sweep: what is deleted after how long, the guard that holds a bad run back and how to release a table, the heartbeat, the dry run, pausing it. |
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails (also indexed under Operator hygiene). |
 
 ## Research workflow (Modules 28-32, v1.2)
@@ -136,8 +137,6 @@ high-level system view.
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails. |
 | [`rotate-secret.md`](rotate-secret.md) | Secret rotation playbook — Supabase, R2, sponsor pool credentials. |
 | [`post-launch-improvements.md`](post-launch-improvements.md) | Post-launch backlog of operational hardening items. |
-| [`stripe-pro-tier.md`](stripe-pro-tier.md) | (Future) Stripe pro tier — design notes, deferred to v2.0. |
-| [`tauri-android.md`](tauri-android.md) | Tauri v2 Android wrapper — local toolchain prereqs, dev/build workflow, signing keystore, Play Store internal-track upload. |
 | [`ux-backlog.md`](ux-backlog.md) | Per-item rationale for v1.1 UX polish items. |
 | [`weekly-validator-thanks.md`](weekly-validator-thanks.md) | Weekly thank-you draw among active validators: the rule, what is written, privacy, how a user or the operator turns it off. |
 | [`gc-orphan-media-trash.md`](gc-orphan-media-trash.md) | Weekly R2 garbage collection: what moves to `trash/`, the 30-day purge, restoring an object, pausing it. |

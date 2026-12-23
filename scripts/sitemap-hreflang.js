@@ -52,18 +52,14 @@ const ROUTES = {
   '/privacy':                '/privacidad',
   '/terms':                  '/terminos',
   '/faq':                    '/preguntas-frecuentes',
-  '/observe/classic':        '/observar/clasico',
   '/discover':               '/descubrir',
   '/projects':               '/proyectos',
   '/community/donate':       '/comunidad/donar',
   '/community/leaderboard':  '/comunidad/tabla-de-lideres',
   '/community/map':          '/comunidad/mapa',
   '/community/observers':    '/comunidad/observadores',
-  '/explore/pits':           '/explorar/pits',
   '/explore/places':         '/explorar/lugares',
   '/explore/places/compare': '/explorar/lugares/comparar',
-  '/explore/trails':         '/explorar/senderos',
-  '/explore/trails/field-guide': '/explorar/senderos/guia-de-campo',
 };
 
 /** Build lookup: canonical URL → { en, es } absolute URLs */

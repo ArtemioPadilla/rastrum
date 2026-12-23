@@ -18,7 +18,7 @@ Bilingual EN/ES from day one.
 
 - **Public site:** https://rastrum.org
 - **Repo:** https://github.com/ArtemioPadilla/rastrum
-- **License:** MIT (code), AGPL-3.0 (server per README), per-observation CC
+- **License:** MIT (code), per-observation CC
   (BY / BY-NC / CC0)
 
 ---
@@ -82,7 +82,7 @@ src/
 ├── components/             Astro components — both pages + shared widgets
 │   ├── *View.astro         Shared per-feature views (RoadmapView, TasksView,
 │   │                       ProfileView, ExploreMap, ExportView, …)
-│   ├── *Form.astro         Forms (ObservationForm, ProfileEditForm, SignInForm)
+│   ├── *Form.astro         Forms (ProfileEditForm, SignInForm)
 │   ├── Header.astro        Verb-first chrome (Observe/Explore ▾/Chat | About/Docs ▾)
 │   ├── MegaMenu.astro      3-col dropdown shell, used by Docs ▾
 │   ├── MobileBottomBar.astro 5-slot bottom bar with center camera FAB (signed-in)
@@ -105,8 +105,6 @@ src/
 │   ├── taxonomy-synonyms.ts  Lightweight synonym map (Aratinga → Psittacara)
 │   ├── console-tabs.ts     Console tab definitions (admin/mod/expert)
 │   ├── console-keybindings.ts  g-prefix keyboard shortcuts for the console
-│   ├── console-alerts.ts   Operational anomaly checks (stuck webhooks, cron silence)
-│   ├── console-bulk.ts     Bulk selection shared by the entity browsers
 │   ├── identifiers/        Plugin platform — see `13-identifier-registry.md`
 │   │   ├── types.ts        Identifier interface + KeySpec + IdentifyInput
 │   │   ├── registry.ts     Singleton registry (collision-detected)
@@ -512,8 +510,8 @@ mobile layout. Three reusable components fell out:
 
 1. **`MapPicker.astro`** — `mode='view'|'edit'`, `pickerId` per instance
    (HTML IDs are suffixed `-${pickerId}` so multiple instances coexist).
-   Consumed by `ObservationForm.astro` (edit), `ShareObsView.astro` (view),
-   and `ObsManagePanel.Location` (edit; PR5).
+   Consumed by `ShareObsView.astro` (view) and `ObsManagePanel.Location`
+   (edit; PR5).
 2. **`PhotoGallery.astro`** — native lightbox (~106 lines: keyboard ←/→/Esc
    + swipe + per-photo share + `canShare` probe + dynamic "Photo N of M"
    aria-labels). `mode='owner'` renders a delete button per photo whose
@@ -600,7 +598,7 @@ Node-only deps (`exifr`, AWS SDK). The CLI authenticates with an
 Two contracts that must stay aligned:
 
 1. **EXIF parsing parity with the PWA** — `cli/src/exif.ts` mirrors
-   `ObservationForm.fillFromExif()` for property-name fallback
+   `exifLocation()` in `QuickObserveCapture.astro` for property-name fallback
    (`latitude` / `Latitude` / `GPSLatitude`) and the (0,0)
    null-island rejection.
 2. **Project auto-tagging happens server-side** via M29's trigger.

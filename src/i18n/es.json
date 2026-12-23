@@ -361,7 +361,7 @@
       "title": "Gobernanza y licencias",
       "lede": "Las decisiones se toman en abierto, por las personas que hacen el trabajo.",
       "license_title": "Licencia",
-      "license_body": "El código está bajo licencia MIT. El servidor (Edge Functions desplegadas) es AGPL-3.0 — si corres una instancia pública de Rastrum con modificaciones, debes compartirlas. Cada observación lleva su propia licencia Creative Commons, elegida por quien la contribuye (CC BY, CC BY-NC o CC0).",
+      "license_body": "Todo el código está bajo licencia MIT: puedes usarlo, cambiarlo y compartirlo si conservas el aviso de licencia. Cada observación lleva su propia licencia Creative Commons, elegida por quien la contribuye (CC BY, CC BY-NC o CC0).",
       "decisions_title": "Cómo se toman las decisiones",
       "decisions_body": "Los temas del roadmap viven como GitHub Issues con etiquetas públicas. Cualquiera puede abrir un issue, comentar o enviar un pull request. Los cambios arquitectónicos pasan por una especificación escrita en docs/specs/modules/ antes de aterrizar como código. El mantenedor tiene la última palabra cuando no surge consenso, pero el sesgo siempre es publicar el camino más debatido.",
       "contribute_title": "Cómo contribuir",
@@ -384,7 +384,7 @@
     }
   },
   "footer": {
-    "license": "Licencia AGPL-3.0",
+    "license": "Licencia MIT",
     "source": "Código en GitHub",
     "tagline": "Biodiversidad, observada en tu idioma.",
     "description_short": "Observación de biodiversidad open-source para América Latina.",
@@ -397,7 +397,7 @@
     "links": {
       "github_issues": "Issues ↗",
       "github_discussions": "Discusiones ↗",
-      "license_summary": "MIT (código) · AGPL-3.0 (servidor) · CC observaciones",
+      "license_summary": "MIT (código) · CC observaciones",
       "privacy": "Privacidad",
       "terms": "Términos",
       "faq": "FAQ",
@@ -549,13 +549,7 @@
     "onnx_base_cached": "Guardado en este dispositivo",
     "onnx_base_not_downloaded": "No descargado",
     "onnx_base_attribution": "Modelo: TensorFlow Model Garden (Apache-2.0). Las etiquetas de ImageNet son nombres comunes en inglés — trata los resultados como pistas, no como ID de grado-investigación.",
-    "onnx_base_weights_url_missing": "Los pesos aún no están alojados — define PUBLIC_ONNX_BASE_URL para habilitar.",
-    "speciesnet_section": "SpeciesNet (clasificador de especies, en el dispositivo)",
-    "speciesnet_hint": "Clasificador destilado de especies (~100 MB) para fotos de cámara-trampa. Se complementa con MegaDetector — el detector encuentra animales, SpeciesNet identifica la especie. Se ejecuta totalmente en este dispositivo.",
-    "speciesnet_download": "Descargar SpeciesNet (~100 MB)",
-    "speciesnet_delete": "Borrar del dispositivo",
-    "speciesnet_attribution": "ONNX SpeciesNet destilado. La licencia depende de los datos de entrenamiento.",
-    "speciesnet_weights_url_missing": "Los pesos aún no están alojados — define PUBLIC_SPECIESNET_WEIGHTS_URL para habilitar."
+    "onnx_base_weights_url_missing": "Los pesos aún no están alojados — define PUBLIC_ONNX_BASE_URL para habilitar."
   },
   "signin": {
     "confirm": {
@@ -1633,7 +1627,7 @@
   },
   "team": {
     "title": "Código Abierto",
-    "description": "Rastrum tiene licencia AGPL-3.0 y es impulsado por la comunidad. Cada observación, cada validación, cada línea de código fortalece el acervo global de conocimiento sobre biodiversidad."
+    "description": "Rastrum tiene licencia MIT y es impulsado por la comunidad. Cada observación, cada validación, cada línea de código fortalece el acervo global de conocimiento sobre biodiversidad."
   },
   "how_it_works": {
     "title": "Cómo Funciona",
@@ -4127,7 +4121,6 @@
   },
   "observe2": {
     "heading": "Registrar observación",
-    "classic_link": "Usar formulario clásico",
     "pipeline_heading": "Procesando archivos",
     "pipeline_ready": "Listo para guardar",
     "pipeline_processing": "Identificando especies...",
@@ -4374,53 +4367,6 @@
     "settings_status_on": "Las analíticas están activadas.",
     "settings_status_off": "Las analíticas están desactivadas.",
     "settings_dnt": "Tu navegador pide a los sitios no rastrearte (Do Not Track), así que las analíticas quedan desactivadas."
-  },
-  "trail_detail": {
-    "not_found": "Sendero no encontrado.",
-    "created": "Creado",
-    "public": "Público",
-    "private": "Privado",
-    "species": "Especies",
-    "observations": "Observaciones",
-    "waypoints_stat": "Puntos",
-    "name": "Nombre",
-    "obs": "Obs",
-    "no_waypoints": "No hay puntos registrados aún.",
-    "field_guide": "Guía de campo"
-  },
-  "field_guide": {
-    "page_title": "Guía de campo — Rastrum",
-    "print_button": "Imprimir / Guardar como PDF",
-    "back_link": "Volver al sendero",
-    "loading": "Cargando guía de campo…",
-    "not_found": "Sendero no encontrado.",
-    "subtitle": "Rastrum · Guía de campo",
-    "created": "Creado",
-    "species": "Especies",
-    "observations": "Observaciones",
-    "waypoints": "Puntos",
-    "km": "km",
-    "waypoints_heading": "Puntos del sendero",
-    "notes_heading": "Notas de campo",
-    "col_num": "#",
-    "col_name": "Nombre",
-    "col_lat": "Lat",
-    "col_lng": "Lng",
-    "col_obs": "Obs",
-    "no_waypoints": "No hay puntos registrados.",
-    "footer_generated": "Rastrum · Guía de campo generada el",
-    "footer_suffix": "· rastrum.org",
-    "title_suffix": "— Guía de campo | Rastrum"
-  },
-  "pit_landing": {
-    "meta_title_detail": "Rastrum — Punto de Información Territorial",
-    "meta_description_detail": "Has llegado a un Punto de Información Territorial de Rastrum. Registra aquí tu observación de biodiversidad.",
-    "meta_title_index": "Rastrum — Puntos de Información Territorial",
-    "meta_description_index": "Los Puntos de Información Territorial (PITs) son hitos con códigos QR escaneables que permiten a los visitantes registrar observaciones de biodiversidad en el lugar.",
-    "not_found": "PIT no encontrado.",
-    "back_to_explore": "Explorar Rastrum",
-    "no_slug_heading": "Ningún PIT especificado",
-    "no_slug_body": "Abre esta página escaneando el código QR de un PIT, o elige uno desde la página Explorar."
   },
   "user_list_detail": {
     "loading": "Cargando…",

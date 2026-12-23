@@ -72,7 +72,6 @@ or trigger helpers.
 | `expire_stale_proposals` | 6045 | Cron entry point |
 | `increment_rate_limit_bucket` | 4383 | Internal; Edge Function only |
 | `list_admin_cron_runs` | 3746 | Raw cron access; console uses guarded variant |
-| `merge_user_accounts` | 7049 | Admin operation; service_role only |
 | `platform_status_metrics` | 6907 | MCP service_role path in Edge Function |
 | `read_vault_secret` | 4425 | Vault management; service_role only |
 | `recompute_taxa_rarity` | 10977 | Cron entry point |
@@ -100,7 +99,7 @@ explicit grants are needed once the blanket is removed.
 | `falta_dex_summary` | — | `src/` |
 | `get_my_percentiles` | 9157 | `src/` |
 | `has_active_sponsorship` | 4299 | `src/` |
-| `is_first_in_sector` | 11142 | `ObservationSuccess.astro` |
+| `is_first_in_sector` | 11142 | — (its only caller, `ObservationSuccess.astro`, was never mounted and was removed in 2026-12) |
 | `karma_leaderboard_window` | 7948 | `KarmaLeaderboardView.astro` |
 | `list_admin_cron_runs_guarded` | 3823 | `ConsoleCronRunsView.astro` |
 | `list_user_impact_obs` | 9589 | `MyObservationsView.astro` |
