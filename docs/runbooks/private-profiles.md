@@ -36,6 +36,7 @@ One function in the schema decides, and every reader uses it:
 | Connections | `follows_read`, `follows_public_read` (accepted edges only) |
 | Badges, streak, activity | `user_badges_public_read`, `streaks_public_read`, `activity_public_read`, even if the legacy `profile_public` flag still says public |
 | Profile widgets | `can_see_facet()` closes every facet |
+| Institutional affiliations | `affiliations_public_read` |
 | Lists, rankings and search | `community_observers`, `community_observers_with_centroid` (also behind member search and the chat observer tools), `place_top_observers`, `karma_leaderboard_30d`, `user_expertise_regional`, observer of the month (`featured_observers_public_read`): private profiles are in none, for anyone, followers included |
 | `nearby_observations`, daily challenge photo | `profile_closed_to()` |
 | Share card (`share-card`) | 404, as for a missing observation (`share-card/gate.ts`) |
@@ -56,16 +57,21 @@ Kept as before:
 
 - **Photos are files at public addresses** (`media.rastrum.org`). Anyone who
   already has a photo's address can still open it. Rastrum stops showing
-  the address; it does not move or delete the file. The UI does not promise
-  otherwise.
+  the address; it does not move or delete the file. The same holds for
+  the static share image each observation gets at upload,
+  `media.rastrum.org/og/<observation id>.png` (species name, date, photo).
+  The UI does not promise otherwise.
 - **Cached copies.** A share card may stay in a link preview's cache for up
   to a day (`max-age=86400`).
 - **Prerendered feeds.** The atom feeds (`/feed/observations.xml`) are
   built with the public key, so they follow RLS, but only change on the
   next deploy (at least weekly).
+- **Staff.** Moderators and admins still see everything; the setting says
+  so.
 - **Leaderboard delay.** The 30-day leaderboard is a materialized view,
   refreshed every 6 hours, so a member who just went private can stay on it
-  until the next refresh. Everything else applies on the next request.
+  until the next refresh (the setting says so). Everything else applies on
+  the next request.
 - **Stats columns.** Counts on `users` (`observation_count`,
   `species_count`, `follower_count`, `following_count`, `karma_total`) stay
   readable as columns until the second step moves readers to a definer

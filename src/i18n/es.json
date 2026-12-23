@@ -2792,7 +2792,13 @@
     "saved_toast": "Privacidad guardada",
     "save_failed_toast": "No se pudo guardar — intenta de nuevo",
     "owner_only_badge": "Solo lo ves tú",
-    "profile_private_note": "Privado significa que solo quienes te siguen ven tus observaciones, estadísticas y conexiones, y sales de las tablas de líderes y de la búsqueda. Quienes ya te siguen lo siguen haciendo (bloquea a alguien para quitarlo); las personas nuevas necesitan tu aprobación. Tus observaciones también salen de la cola de validación de las demás personas, así que solo quienes te siguen pueden identificarlas. Las identificaciones que das a otras personas siguen mostrando tu nombre de usuario.",
+    "profile_private_lines": [
+      "Solo quienes te siguen ven tus observaciones, estadísticas y conexiones. El equipo de moderación también.",
+      "Sales de las tablas de líderes y de la búsqueda. La clasificación mensual puede tardar hasta 6 horas en actualizarse.",
+      "Quienes ya te siguen se quedan; bloquea a alguien para quitarlo. Las personas nuevas necesitan tu aprobación.",
+      "Tus observaciones salen de la cola de validación de las demás personas, así que solo quienes te siguen pueden identificarlas.",
+      "Las identificaciones que das a otras personas siguen mostrando tu nombre de usuario."
+    ],
     "facet": {
       "profile": {
         "label": "Perfil público",
