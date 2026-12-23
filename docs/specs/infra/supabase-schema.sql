@@ -3313,6 +3313,41 @@ $$;
 GRANT EXECUTE ON FUNCTION public.can_see_facet(uuid, text, uuid)
   TO anon, authenticated;
 
+-- users.last_observation_at is readable by anyone (column grant, read
+-- policy USING true), so it holds a date only when a signed-out visitor may
+-- already see the member's observations: the profile not private, the
+-- observation list public, and the activity feed not private (missing keys
+-- read as can_see_facet reads them). recompute_user_stats() writes it under
+-- this rule; users_last_observation_privacy clears it as soon as a member
+-- tightens one of these settings, not at the next nightly run.
+CREATE OR REPLACE FUNCTION public.last_observation_shown(p_privacy jsonb)
+RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(p_privacy ->> 'profile', 'signed_in') <> 'private'
+     AND COALESCE(p_privacy ->> 'obs_list', 'signed_in') = 'public'
+     AND COALESCE(p_privacy ->> 'activity_feed', 'signed_in') <> 'private'
+$$;
+
+CREATE OR REPLACE FUNCTION public.users_last_observation_privacy()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.last_observation_at IS NOT NULL AND NOT public.last_observation_shown(NEW.profile_privacy) THEN
+    NEW.last_observation_at := NULL;
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.users_last_observation_privacy() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS users_last_observation_privacy ON public.users;
+CREATE TRIGGER users_last_observation_privacy
+  BEFORE UPDATE OF profile_privacy, last_observation_at ON public.users
+  FOR EACH ROW EXECUTE FUNCTION public.users_last_observation_privacy();
+
 -- Batched companion — one round-trip for all facets a page needs.
 CREATE OR REPLACE FUNCTION public.can_see_facets(
   target uuid,
@@ -4784,6 +4819,47 @@ ALTER TABLE public.observations
 CREATE INDEX IF NOT EXISTS idx_observations_hidden
   ON public.observations(hidden, sync_status)
   WHERE hidden = true;
+
+-- An observation that stops being visible (hidden, unsynced, its public
+-- point withdrawn, deleted) or moves in time: the member's public date is
+-- recomputed now, so it never shows the day of an observation a visitor
+-- can no longer see. A new visible one waits for the nightly run (that
+-- reveals nothing). Definer: the member hiding their own row cannot write
+-- this users column; no role may call it directly.
+CREATE OR REPLACE FUNCTION public.observations_last_observation_refresh()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  was_visible boolean := OLD.sync_status = 'synced' AND NOT OLD.hidden
+                         AND (OLD.obscure_level = 'none' OR OLD.location_obscured IS NOT NULL);
+BEGIN
+  IF NOT was_visible THEN RETURN NULL; END IF;
+  IF TG_OP = 'UPDATE'
+     AND NEW.sync_status = 'synced' AND NOT NEW.hidden
+     AND (NEW.obscure_level = 'none' OR NEW.location_obscured IS NOT NULL)
+     AND NEW.observed_at IS NOT DISTINCT FROM OLD.observed_at
+     AND NEW.observer_id IS NOT DISTINCT FROM OLD.observer_id THEN
+    RETURN NULL;
+  END IF;
+  UPDATE public.users u
+     SET last_observation_at = CASE WHEN public.last_observation_shown(u.profile_privacy) THEN (
+           SELECT date_trunc('day', max(o.observed_at))
+             FROM public.observations o
+            WHERE o.observer_id = u.id
+              AND o.sync_status = 'synced' AND NOT o.hidden
+              AND (o.obscure_level = 'none' OR o.location_obscured IS NOT NULL)) END
+   WHERE u.id = OLD.observer_id AND u.last_observation_at IS NOT NULL;
+  RETURN NULL;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.observations_last_observation_refresh() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS observations_last_observation_refresh ON public.observations;
+CREATE TRIGGER observations_last_observation_refresh
+  AFTER UPDATE OF hidden, sync_status, obscure_level, location_obscured, observed_at, observer_id OR DELETE
+  ON public.observations
+  FOR EACH ROW EXECUTE FUNCTION public.observations_last_observation_refresh();
 
 -- ── Who reads comments and reactions ─────────────────────────────────
 -- Defined here, after observations.hidden and public.blocks exist.
@@ -11131,17 +11207,52 @@ BEGIN
     WHERE o.sync_status = 'synced'
       AND o.location IS NOT NULL
     GROUP BY o.observer_id
+  ),
+  -- The last day a signed-out visitor can see they observed: their synced
+  -- rows that obs_public_read shows, cut to the day, and only where their
+  -- privacy settings show the observation list (last_observation_shown).
+  last_seen AS (
+    SELECT o.observer_id AS uid, date_trunc('day', max(o.observed_at)) AS last_day
+    FROM public.observations o
+    WHERE o.sync_status = 'synced'
+      AND NOT o.hidden
+      AND (o.obscure_level = 'none' OR o.location_obscured IS NOT NULL)
+    GROUP BY o.observer_id
+  ),
+  -- Every member, so one whose last observation is gone is reset to 0 /
+  -- NULL instead of keeping stale counts and a centroid for good.
+  next AS (
+    SELECT u2.id,
+           COALESCE(s.obs_total, 0)     AS observation_count,
+           COALESCE(s.species_total, 0) AS species_count,
+           COALESCE(s.obs_7d, 0)        AS obs_count_7d,
+           COALESCE(s.obs_30d, 0)       AS obs_count_30d,
+           s.centroid                   AS centroid_geog,
+           CASE WHEN s.uid IS NOT NULL
+                THEN COALESCE(u2.country_code, public.normalize_country_code(u2.region_primary))
+                ELSE u2.country_code END AS country_code,
+           CASE WHEN public.last_observation_shown(u2.profile_privacy) THEN l.last_day END AS last_observation_at
+    FROM public.users u2
+    LEFT JOIN stats s ON s.uid = u2.id
+    LEFT JOIN last_seen l ON l.uid = u2.id
   )
   UPDATE public.users u
   SET
-    observation_count = COALESCE(s.obs_total, 0),
-    species_count     = COALESCE(s.species_total, 0),
-    obs_count_7d      = COALESCE(s.obs_7d, 0),
-    obs_count_30d     = COALESCE(s.obs_30d, 0),
-    centroid_geog     = s.centroid,
-    country_code      = COALESCE(u.country_code, public.normalize_country_code(u.region_primary))
-  FROM stats s
-  WHERE u.id = s.uid;
+    observation_count   = n.observation_count,
+    species_count       = n.species_count,
+    obs_count_7d        = n.obs_count_7d,
+    obs_count_30d       = n.obs_count_30d,
+    centroid_geog       = n.centroid_geog,
+    country_code        = n.country_code,
+    last_observation_at = n.last_observation_at
+  FROM next n
+  WHERE u.id = n.id
+    -- Only rows that change: the nightly run does not rewrite every member.
+    -- The centroid is compared as bytes (geography has no equality for a row).
+    AND ((u.observation_count, u.species_count, u.obs_count_7d, u.obs_count_30d, u.country_code, u.last_observation_at)
+          IS DISTINCT FROM
+         (n.observation_count, n.species_count, n.obs_count_7d, n.obs_count_30d, n.country_code, n.last_observation_at)
+         OR ST_AsEWKB(u.centroid_geog::geometry) IS DISTINCT FROM ST_AsEWKB(n.centroid_geog::geometry));
 
   GET DIAGNOSTICS v_count = ROW_COUNT;
 

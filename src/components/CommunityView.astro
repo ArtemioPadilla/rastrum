@@ -224,6 +224,7 @@ const stringsJson = JSON.stringify({
   import { loadCommunity, loadCommunityNearbyAt, viewerHasCentroid, loadViewerCommunityMeta, loadIsoCountries, COMMUNITY_PAGE_SIZE, type CommunityObserver } from '../lib/community';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { tierForKarma } from '../lib/karma-frame';
+  import { lastSeenLabel } from '../lib/last-seen';
 
   interface Strings {
     lang: 'en' | 'es';
@@ -341,16 +342,6 @@ const stringsJson = JSON.stringify({
     nearbyEl!.checked = f.nearby;
   }
 
-  function relativeTime(iso: string | null): string {
-    if (!iso) return '—';
-    const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
-    if (days <= 0) return STRINGS.today;
-    if (days === 1) return STRINGS.yesterday;
-    if (days < 30) return STRINGS.daysAgoTpl.replace('{n}', String(days));
-    if (days < 365) return STRINGS.monthsAgoTpl.replace('{n}', String(Math.floor(days / 30)));
-    return STRINGS.yearsAgoTpl.replace('{n}', String(Math.floor(days / 365)));
-  }
-
   function escapeHtml(s: string): string {
     return String(s ?? '').replace(/[&<>"']/g, (c) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -364,7 +355,7 @@ const stringsJson = JSON.stringify({
     const taxaList = (row.expert_taxa ?? []).join(', ');
     const obsLabel = STRINGS.obsTpl.replace('{n}', String(row.observation_count));
     const speciesLabel = STRINGS.speciesTpl.replace('{n}', String(row.species_count));
-    const lastSeen = STRINGS.lastSeenTpl.replace('{when}', relativeTime(row.last_observation_at));
+    const lastSeen = lastSeenLabel(row.last_observation_at, STRINGS);
 
     const karmaRingTier = tierForKarma(row.karma_total ?? 0);
     const karmaRingClass = karmaRingTier.staticRingClass ?? karmaRingTier.ringClass;
@@ -390,8 +381,8 @@ const stringsJson = JSON.stringify({
           <span>${escapeHtml(obsLabel)}</span>
           <span class="mx-1.5 text-zinc-600 dark:text-zinc-400">·</span>
           <span>${escapeHtml(speciesLabel)}</span>
-          <span class="mx-1.5 text-zinc-600 dark:text-zinc-400">·</span>
-          <span>${escapeHtml(lastSeen)}</span>
+          ${lastSeen ? `<span class="mx-1.5 text-zinc-600 dark:text-zinc-400">·</span>
+          <span>${escapeHtml(lastSeen)}</span>` : ''}
         </p>
       </div>
     `;
