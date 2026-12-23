@@ -4608,5 +4608,15 @@
       "private_observer": "Only followers you approve (and moderators) see your profile and observations, and they leave the community validation queue."
     },
     "keep_current": "Your current settings stay as they are unless you pick one"
+  },
+  "offline_page": {
+    "title": "This page needs a connection",
+    "body": "You are offline and this page has not been opened on this device before, so there is no copy of it here.",
+    "works_heading": "What works now",
+    "observe": "Log an observation: the photo is kept on this device and uploads when you are back online.",
+    "observe_link": "Observe",
+    "opened_heading": "Pages you already opened here",
+    "retry": "Try again",
+    "auto": "This page reloads by itself when the connection returns."
   }
 }

@@ -4608,5 +4608,15 @@
       "private_observer": "Solo los seguidores que apruebes (y los moderadores) ven tu perfil y tus observaciones, y estas salen de la cola de validación de la comunidad."
     },
     "keep_current": "Tus ajustes actuales no cambian si no eliges una opción"
+  },
+  "offline_page": {
+    "title": "Esta página necesita conexión",
+    "body": "No tienes conexión y esta página no se ha abierto antes en este dispositivo, así que no hay una copia aquí.",
+    "works_heading": "Lo que sí funciona ahora",
+    "observe": "Registrar una observación: la foto se guarda en este dispositivo y se sube cuando vuelvas a tener conexión.",
+    "observe_link": "Observar",
+    "opened_heading": "Páginas que ya abriste aquí",
+    "retry": "Reintentar",
+    "auto": "Esta página se recarga sola cuando vuelva la conexión."
   }
 }
