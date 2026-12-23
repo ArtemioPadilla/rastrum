@@ -81,3 +81,10 @@ test('the badge still counts a real failure while online', async ({ page }) => {
   await page.evaluate(() => fetch('/__no_such_endpoint__.json').catch(() => {}));
   await expect(page.locator('#report-fab-badge')).toBeVisible();
 });
+
+test('online, a module that fails to load still counts (a stale chunk is the app, not the network)', async ({ page }) => {
+  await dismissConsent(page);
+  await page.goto('/en/');
+  await page.evaluate(() => { void Promise.reject(new TypeError('Failed to fetch dynamically imported module: /_astro/gone.js')); });
+  await expect(page.locator('#report-fab-badge')).toBeVisible();
+});

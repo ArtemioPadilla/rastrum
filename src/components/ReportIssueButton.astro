@@ -203,9 +203,14 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     W.__rastrum_diag = diag;
     // Offline, requests fail by the dozen and nothing is broken: such items
     // still go in the report, marked, but do not raise the badge.
+    // A module that fails to load is the app (a stale chunk after a deploy),
+    // never "just the network": it always counts.
     var NETWORK_FAILURE = /failed to fetch|networkerror|load failed|network request failed|internet_disconnected|network error/i;
+    var MODULE_FAILURE = /dynamically imported module|importing a module script|module script/i;
     function offlineItem(msg) {
-      return (typeof navigator !== 'undefined' && navigator.onLine === false) || NETWORK_FAILURE.test(String(msg || ''));
+      var text = String(msg || '');
+      if (MODULE_FAILURE.test(text)) return false;
+      return (typeof navigator !== 'undefined' && navigator.onLine === false) || NETWORK_FAILURE.test(text);
     }
 
     // 1. console.error + console.warn + console.log (filtered to [rastrum] prefix)
@@ -302,7 +307,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
               url: urlStr.slice(0, 200),
               status: 0,
               statusText: err && err.message ? err.message.slice(0, 100) : 'Network error',
-              offline: true
+              offline: offlineItem(err && err.message ? err.message : 'network error')
             });
             if (diag.network.length > MAX) diag.network.shift();
             W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
