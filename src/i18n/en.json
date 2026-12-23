@@ -1114,6 +1114,15 @@
       "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
       "confirm": "It is right, save it",
       "review": "Review"
+    },
+    "dedupe": {
+      "similar": "You saved a similar photo on {date}.",
+      "keep": "Keep it",
+      "remove": "Remove this photo",
+      "confirm_title": "Remove this photo?",
+      "confirm_message": "The notes and name you entered for this observation are cleared too.",
+      "confirm_yes": "Remove it",
+      "confirm_no": "Go back"
     }
   },
   "obs_detail": {

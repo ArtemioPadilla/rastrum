@@ -226,7 +226,19 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+let discarded = false;
+
+/**
+ * Stops every later save of pipeline state in this page, so a pipeline
+ * still running can't write back what the person just threw away. The
+ * page reloads right after, which resets it.
+ */
+export function discardPipelineState(): void {
+  discarded = true;
+}
+
 export async function savePipelineState(state: PipelineState): Promise<void> {
+  if (discarded) return;
   // Files contain File objects which can't be serialized to IDB directly.
   // Store a stripped version with just metadata.
   const serializable = {

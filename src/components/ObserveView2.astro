@@ -78,6 +78,15 @@ const weathers = WEATHERS;
   <!-- Drop Zone — promoted above capability/AI selector/chips so the primary
        action wins the first fold (#942 PR5 redo, Fogg ability lever). -->
   <DropZone lang={lang} />
+  <!-- Near-repeat of a photo saved on this device in the last 7 days
+       (signed-in only). One line; never blocks saving. -->
+  <div id="obs2-dup" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-similar={tr.observe.dedupe.similar}
+    data-confirm-title={tr.observe.dedupe.confirm_title} data-confirm-message={tr.observe.dedupe.confirm_message}
+    data-confirm-yes={tr.observe.dedupe.confirm_yes} data-confirm-no={tr.observe.dedupe.confirm_no}>
+    <span data-dup-text></span>
+    <button type="button" data-dup-keep class="ml-2 min-h-[44px] underline">{tr.observe.dedupe.keep}</button>
+    <button type="button" data-dup-remove class="ml-2 min-h-[44px] underline">{tr.observe.dedupe.remove}</button>
+  </div>
 
   <!-- Quick taxon hint chips — below drop zone, above capability caption.
        Single-select; tapping the same chip deselects. Primes the cascade
@@ -865,8 +874,8 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
 
 // ── Range check + photo praise (#742, #733), loaded when they run ─────────
 const extras = () => import('../lib/observe-extras');
-/** Praise for the first photo of `files`; with no argument, clears it. */
-const photoPraise = (files?: PipelineFile[]) => void extras().then((m) => m.showPhotoPraise(files)).catch(() => {});
+/** Praise and the repeat check for `files`; with no argument, clears both. */
+const photoPraise = (files?: PipelineFile[]) => void extras().then((m) => m.onPhotos(files)).catch(() => {});
 const resetSaveBtn = () => { if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; } };
 
 // Sync, the "where is it" message and the save toast live in a module that
