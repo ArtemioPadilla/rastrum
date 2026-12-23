@@ -64,7 +64,7 @@ narrative source.
 
 | # | Module | Target | Status | Spec |
 |---|---|---|---|---|
-| 09 | Camera Trap Analysis (MegaDetector + SpeciesNet) | v1.0 | partial (UI + plugin stub shipped; weights operator-hosted) | [`09-camera-trap.md`](09-camera-trap.md) |
+| 09 | Camera Trap Analysis (MegaDetector + SpeciesNet) | v1.0 | partial (MegaDetector shipped; the SpeciesNet plugin stub was removed 2026-12 because its weights were never hosted) | [`09-camera-trap.md`](09-camera-trap.md) |
 | 15 | Map Location Picker (drag pin, search locality) | v1.0 | shipped | [`15-map-location-picker.md`](15-map-location-picker.md) |
 | 15 | MCP Server (JSON-RPC over HTTP for AI agents) | v1.0 | shipped | [`15-mcp-server.md`](15-mcp-server.md) |
 | 16 | My Observations (personal history page) | v1.0 | shipped | [`16-my-observations.md`](16-my-observations.md) |

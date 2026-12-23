@@ -57,7 +57,7 @@ let createEngine: typeof CreateMLCEngineFn | null = null;
 
 /**
  * Per-modelId registry of AbortControllers for fetch-based downloads (BirdNET,
- * EfficientNet, MegaDetector, SpeciesNet). Used by cancelModelDownload().
+ * EfficientNet, MegaDetector). Used by cancelModelDownload().
  *
  * WebLLM models (Phi, Llama, Gemma) don't expose an AbortSignal through
  * CreateMLCEngine, so we track a cancelled flag per modelId instead. The next
@@ -89,7 +89,7 @@ export function isDownloadCancelled(modelId: string): boolean {
 /**
  * Cancel an in-flight model download and clear any partial cache.
  *
- * - For fetch-based models (BirdNET, EfficientNet, MegaDetector, SpeciesNet):
+ * - For fetch-based models (BirdNET, EfficientNet, MegaDetector):
  *   aborts the registered AbortController so the fetch stream throws AbortError.
  * - For WebLLM models (Phi-3.5-vision, Llama-3.2-1B, Gemma via transformers.js):
  *   sets a cancelled flag checked by the progress callback; the load will fail on
