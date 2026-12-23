@@ -20,14 +20,16 @@ Deno.test('validQueueValue: only keys in a user or observation folder, share car
   assertEquals(validQueueValue('r2_prefix', `avatars/${U}/`), false);
 });
 
-function fakeOps(fail: { keys?: boolean; auth?: boolean } = {}) {
+function fakeOps(fail: { keys?: boolean; auth?: boolean; forget?: boolean } = {}) {
   const done: string[] = [];
+  const forgot: string[] = [];
   const ops: DrainOps = {
     deleteKeys: (keys) => fail.keys ? Promise.reject(new Error('x')) : (done.push(...keys), Promise.resolve()),
     deleteStorageKeys: (keys) => (done.push(...keys.map((k) => `storage:${k}`)), Promise.resolve()),
     deleteAuthUser: (id) => fail.auth ? Promise.reject(new Error('x')) : (done.push(`auth:${id}`), Promise.resolve()),
+    forgetActor: (id) => fail.forget ? Promise.reject(new Error('x')) : (forgot.push(id), Promise.resolve()),
   };
-  return { ops, done };
+  return { ops, done, forgot };
 }
 
 Deno.test('drainRow: a value of the wrong shape is never acted on', async () => {
@@ -170,4 +172,17 @@ Deno.test('drainQueue: an auth account that keeps failing is never given up on',
   const r = await drainQueue(db, ops);
   assertEquals([r.failed, r.gave_up], [1, 0]);
   assertEquals(notes[0].patch.attempts, MAX_ATTEMPTS + 6);
+});
+
+Deno.test('drainQueue: after the auth account, the rows that keep its id without a key go too', async () => {
+  const { db, deleted } = fakeDb([{ id: 1, batch: B1, kind: 'auth_user', value: U, attempts: 0 }]);
+  const { ops, forgot } = fakeOps();
+  const r = await drainQueue(db, ops);
+  assertEquals(forgot, [U]);
+  assertEquals([r.done, deleted], [1, [1]]);
+  // If that fails, the row stays and is tried again.
+  const again = fakeDb([{ id: 1, batch: B1, kind: 'auth_user', value: U, attempts: 0 }]);
+  const failing = fakeOps({ forget: true });
+  const r2 = await drainQueue(again.db, failing.ops);
+  assertEquals([r2.failed, again.deleted, again.notes[0].patch.last_error], [1, [], 'forget_failed']);
 });

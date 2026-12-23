@@ -103,6 +103,9 @@ async function run(w: World, body: unknown, opts: { method?: string; auth?: bool
       deleted.push(`auth:${id}`);
       return Promise.resolve();
     },
+    forgetActor() {
+      return Promise.resolve();
+    },
   }));
   try {
     const headers: Record<string, string> = { 'content-type': 'application/json' };

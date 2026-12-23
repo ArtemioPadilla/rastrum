@@ -46,6 +46,7 @@ async function run(opts: { secret?: string; r2?: boolean; failKeys?: boolean }) 
     deleteKeys: () => opts.failKeys ? Promise.reject(new Error('x')) : Promise.resolve(),
     deleteStorageKeys: () => Promise.resolve(),
     deleteAuthUser: () => Promise.resolve(),
+    forgetActor: () => Promise.resolve(),
   });
   try {
     const headers: Record<string, string> = {};

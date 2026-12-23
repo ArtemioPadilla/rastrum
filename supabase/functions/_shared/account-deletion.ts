@@ -28,6 +28,9 @@ export interface DrainOps {
   deleteStorageKeys(keys: string[]): Promise<void>;
   /** Delete the auth account; one already gone is not an error. */
   deleteAuthUser(id: string): Promise<void>;
+  /** After the auth account: rows that keep their id without a foreign key
+   *  (a rate-limit bucket written by a retry, errors recorded since). */
+  forgetActor(id: string): Promise<void>;
 }
 
 export interface DrainResult {
@@ -68,6 +71,7 @@ export async function drainRow(row: QueueRow, ops: DrainOps): Promise<number> {
   if (!validQueueValue(row.kind, row.value)) throw new Error('bad_value');
   if (row.kind === 'auth_user') {
     try { await ops.deleteAuthUser(row.value); } catch { throw new Error('auth_delete_failed'); }
+    try { await ops.forgetActor(row.value); } catch { throw new Error('forget_failed'); }
     return 0;
   }
   if (row.kind === 'storage_object') {
@@ -161,6 +165,12 @@ export function liveDrainOps(
       const { error } = await db.auth.admin.deleteUser(id);
       // Already gone is done.
       if (error && (error as { status?: number }).status !== 404) throw new Error('auth_delete_failed');
+    },
+    async forgetActor(id) {
+      const { error: rlErr } = await db.from('rate_limit_buckets').delete().eq('actor_id', id);
+      if (rlErr) throw new Error('forget_failed');
+      const { error: feErr } = await db.from('function_errors').update({ actor_id: null }).eq('actor_id', id);
+      if (feErr) throw new Error('forget_failed');
     },
   };
 }
