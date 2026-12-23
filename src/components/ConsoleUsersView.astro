@@ -30,7 +30,7 @@ const tr = t(lang);
   data-title-grant={tr.console.users_grant_title}
   data-title-revoke={tr.console.users_revoke_title}
 >
-  <div id="users-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="users-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -42,14 +42,14 @@ const tr = t(lang);
           id="users-search"
           type="search"
           placeholder={tr.console.users_search_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
         <p id="users-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
         <input
           id="users-search-email"
           type="search"
           placeholder={tr.console.users_search_email_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
       </div>
       <div id="users-list-loading" class="p-3 text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.users_loading}</div>
@@ -103,7 +103,7 @@ const tr = t(lang);
   <div id="slideover-users-fields" class="space-y-3">
     <label class="block">
       <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.users_grant_role_label}</span>
-      <select id="slideover-role-select" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="slideover-role-select" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="admin">{tr.console.role_admin}</option>
         <option value="moderator">{tr.console.role_moderator}</option>
         <option value="expert">{tr.console.role_expert}</option>
@@ -112,7 +112,7 @@ const tr = t(lang);
     </label>
     <label class="block">
       <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.users_grant_expires_label}</span>
-      <input id="slideover-expires-at" type="date" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+      <input id="slideover-expires-at" type="date" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
     </label>
   </div>
 </ConsoleSlideOver>
@@ -255,7 +255,7 @@ const tr = t(lang);
     const ul = document.getElementById('users-list')!;
     ul.innerHTML = allUsers.map(u => {
       const activeRoles = (rolesByUser.get(u.id) ?? []).filter(isActive).map(r => r.role);
-      const chips = activeRoles.map(r => `<span class="inline-block text-[10px] rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5">${escHtml(r)}</span>`).join(' ');
+      const chips = activeRoles.map(r => `<span class="inline-block text-[10px] rounded-sm bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 px-1.5 py-0.5">${escHtml(r)}</span>`).join(' ');
       const name = escHtml(u.display_name ?? u.username ?? u.id);
       const uname = u.username ? `@${escHtml(u.username)}` : '';
       const isSelected = u.id === selectedUserId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';

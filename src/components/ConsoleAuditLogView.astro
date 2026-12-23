@@ -32,7 +32,7 @@ const tr = t(lang);
   data-label-reason={tr.console.audit_reason_label}
 >
   <h1 class="text-xl font-semibold mb-4">{tr.console.audit}</h1>
-  <div id="audit-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="audit-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -41,28 +41,28 @@ const tr = t(lang);
     <div class="flex flex-wrap gap-2 items-center">
       <!-- Actor filter -->
       <div class="relative">
-        <select id="audit-filter-actor" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
+        <select id="audit-filter-actor" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
           <option value="">{tr.console.audit_filter_actor}: {tr.console.audit_filter_any_actor}</option>
         </select>
       </div>
 
       <!-- Op filter -->
       <div class="relative">
-        <select id="audit-filter-op" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
+        <select id="audit-filter-op" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
           <option value="">{tr.console.audit_filter_op}: {tr.console.audit_filter_any_op}</option>
         </select>
       </div>
 
       <!-- Target type filter -->
       <div class="relative">
-        <select id="audit-filter-target" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
+        <select id="audit-filter-target" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
           <option value="">{tr.console.audit_filter_target_type}: {tr.console.audit_filter_any_target}</option>
         </select>
       </div>
 
       <!-- Since filter -->
       <div class="relative">
-        <select id="audit-filter-since" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
+        <select id="audit-filter-since" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm pr-7 appearance-none">
           <option value="7d">{tr.console.audit_filter_since}: {tr.console.audit_filter_7d}</option>
           <option value="30d">{tr.console.audit_filter_since}: {tr.console.audit_filter_30d}</option>
           <option value="90d">{tr.console.audit_filter_since}: {tr.console.audit_filter_90d}</option>
@@ -75,12 +75,12 @@ const tr = t(lang);
         id="audit-search"
         type="search"
         placeholder={tr.console.audit_search_placeholder}
-        class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-56"
+        class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-56"
         aria-describedby="audit-search-hint"
       />
 
       <!-- CSV export -->
-      <button id="audit-csv-btn" class="ml-auto px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800">
+      <button id="audit-csv-btn" class="ml-auto px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800">
         {tr.console.audit_csv_export}
       </button>
     </div>
@@ -274,13 +274,13 @@ const tr = t(lang);
     const wrap = document.getElementById('audit-rows')!;
 
     if (rows.length === 0) {
-      wrap.innerHTML = `<div class="rounded border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">${escapeHtml(sectionEl.dataset.labelEmpty ?? '')}</div>`;
+      wrap.innerHTML = `<div class="rounded-sm border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">${escapeHtml(sectionEl.dataset.labelEmpty ?? '')}</div>`;
       show('audit-rows');
       return;
     }
 
     wrap.innerHTML = rows.map(r => `
-      <details class="rounded border border-zinc-200 dark:border-zinc-800 p-3 text-sm">
+      <details class="rounded-sm border border-zinc-200 dark:border-zinc-800 p-3 text-sm">
         <summary class="flex justify-between cursor-pointer">
           <span><span class="font-mono text-xs text-zinc-600 dark:text-zinc-300">${escapeHtml(r.created_at)}</span>
                 <span class="ml-2 font-semibold">${escapeHtml(r.op)}</span>
@@ -290,8 +290,8 @@ const tr = t(lang);
         <div class="mt-2 text-xs text-zinc-700 dark:text-zinc-300">
           <div class="mb-1"><strong>${escapeHtml(sectionEl.dataset.labelReason ?? '')}</strong> ${escapeHtml(r.reason)}</div>
           <div class="grid grid-cols-2 gap-2">
-            <pre class="bg-zinc-50 dark:bg-zinc-900 p-2 rounded overflow-x-auto"><code>${escapeHtml(JSON.stringify(r.before, null, 2))}</code></pre>
-            <pre class="bg-zinc-50 dark:bg-zinc-900 p-2 rounded overflow-x-auto"><code>${escapeHtml(JSON.stringify(r.after, null, 2))}</code></pre>
+            <pre class="bg-zinc-50 dark:bg-zinc-900 p-2 rounded-sm overflow-x-auto"><code>${escapeHtml(JSON.stringify(r.before, null, 2))}</code></pre>
+            <pre class="bg-zinc-50 dark:bg-zinc-900 p-2 rounded-sm overflow-x-auto"><code>${escapeHtml(JSON.stringify(r.after, null, 2))}</code></pre>
           </div>
         </div>
       </details>

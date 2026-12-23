@@ -19,7 +19,7 @@ const tr = t(lang);
   data-title-resolve={tr.console.flagq_action_resolve}
   data-title-dismiss={tr.console.flagq_action_dismiss}
 >
-  <div id="flagq-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="flagq-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -28,7 +28,7 @@ const tr = t(lang);
 
     <!-- Filter row -->
     <div class="flex flex-wrap gap-2 mb-3">
-      <select id="flagq-filter-status" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="flagq-filter-status" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="open,triaged">{tr.console.flagq_status_open} + {tr.console.flagq_status_triaged}</option>
         <option value="">{tr.console.flagq_status_any}</option>
         <option value="open">{tr.console.flagq_status_open}</option>
@@ -37,7 +37,7 @@ const tr = t(lang);
         <option value="dismissed">{tr.console.flagq_status_dismissed}</option>
       </select>
 
-      <select id="flagq-filter-type" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="flagq-filter-type" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.flagq_type_any}</option>
         <option value="user">{tr.console.flagq_type_user}</option>
         <option value="observation">{tr.console.flagq_type_observation}</option>
@@ -46,7 +46,7 @@ const tr = t(lang);
         <option value="comment">{tr.console.flagq_type_comment}</option>
       </select>
 
-      <select id="flagq-filter-reason" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="flagq-filter-reason" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.flagq_reason_any}</option>
         <option value="spam">{tr.socialgraph.report.reasons.spam}</option>
         <option value="harassment">{tr.socialgraph.report.reasons.harassment}</option>
@@ -94,11 +94,11 @@ const tr = t(lang);
         <p id="flagq-preview-loading" class="hidden text-xs text-zinc-600 dark:text-zinc-400 italic">{tr.console.flagq_preview_loading}</p>
         <div id="flagq-detail-preview" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
           <a id="flagq-preview-link" href="#" target="_blank" rel="noopener" class="flex gap-3 p-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-            <img id="flagq-preview-thumb" class="hidden h-20 w-20 rounded object-cover bg-zinc-100 dark:bg-zinc-800 shrink-0" loading="lazy" alt="" />
+            <img id="flagq-preview-thumb" class="hidden h-20 w-20 rounded-sm object-cover bg-zinc-100 dark:bg-zinc-800 shrink-0" loading="lazy" alt="" />
             <span class="min-w-0 flex-1">
-              <span id="flagq-preview-title" class="block text-sm font-medium text-zinc-800 dark:text-zinc-200 break-words"></span>
+              <span id="flagq-preview-title" class="block text-sm font-medium text-zinc-800 dark:text-zinc-200 wrap-break-word"></span>
               <span id="flagq-preview-sub" class="block text-xs text-zinc-600 dark:text-zinc-400 mt-0.5"></span>
-              <span id="flagq-preview-snippet" class="hidden text-xs text-zinc-600 dark:text-zinc-300 mt-1 italic break-words"></span>
+              <span id="flagq-preview-snippet" class="hidden text-xs text-zinc-600 dark:text-zinc-300 mt-1 italic wrap-break-word"></span>
             </span>
           </a>
         </div>
@@ -112,13 +112,13 @@ const tr = t(lang);
 
         <!-- Action chips -->
         <div class="flex flex-wrap gap-2 pt-1">
-          <button id="flagq-action-triage" class="px-3 py-1.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-200">
+          <button id="flagq-action-triage" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-200">
             {tr.console.flagq_chip_triage}
           </button>
-          <button id="flagq-action-resolve" class="px-3 py-1.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200">
+          <button id="flagq-action-resolve" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200">
             {tr.console.flagq_chip_resolve}
           </button>
-          <button id="flagq-action-dismiss" class="px-3 py-1.5 rounded text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700">
+          <button id="flagq-action-dismiss" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700">
             {tr.console.flagq_chip_dismiss}
           </button>
         </div>
@@ -267,7 +267,7 @@ const tr = t(lang);
       const statusCls = STATUS_COLORS[r.status] ?? 'bg-zinc-100 text-zinc-600 dark:text-zinc-300';
       return `<li data-report-id="${escHtml(r.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="flex items-center gap-2 mb-0.5">
-          <span class="inline-block text-[9px] rounded px-1 py-0.5 ${statusCls}">${escHtml(r.status)}</span>
+          <span class="inline-block text-[9px] rounded-sm px-1 py-0.5 ${statusCls}">${escHtml(r.status)}</span>
           <span class="text-[10px] text-zinc-600 dark:text-zinc-300">${escHtml(r.target_type)}</span>
         </div>
         <div class="text-sm text-zinc-800 dark:text-zinc-200 truncate">${escHtml(r.reason)}</div>
@@ -299,7 +299,7 @@ const tr = t(lang);
     const statusEl = document.getElementById('flagq-detail-status')!;
     statusEl.textContent = r.status;
     const statusCls = STATUS_COLORS[r.status] ?? '';
-    statusEl.className = `font-medium inline-block px-1.5 py-0.5 rounded text-xs ${statusCls}`;
+    statusEl.className = `font-medium inline-block px-1.5 py-0.5 rounded-sm text-xs ${statusCls}`;
 
     const noteRow = document.getElementById('flagq-detail-note-row')!;
     if (r.note) {

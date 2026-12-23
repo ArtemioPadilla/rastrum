@@ -52,11 +52,11 @@ const inviteButton = 'inline-flex min-h-11 items-center justify-center rounded-l
   <div id="loading" role="status">
     <span class="sr-only">{v.loading}</span>
     <div class="flex flex-col gap-5 md:grid md:grid-cols-12 md:gap-8">
-      <div class="aspect-[16/10] w-full rounded-xl bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse md:col-span-7" aria-hidden="true"></div>
+      <div class="aspect-16/10 w-full rounded-xl bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse md:col-span-7" aria-hidden="true"></div>
       <div class="space-y-3 md:col-span-5" aria-hidden="true">
-        <div class="h-9 w-3/4 rounded bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse"></div>
-        <div class="h-5 w-1/2 rounded bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse"></div>
-        <div class="h-5 w-2/3 rounded bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse"></div>
+        <div class="h-9 w-3/4 rounded-sm bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse"></div>
+        <div class="h-5 w-1/2 rounded-sm bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse"></div>
+        <div class="h-5 w-2/3 rounded-sm bg-zinc-200/70 dark:bg-zinc-800/70 motion-safe:animate-pulse"></div>
       </div>
     </div>
   </div>
@@ -113,7 +113,7 @@ const inviteButton = 'inline-flex min-h-11 items-center justify-center rounded-l
               <span id="id-source" class="hidden text-zinc-600 dark:text-zinc-300"></span>
             </p>
             <div>
-              <h1 id="species" class="text-3xl md:text-4xl font-bold text-zinc-900 dark:text-zinc-100 [overflow-wrap:anywhere]"></h1>
+              <h1 id="species" class="text-3xl md:text-4xl font-bold text-zinc-900 dark:text-zinc-100 wrap-anywhere"></h1>
               <p id="species-scientific" class="hidden text-lg italic text-zinc-600 dark:text-zinc-300"></p>
             </div>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-zinc-600 dark:text-zinc-300">

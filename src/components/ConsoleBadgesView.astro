@@ -10,7 +10,7 @@ const tr = t(lang);
 <section class="max-w-6xl" data-label-retired={tr.console.badges_retired} data-title-revoke={tr.console.badges_revoke_btn} data-label-award-missing={tr.console.badges_award_missing} data-label-award-success={tr.console.badges_award_success} data-label-action-error={tr.common.action_error}>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.badges_intro}</p>
 
-  <div id="badges-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="badges-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -22,10 +22,10 @@ const tr = t(lang);
           id="badges-search"
           type="search"
           placeholder={tr.console.badges_search_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
         <div class="flex gap-1.5">
-          <select id="badges-filter-category" class="flex-1 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
+          <select id="badges-filter-category" class="flex-1 rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
             <option value="">{tr.console.badges_all_categories}</option>
             <option value="discovery">{tr.console.badges_cat_discovery}</option>
             <option value="mastery">{tr.console.badges_cat_mastery}</option>
@@ -33,7 +33,7 @@ const tr = t(lang);
             <option value="community">{tr.console.badges_cat_community}</option>
             <option value="governance">{tr.console.badges_cat_governance}</option>
           </select>
-          <select id="badges-filter-tier" class="flex-1 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
+          <select id="badges-filter-tier" class="flex-1 rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
             <option value="">{tr.console.badges_all_tiers}</option>
             <option value="bronze">{tr.console.badges_tier_bronze}</option>
             <option value="silver">{tr.console.badges_tier_silver}</option>
@@ -69,7 +69,7 @@ const tr = t(lang);
 
       <div>
         <h3 class="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.badges_criteria_heading}</h3>
-        <pre id="badges-detail-criteria" class="text-xs bg-zinc-50 dark:bg-zinc-900 rounded p-3 overflow-x-auto text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap"></pre>
+        <pre id="badges-detail-criteria" class="text-xs bg-zinc-50 dark:bg-zinc-900 rounded-sm p-3 overflow-x-auto text-zinc-700 dark:text-zinc-300 whitespace-pre-wrap"></pre>
       </div>
 
       <div>
@@ -81,14 +81,14 @@ const tr = t(lang);
         <button
           id="badges-btn-award"
           title={tr.console.badges_award_coming}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium transition-colors"
         >
           {tr.console.badges_award_btn}
         </button>
         <button
           id="badges-btn-revoke"
           title={tr.console.badges_revoke_btn}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-red-600 hover:bg-red-700 text-white text-sm font-medium transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-red-600 hover:bg-red-700 text-white text-sm font-medium transition-colors"
         >
           {tr.console.badges_revoke_btn}
         </button>
@@ -103,20 +103,20 @@ const tr = t(lang);
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.badges_award_user_label}</label>
           <input id="badges-award-target-user" type="text" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm font-mono" />
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm font-mono" />
         </div>
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.badges_award_reason_label}</label>
           <textarea id="badges-award-reason" rows="2" placeholder={tr.console.badges_award_reason_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
         </div>
         <div class="flex gap-2">
           <button id="badges-award-submit"
-            class="inline-flex items-center px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm transition-colors">
+            class="inline-flex items-center px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white text-sm transition-colors">
             {tr.console.badges_award_submit}
           </button>
           <button id="badges-award-cancel"
-            class="inline-flex items-center px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400">
+            class="inline-flex items-center px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400">
             {tr.console.cancel}
           </button>
         </div>
@@ -148,7 +148,7 @@ const tr = t(lang);
 >
   <label class="block text-sm">
     <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.badges_award_user_label}</span>
-    <input id="badge-revoke-target-user" type="text" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm font-mono" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
+    <input id="badge-revoke-target-user" type="text" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm font-mono" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
   </label>
 </ConsoleSlideOver>
 

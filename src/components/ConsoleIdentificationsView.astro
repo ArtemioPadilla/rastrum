@@ -195,7 +195,7 @@ const labels = {
     },
     {
       key: 'source',
-      render: r => `<code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.source)}</code>`,
+      render: r => `<code class="text-[10px] rounded-sm bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.source)}</code>`,
     },
     {
       key: 'validated',
@@ -228,7 +228,7 @@ const labels = {
       null,
       2,
     );
-    return `<pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-80 overflow-y-auto">${escapeHtml(json)}</pre>
+    return `<pre class="whitespace-pre-wrap break-all rounded-sm bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-80 overflow-y-auto">${escapeHtml(json)}</pre>
       <p class="mt-2"><a href="/share/obs/?id=${encodeURIComponent(r.observation_id)}" class="text-emerald-700 dark:text-emerald-400 hover:underline" target="_blank" rel="noopener">${escapeHtml(labelDrillObs)} →</a></p>`;
   }
 

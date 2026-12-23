@@ -107,7 +107,7 @@ const subtitleCopy = lang === 'es'
     </div>
 
     <section id="inbox-requests" class="hidden mb-8" aria-labelledby="inbox-requests-heading">
-      <h2 id="inbox-requests-heading" tabindex="-1" class="mb-3 text-lg font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none">
+      <h2 id="inbox-requests-heading" tabindex="-1" class="mb-3 text-lg font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-hidden">
         {inboxTr.requests_title}
       </h2>
       <ul id="inbox-requests-list" class="space-y-2"></ul>
@@ -363,7 +363,7 @@ const subtitleCopy = lang === 'es'
 
     return `<li>
       <a href="${escapeText(href)}" data-id="${escapeText(n.id)}"
-         class="inbox-row group block rounded-xl ${stateClasses} px-3.5 py-3 transition-all hover:ring-emerald-300 dark:hover:ring-emerald-800/80 hover:shadow-sm"
+         class="inbox-row group block rounded-xl ${stateClasses} px-3.5 py-3 transition-all hover:ring-emerald-300 dark:hover:ring-emerald-800/80 hover:shadow-xs"
          aria-label="${escapeText(ariaLabel)}">
         <div class="flex items-start gap-3">
           <div class="relative shrink-0">${icon}${avatar}</div>
@@ -378,7 +378,7 @@ const subtitleCopy = lang === 'es'
         </div>
       </a>
       ${thanks ? `<button type="button" data-why-trigger data-algorithm="validator_thanks_draw"
-         class="ml-12 mt-1 inline-flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-sm">
+         class="ml-12 mt-1 inline-flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline focus:outline-hidden focus:ring-2 focus:ring-emerald-500 rounded-xs">
          <span aria-hidden="true" class="inline-flex h-4 w-4 items-center justify-center rounded-full ring-1 ring-zinc-300 dark:ring-zinc-700 text-[10px] font-semibold leading-none">i</span>
          <span>${escapeText(root?.dataset.labelWhy ?? '')}</span>
        </button>` : ''}
@@ -461,7 +461,7 @@ const subtitleCopy = lang === 'es'
     const who = profile
       ? `<a href="${escapeText(profile)}" class="font-semibold text-zinc-900 dark:text-zinc-100 underline-offset-2 hover:underline">${escapeText(name)}</a>`
       : `<span class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeText(name)}</span>`;
-    const btn = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-50';
+    const btn = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-50';
     return `<li class="rounded-xl bg-white dark:bg-zinc-900 ring-1 ring-zinc-200 dark:ring-zinc-800 px-3.5 py-3"
                data-request-follower="${escapeText(r.follower_id)}" data-request-name="${escapeText(name)}">
       <p class="text-sm text-zinc-700 dark:text-zinc-300">${escapeText(before ?? '')}${who}${escapeText(after ?? '')}</p>

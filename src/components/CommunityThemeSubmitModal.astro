@@ -68,46 +68,46 @@ const t = {
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.name_en}
       <input type="text" name="name_en" required maxlength="60"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.name_es}
       <input type="text" name="name_es" required maxlength="60"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.slug}
       <input type="text" name="slug" required maxlength="40" pattern="[a-z0-9\-]+"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <div class="grid grid-cols-3 gap-3">
       <label class="flex flex-col gap-1 text-xs text-zinc-700 dark:text-zinc-300">
         {t.accent_color}
-        <input type="color" name="accent_color" value="#10b981" required class="h-10 w-full rounded cursor-pointer" />
+        <input type="color" name="accent_color" value="#10b981" required class="h-10 w-full rounded-sm cursor-pointer" />
       </label>
       <label class="flex flex-col gap-1 text-xs text-zinc-700 dark:text-zinc-300">
         {t.bg_from}
-        <input type="color" name="bg_gradient_from" value="#064e3b" required class="h-10 w-full rounded cursor-pointer" />
+        <input type="color" name="bg_gradient_from" value="#064e3b" required class="h-10 w-full rounded-sm cursor-pointer" />
       </label>
       <label class="flex flex-col gap-1 text-xs text-zinc-700 dark:text-zinc-300">
         {t.bg_to}
-        <input type="color" name="bg_gradient_to" value="#065f46" required class="h-10 w-full rounded cursor-pointer" />
+        <input type="color" name="bg_gradient_to" value="#065f46" required class="h-10 w-full rounded-sm cursor-pointer" />
       </label>
     </div>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.region}
       <input type="text" name="region" maxlength="20" placeholder="MX-OAX"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.active_months}
       <input type="text" name="active_months" placeholder="10,11,12,1,2,3" maxlength="30"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <p class="text-xs text-zinc-600 dark:text-zinc-300">{t.license_note}</p>

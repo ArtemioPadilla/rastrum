@@ -168,7 +168,7 @@ const labels = {
         const before = r.before ? JSON.stringify(r.before) : '—';
         const after = r.after ? JSON.stringify(r.after) : '—';
         const trim = (s: string): string => (s.length > 40 ? s.slice(0, 38) + '…' : s);
-        return `<code class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 break-words">${escapeHtml(trim(before))} → ${escapeHtml(trim(after))}</code>`;
+        return `<code class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 wrap-break-word">${escapeHtml(trim(before))} → ${escapeHtml(trim(after))}</code>`;
       },
     },
   ];
@@ -181,11 +181,11 @@ const labels = {
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div>
           <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">${escapeHtml(cfgEl?.dataset.before ?? '')}</p>
-          <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(before)}</pre>
+          <pre class="whitespace-pre-wrap break-all rounded-sm bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(before)}</pre>
         </div>
         <div>
           <p class="font-medium text-zinc-700 dark:text-zinc-300 mb-1">${escapeHtml(cfgEl?.dataset.after ?? '')}</p>
-          <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(after)}</pre>
+          <pre class="whitespace-pre-wrap break-all rounded-sm bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(after)}</pre>
         </div>
       </div>
     </div>`;

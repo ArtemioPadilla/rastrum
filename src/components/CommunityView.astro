@@ -381,7 +381,7 @@ const stringsJson = JSON.stringify({
         <div class="flex items-center gap-2 flex-wrap">
           <a href="${profileHref}" class="text-sm font-semibold text-zinc-800 dark:text-zinc-100 truncate">@${escapeHtml(handle)}</a>
           ${row.display_name ? `<span class="text-xs text-zinc-600 dark:text-zinc-400 truncate">· ${escapeHtml(row.display_name)}</span>` : ''}
-          ${row.is_expert ? `<span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">${escapeHtml(STRINGS.expertPill)}</span>` : ''}
+          ${row.is_expert ? `<span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">${escapeHtml(STRINGS.expertPill)}</span>` : ''}
         </div>
         <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-400 truncate">
           ${row.country_code ? escapeHtml(row.country_code) + ' · ' : ''}${escapeHtml(taxaList)}

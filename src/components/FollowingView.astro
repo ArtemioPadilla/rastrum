@@ -181,7 +181,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
       li.className = 'flex items-center gap-3 py-3';
 
       const link = document.createElement('a');
-      link.className = 'flex items-center gap-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 rounded p-1 -m-1 flex-1 min-w-0';
+      link.className = 'flex items-center gap-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 rounded-sm p-1 -m-1 flex-1 min-w-0';
       link.href = handleStr ? `/${lang}/u/?username=${encodeURIComponent(handleStr)}` : '#';
 
       const img = document.createElement('img');

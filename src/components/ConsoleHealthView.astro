@@ -73,7 +73,7 @@ for (const k of METRIC_KEYS) metricLabelMap[k] = metricLabels[k] ?? k;
       id="health-refresh-btn"
       type="button"
       disabled
-      class="inline-flex items-center gap-2 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
+      class="inline-flex items-center gap-2 px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed"
       aria-label={hRefresh}
     >
       <svg id="health-refresh-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -84,32 +84,32 @@ for (const k of METRIC_KEYS) metricLabelMap[k] = metricLabels[k] ?? k;
     </button>
   </header>
 
-  <div id="health-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="health-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
-  <p id="health-toast" class="hidden rounded border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-900/20 p-2 text-xs text-emerald-900 dark:text-emerald-100" role="status" aria-live="polite"></p>
-  <p id="health-error" class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
+  <p id="health-toast" class="hidden rounded-sm border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-900/20 p-2 text-xs text-emerald-900 dark:text-emerald-100" role="status" aria-live="polite"></p>
+  <p id="health-error" class="hidden rounded-sm border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
 
   <!-- Loading skeleton -->
   <div id="health-skeleton" class="space-y-4" aria-busy="true" aria-label={hLoading}>
     <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-5 space-y-3">
-      <div class="h-4 w-32 rounded bg-zinc-200 dark:bg-zinc-800 animate-pulse"></div>
-      <div class="h-3 w-48 rounded bg-zinc-200 dark:bg-zinc-800 animate-pulse"></div>
+      <div class="h-4 w-32 rounded-sm bg-zinc-200 dark:bg-zinc-800 animate-pulse"></div>
+      <div class="h-3 w-48 rounded-sm bg-zinc-200 dark:bg-zinc-800 animate-pulse"></div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
-        <div class="h-16 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-        <div class="h-16 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-        <div class="h-16 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-        <div class="h-16 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-16 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-16 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-16 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-16 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
       </div>
     </div>
     <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-5">
-      <div class="h-4 w-40 rounded bg-zinc-200 dark:bg-zinc-800 animate-pulse mb-3"></div>
+      <div class="h-4 w-40 rounded-sm bg-zinc-200 dark:bg-zinc-800 animate-pulse mb-3"></div>
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-        <div class="h-24 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-        <div class="h-24 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-        <div class="h-24 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-        <div class="h-24 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-24 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-24 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-24 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+        <div class="h-24 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
       </div>
     </div>
   </div>
@@ -120,7 +120,7 @@ for (const k of METRIC_KEYS) metricLabelMap[k] = metricLabels[k] ?? k;
   </div>
 
   <!-- Hero card (latest digest) -->
-  <article id="health-hero" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-5 shadow-sm">
+  <article id="health-hero" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-5 shadow-xs">
     <header class="flex flex-wrap items-baseline justify-between gap-2 mb-4">
       <div>
         <p class="text-[11px] uppercase tracking-wide text-zinc-600 dark:text-zinc-400 font-semibold">{hHeroLabel}</p>
@@ -134,7 +134,7 @@ for (const k of METRIC_KEYS) metricLabelMap[k] = metricLabels[k] ?? k;
   </article>
 
   <!-- Sparkline strip -->
-  <article id="health-trends" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-5 shadow-sm">
+  <article id="health-trends" class="hidden rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-5 shadow-xs">
     <header class="flex items-baseline justify-between gap-2 mb-3">
       <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{hTrendsHeading}</h2>
       <p class="text-[11px] text-zinc-600 dark:text-zinc-400" id="health-trends-range"></p>
@@ -211,7 +211,7 @@ for (const k of METRIC_KEYS) metricLabelMap[k] = metricLabels[k] ?? k;
               <span class="ml-1 opacity-70">${delta.percent > 0 ? '+' : ''}${delta.percent}%</span>
            </span>`;
       cards.push(`
-        <div class="rounded border border-zinc-200 dark:border-zinc-800 px-3 py-2.5 bg-zinc-50/50 dark:bg-zinc-900/40">
+        <div class="rounded-sm border border-zinc-200 dark:border-zinc-800 px-3 py-2.5 bg-zinc-50/50 dark:bg-zinc-900/40">
           <dt class="text-[11px] uppercase tracking-wide text-zinc-600 dark:text-zinc-400 font-medium">${esc(metricLabels[key] ?? key)}</dt>
           <dd class="mt-1 flex items-baseline justify-between gap-2">
             <span class="text-2xl font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">${cur.toLocaleString()}</span>
@@ -256,7 +256,7 @@ for (const k of METRIC_KEYS) metricLabelMap[k] = metricLabels[k] ?? k;
         return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1" class="fill-emerald-500 dark:fill-emerald-400"><title>${esc(tooltip)}: ${v.toLocaleString()}</title></rect>`;
       }).join('');
       tiles.push(`
-        <div class="rounded border border-zinc-200 dark:border-zinc-800 px-3 py-2.5 bg-zinc-50/50 dark:bg-zinc-900/40">
+        <div class="rounded-sm border border-zinc-200 dark:border-zinc-800 px-3 py-2.5 bg-zinc-50/50 dark:bg-zinc-900/40">
           <p class="text-[11px] uppercase tracking-wide text-zinc-600 dark:text-zinc-400 font-medium">${esc(metricLabels[key] ?? key)}</p>
           <div class="mt-1 flex items-end justify-between gap-2">
             <span class="text-base font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">${total.toLocaleString()}</span>

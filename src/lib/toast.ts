@@ -81,7 +81,7 @@ export function showToast(opts: ToastOptions): void {
   dismissBtn.textContent = '×';
   dismissBtn.setAttribute('aria-label', dismissLabel);
   dismissBtn.className =
-    'shrink-0 -mr-1 px-1 leading-none text-lg opacity-80 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-white/60 rounded';
+    'shrink-0 -mr-1 px-1 leading-none text-lg opacity-80 hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-white/60 rounded-sm';
   el.appendChild(dismissBtn);
 
   el.style.opacity = '0';

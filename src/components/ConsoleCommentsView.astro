@@ -12,7 +12,7 @@ const tr = t(lang);
 ---
 
 <section class="max-w-6xl" data-label-hidden={tr.console.comments_hidden} data-label-locked={tr.console.comments_locked} data-label-visible={tr.console.comments_visible} data-title-hide={tr.console.modcom_action_hide} data-title-unhide={tr.console.modcom_action_unhide} data-title-lock={tr.console.modcom_action_lock} data-title-unlock={tr.console.modcom_action_unlock}>
-  <div id="modcom-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="modcom-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -21,7 +21,7 @@ const tr = t(lang);
 
     <!-- Filter row -->
     <div class="flex flex-wrap gap-2 mb-3">
-      <select id="modcom-filter-status" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="modcom-filter-status" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.modcom_filter_status_all}</option>
         <option value="hidden">{tr.console.modcom_filter_status_hidden}</option>
         <option value="locked">{tr.console.modcom_filter_status_locked}</option>
@@ -31,14 +31,14 @@ const tr = t(lang);
         id="modcom-filter-obs"
         type="search"
         placeholder={tr.console.modcom_filter_obs}
-        class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-64"
+        class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-64"
       />
 
       <input
         id="modcom-filter-body"
         type="search"
         placeholder={tr.console.modcom_filter_body}
-        class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
+        class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
       />
     </div>
 
@@ -78,16 +78,16 @@ const tr = t(lang);
 
         <!-- Action chips -->
         <div class="flex flex-wrap gap-2 pt-1">
-          <button id="modcom-action-hide" class="px-3 py-1.5 rounded text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200">
+          <button id="modcom-action-hide" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200">
             {tr.console.modcom_chip_hide}
           </button>
-          <button id="modcom-action-unhide" class="hidden px-3 py-1.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200">
+          <button id="modcom-action-unhide" class="hidden px-3 py-1.5 rounded-sm text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200">
             {tr.console.modcom_chip_unhide}
           </button>
-          <button id="modcom-action-lock" class="px-3 py-1.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-200">
+          <button id="modcom-action-lock" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-200">
             {tr.console.modcom_chip_lock}
           </button>
-          <button id="modcom-action-unlock" class="hidden px-3 py-1.5 rounded text-xs font-medium bg-sky-100 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 hover:bg-sky-200">
+          <button id="modcom-action-unlock" class="hidden px-3 py-1.5 rounded-sm text-xs font-medium bg-sky-100 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 hover:bg-sky-200">
             {tr.console.modcom_chip_unlock}
           </button>
         </div>
@@ -212,8 +212,8 @@ const tr = t(lang);
     ul.innerHTML = allComments.map(c => {
       const isSelected = c.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const author = c.users?.username ? `@${c.users.username}` : c.author_id.slice(0, 8);
-      const hiddenChip = c.deleted_at ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(comLabels.labelHidden ?? '')}</span>` : '';
-      const lockedChip = c.locked ? `<span class="inline-block text-[9px] rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(comLabels.labelLocked ?? '')}</span>` : '';
+      const hiddenChip = c.deleted_at ? `<span class="inline-block text-[9px] rounded-sm bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(comLabels.labelHidden ?? '')}</span>` : '';
+      const lockedChip = c.locked ? `<span class="inline-block text-[9px] rounded-sm bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(comLabels.labelLocked ?? '')}</span>` : '';
       const bodyPreview = c.body.length > 80 ? c.body.slice(0, 80) + '…' : c.body;
       return `<li data-comment-id="${escHtml(c.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="flex items-center gap-1 mb-0.5">${hiddenChip}${lockedChip}<span class="text-[10px] text-zinc-600 dark:text-zinc-300">${escHtml(author)}</span></div>

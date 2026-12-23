@@ -185,10 +185,10 @@ const labels = {
     const json = JSON.stringify(r, null, 2);
     return `<div class="space-y-2">
       <div class="flex flex-wrap gap-2">
-        <a href="${escapeHtml(followerHref)}" target="_blank" rel="noopener" class="inline-flex items-center rounded border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-900">${escapeHtml(labelDrillFollower)} →</a>
-        <a href="${escapeHtml(followeeHref)}" target="_blank" rel="noopener" class="inline-flex items-center rounded border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-900">${escapeHtml(labelDrillFollowee)} →</a>
+        <a href="${escapeHtml(followerHref)}" target="_blank" rel="noopener" class="inline-flex items-center rounded-sm border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-900">${escapeHtml(labelDrillFollower)} →</a>
+        <a href="${escapeHtml(followeeHref)}" target="_blank" rel="noopener" class="inline-flex items-center rounded-sm border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-900">${escapeHtml(labelDrillFollowee)} →</a>
       </div>
-      <pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-40 overflow-y-auto">${escapeHtml(json)}</pre>
+      <pre class="whitespace-pre-wrap break-all rounded-sm bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-40 overflow-y-auto">${escapeHtml(json)}</pre>
     </div>`;
   }
 

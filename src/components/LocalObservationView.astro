@@ -39,7 +39,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
 
     <div class="p-4 space-y-3">
       <div class="flex items-baseline justify-between gap-2 flex-wrap">
-        <h1 id="local-obs-name" class="text-xl italic font-semibold text-emerald-700 dark:text-emerald-400 break-words">—</h1>
+        <h1 id="local-obs-name" class="text-xl italic font-semibold text-emerald-700 dark:text-emerald-400 wrap-break-word">—</h1>
         <span id="local-obs-status-pill" class="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold"></span>
       </div>
 
@@ -48,7 +48,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
 
       <div id="local-obs-error-wrap" class="hidden rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-900/20 p-3 text-xs">
         <p class="font-semibold text-red-900 dark:text-red-200 mb-1">{lang === 'es' ? 'Error de sincronización' : 'Sync error'}</p>
-        <p id="local-obs-error" class="text-red-800 dark:text-red-300 break-words"></p>
+        <p id="local-obs-error" class="text-red-800 dark:text-red-300 wrap-break-word"></p>
       </div>
 
       <div class="flex flex-wrap gap-2 pt-2">
