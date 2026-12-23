@@ -549,7 +549,16 @@
     "onnx_base_cached": "Cached on this device",
     "onnx_base_not_downloaded": "Not downloaded",
     "onnx_base_attribution": "Model: TensorFlow Model Garden (Apache-2.0). ImageNet labels are English common names — treat results as hints, not research-grade IDs.",
-    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable."
+    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable.",
+    "errors": {
+      "rate_limited": "Too many attempts. Wait a few minutes, then try again.",
+      "bad_code": "That code is wrong or has expired. Check it, or send a new one.",
+      "offline": "No connection. Check your internet and try again.",
+      "bad_email": "That email address doesn't look right. Check it and try again.",
+      "no_passkey": "This account has no passkey yet. Sign in with your email, then add one in Settings.",
+      "cancelled": "Sign-in was cancelled. Try again when you're ready.",
+      "other": "We couldn't sign you in. Try again in a moment, or use another way to sign in."
+    }
   },
   "signin": {
     "confirm": {

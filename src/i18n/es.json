@@ -549,7 +549,16 @@
     "onnx_base_cached": "Guardado en este dispositivo",
     "onnx_base_not_downloaded": "No descargado",
     "onnx_base_attribution": "Modelo: TensorFlow Model Garden (Apache-2.0). Las etiquetas de ImageNet son nombres comunes en inglés — trata los resultados como pistas, no como ID de grado-investigación.",
-    "onnx_base_weights_url_missing": "Los pesos aún no están alojados — define PUBLIC_ONNX_BASE_URL para habilitar."
+    "onnx_base_weights_url_missing": "Los pesos aún no están alojados — define PUBLIC_ONNX_BASE_URL para habilitar.",
+    "errors": {
+      "rate_limited": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo.",
+      "bad_code": "Ese código es incorrecto o ya venció. Revísalo o pide uno nuevo.",
+      "offline": "Sin conexión. Revisa tu internet y vuelve a intentarlo.",
+      "bad_email": "Esa dirección de correo no parece válida. Revísala y vuelve a intentarlo.",
+      "no_passkey": "Esta cuenta aún no tiene llave de acceso. Entra con tu correo y agrégala en Ajustes.",
+      "cancelled": "Se canceló el inicio de sesión. Vuelve a intentarlo cuando quieras.",
+      "other": "No pudimos iniciar tu sesión. Inténtalo de nuevo en un momento o entra de otra forma."
+    }
   },
   "signin": {
     "confirm": {
