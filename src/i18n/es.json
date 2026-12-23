@@ -1731,7 +1731,8 @@
       "remove_follower": "Quitar",
       "remove_follower_title": "¿Quitar a @{{handle}} de tus seguidores?",
       "remove_follower_body": "Deja de ver lo que muestras solo a quienes te siguen. No se le avisa y puede volver a pedir seguirte.",
-      "remove_follower_done": "Seguidor quitado.",
+      "remove_follower_done": "Ya no te sigue.",
+      "remove_follower_aria": "Quitar a @{{handle}}",
       "remove_follower_failed": "No se pudo quitar; inténtalo de nuevo."
     },
     "reactions": {

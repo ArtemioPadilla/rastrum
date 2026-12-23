@@ -3427,7 +3427,9 @@ AS $$
          CASE WHEN c.id IS NULL THEN u.following_count END
     FROM public.users u
     LEFT JOIN closed c ON c.id = u.id
-   WHERE u.id = ANY (p_ids[1:200]);
+   WHERE u.id = ANY (p_ids[1:200])
+   -- p_ids[1:200] does not cap a two-dimensional array; the rows are capped too.
+   LIMIT 200;
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;

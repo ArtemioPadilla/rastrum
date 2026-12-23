@@ -1731,7 +1731,8 @@
       "remove_follower": "Remove",
       "remove_follower_title": "Remove @{{handle}} from your followers?",
       "remove_follower_body": "They stop seeing what you show only to followers. They are not told, and they can ask to follow again.",
-      "remove_follower_done": "Follower removed.",
+      "remove_follower_done": "They no longer follow you.",
+      "remove_follower_aria": "Remove @{{handle}}",
       "remove_follower_failed": "Could not remove — try again."
     },
     "reactions": {

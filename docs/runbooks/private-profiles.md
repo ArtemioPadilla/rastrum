@@ -80,9 +80,8 @@ Kept as before:
   refreshed every 6 hours, so a member who just went private can stay on it
   until the next refresh (the setting says so). Everything else applies on
   the next request.
-- **Second step.** Some profile columns on `users` are still readable
-  directly; the second step moves the remaining database readers and
-  revokes them.
+- **Second step.** Some profile columns on `users` move behind a function
+  in the second step.
 
 ## Guard
 

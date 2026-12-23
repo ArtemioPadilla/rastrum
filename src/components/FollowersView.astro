@@ -32,6 +32,7 @@ const sg = (tr as unknown as {
       remove_follower_title: string;
       remove_follower_body: string;
       remove_follower_done: string;
+      remove_follower_aria: string;
       remove_follower_failed: string;
     };
   };
@@ -55,6 +56,7 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
   data-label-remove-title={sg.follow.remove_follower_title}
   data-label-remove-body={sg.follow.remove_follower_body}
   data-label-remove-done={sg.follow.remove_follower_done}
+  data-label-remove-aria={sg.follow.remove_follower_aria}
   data-label-remove-failed={sg.follow.remove_follower_failed}
   data-label-loading={labelLoading}
   data-label-not-found={labelNotFound}
@@ -240,8 +242,11 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.dataset.fvRemove = u.id;
-        btn.className = 'ml-auto shrink-0 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40';
+        // 44px tall on phones (touch target); every row's button reads the
+        // same, so its accessible name names the person.
+        btn.className = 'ml-auto shrink-0 min-h-11 sm:min-h-0 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40';
         btn.textContent = root.dataset.labelRemove ?? '';
+        btn.setAttribute('aria-label', (root.dataset.labelRemoveAria ?? '').replace('{{handle}}', handleStr));
         btn.addEventListener('click', async () => {
           const ok = await openConfirmDialog({
             title: (root.dataset.labelRemoveTitle ?? '').replace('{{handle}}', handleStr),

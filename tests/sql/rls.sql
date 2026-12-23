@@ -6359,6 +6359,16 @@ BEGIN
   ON CONFLICT DO NOTHING;
 END $$;
 
+-- 201 members, to ask for more than the cap allows.
+INSERT INTO auth.users (id, email)
+SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid, 'mp-many-' || g || '@test.rastrum'
+  FROM generate_series(1, 201) g
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id, username)
+SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid, 'mp_many_' || g
+  FROM generate_series(1, 201) g
+ON CONFLICT (id) DO NOTHING;
+
 -- Signed out: closed profile blanked, open one shown, no names.
 SET LOCAL "request.jwt.claim.sub" = '';
 SET LOCAL ROLE anon;
@@ -6398,6 +6408,12 @@ BEGIN
   END IF;
   IF (SELECT count(*) FROM public.member_profiles(ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 600)))) <> 0 THEN
     RAISE EXCEPTION 'FAIL [member-profiles]: unknown ids returned rows';
+  END IF;
+  -- A two-dimensional array gets past p_ids[1:200]: the rows are capped too.
+  IF (SELECT count(*) FROM public.member_profiles(
+        ARRAY[ARRAY(SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid FROM generate_series(1, 101) g),
+              ARRAY(SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid FROM generate_series(101, 201) g)])) > 200 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: more than 200 rows from a two-dimensional array';
   END IF;
   -- At most 200 ids per call: P is the 201st and does not come back.
   IF EXISTS (SELECT 1 FROM public.member_profiles(
