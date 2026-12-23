@@ -58,7 +58,6 @@ on:
           - share-card
           - sponsorships
           - streak-push
-          - stripe-webhook
           - sync-error
           - sync-gbif-regional-baseline
           - tokens
