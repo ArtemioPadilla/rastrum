@@ -3369,6 +3369,68 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.member_names(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, service_role;
 
+-- Members' profile fields, as far as the caller may see them: for a profile
+-- closed to the caller (private, not followed; profiles_closed_to()) only
+-- id, username and avatar; display_name as member_name() gives it, to
+-- signed-in readers only. Use this,
+-- not the users columns, wherever a page reads these fields of a member
+-- (own row included): the columns are to be revoked from client roles.
+-- At most 200 ids per call. The pages still apply each field's facet
+-- (can_see_facets).
+-- Some of these columns are added further down: body checks off around it.
+SET check_function_bodies = off;
+CREATE OR REPLACE FUNCTION public.member_profiles(p_ids uuid[])
+RETURNS TABLE (
+  id                  uuid,
+  username            text,
+  avatar_url          text,
+  display_name        text,
+  bio                 text,
+  region_primary      text,
+  country_code        text,
+  joined_at           timestamptz,
+  is_expert           boolean,
+  expert_taxa         text[],
+  karma_total         numeric,
+  observation_count   integer,
+  species_count       integer,
+  obs_count_7d        integer,
+  obs_count_30d       integer,
+  last_observation_at timestamptz,
+  follower_count      integer,
+  following_count     integer
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH closed AS (SELECT public.profiles_closed_to((SELECT auth.uid())) AS id)
+  SELECT u.id, u.username, u.avatar_url,
+         -- A visitor sees usernames only, as memberNames() gives them.
+         CASE WHEN c.id IS NULL AND (SELECT auth.uid()) IS NOT NULL THEN public.member_name(u.id) END,
+         CASE WHEN c.id IS NULL THEN u.bio END,
+         CASE WHEN c.id IS NULL THEN u.region_primary END,
+         CASE WHEN c.id IS NULL THEN u.country_code END,
+         CASE WHEN c.id IS NULL THEN u.joined_at END,
+         CASE WHEN c.id IS NULL THEN u.is_expert END,
+         CASE WHEN c.id IS NULL THEN u.expert_taxa END,
+         CASE WHEN c.id IS NULL THEN u.karma_total END,
+         CASE WHEN c.id IS NULL THEN u.observation_count END,
+         CASE WHEN c.id IS NULL THEN u.species_count END,
+         CASE WHEN c.id IS NULL THEN u.obs_count_7d END,
+         CASE WHEN c.id IS NULL THEN u.obs_count_30d END,
+         CASE WHEN c.id IS NULL THEN u.last_observation_at END,
+         CASE WHEN c.id IS NULL THEN u.follower_count END,
+         CASE WHEN c.id IS NULL THEN u.following_count END
+    FROM public.users u
+    LEFT JOIN closed c ON c.id = u.id
+   WHERE u.id = ANY (p_ids[1:200])
+   -- p_ids[1:200] does not cap a two-dimensional array; the rows are capped too.
+   LIMIT 200;
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;
+RESET check_function_bodies;
+
 -- Console search by username or name, for staff only (an empty result for
 -- anyone else): the ids, which the console then reads as usual. At least 3
 -- characters after trimming (MIN_SEARCH in src/lib/member-name.ts), at most

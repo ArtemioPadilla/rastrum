@@ -1448,12 +1448,16 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
         topBensEl.innerHTML = `<li class="text-zinc-600 dark:text-zinc-300">—</li>`;
       } else {
         const ids = topIds.map(([id]) => id);
-        const { data: users, error: usersError } = await supabase.from('users').select('id,username,karma_total').in('id', ids);
-        // Without names the top list still shows, with short ids.
-        if (usersError) logLoadFailure('sponsorship top beneficiaries', usersError);
+        const { memberProfiles } = await import('../lib/member-profile');
+        const profiles = await memberProfiles(ids).catch((usersError: unknown) => {
+          // Without names the top list still shows, with short ids.
+          logLoadFailure('sponsorship top beneficiaries', usersError);
+          return new Map();
+        });
         type UserRow = { id: string; username: string; display_name?: string; karma_total: number };
-        const userRows = (users ?? []) as UserRow[];
-        await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
+        const userRows: UserRow[] = [...profiles.values()].map((p) => ({
+          id: p.id, username: p.username ?? '', display_name: p.display_name ?? undefined, karma_total: p.karma_total ?? 0,
+        }));
         const usersMap: Record<string, UserRow> = Object.fromEntries(userRows.map(u => [u.id, u]));
         topBensEl.innerHTML = topIds.map(([id, count]) => {
           const u = usersMap[id];

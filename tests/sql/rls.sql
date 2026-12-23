@@ -6329,3 +6329,182 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- member_profiles(): profile fields as the caller may see them. A profile
+-- closed to the caller gives id, username and avatar only; a visitor gets
+-- no display name. P is private, F follows P, S is a stranger, M a
+-- moderator, U public with a public name.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  p uuid := 'a8000000-0000-0000-0000-0000000000a1';
+  f uuid := 'a8000000-0000-0000-0000-0000000000a2';
+  s uuid := 'a8000000-0000-0000-0000-0000000000a4';
+  m uuid := 'a8000000-0000-0000-0000-0000000000a6';
+  u uuid := 'a8000000-0000-0000-0000-0000000000a7';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (p, 'mp-p@test.rastrum'), (f, 'mp-f@test.rastrum'), (s, 'mp-s@test.rastrum'),
+    (m, 'mp-m@test.rastrum'), (u, 'mp-u@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name, bio, region_primary, country_code, karma_total, observation_count) VALUES
+    (p, 'mp_private', 'Private Name', 'private bio', 'Oaxaca', 'MX', 42, 7),
+    (f, 'mp_follower', 'F', NULL, NULL, NULL, 0, 0),
+    (s, 'mp_stranger', 'S', NULL, NULL, NULL, 0, 0),
+    (m, 'mp_moderator', 'M', NULL, NULL, NULL, 0, 0),
+    (u, 'mp_public', 'Public Name', 'public bio', 'Puebla', 'MX', 5, 3)
+  -- auth.users already created each row (with a generated username).
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, display_name = EXCLUDED.display_name,
+    bio = EXCLUDED.bio, region_primary = EXCLUDED.region_primary, country_code = EXCLUDED.country_code,
+    karma_total = EXCLUDED.karma_total, observation_count = EXCLUDED.observation_count;
+  UPDATE public.users SET profile_privacy = jsonb_set(coalesce(profile_privacy, '{}'::jsonb), '{profile}', '"private"') WHERE id = p;
+  UPDATE public.users SET profile_privacy = coalesce(profile_privacy, '{}'::jsonb) || '{"profile":"public","real_name":"public"}'::jsonb WHERE id = u;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES (m, 'moderator', now(), m)
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES (f, p, 'accepted')
+  ON CONFLICT DO NOTHING;
+END $$;
+
+-- 201 members, to ask for more than the cap allows.
+INSERT INTO auth.users (id, email)
+SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid, 'mp-many-' || g || '@test.rastrum'
+  FROM generate_series(1, 201) g
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id, username)
+SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid, 'mp_many_' || g
+  FROM generate_series(1, 201) g
+ON CONFLICT (id) DO NOTHING;
+
+-- Signed out: closed profile blanked, open one shown, no names.
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid]);
+  IF r.username IS DISTINCT FROM 'mp_private' OR r.bio IS NOT NULL OR r.region_primary IS NOT NULL
+     OR r.karma_total IS NOT NULL OR r.observation_count IS NOT NULL OR r.country_code IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: signed out sees a closed profile''s fields (or misses its username)';
+  END IF;
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid]);
+  IF r.bio IS DISTINCT FROM 'public bio' OR r.karma_total IS DISTINCT FROM 5 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: signed out misses an open profile''s fields';
+  END IF;
+  IF r.display_name IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: signed out gets a display name';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Stranger: closed profile blanked; the open profile's public name shown.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a4';
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid]);
+  IF r.bio IS NOT NULL OR r.display_name IS NOT NULL OR r.follower_count IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a stranger sees a closed profile''s fields';
+  END IF;
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid]);
+  IF r.display_name IS DISTINCT FROM 'Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a stranger misses a public name';
+  END IF;
+  IF (SELECT count(*) FROM public.member_profiles(ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 600)))) <> 0 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: unknown ids returned rows';
+  END IF;
+  -- A two-dimensional array gets past p_ids[1:200]: the rows are capped too.
+  IF (SELECT count(*) FROM public.member_profiles(
+        ARRAY[ARRAY(SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid FROM generate_series(1, 101) g),
+              ARRAY(SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid FROM generate_series(101, 201) g)])) > 200 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: more than 200 rows from a two-dimensional array';
+  END IF;
+  -- At most 200 ids per call: P is the 201st and does not come back.
+  IF EXISTS (SELECT 1 FROM public.member_profiles(
+               ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 200))
+               || ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid])) THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: more than 200 ids answered in one call';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Accepted follower, moderator and owner see the private profile's fields.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT bio FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS DISTINCT FROM 'private bio' THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: an accepted follower misses the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+-- A follower the member blocked gets the closed answer, like a stranger.
+-- (Seeded as the superuser with no caller, as a block made before blocks
+-- deleted follows: the follow row is still there.)
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a8000000-0000-0000-0000-0000000000a1', 'a8000000-0000-0000-0000-0000000000a2');
+INSERT INTO public.follows (follower_id, followee_id, status)
+VALUES ('a8000000-0000-0000-0000-0000000000a2', 'a8000000-0000-0000-0000-0000000000a1', 'accepted')
+ON CONFLICT DO NOTHING;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT bio FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a blocked follower sees the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a8000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a8000000-0000-0000-0000-0000000000a2';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a6';
+DO $$
+BEGIN
+  IF (SELECT karma_total FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS DISTINCT FROM 42 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a moderator misses the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+CREATE TEMP TABLE _mp_counts ON COMMIT DROP AS
+  SELECT (SELECT count(*) FROM public.notifications) AS n_notif, (SELECT count(*) FROM public.karma_events) AS n_karma;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid]);
+  IF r.bio IS DISTINCT FROM 'private bio' OR r.observation_count IS DISTINCT FROM 7 OR r.display_name IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: the owner misses their own fields';
+  END IF;
+END $$;
+-- Remove follower (the follow function's `remove`, as the followee): the
+-- follow goes, and no notification or karma event is written (counted as
+-- the superuser, who sees every row).
+DO $$
+BEGIN
+  DELETE FROM public.follows
+   WHERE follower_id = 'a8000000-0000-0000-0000-0000000000a2' AND followee_id = 'a8000000-0000-0000-0000-0000000000a1';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: the followee could not remove a follower';
+  END IF;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.notifications) <> (SELECT n_notif FROM pg_temp._mp_counts)
+     OR (SELECT count(*) FROM public.karma_events) <> (SELECT n_karma FROM pg_temp._mp_counts) THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: removing a follower wrote a notification or karma event';
+  END IF;
+END $$;
+ROLLBACK;

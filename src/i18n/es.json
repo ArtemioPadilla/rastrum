@@ -1738,7 +1738,13 @@
       "collaborator_accepted": "Eres colaborador cercano",
       "unfollow_confirm": "¿Dejar de seguir a {{handle}}?",
       "approve": "Aceptar",
-      "decline": "Rechazar"
+      "decline": "Rechazar",
+      "remove_follower": "Quitar",
+      "remove_follower_title": "¿Quitar a @{{handle}} de tus seguidores?",
+      "remove_follower_body": "Deja de ver lo que muestras solo a quienes te siguen. No se le avisa y puede volver a pedir seguirte.",
+      "remove_follower_done": "Ya no te sigue.",
+      "remove_follower_aria": "Quitar a @{{handle}}",
+      "remove_follower_failed": "No se pudo quitar; inténtalo de nuevo."
     },
     "reactions": {
       "fave": "Favorito",
@@ -2868,7 +2874,7 @@
     "profile_private_lines": [
       "Solo quienes te siguen ven tus observaciones, estadísticas y conexiones. El equipo de moderación también.",
       "Sales de las tablas de líderes y de la búsqueda. La clasificación mensual puede tardar hasta 6 horas en actualizarse.",
-      "Quienes ya te siguen se quedan; bloquea a alguien para quitarlo. Las personas nuevas necesitan tu aprobación.",
+      "Quienes ya te siguen se quedan; puedes quitar a cualquiera desde tu página de seguidores. Las personas nuevas necesitan tu aprobación.",
       "Tus observaciones salen de la cola de validación de las demás personas, así que solo quienes te siguen pueden identificarlas.",
       "Las identificaciones que das a otras personas siguen mostrando tu nombre de usuario."
     ],

@@ -331,6 +331,15 @@ export async function rejectFollow(followerId: string) {
   return data as { ok: boolean };
 }
 
+/** The signed-in member removes someone who follows them (or asked to). */
+export async function removeFollower(followerId: string) {
+  const { data, error } = await getSupabase().functions.invoke('follow', {
+    body: { action: 'remove', follower_id: followerId },
+  });
+  if (error) throw error;
+  return data as { ok: boolean };
+}
+
 export async function react(args: {
   target: ReactionTarget;
   target_id: string;

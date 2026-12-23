@@ -1738,7 +1738,13 @@
       "collaborator_accepted": "You're a close collaborator",
       "unfollow_confirm": "Unfollow {{handle}}?",
       "approve": "Approve",
-      "decline": "Decline"
+      "decline": "Decline",
+      "remove_follower": "Remove",
+      "remove_follower_title": "Remove @{{handle}} from your followers?",
+      "remove_follower_body": "They stop seeing what you show only to followers. They are not told, and they can ask to follow again.",
+      "remove_follower_done": "They no longer follow you.",
+      "remove_follower_aria": "Remove @{{handle}}",
+      "remove_follower_failed": "Could not remove — try again."
     },
     "reactions": {
       "fave": "Favorite",
@@ -2868,7 +2874,7 @@
     "profile_private_lines": [
       "Only your followers see your observations, stats and connections. The moderation team can too.",
       "You leave leaderboards and search. The monthly ranking can take up to 6 hours to update.",
-      "People who follow you now stay; block someone to remove them. New followers need your approval.",
+      "People who follow you now stay; you can remove any of them from your followers page. New followers need your approval.",
       "Your observations leave other people's validation queue, so only your followers can identify them.",
       "Identifications you give others still show your username."
     ],

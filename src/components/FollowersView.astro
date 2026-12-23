@@ -26,7 +26,15 @@ const sg = (tr as unknown as {
       empty_followers: string;
       empty_following: string;
     };
-    follow: { collaborator_accepted: string };
+    follow: {
+      collaborator_accepted: string;
+      remove_follower: string;
+      remove_follower_title: string;
+      remove_follower_body: string;
+      remove_follower_done: string;
+      remove_follower_aria: string;
+      remove_follower_failed: string;
+    };
   };
 }).socialgraph;
 
@@ -44,6 +52,12 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
   data-label-heading={labelHeading}
   data-label-empty={labelEmpty}
   data-label-collaborator={labelCollaborator}
+  data-label-remove={sg.follow.remove_follower}
+  data-label-remove-title={sg.follow.remove_follower_title}
+  data-label-remove-body={sg.follow.remove_follower_body}
+  data-label-remove-done={sg.follow.remove_follower_done}
+  data-label-remove-aria={sg.follow.remove_follower_aria}
+  data-label-remove-failed={sg.follow.remove_follower_failed}
   data-label-loading={labelLoading}
   data-label-not-found={labelNotFound}
 >
@@ -63,7 +77,9 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
 </section>
 
 <script>
-  import { getSupabase } from '../lib/supabase';
+  import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { openConfirmDialog } from '../lib/confirm-dialog';
+  import { showToast } from '../lib/toast';
   import { memberNames } from '../lib/member-name';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
@@ -177,6 +193,9 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
     show(ul);
 
     const collaboratorLabel = root.dataset.labelCollaborator ?? '';
+    // On one's own followers page, each follower can be removed.
+    const viewer = mode === 'followers' ? await getCachedUser().catch(() => null) : null;
+    const ownPage = !!viewer && viewer.id === target.id;
 
     for (const row of list) {
       const u = pickUser(row.users);
@@ -217,6 +236,39 @@ const labelNotFound = lang === 'es' ? 'Perfil no encontrado.' : 'Profile not fou
         badge.className = 'text-xs text-emerald-700 dark:text-emerald-400 ml-auto shrink-0';
         badge.textContent = collaboratorLabel;
         li.appendChild(badge);
+      }
+
+      if (ownPage) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.fvRemove = u.id;
+        // 44px tall on phones (touch target); every row's button reads the
+        // same, so its accessible name names the person.
+        btn.className = 'ml-auto shrink-0 min-h-11 sm:min-h-0 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40';
+        btn.textContent = root.dataset.labelRemove ?? '';
+        btn.setAttribute('aria-label', (root.dataset.labelRemoveAria ?? '').replace('{{handle}}', handleStr));
+        btn.addEventListener('click', async () => {
+          const ok = await openConfirmDialog({
+            title: (root.dataset.labelRemoveTitle ?? '').replace('{{handle}}', handleStr),
+            message: root.dataset.labelRemoveBody ?? '',
+            confirmLabel: root.dataset.labelRemove ?? '',
+            variant: 'danger',
+          });
+          if (!ok) return;
+          btn.disabled = true;
+          try {
+            const { removeFollower } = await import('../lib/social');
+            await removeFollower(u.id);
+            li.remove();
+            showToast({ message: root.dataset.labelRemoveDone ?? '', variant: 'success' });
+            if (!ul.querySelector('li')) { hide(ul); show(root.querySelector('[data-fv-empty]')); }
+          } catch (err) {
+            logLoadFailure('remove follower', err);
+            btn.disabled = false;
+            showToast({ message: root.dataset.labelRemoveFailed ?? '', variant: 'error' });
+          }
+        });
+        li.appendChild(btn);
       }
 
       ul.appendChild(li);
