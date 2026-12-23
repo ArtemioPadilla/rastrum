@@ -50,7 +50,7 @@ export async function handler(req: Request): Promise<Response> {
     .gte('requested_at', new Date(Date.now() - 3600_000).toISOString());
   // Only new follows are limited; answering or withdrawing one never is.
   // For those, an unknown count is not zero: the limit fails closed.
-  const limited = action !== 'unfollow' && action !== 'accept' && action !== 'reject';
+  const limited = action !== 'unfollow' && action !== 'accept' && action !== 'reject' && action !== 'remove';
   if (limited && hourErr) return json({ error: 'rate_check_failed' }, 503);
   if (limited && (hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR) {
     return json({ error: 'rate_limited', retry_after_s: 3600 }, 429);
@@ -117,6 +117,17 @@ export async function handler(req: Request): Promise<Response> {
       .from('follows')
       .update({ status: 'accepted', accepted_at: new Date().toISOString() })
       .eq('follower_id', follower).eq('followee_id', userId).eq('status', 'pending');
+    if (error) return json({ error: error.message }, 400);
+    return json({ ok: true });
+  }
+
+  if (action === 'remove') {
+    // The followee removes a follower (accepted or pending). Blocking is
+    // not needed for that; the person can ask again later.
+    const follower = String(body.follower_id ?? '');
+    const { error } = await supabase
+      .from('follows').delete()
+      .eq('follower_id', follower).eq('followee_id', userId);
     if (error) return json({ error: error.message }, 400);
     return json({ ok: true });
   }

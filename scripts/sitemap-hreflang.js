@@ -52,7 +52,6 @@ const ROUTES = {
   '/privacy':                '/privacidad',
   '/terms':                  '/terminos',
   '/faq':                    '/preguntas-frecuentes',
-  '/observe/classic':        '/observar/clasico',
   '/discover':               '/descubrir',
   '/projects':               '/proyectos',
   '/community/donate':       '/comunidad/donar',

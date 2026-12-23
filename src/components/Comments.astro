@@ -127,7 +127,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { memberNames } from '../lib/member-name';
+  import { memberProfiles, type MemberProfile } from '../lib/member-profile';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { buildCommentTree, formatTimeAgo, sanitizeCommentBody, type CommentRow, type CommentNode } from '../lib/social';
   import { wireOverflowMenu } from '../lib/overflow-menu';
@@ -291,19 +291,17 @@ const sgReportLabel = sgTree.socialgraph.report.button;
     async function fetchAuthors(ids: string[]) {
       const missing = ids.filter(id => !(id in authors));
       if (!missing.length) return;
-      const { data, error } = await supabase
-        .from('users')
-        .select('id, username, avatar_url, karma_total')
-        .in('id', missing);
-      // Comments still show without their authors' names.
-      if (error) logLoadFailure('comment authors', error);
-      const names = await memberNames(missing);
-      for (const u of data ?? []) {
-        authors[u.id as string] = {
-          username: u.username as string | null,
-          display_name: names.get(u.id as string) ?? null,
-          avatar_url: u.avatar_url as string | null,
-          karma_total: (u as unknown as { karma_total?: number | null }).karma_total ?? 0,
+      const profiles = await memberProfiles(missing).catch((error: unknown) => {
+        // Comments still show without their authors' names.
+        logLoadFailure('comment authors', error);
+        return new Map<string, MemberProfile>();
+      });
+      for (const u of profiles.values()) {
+        authors[u.id] = {
+          username: u.username,
+          display_name: u.display_name,
+          avatar_url: u.avatar_url,
+          karma_total: u.karma_total ?? 0,
         };
       }
     }

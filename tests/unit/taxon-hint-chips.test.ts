@@ -1,7 +1,7 @@
 /**
- * Quick-taxon hint chips: the TaxonHint union, ObservationForm's local copy
- * of it, and the chip rows in ObservationForm and ObserveView2 must list the
- * same hints, and each surface must hand the selected hint to the cascade.
+ * Quick-taxon hint chips: the TaxonHint union and the chip row in
+ * ObserveView2 must list the same hints, and Observe must hand the selected
+ * hint to the cascade.
  * A chip whose data-hint is not in the union is silently treated as an
  * animal hint (PlantNet dropped), and a union member with no chip is dead.
  */
@@ -29,7 +29,6 @@ function chipHints(src: string, chipClass: string): string[] {
 }
 
 const LIB = read('src/lib/identify-cascade-client.ts');
-const FORM = read('src/components/ObservationForm.astro');
 const VIEW2 = read('src/components/ObserveView2.astro');
 const UNION = unionMembers(LIB, /export type TaxonHint =([\s\S]*?);/);
 
@@ -40,21 +39,12 @@ describe('taxon hint chips stay in sync', () => {
     ]));
   });
 
-  it("ObservationForm's local TaxonHint type matches the library union", () => {
-    expect(unionMembers(FORM, /type TaxonHint =([^;]*);/)).toEqual(UNION);
-  });
-
-  it('ObservationForm has exactly one chip per hint', () => {
-    expect(chipHints(FORM, 'taxon-chip')).toEqual(UNION);
-  });
-
   it('ObserveView2 has exactly one chip per hint', () => {
     expect(chipHints(VIEW2, 'obs2-taxon-chip')).toEqual(UNION);
   });
 
-  it('both surfaces route the selected hint into the cascade', () => {
+  it('Observe routes the selected hint into the cascade', () => {
     expect(VIEW2).toMatch(/runParallelIdentify\([^)]*taxonHint:\s*selectedTaxonHint/);
-    expect(FORM).toMatch(/filterRunnersByHint\(runners,\s*activeTaxonHint/);
   });
 });
 

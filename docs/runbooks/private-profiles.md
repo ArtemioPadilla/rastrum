@@ -12,13 +12,14 @@ only to:
 Everyone else (signed out, signed in, pending followers, credentialed
 researchers) sees none of it. People who already followed the member stay
 followers; new follows are requests the member accepts or rejects from the
-inbox (`follows_approval_guard` stores them as `pending`). To remove an
-existing follower, the member blocks them: a block made from now on deletes
-the follow both ways (`blocks_end_follows`), no new follow is accepted while
-it stands (`follows_approval_guard`), and unblocking brings no one back.
-Follows kept by older blocks stay until either person ends them; the rule
-closes them while the block stands. A "Remove follower" action is the
-follow-up.
+inbox (`follows_approval_guard` stores them as `pending`). The member
+removes an existing follower from their followers page ("Remove": the
+`follow` function's `remove` action deletes the follow; the person is not
+told and may ask again). Blocking also ends it: a block made from now on
+deletes the follow both ways (`blocks_end_follows`), no new follow is
+accepted while it stands (`follows_approval_guard`), and unblocking brings
+no one back. Follows kept by older blocks stay until either person ends
+them; the rule closes them while the block stands.
 
 ## The rule
 
@@ -41,6 +42,7 @@ One function in the schema decides, and every reader uses it:
 | Connections | `follows_read`, `follows_public_read` (accepted edges only) |
 | Badges, streak, activity | `user_badges_public_read`, `streaks_public_read`, `activity_public_read`, even if the legacy `profile_public` flag still says public |
 | Profile widgets | `can_see_facet()` closes every facet |
+| Profile fields (bio, region, country, counts, karma, expertise) | `member_profiles(ids)`: blank for a profile closed to the reader; pages read them there, own row included (`src/lib/member-profile.ts`) |
 | Institutional affiliations | `affiliations_public_read` |
 | Public species lists and their items, public trails | `species_lists_public_read` (`species_list_items_read` reads the list under RLS), `trails_public_read` |
 | Lists, rankings and search | `community_observers`, `community_observers_with_centroid` (also behind member search and the chat observer tools), `place_top_observers`, `karma_leaderboard_30d`, `user_expertise_regional`, observer of the month (`featured_observers_public_read`): private profiles are in none, for anyone, followers included |

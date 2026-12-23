@@ -168,6 +168,11 @@ export function isValidHexColor(value: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(value);
 }
 
+/** Which field of a theme submission is not valid; its message is for logs, not the page. */
+export class ThemeInputError extends Error {
+  constructor(readonly field: 'color' | 'slug', message: string) { super(message); }
+}
+
 /**
  * Sanitise a community theme submission before INSERT.
  * Throws if any required colour field is not a valid 6-digit hex string.
@@ -186,14 +191,15 @@ export function sanitiseCommunityThemeInput(input: {
   const colorFields = ['accent_color', 'bg_gradient_from', 'bg_gradient_to'] as const;
   for (const field of colorFields) {
     if (!isValidHexColor(input[field])) {
-      throw new Error(
+      throw new ThemeInputError(
+        'color',
         `Invalid color value for "${field}": must be a 6-digit hex string (e.g. #ff6b00).`,
       );
     }
   }
   // Slug: allow only lowercase alphanumeric + hyphen
   if (!/^[a-z0-9-]+$/.test(input.slug)) {
-    throw new Error(`Invalid slug "${input.slug}": only lowercase letters, digits, and hyphens allowed.`);
+    throw new ThemeInputError('slug', `Invalid slug "${input.slug}": only lowercase letters, digits, and hyphens allowed.`);
   }
   return input;
 }

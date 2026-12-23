@@ -475,7 +475,7 @@
     "or_with_email": "or with email",
     "send_code": "Send code",
     "code_sent_title": "Check your inbox",
-    "code_sent_body": "We sent a 6-digit code to {email}. Paste it below — or click the magic link in the email.",
+    "code_sent_body": "We sent an email to {email}. Open its link in this same browser or, if it has a 6-digit code, type it here.",
     "verification_code": "Verification code",
     "code_placeholder": "123456",
     "verify": "Verify",
@@ -549,7 +549,20 @@
     "onnx_base_cached": "Cached on this device",
     "onnx_base_not_downloaded": "Not downloaded",
     "onnx_base_attribution": "Model: TensorFlow Model Garden (Apache-2.0). ImageNet labels are English common names — treat results as hints, not research-grade IDs.",
-    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable."
+    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable.",
+    "errors": {
+      "rate_limited": "Too many attempts. Wait a few minutes, then try again.",
+      "bad_code": "That code is wrong or has expired. Check it, or send a new one.",
+      "offline": "No connection. Check your internet and try again.",
+      "bad_email": "That email address doesn't look right. Check it and try again.",
+      "no_passkey": "This account has no passkey yet. Sign in with your email, then add one in Settings.",
+      "cancelled": "Sign-in was cancelled. Try again when you're ready.",
+      "other": "We couldn't sign you in. Try again in a moment, or use another way to sign in."
+    },
+    "guest_waiting_one": "You have 1 observation saved in this browser that is not uploaded yet.",
+    "guest_waiting_many": "You have {n} observations saved in this browser that are not uploaded yet.",
+    "guest_waiting_how": "To keep them, sign in right here, in this browser: with Google, GitHub or a passkey, or by typing on this page the code from the email if it has one. The link in the email also works if it opens in this same browser; in another browser or app, they are not there.",
+    "code_sent_spam": "It should arrive in about 30 seconds; check spam if not."
   },
   "signin": {
     "confirm": {
@@ -831,7 +844,8 @@
       "unit_habitats": "types",
       "unit_validations": "IDs",
       "unit_spread": "km²"
-    }
+    },
+    "my_observations_elsewhere": "If you saved observations before signing in, in another browser or app, they are still there: open Rastrum in that browser and sign in."
   },
   "observe": {
     "local_fallback_sponsored": "No on-device photo model — using sponsored.",
@@ -1051,7 +1065,7 @@
     "share_copied": "Link copied to clipboard.",
     "share_failed": "Could not share — try copying the URL.",
     "draft_save_button": "Save draft",
-    "guest_saved_local": "It is saved on this phone only. Sign in to publish it and get help from the community.",
+    "guest_saved_local": "It is saved in this browser only. Sign in here to publish it and get help from the community.",
     "guest_saved_cta": "Create account or sign in",
     "draft_saved_offline": "Saved as draft. Add a location later to sync.",
     "draft_no_media": "Add at least one photo, audio, or video before saving a draft.",
@@ -1121,6 +1135,25 @@
       "confirm_message": "The notes and name you entered for this observation are cleared too.",
       "confirm_yes": "Remove it",
       "confirm_no": "Go back"
+    },
+    "when_where": {
+      "date_label": "Date",
+      "date_now": "Now, when you save",
+      "from_photo": "from the photo",
+      "from_you": "set by you",
+      "from_gps": "where you are now",
+      "from_map": "picked on the map",
+      "change": "Change",
+      "change_date_aria": "Change the date",
+      "date_input_label": "Date and time of the observation",
+      "date_invalid": "Pick a date between 1970 and now.",
+      "ask": "This photo is from {date} and doesn't say where it was taken. Was it here?",
+      "ask_here": "Yes, here",
+      "ask_map": "Pick on the map",
+      "no_place": "No place yet",
+      "finding_here": "Finding where you are…",
+      "dates_differ": "These photos were taken on different days; the date is from the first one.",
+      "places_differ": "These photos were taken more than 1 km apart; the place is from the first one."
     }
   },
   "obs_detail": {
@@ -1561,7 +1594,11 @@
     "gbif_include_multimedia": "Include multimedia extension (image URLs)",
     "gbif_download": "Download DwC-A ZIP",
     "gbif_empty": "No observation can go in this archive: it holds only what the site shows the public, so nothing from a private profile, nothing hidden and no fully withheld location. The CSV above has all of yours.",
-    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI."
+    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI.",
+    "error_sign_in": "Your session has ended. Sign in again, then download.",
+    "error_bad_filter": "Check the dates and the bounding box (west,south,east,north), then try again.",
+    "error_offline": "No connection. Check your internet and try again.",
+    "error_other": "We couldn't make the file. Try again in a moment."
   },
   "vision": {
     "title": "Our Vision",
@@ -1725,7 +1762,13 @@
       "collaborator_accepted": "You're a close collaborator",
       "unfollow_confirm": "Unfollow {{handle}}?",
       "approve": "Approve",
-      "decline": "Decline"
+      "decline": "Decline",
+      "remove_follower": "Remove",
+      "remove_follower_title": "Remove @{{handle}} from your followers?",
+      "remove_follower_body": "They stop seeing what you show only to followers. They are not told, and they can ask to follow again.",
+      "remove_follower_done": "They no longer follow you.",
+      "remove_follower_aria": "Remove @{{handle}}",
+      "remove_follower_failed": "Could not remove — try again."
     },
     "reactions": {
       "fave": "Favorite",
@@ -1967,7 +2010,23 @@
     "donate_error": "Could not complete the donation. Please try again.",
     "donate_no_pools": "There are no active pools accepting donations right now.",
     "donate_no_credentials": "You need a validated credential before you can donate. Add one in the sponsoring console.",
-    "donate_sign_in": "Sign in to donate calls to a platform pool."
+    "donate_sign_in": "Sign in to donate calls to a platform pool.",
+    "errors": {
+      "sign_in": "Your session has ended. Sign in again, then try once more.",
+      "label_taken": "You already have a key with this name. Pick another name.",
+      "key_refused": "The provider didn't accept this key. Check that you copied all of it and chose the right provider.",
+      "bad_endpoint": "Check the endpoint address: it should be the https address your provider shows.",
+      "bad_model": "Check the model name: copy it exactly as your provider lists it.",
+      "no_such_member": "No member has that username. Check the spelling.",
+      "self": "You can't sponsor yourself.",
+      "already_exists": "This already exists: you sponsor this person, or a request is waiting.",
+      "limits": "Check the limits: they are outside the allowed range.",
+      "key_revoked": "This key was revoked. Choose another key or add a new one.",
+      "three_strike": "This key failed three times in a row. Revoke it and add a new one.",
+      "not_allowed": "Only the person this belongs to can do that.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "That didn't go through. Try again in a moment."
+    }
   },
   "ai_personal_credential": {
     "toggle_label": "Use for my own identifications",
@@ -2373,7 +2432,13 @@
     "revoke_confirm": "Revoke this token? This cannot be undone.",
     "cancel": "Cancel",
     "revoke_failed": "Failed to revoke token.",
-    "create_failed_tmpl": "Failed to create token: {msg}"
+    "create_failed": {
+      "sign_in": "Your session has ended. Sign in again, then create the token.",
+      "scopes": "Choose at least one of the listed scopes, then try again.",
+      "admin_only": "The admin scope is for admins only. Untick it and try again.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "We couldn't create the token. Try again in a moment."
+    }
   },
   "explore_pages": {
     "recent": {
@@ -2833,7 +2898,7 @@
     "profile_private_lines": [
       "Only your followers see your observations, stats and connections. The moderation team can too.",
       "You leave leaderboards and search. The monthly ranking can take up to 6 hours to update.",
-      "People who follow you now stay; block someone to remove them. New followers need your approval.",
+      "People who follow you now stay; you can remove any of them from your followers page. New followers need your approval.",
       "Your observations leave other people's validation queue, so only your followers can identify them.",
       "Identifications you give others still show your username."
     ],
@@ -4012,7 +4077,8 @@
     },
     "audit_empty": "No audit entries match the current filters.",
     "more_pages": "More pages",
-    "kb_help_more": "More pages"
+    "kb_help_more": "More pages",
+    "expert_apps_close": "Close"
   },
   "projects": {
     "title": "Projects",
@@ -4115,7 +4181,6 @@
   },
   "observe2": {
     "heading": "Log observation",
-    "classic_link": "Use classic form",
     "pipeline_heading": "Processing your files",
     "pipeline_ready": "Ready to save",
     "pipeline_processing": "Identifying species...",
@@ -4136,7 +4201,12 @@
     "quick_camera": "Open camera",
     "quick_confirm": "Confirm & save",
     "quick_edit": "Edit in full form",
-    "quick_discard": "Discard"
+    "quick_discard": "Discard",
+    "handoff_unusable": "Rastrum can't use {files}: it takes photos, sounds and videos.",
+    "handoff_more": "{n} more shared files were not added: Observe takes 50 at a time.",
+    "handoff_waiting": "Files you shared to Rastrum earlier are waiting.",
+    "handoff_add": "Add them",
+    "handoff_discard": "Discard"
   },
   "quick_observe": {
     "heading": "Quick capture",
@@ -4549,5 +4619,15 @@
       "private_observer": "Only followers you approve (and moderators) see your profile and observations, and they leave the community validation queue."
     },
     "keep_current": "Your current settings stay as they are unless you pick one"
+  },
+  "offline_page": {
+    "title": "This page needs a connection",
+    "body": "You are offline and this page has not been opened on this device before, so there is no copy of it here.",
+    "works_heading": "What works now",
+    "observe": "Log an observation: the photo is kept on this device and uploads when you are back online.",
+    "observe_link": "Observe",
+    "opened_heading": "Pages you already opened here",
+    "retry": "Try again",
+    "auto": "This page reloads by itself when the connection returns."
   }
 }

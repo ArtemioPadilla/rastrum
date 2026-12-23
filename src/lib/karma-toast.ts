@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { KARMA_REASONS } from './karma-config';
+import { memberProfileResult } from './member-profile';
 
 export interface KarmaToast {
   delta: number;
@@ -204,7 +205,7 @@ export function subscribeToKarmaEvents(
   void loadMilestones(supabase);
   void (async () => {
     try {
-      const { data, error } = await supabase.from('users').select('karma_total').eq('id', userId).maybeSingle();
+      const { data, error } = await memberProfileResult(userId, supabase);
       if (error) throw error;
       const v = (data as { karma_total?: number | null } | null)?.karma_total;
       if (typeof v === 'number') runningTotal = v;

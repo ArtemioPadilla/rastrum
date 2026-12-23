@@ -367,6 +367,129 @@ describe('syncOutbox retries work that already reached the server', () => {
     expect('obscure_level_requested' in patch).toBe(false);
   });
 
+  it("the photo's date is the observed date; an old outbox row without one still syncs with its save time", async () => {
+    const dated = await queue({ observedAt: '2026-11-03T13:15:00.000Z' });
+    const old = await queue();
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 2, failed: 0 });
+    const sent = (id: string) => be.calls('POST', '/rest/v1/observations')
+      .map((r) => (Array.isArray(r.body) ? r.body[0] : r.body) as Record<string, unknown>)
+      .find((b) => b.id === id)!;
+    expect(sent(dated).observed_at).toBe('2026-11-03T13:15:00.000Z');
+    expect(sent(old).observed_at).toBe('2026-12-01T15:00:00.000Z');
+  });
+
+  it('a retry never sends the date again, so a later edit on the server stays', async () => {
+    const id = await queue({ observedAt: '2026-11-03T13:15:00.000Z' });
+    be.tables.observations.push({ id, observer_id: USER_ID, observed_at: '2026-11-04T09:00:00.000Z' });
+    expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+    const patch = be.calls('PATCH', '/rest/v1/observations').at(-1)!.body as Record<string, unknown>;
+    expect('observed_at' in patch).toBe(false);
+    expect(serverObs(id)[0].observed_at).toBe('2026-11-04T09:00:00.000Z');
+  });
+
+  describe('saved before its photos were read', () => {
+    const SAVED = '2026-12-22T15:00:00.000Z';
+    const HERE = { lat: 21.15, lng: -86.85, accuracyM: 10, altitudeM: null, capturedFrom: 'gps' as const };
+    const photo = (name: string) => readFileSync(join(__dirname, '../e2e/fixtures/photos', name));
+    let n = 0;
+    const put = async (status: 'pending' | 'draft', file: string, over: Partial<Observation> = {}) => {
+      const id = `00000000-0000-4000-9000-0000000000${String(++n).padStart(2, '0')}`;
+      const bytes = photo(file);
+      await db.observations.put({ id, observer_kind: 'user', sync_status: status, sync_attempts: 0, created_at: SAVED, updated_at: SAVED,
+        data: observation(id, { createdAt: SAVED, observedAtPending: true, photos: [{ id: `${id}-p` }] as Observation['photos'], ...over }) });
+      await db.mediaBlobs.put({ id: `${id}-p`, observation_id: id,
+        blob: new Blob([bytes], { type: 'image/jpeg' }), mime_type: 'image/jpeg', size_bytes: bytes.length, uploaded: false });
+      return id;
+    };
+    const sent = (id: string) => be.calls('POST', '/rest/v1/observations')
+      .map((r) => (Array.isArray(r.body) ? r.body[0] : r.body) as Record<string, unknown>)
+      .find((b) => b.id === id);
+
+    it("the photo's own date and place go in; a typed date and a map pick are kept", async () => {
+      const pending = await put('pending', 'old-gps.jpg', { location: { ...HERE, capturedFrom: 'manual' } });
+      const withFix = await put('draft', 'old-gps.jpg', { location: HERE });
+      const typed = await put('draft', 'old-gps.jpg', { location: HERE, observedAt: '2026-12-02T10:30:00.000Z' });
+      expect(await sync.promoteDraftsWithGps()).toBe(2);
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 3, failed: 0 });
+      expect(sent(pending)!.observed_at).toBe('2026-12-03T13:15:00.000Z');
+      expect(sent(pending)!.location_source).toBe('manual');
+      expect(sent(withFix)!.observed_at).toBe('2026-12-03T13:15:00.000Z');
+      expect(sent(withFix)!.location_source).toBe('exif');
+      expect(sent(typed)!.observed_at).toBe('2026-12-02T10:30:00.000Z');
+      expect((await db.observations.get(pending))?.data.observedAtPending).toBe(false);
+    });
+
+    it('an old photo with no place does not take the position the device had; a fresh one does', async () => {
+      const old = await put('draft', 'old-no-gps.jpg', { location: HERE });
+      const fresh = await put('draft', 'old-no-gps.jpg', { location: HERE, createdAt: '2026-12-03T13:20:00.000Z' });
+      expect(await sync.promoteDraftsWithGps()).toBe(1);
+      const kept = await db.observations.get(old);
+      expect(kept?.sync_status).toBe('draft');
+      expect(kept?.data.location).toMatchObject({ lat: 0, lng: 0 });
+      expect(kept?.data.observedAt).toBe('2026-12-03T13:15:00.000Z');
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+      expect(sent(fresh)!.location_source).toBe('gps');
+      expect(sent(old)).toBeUndefined();
+    });
+
+    it("several photos: the first in the observation's order decides, as in the form", async () => {
+      const id = await put('draft', 'old-gps.jpg', { location: HERE });
+      // A second photo stored under an id that sorts first, but listed first in the observation.
+      const far = photo('far-gps.jpg');
+      await db.mediaBlobs.put({ id: '00000000-0000-0000-0000-000000000000', observation_id: id,
+        blob: new Blob([far], { type: 'image/jpeg' }), mime_type: 'image/jpeg', size_bytes: far.length, uploaded: false });
+      const rec = (await db.observations.get(id))!;
+      await db.observations.update(id, { data: { ...rec.data, photos: [{ id: `${id}-p` }, { id: '00000000-0000-0000-0000-000000000000' }] as Observation['photos'] } });
+      expect(await sync.promoteDraftsWithGps()).toBe(1);
+      expect((await db.observations.get(id))?.data.observedAt).toBe('2026-12-03T13:15:00.000Z');
+    });
+
+    it('a pending row whose old photo has no place goes back to draft, never out at (0,0)', async () => {
+      const id = await put('pending', 'old-no-gps.jpg', { location: HERE });
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 0, failed: 0 });
+      expect(sent(id)).toBeUndefined();
+      const rec = await db.observations.get(id);
+      expect(rec?.sync_status).toBe('draft');
+      expect(rec?.data.observedAt).toBe('2026-12-03T13:15:00.000Z');
+    });
+
+    it('a place the person gives while the photos are read is kept', async () => {
+      const { readPhotosLater } = await import('../../src/lib/photo-date-later');
+      const id = await put('draft', 'old-gps.jpg', { location: HERE });
+      const reading = readPhotosLater((await db.observations.get(id))!);
+      const rec = (await db.observations.get(id))!;
+      await db.observations.update(id, { data: { ...rec.data, location: { ...HERE, lat: 17.06, capturedFrom: 'manual' } } });
+      await reading;
+      const after = (await db.observations.get(id))!;
+      expect(after.data.location).toMatchObject({ lat: 17.06, capturedFrom: 'manual' });
+      expect(after.data.observedAt).toBe('2026-12-03T13:15:00.000Z');
+    });
+
+    it('a stored photo that cannot be read holds back only its own row', async () => {
+      const stuck = await put('pending', 'old-gps.jpg');
+      const other = await queue();
+      vi.spyOn(NodeBlob.prototype, 'arrayBuffer').mockRejectedValueOnce(new Error('NotReadableError'));
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+      expect(sent(other)).toBeDefined();
+      expect(sent(stuck)).toBeUndefined();
+      expect((await db.observations.get(stuck))?.data.observedAtPending).toBe(true);
+    });
+
+    it('while the reader cannot load, nothing goes out with the save time instead', async () => {
+      vi.doMock('exifr', () => { throw new Error('chunk failed'); });
+      await load();
+      const draft = await put('draft', 'old-gps.jpg', { location: HERE });
+      const pending = await put('pending', 'old-gps.jpg');
+      expect(await sync.promoteDraftsWithGps()).toBe(0);
+      // It waits, unsynced and not an error; the next sync tries again.
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 0, failed: 0 });
+      expect(sent(pending)).toBeUndefined();
+      expect((await db.observations.get(pending))?.sync_status).toBe('pending');
+      expect((await db.observations.get(draft))?.data.observedAtPending).toBe(true);
+      vi.doUnmock('exifr');
+    });
+  });
+
   it('syncing again after success sends nothing new', async () => {
     const id = await queue();
     await sync.syncOutbox();

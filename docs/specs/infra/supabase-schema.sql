@@ -869,7 +869,8 @@ REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 -- are restated at the end of this file ("ANON: USERS COLUMN-LEVEL SELECT"
 -- and "AUTHENTICATED: USERS COLUMN-LEVEL SELECT"), where the reasons live;
 -- keep all three lists and MY_PUBLIC_COLUMNS (src/lib/my-profile.ts) in step
--- (tests/unit/users-select-explicit.test.ts checks).
+-- (tests/unit/users-select-explicit.test.ts checks). anon's is that list
+-- without display_name.
 --
 -- Only columns that already exist are granted (on a fresh database most are
 -- added further down; the end-of-file grants cover them).
@@ -893,7 +894,7 @@ REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 DO $narrow_users_select_anon$
 DECLARE
   v_public CONSTANT text[] := ARRAY[
-    'id', 'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+    'id', 'username', 'bio', 'avatar_url', 'region_primary',
     'country_code', 'joined_at', 'is_expert', 'expert_taxa', 'credentialed_researcher',
     'karma_total', 'karma_updated_at', 'observation_count', 'species_count',
     'obs_count_7d', 'obs_count_30d', 'last_observation_at', 'follower_count',
@@ -911,6 +912,13 @@ BEGIN
   EXECUTE format('REVOKE SELECT (%s) ON public.users FROM anon', v_all);
   IF v_anon_cols IS NOT NULL THEN
     EXECUTE format('GRANT SELECT (%s) ON public.users TO anon', v_anon_cols);
+  END IF;
+  -- The 30-day leaderboard carries names too (columns granted where it is
+  -- defined). Absent on a fresh database.
+  IF to_regclass('public.karma_leaderboard_30d') IS NOT NULL THEN
+    REVOKE SELECT ON public.karma_leaderboard_30d FROM anon;
+    GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+      ON public.karma_leaderboard_30d TO anon;
   END IF;
 END
 $narrow_users_select_anon$;
@@ -3360,6 +3368,68 @@ AS $$
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_names(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, service_role;
+
+-- Members' profile fields, as far as the caller may see them: for a profile
+-- closed to the caller (private, not followed; profiles_closed_to()) only
+-- id, username and avatar; display_name as member_name() gives it, to
+-- signed-in readers only. Use this,
+-- not the users columns, wherever a page reads these fields of a member
+-- (own row included): the columns are to be revoked from client roles.
+-- At most 200 ids per call. The pages still apply each field's facet
+-- (can_see_facets).
+-- Some of these columns are added further down: body checks off around it.
+SET check_function_bodies = off;
+CREATE OR REPLACE FUNCTION public.member_profiles(p_ids uuid[])
+RETURNS TABLE (
+  id                  uuid,
+  username            text,
+  avatar_url          text,
+  display_name        text,
+  bio                 text,
+  region_primary      text,
+  country_code        text,
+  joined_at           timestamptz,
+  is_expert           boolean,
+  expert_taxa         text[],
+  karma_total         numeric,
+  observation_count   integer,
+  species_count       integer,
+  obs_count_7d        integer,
+  obs_count_30d       integer,
+  last_observation_at timestamptz,
+  follower_count      integer,
+  following_count     integer
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH closed AS (SELECT public.profiles_closed_to((SELECT auth.uid())) AS id)
+  SELECT u.id, u.username, u.avatar_url,
+         -- A visitor sees usernames only, as memberNames() gives them.
+         CASE WHEN c.id IS NULL AND (SELECT auth.uid()) IS NOT NULL THEN public.member_name(u.id) END,
+         CASE WHEN c.id IS NULL THEN u.bio END,
+         CASE WHEN c.id IS NULL THEN u.region_primary END,
+         CASE WHEN c.id IS NULL THEN u.country_code END,
+         CASE WHEN c.id IS NULL THEN u.joined_at END,
+         CASE WHEN c.id IS NULL THEN u.is_expert END,
+         CASE WHEN c.id IS NULL THEN u.expert_taxa END,
+         CASE WHEN c.id IS NULL THEN u.karma_total END,
+         CASE WHEN c.id IS NULL THEN u.observation_count END,
+         CASE WHEN c.id IS NULL THEN u.species_count END,
+         CASE WHEN c.id IS NULL THEN u.obs_count_7d END,
+         CASE WHEN c.id IS NULL THEN u.obs_count_30d END,
+         CASE WHEN c.id IS NULL THEN u.last_observation_at END,
+         CASE WHEN c.id IS NULL THEN u.follower_count END,
+         CASE WHEN c.id IS NULL THEN u.following_count END
+    FROM public.users u
+    LEFT JOIN closed c ON c.id = u.id
+   WHERE u.id = ANY (p_ids[1:200])
+   -- p_ids[1:200] does not cap a two-dimensional array; the rows are capped too.
+   LIMIT 200;
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;
+RESET check_function_bodies;
 
 -- Console search by username or name, for staff only (an empty result for
 -- anyone else): the ids, which the console then reads as usual. At least 3
@@ -9467,7 +9537,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS karma_leaderboard_30d_user_id_uidx
 CREATE INDEX IF NOT EXISTS karma_leaderboard_30d_karma_idx
   ON public.karma_leaderboard_30d (karma_30d DESC NULLS LAST);
 
-GRANT SELECT ON public.karma_leaderboard_30d TO anon, authenticated;
+GRANT SELECT ON public.karma_leaderboard_30d TO authenticated;
+-- Real names are for signed-in members: a visitor reads every column but
+-- display_name. A materialized view has no RLS and cannot call member_name(),
+-- so the column grant is the gate. (The table-level REVOKE also drops anon's
+-- column grants.)
+REVOKE SELECT ON public.karma_leaderboard_30d FROM anon;
+GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+  ON public.karma_leaderboard_30d TO anon;
 
 -- Initial population. Safe to run on each apply: REFRESH on an MV that's
 -- already been refreshed is just a no-op write. Non-concurrent so it works
@@ -12762,7 +12839,8 @@ GRANT SELECT, INSERT, UPDATE ON public.job_heartbeats TO service_role;
 -- report a job that simply has not had its first run yet; a job that never
 -- writes is reported one window later. Later applies change nothing.
 INSERT INTO public.job_heartbeats (job, last_ok_at)
-VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now())
+VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now()),
+       ('retention-sweep-nightly', now())
 ON CONFLICT (job) DO NOTHING;
 
 -- Daily, from pg_cron (plain SQL, no Edge Function): is GitHub's scheduler
@@ -16512,7 +16590,9 @@ REVOKE SELECT ON public.moderator_trust_scores FROM anon;
 --    Worker, and the users subqueries inside public-read RLS policies
 --    (user_badges, user_streaks, follows: profile_public,
 --    gamification_opt_in) and SECURITY INVOKER helpers (can_see_facet reads
---    profile_privacy). Every other column is private to anon: birthday,
+--    profile_privacy). Not display_name: real names are for signed-in
+--    members, and a visitor gets the ones made public through member_name().
+--    Every other column is private to anon: birthday,
 --    centroid_geog, timezone, notification_prefs, opt-in preferences,
 --    activity timestamps, credential bookkeeping, and so on.
 --
@@ -16530,7 +16610,6 @@ REVOKE SELECT ON public.moderator_trust_scores FROM anon;
 GRANT SELECT (
   id,
   username,
-  display_name,
   bio,
   avatar_url,
   region_primary,
@@ -16578,6 +16657,7 @@ GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defa
 -- their own private ones only through get_my_profile() (src/lib/my-profile.ts
 -- getMyProfile()). So authenticated gets the anon list plus what signed-in
 -- surfaces need about other users:
+--   display_name      names in feeds, comments, profiles and the console
 --   centroid_geog     community_observers_with_centroid (M28 Nearby, signed-in
 --                     only by design) and community_observers_nearby()
 --   observer_license  the moderation console filters and shows observers'
@@ -22469,11 +22549,26 @@ SELECT public.recompute_probable_taxa_cache();
 SELECT public.refresh_taxon_ranges();
 
 -- ============================================================
--- Retention sweep (draft, waiting for the owner's decision)
+-- Retention sweep
 -- ============================================================
 -- Deletes rows older than each table's limit. Dry run is the default: it
--- only counts. Nothing schedules it; deleting needs p_apply => true from
--- service_role. Not swept, on purpose: karma_events (recompute_consensus
+-- only counts. Deleting needs p_apply => true from service_role; the one
+-- caller that passes it is retention_sweep_nightly() below, run daily by
+-- pg_cron ('retention-sweep-nightly', cron-schedules.sql). Member content
+-- (observations, photos, identifications, comments) is never in scope.
+-- A guard against a bad run (a wrong clock, a wrong limit, a long pause): a
+-- table loses none of its rows (deleted is NULL for it), and the nightly
+-- job reports it as held, which turns its heartbeat red, when it has more
+-- than 100 rows more than 7 days past their limit and those are more than a
+-- quarter of the table, or when the run would delete more than
+-- retention_max_rows() rows. A nightly run never leaves rows a week past
+-- their limit, so a burst that expires together passes; many such rows
+-- mean something is wrong. ai_usage goes by whole months: there it is rows
+-- more than one month and 7 days past the month boundary. After a long
+-- pause a person may release named tables for one session
+-- (rastrum.retention_release, docs/runbooks/data-retention.md); the
+-- absolute ceiling still applies to them.
+-- Not swept, on purpose: karma_events (recompute_consensus
 -- checks first_in_rastrum against all history, so deleting would award
 -- karma again), dwc_export_log (Wrapped and the impact page list every
 -- export), notifications (prune_old_notifications already runs),
@@ -22486,6 +22581,20 @@ SELECT public.refresh_taxon_ranges();
 -- ai_usage goes in whole months, after its monthly totals are rewritten
 -- from the rows (the nightly rollup only ever adds one day). Months are UTC
 -- months, as in the rollup, whatever the caller's session time zone.
+
+-- The most rows one sweep may delete from one table, whatever its share: an
+-- absolute ceiling above the relative guard. A session may change it
+-- (rastrum.retention_max_rows), for tests or a release.
+CREATE OR REPLACE FUNCTION public.retention_max_rows()
+RETURNS bigint
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT coalesce(nullif(current_setting('rastrum.retention_max_rows', true), '')::bigint, 100000);
+$$;
+REVOKE ALL ON FUNCTION public.retention_max_rows() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_max_rows() TO service_role;
+
 CREATE OR REPLACE FUNCTION public.retention_sweep(p_apply boolean DEFAULT false)
 RETURNS TABLE (table_name text, keep_for interval, older_rows bigint, deleted bigint)
 LANGUAGE plpgsql SECURITY DEFINER
@@ -22496,6 +22605,10 @@ DECLARE
   r record;
   v_where text;
   v_n bigint;
+  v_far bigint;
+  v_total bigint;
+  v_max bigint := public.retention_max_rows();
+  v_release text[] := string_to_array(nullif(current_setting('rastrum.retention_release', true), ''), ',');
 BEGIN
   FOR r IN
     SELECT * FROM (VALUES
@@ -22521,7 +22634,22 @@ BEGIN
     keep_for   := r.keep;
     older_rows := v_n;
     deleted    := 0;
-    IF p_apply AND v_n > 0 THEN
+    v_far := 0;
+    IF p_apply AND v_n > 100 THEN
+      EXECUTE format('SELECT count(*) FROM public.%I t WHERE %s', r.tbl,
+        CASE WHEN r.tbl = 'ai_usage'
+             THEN format('t.occurred_at < date_trunc(''month'', now() - %L::interval) - interval ''1 month 7 days''', r.keep)
+             ELSE format('t.%I < now() - %L::interval - interval ''7 days''', r.col, r.keep)
+                  || COALESCE(' AND ' || r.extra, '')
+        END) INTO v_far;
+      EXECUTE format('SELECT count(*) FROM public.%I', r.tbl) INTO v_total;
+    END IF;
+    -- Held: this table keeps every row, and deleted is NULL.
+    IF p_apply AND v_n > 0 AND (
+         v_n > v_max
+         OR (v_far > 100 AND v_far * 4 > v_total AND NOT r.tbl = ANY (coalesce(v_release, '{}')))) THEN
+      deleted := NULL;
+    ELSIF p_apply AND v_n > 0 THEN
       IF r.tbl = 'ai_usage' THEN
         EXECUTE format(
           'INSERT INTO public.ai_usage_monthly (sponsorship_id, year_month, calls, tokens_in, tokens_out)
@@ -22542,6 +22670,40 @@ $retention_sweep$;
 
 REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
+
+-- The nightly run ('retention-sweep-nightly'): deletes, then leaves its
+-- job_heartbeats row with counts per table and the tables held back by the
+-- guard (deleted NULL). A held table makes the ops heartbeat report the job
+-- (scripts/sql/heartbeat-stale-artefacts.sql). Counts and names only.
+CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r       record;
+  v_max   bigint := public.retention_max_rows();
+  v_tbls  jsonb := '{}'::jsonb;
+  v_held  text[] := '{}';
+  v_out   jsonb;
+BEGIN
+  FOR r IN SELECT * FROM public.retention_sweep(true) LOOP
+    v_tbls := v_tbls || jsonb_build_object(r.table_name,
+                jsonb_build_object('older', r.older_rows, 'deleted', r.deleted));
+    IF r.deleted IS NULL THEN
+      v_held := v_held || r.table_name;
+    END IF;
+  END LOOP;
+  v_out := jsonb_build_object('tables', v_tbls, 'held', to_jsonb(v_held), 'max_rows', v_max);
+  INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+  VALUES ('retention-sweep-nightly', now(), v_out)
+  ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
+  RETURN v_out;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.retention_sweep_nightly() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_sweep_nightly() TO service_role;
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Delete my account (docs/runbooks/account-deletion.md).

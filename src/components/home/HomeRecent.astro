@@ -25,6 +25,7 @@ const viewAllHref = lang === 'es' ? '/es/explorar/recientes/' : '/en/explore/rec
 
 <script>
   import { getSupabase, getCachedUser } from '../../lib/supabase';
+  import { memberProfileResult } from '../../lib/member-profile';
   import { loadRecent } from '../../lib/home-loaders';
   import { formatTimeAgo } from '../../lib/social';
   import { hideLoadError, logLoadFailure, showLoadError } from '../../lib/load-error';
@@ -49,7 +50,7 @@ const viewAllHref = lang === 'es' ? '/es/explorar/recientes/' : '/en/explore/rec
     const user = await getCachedUser();
     let country: string | null = null;
     if (user) {
-      const { data, error } = await c.from('users').select('country_code').eq('id', user.id).maybeSingle();
+      const { data, error } = await memberProfileResult(user.id);
       // Without it the strip shows recent observations from everywhere.
       if (error) logLoadFailure('home country', error);
       country = (data as { country_code: string | null } | null)?.country_code ?? null;

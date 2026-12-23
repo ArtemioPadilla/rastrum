@@ -94,19 +94,15 @@ interface FakeChannel {
   subscribe: () => FakeChannel;
 }
 
+/** The initial karma read takes a few microtasks (member_profiles). */
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+}
+
 function makeFakeSupabase(opts: { karmaTotal?: number | null; milestones?: KarmaMilestone[] | null } = {}) {
   const channels: Array<FakeChannel & { name: string }> = [];
   const removed: string[] = [];
 
-  function makeUsersBuilder() {
-    return {
-      select() { return this; },
-      eq() { return this; },
-      async maybeSingle() {
-        return { data: opts.karmaTotal === undefined ? null : { karma_total: opts.karmaTotal }, error: null };
-      },
-    };
-  }
 
   function makeMilestonesBuilder() {
     const rows = opts.milestones ?? null;
@@ -120,8 +116,13 @@ function makeFakeSupabase(opts: { karmaTotal?: number | null; milestones?: Karma
   }
 
   const supabase = {
+    // The member's own karma comes from member_profiles().
+    async rpc(fn: string, args: { p_ids: string[] }) {
+      if (fn !== 'member_profiles') throw new Error(`unexpected rpc: ${fn}`);
+      const data = opts.karmaTotal === undefined ? [] : args.p_ids.map((id) => ({ id, karma_total: opts.karmaTotal }));
+      return { data, error: null };
+    },
     from(table: string) {
-      if (table === 'users') return makeUsersBuilder();
       if (table === 'karma_milestones') return makeMilestonesBuilder();
       throw new Error(`unexpected table: ${table}`);
     },
@@ -345,8 +346,7 @@ describe('subscribeToKarmaEvents — milestone toasts', () => {
     _setMilestonesCacheForTest(SEED_MILESTONES);
     const { supabase, channels } = makeFakeSupabase({ karmaTotal: 99, milestones: SEED_MILESTONES });
     subscribeToKarmaEvents('u1', supabase as unknown as Parameters<typeof subscribeToKarmaEvents>[1]);
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
 
     channels[0].handler?.({
       new: {
@@ -364,8 +364,7 @@ describe('subscribeToKarmaEvents — milestone toasts', () => {
     _setMilestonesCacheForTest(SEED_MILESTONES);
     const { supabase, channels } = makeFakeSupabase({ karmaTotal: 499, milestones: SEED_MILESTONES });
     subscribeToKarmaEvents('u1', supabase as unknown as Parameters<typeof subscribeToKarmaEvents>[1]);
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
 
     channels[0].handler?.({
       new: {
@@ -382,8 +381,7 @@ describe('subscribeToKarmaEvents — milestone toasts', () => {
     _setMilestonesCacheForTest(SEED_MILESTONES);
     const { supabase, channels } = makeFakeSupabase({ karmaTotal: 499, milestones: SEED_MILESTONES });
     subscribeToKarmaEvents('u1', supabase as unknown as Parameters<typeof subscribeToKarmaEvents>[1]);
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
 
     channels[0].handler?.({
       new: {
@@ -400,8 +398,7 @@ describe('subscribeToKarmaEvents — milestone toasts', () => {
     _setMilestonesCacheForTest(SEED_MILESTONES);
     const { supabase, channels } = makeFakeSupabase({ karmaTotal: 105, milestones: SEED_MILESTONES });
     subscribeToKarmaEvents('u1', supabase as unknown as Parameters<typeof subscribeToKarmaEvents>[1]);
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushMicrotasks();
 
     channels[0].handler?.({
       new: {

@@ -19,7 +19,7 @@ all data + i18n are runtime.
 
 | Surface | Astro page | Shared view | Data source |
 |---|---|---|---|
-| Recent | `src/pages/{en,es}/explore/recent.astro` (slug pair) | `ExploreRecentView.astro` | `mv_recent_species` materialized view + `media_files` side-fetch |
+| Recent | `src/pages/en/explore/recent.astro` ↔ `src/pages/es/explorar/recientes.astro` | `ExploreRecentView.astro` | `mv_recent_species` materialized view + `media_files` side-fetch |
 | Species index + detail | `.../explore/species.astro` | `ExploreSpeciesView.astro` | `taxa` + `mv_recent_species` + `taxon_range_index` (distribution mini-map) |
 | Watchlist | `.../explore/watchlist.astro` | `WatchlistView.astro` | `watchlist` table + observation join |
 

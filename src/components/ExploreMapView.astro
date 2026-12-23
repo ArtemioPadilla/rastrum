@@ -57,8 +57,11 @@ const copy = {
     open
   >
     <summary
-      class="flex items-center justify-between gap-3 px-4 py-3 cursor-pointer select-none list-none"
+      id="explore-filter-summary"
+      class="flex min-h-[44px] items-center justify-between gap-3 px-4 py-3 cursor-pointer select-none list-none"
       aria-label={copy.filtersLabel}
+      data-label={copy.filtersLabel}
+      data-active={copy.activeFilters}
     >
       <div class="flex items-center gap-2">
         <svg class="w-4 h-4 text-zinc-600 dark:text-zinc-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -149,6 +152,14 @@ const copy = {
       </div>
     </form>
   </details>
+  <!-- On a phone the map comes first: the filters start closed (their count
+       stays on the bar). Runs as the page is parsed, so nothing jumps. -->
+  <script is:inline>
+    (function () {
+      var d = document.getElementById('explore-filter-details');
+      if (d && window.matchMedia && !window.matchMedia('(min-width: 640px)').matches) d.removeAttribute('open');
+    })();
+  </script>
 
   <!-- Map (unchanged ExploreMap component) -->
   <ExploreMap lang={lang} />
@@ -179,9 +190,12 @@ const copy = {
 
   const countActive = countActiveFilters;
 
+  const summary = document.getElementById('explore-filter-summary');
   function updateBadge(f: ExploreFilters): void {
     if (!badge) return;
     const n = countActive(f);
+    // The bar's name carries the count too (its aria-label replaces its text).
+    if (summary) summary.setAttribute('aria-label', n ? `${summary.dataset.label} (${n} ${summary.dataset.active})` : (summary.dataset.label ?? ''));
     if (n === 0) {
       badge.classList.add('hidden');
     } else {

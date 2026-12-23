@@ -108,6 +108,9 @@ export default defineConfig({
     // re-add the redirects in the same PR that does the inlining.
     '/en/profile/edit':           { status: 301, destination: '/en/profile/settings/profile/' },
     '/es/perfil/editar':          { status: 301, destination: '/es/perfil/ajustes/profile/' },
+    // The classic observation form was removed; Observe replaces it.
+    '/en/observe/classic':        { status: 301, destination: '/en/observe/' },
+    '/es/observar/clasico':       { status: 301, destination: '/es/observar/' },
     // The trail pages were removed; old links land on Explore.
     '/en/explore/trails':         { status: 301, destination: '/en/explore/' },
     '/es/explorar/senderos':      { status: 301, destination: '/es/explorar/' },

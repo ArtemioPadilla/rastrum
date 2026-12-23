@@ -1,5 +1,5 @@
 // Single source of truth for the option arrays + bilingual labels shared
-// between the create form (ObservationForm.astro) and the obs detail
+// between the observe page (ObserveView2.astro) and the obs detail
 // Manage panel (ObsManagePanel.astro). Edit only here; the consumers
 // import.
 

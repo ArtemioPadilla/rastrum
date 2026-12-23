@@ -163,7 +163,7 @@ const RLS_GATED: Record<string, string> = {
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
   const earlyObjects = new Set([
-    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'expert_applications',
+    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'expert_applications', 'karma_leaderboard_30d',
     ...earlyArray('v_no_client_select'), ...earlyArray('v_no_client_all'),
   ]);
 
@@ -175,6 +175,14 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
 
   it('finds the known late narrowings (sanity)', () => {
     expect(lateNarrowings).toEqual(expect.arrayContaining(['observations', 'users', 'sponsorships']));
+  });
+
+  it('the leaderboard is narrowed with the users columns, to the same list as where it is defined', () => {
+    const grant = /REVOKE SELECT ON public\.karma_leaderboard_30d FROM anon;\s*GRANT SELECT \(([^)]*)\)\s+ON public\.karma_leaderboard_30d TO anon;/;
+    const first = sql.slice(USERS_EARLY_START, USERS_EARLY_END).match(grant)?.[1];
+    expect(first).toBeTruthy();
+    expect(sql.slice(EARLY_END).match(grant)?.[1]).toBe(first);
+    expect(first).not.toContain('display_name');
   });
 
   it('every one is narrowed early or listed with a reason', () => {
@@ -189,6 +197,7 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
       ['sponsorships', ['SELECT'], ['anon', 'authenticated']],
       ['sponsor_pools', ['UPDATE', 'INSERT'], ['authenticated']],
       ['media_files', ['SELECT'], ['anon', 'authenticated']],
+      ['karma_leaderboard_30d', ['SELECT'], ['anon']],
       ...earlyArray('v_no_client_select').map((o): [string, string[], string[]] =>
         [o, ['SELECT'], ['anon', 'authenticated']]),
       ...earlyArray('v_no_client_all').map((o): [string, string[], string[]] =>

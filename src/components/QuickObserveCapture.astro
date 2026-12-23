@@ -112,7 +112,8 @@ const homeHref      = lang === 'es' ? '/es/' : '/en/';
   import { parse as parseExif } from 'exifr';
   import { resolveObserverRef, saveObservationToOutbox } from '../lib/observe';
   import { syncOutbox } from '../lib/sync';
-  import { buildQuickObservationDraft, getQuickGps, isNullIsland, type QuickGpsInput } from '../lib/quick-observe';
+  import { buildQuickObservationDraft, getQuickGps, type QuickGpsInput } from '../lib/quick-observe';
+  import { askWhereTaken, photoMetaFromExif, type PhotoMeta } from '../lib/photo-meta';
 
   // Only activate this surface when the page mounts in quick mode. Without
   // this gate the auto-click would fire on every /observe load and block the
@@ -153,44 +154,37 @@ const homeHref      = lang === 'es' ? '/es/' : '/en/';
       status.classList.remove('hidden');
     }
 
-    async function exifLocation(file: File): Promise<QuickGpsInput | null> {
+    /** The photo's own date and place, read like Observe reads them (photo-meta.ts). */
+    async function exifMeta(file: File): Promise<PhotoMeta> {
       try {
-        const exif = await parseExif(file, { gps: true, tiff: true, exif: true }) as Record<string, unknown> | undefined;
-        if (!exif) return null;
-        const lat = pickNumber(exif.latitude, exif.Latitude, exif.GPSLatitude);
-        const lng = pickNumber(exif.longitude, exif.Longitude, exif.GPSLongitude);
-        if (lat == null || lng == null) return null;
-        if (isNullIsland(lat, lng)) return null;
-        const altitudeM = pickNumber(exif.GPSAltitude, exif.altitude, exif.Altitude);
-        return { lat, lng, accuracyM: 15, altitudeM, source: 'exif' };
+        const exif = await parseExif(file, { gps: true, tiff: true, exif: true, reviveValues: false }) as Record<string, unknown> | undefined;
+        return photoMetaFromExif(exif);
       } catch {
-        return null;
+        return { takenAt: null, place: null };
       }
-    }
-
-    function pickNumber(...candidates: unknown[]): number | null {
-      for (const c of candidates) {
-        if (typeof c === 'number' && Number.isFinite(c)) return c;
-      }
-      return null;
     }
 
     async function handleCapture(file: File) {
       setStatus(saving);
       try {
         const observerRefP = resolveObserverRef();
-        const exifP        = exifLocation(file);
+        const metaP        = exifMeta(file);
         const gpsP         = getQuickGps();
 
         const observerRef = await observerRefP;
-        const exif        = await exifP;
-        const location    = exif ?? await gpsP;
+        const meta        = await metaP;
+        // The photo's place wins; an old photo without one is saved without
+        // a place (a draft) rather than with where the person is now.
+        const location: QuickGpsInput | null = meta.place
+          ? { ...meta.place, source: 'exif' }
+          : askWhereTaken(meta) ? null : await gpsP;
 
         const draftRow = buildQuickObservationDraft({
           observerRef,
           file: { blob: file, mimeType: file.type || 'image/jpeg', sizeBytes: file.size },
           location,
         });
+        if (meta.takenAt) draftRow.observedAt = meta.takenAt;
         await saveObservationToOutbox(draftRow);
         syncOutbox().catch(() => { /* fire and forget */ });
 

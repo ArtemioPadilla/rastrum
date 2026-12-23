@@ -271,6 +271,7 @@ const sponsoringI18n = {
   import { showToast } from '../lib/toast';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { openConfirmDialog } from '../lib/confirm-dialog';
+  import { memberProfile, type MemberProfile } from '../lib/member-profile';
   import { tierForKarma } from '../lib/karma-frame';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
 
@@ -350,28 +351,27 @@ const sponsoringI18n = {
       });
     };
 
-    const { data: profile, error: profileErr } = await supabase
+    const { data: row, error: profileErr } = await supabase
       .from('users')
-      .select(`id, username, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
+      .select('id, username, avatar_url, credentialed_researcher')
       .eq('username', username)
-      .maybeSingle<PublicUser>();
+      .maybeSingle<Pick<PublicUser, 'id' | 'username' | 'avatar_url' | 'credentialed_researcher'>>();
     if (profileErr) { failed('profile', profileErr); return; }
-    hideLoadError(loadErrEl);
 
-    if (!profile) {
+    if (!row) {
+      hideLoadError(loadErrEl);
       hide(root.querySelector('[data-pp-loading]'));
       show(root.querySelector('[data-pp-not-found]'));
       return;
     }
-
-    const isOwner = viewer?.id === profile.id;
+    const isOwner = viewer?.id === row.id;
 
     // Update Ask-Rastrum link to pre-attach this observer in chat.
     const askLink = document.getElementById('ask-rastrum-link-profile') as HTMLAnchorElement | null;
-    if (askLink && profile.id) {
+    if (askLink && row.id) {
       const langLocal = document.documentElement.lang === 'es' ? 'es' : 'en';
       const kind = isOwner ? 'self_profile' : 'observer';
-      askLink.href = `/${langLocal}/chat/?attach=${kind}:${encodeURIComponent(profile.id)}`;
+      askLink.href = `/${langLocal}/chat/?attach=${kind}:${encodeURIComponent(row.id)}`;
     }
 
     const facetList = [
@@ -383,16 +383,31 @@ const sponsoringI18n = {
     // The name as this reader may see it (member_name() applies the owner's
     // real_name setting). Signed in, it is asked alongside the visibility
     // check; a visitor asks only when the setting makes the name public.
-    const nameRead = () => supabase.rpc('member_name', { p_user_id: profile.id });
-    const [{ data: facetData, error: facetErr }, early] = await Promise.all([
+    const nameRead = () => supabase.rpc('member_name', { p_user_id: row.id });
+    // Bio, region, counts come from member_profiles() (blank for a closed
+    // profile), asked alongside the visibility check: both need only the id.
+    const [fieldsResult, { data: facetData, error: facetErr }, early] = await Promise.all([
+      memberProfile(row.id).then((data) => ({ data, error: null as unknown }), (error: unknown) => ({ data: null, error })),
       supabase.rpc('can_see_facets', {
-        target: profile.id,
+        target: row.id,
         facets: facetList,
         viewer: viewer?.id ?? null,
       }),
       viewer ? nameRead() : Promise.resolve(null),
     ]);
+    if (fieldsResult.error) { failed('profile', fieldsResult.error); return; }
     if (facetErr) { failed('profile visibility', facetErr); return; }
+    hideLoadError(loadErrEl);
+    const fields: MemberProfile | null = fieldsResult.data;
+    const profile: PublicUser = {
+      ...row,
+      bio: fields?.bio ?? null,
+      region_primary: fields?.region_primary ?? null,
+      joined_at: fields?.joined_at ?? null,
+      karma_total: fields?.karma_total ?? null,
+      follower_count: fields?.follower_count ?? null,
+      following_count: fields?.following_count ?? null,
+    };
     const facets = (facetData ?? {}) as FacetMap;
 
     if (facets.real_name) {
@@ -487,7 +502,7 @@ const sponsoringI18n = {
       avatarEl.src = profile.avatar_url || initialsAvatar(name);
       avatarEl.alt = name;
     }
-    // Apply KarmaFrame ring to the avatar wrapper (size='lg' → full animation)
+    // Apply the karma-tier ring to the avatar wrapper (size='lg' → full animation)
     const avatarFrame = root.querySelector<HTMLElement>('[data-pp-avatar-frame]');
     if (avatarFrame) {
       const tier = tierForKarma(profile.karma_total ?? 0);

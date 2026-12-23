@@ -72,6 +72,7 @@ const tr = t(lang);
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { getUserRoles } from '../lib/user-roles';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
   import { runWithRetry } from '../lib/console-load';
@@ -125,7 +126,7 @@ const tr = t(lang);
     show('exp-val-loading');
     // Without the expert's taxa or the kingdoms, "my taxa only" would show
     // the wrong rows; it fails instead.
-    const { data: userData, error: userError } = await supabase.from('users').select('expert_taxa').eq('id', userId).single();
+    const { data: userData, error: userError } = await memberProfileResult(userId);
     if (userError) { hide('exp-val-loading'); throw userError; }
     expertTaxa = userData?.expert_taxa ?? [];
 

@@ -135,7 +135,6 @@ export const routes: Record<string, Record<Locale, string>> = {
   exploreSpeciesDetail: { en: '/explore/species', es: '/explorar/especies' },
   exploreValidate: { en: '/explore/validate', es: '/explorar/validar' },
   observe: { en: '/observe', es: '/observar' },
-  observeClassic: { en: '/observe/classic', es: '/observar/clasico' },
   // Static GBIF species pages: /en/species/<slug>/ ↔ /es/especies/<slug>/
   // (dynamic children resolve through the prefix fallback in getAlternateUrl).
   species: { en: '/species', es: '/especies' },
@@ -144,6 +143,8 @@ export const routes: Record<string, Record<Locale, string>> = {
   about: { en: '/about', es: '/acerca' },
   docs: { en: '/docs', es: '/docs' },
   signIn: { en: '/sign-in', es: '/ingresar' },
+  // Served by the service worker in place of a page it has no copy of, offline.
+  offline: { en: '/offline', es: '/sin-conexion' },
   profile: { en: '/profile', es: '/perfil' },
   profileEdit: { en: '/profile/edit', es: '/perfil/editar' },
   profileExport: { en: '/profile/export', es: '/perfil/exportar' },
@@ -286,7 +287,6 @@ export const routeTree: Record<string, RouteNode> = {
   home:        { labels: { en: 'Home',         es: 'Inicio' } },
   identify:    { labels: { en: 'Identify',     es: 'Identificar' } },
   identifyLegacy: { labels: { en: 'Identify',  es: 'Identificar' } },
-  observeClassic: { labels: { en: 'Classic',   es: 'Clásico' },      parent: 'observe' },
   species:     { labels: { en: 'Species',      es: 'Especies' } },
   metrics:     { labels: { en: 'Metrics',      es: 'Métricas' } },
   docsSurprises: { labels: { en: 'Surprises',  es: 'Sorpresas' },    parent: 'docs' },
@@ -312,6 +312,7 @@ export const routeTree: Record<string, RouteNode> = {
   about:       { labels: { en: 'About',         es: 'Acerca' } },
   docs:        { labels: { en: 'Docs',          es: 'Docs' } },
   signIn:      { labels: { en: 'Sign in',       es: 'Ingresar' } },
+  offline:     { labels: { en: 'Offline',       es: 'Sin conexión' } },
   profile:     { labels: { en: 'Profile',       es: 'Perfil' } },
   profileEdit:               { labels: { en: 'Edit profile',     es: 'Editar perfil' },     parent: 'profile' },
   profileExport:             { labels: { en: 'Export',           es: 'Exportar' },          parent: 'profile' },

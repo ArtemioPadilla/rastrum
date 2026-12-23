@@ -46,16 +46,13 @@ const i18nBag = {
   pool_mgmt_loading:          tr.sponsoring.pool_management.beneficiaries_loading,
   pool_mgmt_save:             tr.sponsoring.pool_management.save,
   pool_mgmt_saving:           tr.sponsoring.pool_management.saving,
-  pool_mgmt_cap_below:        tr.sponsoring.pool_management.error_cap_below_used,
-  pool_mgmt_error_generic:    tr.sponsoring.pool_management.error_generic,
   confirm_reject_request:     lang === 'es' ? '¿Rechazar esta solicitud?' : 'Reject this request?',
   personal_toggle_label:      tr.ai_personal_credential.toggle_label,
   personal_toggle_hint:       tr.ai_personal_credential.toggle_hint,
   personal_badge:             tr.ai_personal_credential.badge,
   personal_enabled_toast:     tr.ai_personal_credential.enabled_toast,
   personal_disabled_toast:    tr.ai_personal_credential.disabled_toast,
-  personal_error:             tr.ai_personal_credential.error,
-  error_prefix_tmpl:          tr.sponsoring.error_prefix_tmpl,
+  errors: { ...tr.sponsoring.errors, subscription_token: tr.sponsoring.subscription_token_refused, cap_below_used: tr.sponsoring.pool_management.error_cap_below_used },
   creds_load_failed:          tr.sponsoring.creds_load_failed,
   add_credential_first:       tr.sponsoring.add_credential_first,
   three_strike_msg:           tr.sponsoring.three_strike_msg,
@@ -437,7 +434,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
 <script type="application/json" id="sponsoring-lang" set:html={langJson} />
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { sponsorError, sponsorErrorText, type SponsorErrorKind } from '../lib/sponsor-error';
   import { isSubscriptionToken } from '../lib/subscription-token';
   import {
     listCredentials, createCredential, rotateCredential, deleteCredential,
@@ -490,20 +487,17 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
     pool_mgmt_loading: string;
     pool_mgmt_save: string;
     pool_mgmt_saving: string;
-    pool_mgmt_cap_below: string;
-    pool_mgmt_error_generic: string;
     confirm_reject_request: string;
     personal_toggle_label: string;
     personal_toggle_hint: string;
     personal_badge: string;
     personal_enabled_toast: string;
     personal_disabled_toast: string;
-    personal_error: string;
-    error_prefix_tmpl: string;
     creds_load_failed: string;
     add_credential_first: string;
     three_strike_msg: string;
     subscription_token_refused: string;
+    errors: Partial<Record<SponsorErrorKind, string>>;
     subscription_token_stored: string;
     report_dialog_unavailable: string;
     paused_reason: {
@@ -518,9 +512,9 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
     (document.getElementById('sponsoring-i18n') as HTMLScriptElement | null)?.textContent ?? '{}'
   ) as I18nBag;
 
-  /** The server answers subscription_token_not_accepted for a Claude subscription token. */
-  function subscriptionTokenMessage(msg: string): string | null {
-    return msg.includes('subscription_token_not_accepted') ? tr.subscription_token_refused : null;
+  /** A sentence for a failed action, never the error's text (its code is logged). */
+  function failText(err: unknown, what: string): string {
+    return sponsorErrorText(err, tr.errors ?? {}, what);
   }
 
   const poolDashViewLabel = tr.pool_dashboard_view ?? 'View';
@@ -746,7 +740,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
     } catch (e) {
       if (resEl) {
         resEl.classList.remove('hidden');
-        resEl.textContent = `✗ ${(e as Error).message}`;
+        resEl.textContent = `✗ ${failText(e, 'credential test')}`;
         resEl.className = 'text-xs text-red-600 dark:text-red-400';
       }
     } finally {
@@ -881,23 +875,18 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       addCredDialog?.close();
       await refreshCreds();
     } catch (err) {
-      const msg = (err as Error).message;
-      // 409 label_already_in_use — focus + select the label so the user
-      // can rename in one keystroke. Surface the friendly server detail
-      // instead of the raw "duplicate key value..." Postgres message.
-      if (msg.includes('label_already_in_use')) {
-        if (errEl) {
-          errEl.textContent = msg.split('|').slice(1).join('|').trim() || msg;
-          errEl.classList.remove('hidden');
-        }
+      const text = failText(err, 'add credential');
+      if (errEl) {
+        errEl.textContent = text;
+        errEl.classList.remove('hidden');
+      } else {
+        showToast({ message: text, variant: 'error' });
+      }
+      // A label already in use: focus and select it so it can be renamed in one keystroke.
+      if (sponsorError(err).kind === 'label_taken') {
         const labelInput = document.getElementById('cred-label-input') as HTMLInputElement | null;
         labelInput?.focus();
         labelInput?.select();
-      } else if (errEl) {
-        errEl.textContent = subscriptionTokenMessage(msg) ?? `Error: ${msg}`;
-        errEl.classList.remove('hidden');
-      } else {
-        showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
       }
     } finally {
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = originalSubmitText; }
@@ -922,8 +911,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       rotateDialog?.close();
       await refreshCreds();
     } catch (err) {
-      const msg = (err as Error).message;
-      showToast({ message: subscriptionTokenMessage(msg) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
+      showToast({ message: failText(err, 'rotate credential'), variant: 'error' });
     }
   });
 
@@ -968,7 +956,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       await createPool({ credential_id: credentialId, total_cap: totalCap, preferred_model: model, daily_user_cap: dailyCap, monthly_reset: monthlyReset });
       poolDialog?.close();
       await refreshPools();
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) { showToast({ message: failText(err, 'create pool'), variant: 'error' }); }
   });
 
   async function refreshPools() {
@@ -1045,7 +1033,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       } else if (target.dataset.poolBens) {
         await openPoolBeneficiariesDialog(target.dataset.poolBens);
       }
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) { showToast({ message: failText(err, 'pool action'), variant: 'error' }); }
   });
 
   // ── #468: Edit pool dialog ────────────────────────────────────────
@@ -1090,13 +1078,9 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       editPoolDialog?.close();
       await refreshPools();
     } catch (err) {
-      const msg = (err as Error).message;
       if (errEl) {
         errEl.classList.remove('hidden');
-        const usedMatch = /already used (\d+)/.exec(msg);
-        errEl.textContent = usedMatch
-          ? tr.pool_mgmt_cap_below.replace('{0}', usedMatch[1])
-          : `${tr.pool_mgmt_error_generic} ${msg}`;
+        errEl.textContent = failText(err, 'update pool');
       }
     } finally {
       submit.disabled = false;
@@ -1154,7 +1138,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
     } catch (err) {
       loading.classList.add('hidden');
       empty.classList.remove('hidden');
-      empty.textContent = `${tr.pool_mgmt_error_generic} ${(err as Error).message}`;
+      empty.textContent = failText(err, 'pool beneficiaries');
     }
   }
 
@@ -1229,8 +1213,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       await refreshCreds();
     } catch (err) {
       checkbox.checked = previous;
-      const detail = errorMessage(err);
-      showToast({ message: `${tr.personal_error} (${detail})`, variant: 'error' });
+      showToast({ message: failText(err, 'personal key toggle'), variant: 'error' });
     } finally {
       checkbox.disabled = false;
     }
@@ -1251,7 +1234,8 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
         setTimeout(() => { btn.textContent = 'Test'; btn.disabled = false; btn.className = btn.className.replace(' bg-emerald-50 dark:bg-emerald-900/30', '').replace(' bg-red-50 dark:bg-red-900/20', ''); }, 8000);
         await refreshCreds();
       } catch (err) {
-        btn.textContent = `✗ ${(err as Error).message.slice(0, 30)}`;
+        btn.textContent = '✗';
+        showToast({ message: failText(err, 'credential test'), variant: 'error' });
         setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 8000);
       }
     } else if (target.dataset.rotate) {
@@ -1356,8 +1340,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
       addBenDialog?.close();
       await refreshBens();
     } catch (err) {
-      const msg = (err as Error).message;
-      showToast({ message: subscriptionTokenMessage(msg) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
+      showToast({ message: failText(err, 'create sponsorship'), variant: 'error' });
     }
   });
 
@@ -1366,7 +1349,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
     if (target.dataset.unpause) {
       const r = await unpauseSponsorship(target.dataset.unpause);
       if (r.error === 'three_strike') showToast({ message: tr.three_strike_msg ?? 'Three-strike: revoke and recreate.', variant: 'error' });
-      else if (r.error) showToast({ message: subscriptionTokenMessage(r.error) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', r.error), variant: 'error' });
+      else if (r.error) showToast({ message: failText(r.error, 'unpause sponsorship'), variant: 'error' });
       await refreshBens();
     } else if (target.dataset.revokeSpons) {
       if (await showConfirm('Revoke?')) {
@@ -1465,12 +1448,16 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
         topBensEl.innerHTML = `<li class="text-zinc-600 dark:text-zinc-300">—</li>`;
       } else {
         const ids = topIds.map(([id]) => id);
-        const { data: users, error: usersError } = await supabase.from('users').select('id,username,karma_total').in('id', ids);
-        // Without names the top list still shows, with short ids.
-        if (usersError) logLoadFailure('sponsorship top beneficiaries', usersError);
+        const { memberProfiles } = await import('../lib/member-profile');
+        const profiles = await memberProfiles(ids).catch((usersError: unknown) => {
+          // Without names the top list still shows, with short ids.
+          logLoadFailure('sponsorship top beneficiaries', usersError);
+          return new Map();
+        });
         type UserRow = { id: string; username: string; display_name?: string; karma_total: number };
-        const userRows = (users ?? []) as UserRow[];
-        await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
+        const userRows: UserRow[] = [...profiles.values()].map((p) => ({
+          id: p.id, username: p.username ?? '', display_name: p.display_name ?? undefined, karma_total: p.karma_total ?? 0,
+        }));
         const usersMap: Record<string, UserRow> = Object.fromEntries(userRows.map(u => [u.id, u]));
         topBensEl.innerHTML = topIds.map(([id, count]) => {
           const u = usersMap[id];
@@ -1580,8 +1567,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
         await refreshRequests();
         await refreshBens();
       } catch (err) {
-        const msg = (err as Error).message;
-        showToast({ message: subscriptionTokenMessage(msg) ?? (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
+        showToast({ message: failText(err, 'approve request'), variant: 'error' });
       }
     } else if (target.dataset.reject) {
       const { rejectRequest } = await import('../lib/sponsorships');
@@ -1590,7 +1576,7 @@ const thirdPartyClosed = isHidden('thirdPartySponsorship');
           await rejectRequest(target.dataset.reject);
           await refreshRequests();
         } catch (err) {
-          showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' });
+          showToast({ message: failText(err, 'reject request'), variant: 'error' });
         }
       }
     }

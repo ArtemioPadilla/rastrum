@@ -7,10 +7,7 @@
  * looking to follow each other), and CSR keeps the filter chips
  * round-tripping URL state without page reloads.
  *
- * The cards are built in JS at runtime from the same shape as
- * `CommunityCard.astro` — the Astro component is kept for future
- * server-rendered consumers (OG cards, SSR variant, "featured
- * observers" static surface).
+ * The cards are built in JS at runtime.
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import WhyAmISeeingThis from './WhyAmISeeingThis.astro';

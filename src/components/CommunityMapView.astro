@@ -111,7 +111,7 @@ const stringsJson = JSON.stringify({
   </div>
 
   <div id="cm-map-container" class="flex-1 relative bg-zinc-100 dark:bg-zinc-900">
-    <p id="cm-loading" class="absolute inset-0 flex items-center justify-center text-sm text-zinc-600 dark:text-zinc-300 italic">
+    <p id="cm-loading" class="absolute inset-0 flex items-center justify-center text-sm text-zinc-600 dark:text-zinc-300 italic" data-load-error={tr.common.load_error}>
       {cm.map_loading}
     </p>
     <p id="cm-no-data" class="hidden absolute inset-0 flex items-center justify-center text-sm text-zinc-600 dark:text-zinc-300">
@@ -136,7 +136,7 @@ const stringsJson = JSON.stringify({
 <noscript><link rel="stylesheet" href={maplibreCssUrl} /></noscript>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { logLoadFailure } from '../lib/load-error';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { loadIsoCountries } from '../lib/community';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
@@ -479,9 +479,8 @@ const stringsJson = JSON.stringify({
         signInHintEl.classList.remove('hidden');
       }
     } catch (err) {
-      loadingEl.classList.add('hidden');
-      const msg = errorMessage(err);
-      loadingEl.textContent = msg;
+      logLoadFailure('community map', err);
+      loadingEl.textContent = loadingEl.dataset.loadError ?? '';
       loadingEl.classList.remove('hidden');
     }
   }

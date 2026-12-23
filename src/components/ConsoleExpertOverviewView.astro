@@ -78,6 +78,7 @@ const consoleHref = (key: 'consoleExpertValidation' | 'consoleExpertExpertise') 
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { escapeHtml } from '../lib/escape';
   import { getUserRoles } from '../lib/user-roles';
   import { dash, runWithRetry } from '../lib/console-load';
@@ -112,7 +113,7 @@ const consoleHref = (key: 'consoleExpertValidation' | 'consoleExpertExpertise') 
       supabase.from('user_expertise').select('user_id', { count: 'exact', head: true }).eq('user_id', userId).not('verified_at', 'is', null),
       supabase.from('identifications').select('id, taxon_id, created_at, taxa:taxon_id(scientific_name)').eq('validated_by', userId).order('created_at', { ascending: false }).limit(5),
       supabase.from('validation_queue').select('observation_id, current_scientific_name, current_taxon_id'),
-      supabase.from('users').select('expert_taxa').eq('id', userId).single(),
+      memberProfileResult(userId),
     ]);
 
     // A number that failed to load is unknown ("—"), never 0, and raises no item.

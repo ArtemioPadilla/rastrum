@@ -30,6 +30,9 @@ const t = {
     cancel: 'Cancel',
     success: 'Theme submitted! It will appear after admin review.',
     error: 'Submission failed. Please try again.',
+    bad_color: 'Each colour must be a 6-digit hex code, like #ff6b00. Pick it again with the colour box.',
+    bad_slug: 'The slug can only have lowercase letters, digits and hyphens, like dia-de-muertos.',
+    sign_in: 'Sign in to submit a theme.',
     license_note: 'By submitting, you agree to license this theme under CC BY 4.0.',
   },
   es: {
@@ -46,6 +49,9 @@ const t = {
     cancel: 'Cancelar',
     success: '¡Tema enviado! Aparecerá tras revisión del administrador.',
     error: 'Error al enviar. Intenta de nuevo.',
+    bad_color: 'Cada color debe ser un código hexadecimal de 6 dígitos, como #ff6b00. Elígelo de nuevo con el selector de color.',
+    bad_slug: 'El slug solo puede tener minúsculas, dígitos y guiones, como dia-de-muertos.',
+    sign_in: 'Inicia sesión para enviar un tema.',
     license_note: 'Al enviar, aceptas licenciar este tema bajo CC BY 4.0.',
   },
 }[lang];
@@ -106,7 +112,7 @@ const t = {
 
     <p class="text-xs text-zinc-600 dark:text-zinc-300">{t.license_note}</p>
 
-    <div id="ct-status" class="text-sm hidden"></div>
+    <div id="ct-status" class="text-sm hidden" role="status" data-error={t.error} data-success={t.success} data-bad-color={t.bad_color} data-bad-slug={t.bad_slug} data-sign-in={t.sign_in}></div>
 
     <div class="flex gap-3 justify-end pt-2">
       <button type="button" id="ct-cancel-btn"
@@ -123,7 +129,8 @@ const t = {
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
-  import { sanitiseCommunityThemeInput } from '../lib/seasonal-theme';
+  import { sanitiseCommunityThemeInput, ThemeInputError } from '../lib/seasonal-theme';
+  import { errorCode } from '../lib/load-error';
 
   const modal = document.getElementById('community-theme-modal') as HTMLDialogElement | null;
   const form = document.getElementById('ct-submit-form') as HTMLFormElement | null;
@@ -160,7 +167,7 @@ const t = {
       });
     } catch (err) {
       if (statusEl) {
-        statusEl.textContent = (err as Error).message;
+        statusEl.textContent = (err instanceof ThemeInputError && err.field === 'slug' ? statusEl.dataset.badSlug : err instanceof ThemeInputError ? statusEl.dataset.badColor : statusEl.dataset.error) ?? '';
         statusEl.className = 'text-sm text-red-600 dark:text-red-400';
         statusEl.classList.remove('hidden');
       }
@@ -170,7 +177,7 @@ const t = {
     const user = await getCachedUser();
     if (!user) {
       if (statusEl) {
-        statusEl.textContent = 'You must be signed in to submit a theme.';
+        statusEl.textContent = statusEl.dataset.signIn ?? '';
         statusEl.className = 'text-sm text-red-600 dark:text-red-400';
         statusEl.classList.remove('hidden');
       }
@@ -187,10 +194,11 @@ const t = {
     if (statusEl) {
       statusEl.classList.remove('hidden');
       if (error) {
-        statusEl.textContent = 'Submission failed. Please try again.';
+        console.warn(`[rastrum] theme submit failed (${errorCode(error)})`);
+        statusEl.textContent = statusEl.dataset.error ?? '';
         statusEl.className = 'text-sm text-red-600 dark:text-red-400';
       } else {
-        statusEl.textContent = 'Theme submitted! It will appear after admin review.';
+        statusEl.textContent = statusEl.dataset.success ?? '';
         statusEl.className = 'text-sm text-emerald-700 dark:text-emerald-400';
         form.reset();
         setTimeout(() => modal?.close(), 2000);

@@ -151,6 +151,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { buildObservedTree, type TreeNodeState } from '../lib/pokedex-tree';
   import { escAttr } from '../lib/karma';
@@ -361,11 +362,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
       // to the fallback copy ("N species observed").
       let regionPoolSize: number | null = null;
       try {
-        const { data: profileRow, error: ccErr } = await supabase
-          .from('users')
-          .select('country_code')
-          .eq('id', userId)
-          .maybeSingle<{ country_code: string | null }>();
+        const { data: profileRow, error: ccErr } = await memberProfileResult(userId);
         if (ccErr) logLoadFailure('dex region', ccErr);
         const cc = profileRow?.country_code ?? null;
         if (cc) {

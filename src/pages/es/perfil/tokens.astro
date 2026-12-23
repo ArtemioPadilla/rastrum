@@ -18,7 +18,7 @@ const tr = t(lang) as any;
     data-label-revoke-confirm={tr.tokens.revoke_confirm}
     data-label-cancel={tr.tokens.cancel}
     data-label-revoke-failed={tr.tokens.revoke_failed}
-    data-label-create-failed-tmpl={tr.tokens.create_failed_tmpl}
+    data-create-failed={JSON.stringify(tr.tokens.create_failed)}
   >
     <h1 class="text-2xl font-bold mb-1">{tr.tokens.title}</h1>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-8">{tr.tokens.desc}</p>
@@ -102,7 +102,8 @@ const tr = t(lang) as any;
 </BaseLayout>
 
 <script>
-  import { errorMessage } from '../../../lib/error-message';
+  import { TokenCreateError, tokenCreateFailure } from '../../../lib/token-create-failure';
+  import { errorCode } from '../../../lib/load-error';
   import { getCachedSession, getCachedUser, getSupabase } from '../../../lib/supabase';
   import { openConfirmDialog } from '../../../lib/confirm-dialog';
   import { showToast } from '../../../lib/toast';
@@ -117,7 +118,6 @@ const tr = t(lang) as any;
     revokeConfirm: mainEl?.dataset.labelRevokeConfirm ?? '¿Revocar este token? Esta acción no se puede deshacer.',
     cancel: mainEl?.dataset.labelCancel ?? 'Cancelar',
     revokeFailed: mainEl?.dataset.labelRevokeFailed ?? 'No se pudo revocar el token.',
-    createFailedTmpl: mainEl?.dataset.labelCreateFailedTmpl ?? 'No se pudo crear el token: {msg}',
   };
 
   async function getAuthHeader() {
@@ -220,8 +220,8 @@ const tr = t(lang) as any;
         },
         body: JSON.stringify({ name, scopes, expires_in_days }),
       });
+      if (!res.ok) throw new TokenCreateError(res.status);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Error ${res.status}`);
       const banner = document.getElementById('new-token-banner')!;
       const val = document.getElementById('new-token-value')!;
       val.textContent = data.token;
@@ -234,7 +234,11 @@ const tr = t(lang) as any;
       (document.getElementById('token-name') as HTMLInputElement).value = '';
       loadTokens();
     } catch (err) {
-      showToast({ message: L.createFailedTmpl.replace('{msg}', errorMessage(err)), variant: 'error' });
+      const kind = tokenCreateFailure(err);
+      console.warn(`[rastrum] token create failed (${err instanceof TokenCreateError ? err.message : errorCode(err)})`);
+      let text: Record<string, string> = {};
+      try { text = JSON.parse(mainEl?.dataset.createFailed ?? '{}'); } catch { /* keep empty */ }
+      showToast({ message: text[kind] ?? text.other ?? '', variant: 'error' });
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Crear token'; }
     }

@@ -27,6 +27,7 @@ async function backend(page: Page, opts: { name?: string | null; meta?: Record<s
     const path = new URL(r.request().url()).pathname;
     if (!['GET', 'HEAD'].includes(r.request().method()) && !path.includes('/rpc/')) writes.push(`${r.request().method()} ${path}`);
     if (path.endsWith('/rpc/member_name')) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(name) });
+    if (path.endsWith('/rpc/member_profiles')) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([row]) });
     if (path.endsWith('/rpc/member_names')) return r.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     if (path.endsWith('/rpc/get_my_profile') || path.endsWith('/users')) {
       return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(row) });

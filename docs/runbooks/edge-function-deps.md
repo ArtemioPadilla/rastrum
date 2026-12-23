@@ -87,6 +87,20 @@ A change under `supabase/functions/_vendor/` or to `deno.json`/`deno.lock`
 redeploys every function. Without Docker the CLI
 would bundle on Supabase's servers instead, so the Deploy step stops.
 
+## Retiring a function
+
+To take a function out of service, delete its folder under
+`supabase/functions/` and add its name, with a reason, to
+[`infra/retired-functions.txt`](../../infra/retired-functions.txt). On the
+next deploy, `deploy-functions.yml` ("Remove retired functions") deletes
+every listed function the gateway still serves (`supabase functions delete
+<name> --project-ref <ref> --yes`) and checks that it then answers 404; a
+listed function already gone is skipped, so a run with nothing to delete
+passes. A function missing from disk is never deleted unless it is on the
+list. To bring one back, remove its line and deploy it.
+`tests/unit/retired-functions.test.ts` runs the step against a fake CLI and
+gateway and checks that no listed name has a folder.
+
 ## CI
 
 The `verify` job (required) runs:

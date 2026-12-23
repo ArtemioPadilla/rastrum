@@ -90,7 +90,7 @@
 | `leaderboard` | /en/community/leaderboard | /es/comunidad/tabla-de-lideres | anon | R | — | 2026-05-17 |  |
 | `metrics` | /en/metrics | /es/metricas | anon | R | — | never |  |
 | `observe` | /en/observe | /es/observar | anon | R+W | journey-observer-first-obs.spec.ts | 2026-05-16 |  |
-| `observeClassic` | /en/observe/classic | /es/observar/clasico | anon | R+W | — | never |  |
+| `offline` | /en/offline | /es/sin-conexion | anon | R | offline-page-mobile.spec.ts | never |  |
 | `privacy` | /en/privacy | /es/privacidad | anon | R | — | 2026-05-17 |  |
 | `profile` | /en/profile | /es/perfil | authed | R | — | 2026-05-17 |  |
 | `profileAdminExperts` | /en/profile/admin/experts | /es/perfil/admin/expertos | authed | R | — | 2026-05-17 |  |

@@ -18,6 +18,7 @@ public.blocked_with_me(uuid)  # read policies of comments and reactions; answers
 public.has_blocks_with_me()  # read policies of comments and reactions ask it once per query; answers only whether any block involves the caller
 public.member_name(uuid)  # returns a name only if its owner's real_name setting lets the caller see it (community_observers, place_top_observers)
 public.member_names(uuid[])  # member_name() for a list: a name only where its owner's real_name setting lets the caller see it, or for console staff
+public.member_profiles(uuid[])  # members' profile fields; for a profile closed to the caller (profiles_closed_to) only id, username and avatar, and the name as member_name() gives it
 public.find_members(text,integer)  # console search; returns ids only, and only to admins and moderators (has_role), none to anyone else
 public.accepted_follower_of(uuid,uuid)  # whether the caller follows the member named, accepted; false for any viewer other than the caller, so it reveals no one else's follows
 public.profiles_closed_to(uuid)  # the private profiles closed to the caller; for any viewer other than the caller every private profile, so it reveals no one else's follows or roles (which profiles are private is public)

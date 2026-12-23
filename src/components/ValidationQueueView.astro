@@ -87,6 +87,7 @@ const sharePathBase = '/share/obs/';
 <script>
   import { showToast as showStackedToast } from '../lib/toast';
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { memberNames } from '../lib/member-name';
   import { sourceTrustRank } from '../lib/source-trust';
@@ -305,7 +306,7 @@ const sharePathBase = '/share/obs/';
         if (!userId) document.getElementById('vq-signin')?.classList.remove('hidden');
 
         if (userId) {
-          const { data: me, error: meError } = await supabase.from('users').select('expert_taxa').eq('id', userId).maybeSingle();
+          const { data: me, error: meError } = await memberProfileResult(userId);
           // Without the expert's taxa the "my taxa" chip stays hidden (it
           // needs them) and the queue still lists.
           if (meError) logLoadFailure('validation queue expert taxa', meError);

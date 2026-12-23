@@ -6,13 +6,20 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<div class="max-w-md mx-auto mt-8 md:mt-16">
+<div class="max-w-md mx-auto mt-8 md:mt-16" id="signin-root" data-error-msgs={JSON.stringify(tr.auth.errors)}>
   <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
     {tr.auth.sign_in_title}
   </h1>
   <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
     {tr.auth.sign_in_subtitle}
   </p>
+
+  <!-- Observations saved signed out live in this browser only: sign in here. -->
+  <div id="signin-guest-waiting" role="status" class="hidden mt-4 rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-100"
+    data-one={tr.auth.guest_waiting_one} data-many={tr.auth.guest_waiting_many}>
+    <p data-guest-count class="font-semibold"></p>
+    <p class="mt-1">{tr.auth.guest_waiting_how}</p>
+  </div>
 
   <!-- OAuth buttons -->
   <div class="mt-6 space-y-2">
@@ -61,7 +68,7 @@ const tr = t(lang);
     <button type="submit" id="send-btn" class="w-full rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
       <span data-label>{tr.auth.send_code}</span>
     </button>
-    <p id="email-err" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+    <p id="email-err" class="hidden text-sm text-red-600 dark:text-red-400" role="alert"></p>
   </form>
 
   <!-- Code step -->
@@ -69,8 +76,7 @@ const tr = t(lang);
     <div
       id="rastrum-signin-confirmation"
       class="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-900/20 p-4"
-      data-template-en="📩 Code sent to <strong>{email}</strong>. Should arrive in ~30s. Check spam if not."
-      data-template-es="📩 Código enviado a <strong>{email}</strong>. Debería llegar en ~30s. Revisa tu spam si no aparece."
+      data-sent={`${tr.auth.code_sent_body} ${tr.auth.code_sent_spam}`}
     >
       <h2 class="text-sm font-semibold text-emerald-900 dark:text-emerald-200">{tr.auth.code_sent_title}</h2>
       <p id="sent-body" class="mt-1 text-sm text-emerald-800 dark:text-emerald-300" aria-live="polite"></p>
@@ -98,7 +104,7 @@ const tr = t(lang);
     <button type="button" id="back-btn" class="w-full text-xs text-zinc-600 dark:text-zinc-300 hover:text-zinc-700 dark:hover:text-zinc-300">
       ← {tr.auth.try_again}
     </button>
-    <p id="code-err" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+    <p id="code-err" class="hidden text-sm text-red-600 dark:text-red-400" role="alert"></p>
   </form>
 </div>
 
@@ -113,6 +119,17 @@ const tr = t(lang);
   } from '../lib/auth';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { safeReturnPath } from '../lib/safe-return-path';
+  import { signInFailure, type SignInFailure } from '../lib/sign-in-error';
+  import { errorCode } from '../lib/load-error';
+
+  // How many observations saved signed out wait in this browser.
+  void import('../lib/unsynced').then((m) => m.countGuestNotUploaded()).then((n) => {
+    const box = document.getElementById('signin-guest-waiting');
+    if (!box || !n) return;
+    const line = box.querySelector('[data-guest-count]');
+    if (line) line.textContent = n === 1 ? (box.dataset.one ?? '') : (box.dataset.many ?? '').replace('{n}', String(n));
+    box.classList.remove('hidden');
+  }).catch(() => { /* no local store here: nothing to say */ });
 
   // ?next= (e.g. from chat's "Sign in to attach…" link): where to land after
   // signing in. Validated here and again by /auth/callback/; anything else
@@ -154,6 +171,19 @@ const tr = t(lang);
 
   const isEs = document.documentElement.lang === 'es';
 
+  let errorMsgs: Partial<Record<SignInFailure, string>> = {};
+  try { errorMsgs = JSON.parse(document.getElementById('signin-root')?.dataset.errorMsgs ?? '{}'); } catch { /* keep empty */ }
+
+  // A sentence for the kind of failure; the error's own code goes to the console only.
+  function showFailure(el: HTMLElement | null, err: unknown, method: string) {
+    const kind = signInFailure(err);
+    window.posthog?.capture('sign_in_failed', { method, kind });
+    console.warn(`[rastrum] sign-in failed (${method}, ${errorCode(err)})`);
+    if (!el) return;
+    el.textContent = errorMsgs[kind] ?? errorMsgs.other ?? '';
+    el.classList.remove('hidden');
+  }
+
   // Show passkey button when WebAuthn is available
   if (passkeyBtn && passkeySupported()) {
     passkeyBtn.classList.remove('hidden');
@@ -170,11 +200,12 @@ const tr = t(lang);
     }
   }
 
+  // True whether or not the email carries a code (the template is the
+  // Supabase dashboard's, not this repo's). Text, not HTML: it holds what
+  // the person typed.
   function renderConfirmation(email: string) {
     if (!confirmBox || !sentBody) return;
-    const tplAttr = isEs ? 'data-template-es' : 'data-template-en';
-    const tpl = confirmBox.getAttribute(tplAttr) ?? '';
-    sentBody.innerHTML = tpl.replace('{email}', email);
+    sentBody.textContent = (confirmBox.dataset.sent ?? '').replace('{email}', () => email);
   }
 
   function startResendCooldown() {
@@ -211,8 +242,7 @@ const tr = t(lang);
     const { error } = await signInWithGoogle(nextPath);
     if (error) {
       googleBtn.disabled = false;
-      window.posthog?.capture('sign_in_failed', { method: 'google', error: error.message });
-      if (emailErr) { emailErr.textContent = error.message; emailErr.classList.remove('hidden'); }
+      showFailure(emailErr, error, 'google');
     }
   });
   githubBtn?.addEventListener('click', async () => {
@@ -221,8 +251,7 @@ const tr = t(lang);
     const { error } = await signInWithGitHub(nextPath);
     if (error) {
       githubBtn.disabled = false;
-      window.posthog?.capture('sign_in_failed', { method: 'github', error: error.message });
-      if (emailErr) { emailErr.textContent = error.message; emailErr.classList.remove('hidden'); }
+      showFailure(emailErr, error, 'github');
     }
   });
 
@@ -230,11 +259,10 @@ const tr = t(lang);
   passkeyBtn?.addEventListener('click', async () => {
     passkeyBtn.disabled = true;
     window.posthog?.capture('sign_in_initiated', { method: 'passkey' });
-    const result = await verifyPasskey();
+    const result = await verifyPasskey().catch((error: unknown) => ({ error }));
     if (result.error) {
       passkeyBtn.disabled = false;
-      window.posthog?.capture('sign_in_failed', { method: 'passkey', error: result.error.message });
-      if (emailErr) { emailErr.textContent = result.error.message; emailErr.classList.remove('hidden'); }
+      showFailure(emailErr, result.error, 'passkey');
       return;
     }
     window.posthog?.capture('sign_in_completed', { method: 'passkey' });
@@ -256,8 +284,7 @@ const tr = t(lang);
     if (error) {
       sendBtn.disabled = false;
       sendLabel.textContent = isEs ? 'Enviar código' : 'Send code';
-      window.posthog?.capture('sign_in_failed', { method: 'email_otp', error: error.message });
-      if (emailErr) { emailErr.textContent = error.message; emailErr.classList.remove('hidden'); }
+      showFailure(emailErr, error, 'email_otp');
       return;
     }
 
@@ -282,8 +309,7 @@ const tr = t(lang);
     resendLabel.textContent = originalLabel;
     if (error) {
       resendBtn.disabled = false;
-      window.posthog?.capture('sign_in_failed', { method: 'email_otp_resend', error: error.message });
-      if (codeErr) { codeErr.textContent = error.message; codeErr.classList.remove('hidden'); }
+      showFailure(codeErr, error, 'email_otp_resend');
       return;
     }
     renderConfirmation(pendingEmail);
@@ -307,8 +333,7 @@ const tr = t(lang);
     verifyBtn.disabled = false;
     verifyLabel.textContent = isEs ? 'Verificar' : 'Verify';
     if (error) {
-      window.posthog?.capture('sign_in_failed', { method: 'email_otp', error: error.message });
-      if (codeErr) { codeErr.textContent = error.message; codeErr.classList.remove('hidden'); }
+      showFailure(codeErr, error, 'email_otp');
       return;
     }
     // Analytics stay anonymous (privacy page): no identify().

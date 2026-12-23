@@ -64,7 +64,7 @@ Deno.test({ name: 'follow: a private profile is followed as pending', ...loose, 
   }
 } });
 
-for (const action of ['unfollow', 'accept', 'reject']) {
+for (const action of ['unfollow', 'accept', 'reject', 'remove']) {
   Deno.test({ name: `follow: \`${action}\` is never rate-limited, also when the count fails`, ...loose, fn: async () => {
     const s = stub({ 'HEAD /rest/v1/follows': failR });
     try {
@@ -91,5 +91,29 @@ Deno.test({ name: 'follow: a target that is not a user id is a 400, not a failed
     assertEquals((await res.json()).error, 'bad_target');
   } finally {
     s.restore();
+  }
+} });
+
+Deno.test({ name: 'follow: `remove` deletes only the follow of the caller by the follower named', ...loose, fn: async () => {
+  const real = globalThis.fetch;
+  const deletes: string[] = [];
+  globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (u.pathname === '/auth/v1/user') {
+      return new Response(JSON.stringify({ id: ME, aud: 'authenticated', role: 'authenticated' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if ((init?.method ?? 'GET') === 'DELETE') deletes.push(`${u.pathname}?${u.searchParams.toString()}`);
+    return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const res = await handler(new Request('http://localhost/', {
+      method: 'POST', headers: { authorization: 'Bearer user-jwt', 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'remove', follower_id: THEM }),
+    }));
+    assertEquals(res.status, 200);
+    await res.body?.cancel();
+    assertEquals(deletes, [`/rest/v1/follows?follower_id=eq.${THEM}&followee_id=eq.${ME}`]);
+  } finally {
+    globalThis.fetch = real;
   }
 } });
