@@ -2783,7 +2783,7 @@
       "delete_reauth_link": "Sign in again",
       "delete_mismatch": "That isn't your username.",
       "delete_no_username": "Choose a username in your profile first, then come back.",
-      "delete_last_admin": "You are the only admin. Give someone else the admin role (Console → Roles), then try again.",
+      "delete_last_admin": "You are the only permanent admin. Give someone else the admin role with no expiry date (Console → Roles), then try again.",
       "delete_rate_limited": "Too many tries. Wait a few minutes and try again.",
       "delete_failed": "Your account could not be deleted, and nothing was changed. Try again later.",
       "delete_unknown": "We could not confirm the deletion. Try again in a few minutes: if it went through, trying again finishes it.",

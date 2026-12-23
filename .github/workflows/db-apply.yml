@@ -175,8 +175,8 @@ jobs:
 
       - name: Backfill primary_taxon_id (idempotent — runs after every schema apply)
         # Resolves taxon_id on identifications that have scientific_name but no
-        # taxon_id, promotes sole identifications to is_primary, and backfills
-        # observations.primary_taxon_id. Safe to re-run (idempotent WHERE clauses).
+        # taxon_id, and backfills observations.primary_taxon_id. Never makes an
+        # identification primary. Safe to re-run (idempotent WHERE clauses).
         # This covers observations submitted before the sync_primary_identification
         # trigger gained the scientific_name fallback lookup.
         if: steps.changes.outputs.schema == 'true'
@@ -200,8 +200,7 @@ jobs:
       - name: Backfill place_id (idempotent — runs after every schema apply)
         # M-Loc-1: Assigns place_id to existing synced observations that have a
         # location but no place_id. Safe to re-run (idempotent WHERE clause).
-        # Only matches named places (place_type != 'h3_cell'); H3 fallback cells
-        # are created by the trigger on future INSERT/UPDATE.
+        # Same rule as the trigger (observation_place_for()).
         if: steps.changes.outputs.schema == 'true'
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}

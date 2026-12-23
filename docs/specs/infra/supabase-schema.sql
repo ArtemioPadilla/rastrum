@@ -165,6 +165,16 @@ DECLARE
   gen_username text;
   attempts int := 0;
 BEGIN
+  -- A sign-in rewrites the metadata. Whoever removed their name or photo
+  -- must not get it back: the name comes from the provider only at sign-up,
+  -- the photo only the first time a provider sends one.
+  IF TG_OP = 'UPDATE' THEN
+    picked_name := NULL;
+    IF COALESCE(OLD.raw_user_meta_data->>'avatar_url', OLD.raw_user_meta_data->>'picture') IS NOT NULL THEN
+      picked_avatar := NULL;
+    END IF;
+  END IF;
+
   -- Generate a unique <adjective>_<species>_<3digits> username
   -- Format matches users_username_check: ^[a-zA-Z0-9_]{3,30}$
   LOOP
@@ -201,32 +211,18 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- Also fire on raw_user_meta_data updates so existing users who re-auth
--- pick up an avatar they didn't have before. Same COALESCE guard so the
--- user's own custom avatar wins.
+-- Also fire on raw_user_meta_data updates so someone who links a provider
+-- later picks up the photo it sends. Their own photo wins, and one they
+-- removed stays removed (tests/sql/sign-in-keeps-profile.sql).
 DROP TRIGGER IF EXISTS on_auth_user_updated ON auth.users;
 CREATE TRIGGER on_auth_user_updated
   AFTER UPDATE OF raw_user_meta_data ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- One-shot backfill for users who signed up before this trigger existed:
--- copy any avatar / name in auth.users.raw_user_meta_data into
--- public.users where the public row's value is still NULL.
-UPDATE public.users u
-SET avatar_url = COALESCE(
-      au.raw_user_meta_data->>'avatar_url',
-      au.raw_user_meta_data->>'picture'
-    ),
-    display_name = COALESCE(
-      u.display_name,
-      au.raw_user_meta_data->>'full_name',
-      au.raw_user_meta_data->>'name',
-      au.raw_user_meta_data->>'user_name',
-      NULLIF(split_part(au.email, '@', 1), '')
-    )
-FROM auth.users au
-WHERE au.id = u.id
-  AND (u.avatar_url IS NULL OR u.display_name IS NULL);
+-- Accounts older than this trigger got their avatar and name copied once, in
+-- 2026. That copy is not repeated here: this file runs again on every deploy,
+-- and a name or photo someone cleared must stay cleared
+-- (tests/sql/replay-keeps-data.sh).
 
 -- ============================================================
 -- TAXA
@@ -3267,17 +3263,16 @@ ALTER TABLE public.users
 CREATE INDEX IF NOT EXISTS idx_users_profile_privacy
   ON public.users USING gin (profile_privacy jsonb_path_ops);
 
--- One-shot backfill of profile facet from the legacy boolean. The
--- WHERE guard makes this idempotent — only rows whose facet still
--- disagrees with the boolean are touched.
+-- The profile facet from the legacy boolean, only where the matrix has none.
+-- A facet that is set is the member's own choice and is never rewritten: this
+-- file runs again on every deploy (tests/sql/replay-keeps-data.sh).
 UPDATE public.users
 SET profile_privacy = jsonb_set(
   profile_privacy,
   '{profile}',
   CASE WHEN profile_public THEN '"public"'::jsonb ELSE '"signed_in"'::jsonb END
 )
-WHERE profile_privacy ->> 'profile' IS DISTINCT FROM
-      CASE WHEN profile_public THEN 'public' ELSE 'signed_in' END;
+WHERE NOT profile_privacy ? 'profile';
 
 -- The private profiles, for profile_closed_to(): a few rows, read once per query.
 CREATE INDEX IF NOT EXISTS idx_users_private_profile
@@ -3978,10 +3973,9 @@ COMMENT ON COLUMN public.observations.establishment_means IS
   'cultivated=planted/cultivated plant or managed population; '
   'captive=domestic animal, zoo, aquarium; uncertain=observer not sure.';
 
--- Backfill existing rows (all pre-existing observations assumed wild —
--- the only reasonable default for a biodiversity app in the field).
-UPDATE public.observations SET establishment_means = 'wild'
-  WHERE establishment_means IS DISTINCT FROM 'wild';
+-- Rows older than the column got 'wild' from its default when it was added.
+-- Never set it here: 'cultivated', 'captive' and 'uncertain' are what the
+-- observer said, and this file runs again on every deploy.
 
 -- Index for diversity queries filtering by establishment_means = 'wild'.
 CREATE INDEX IF NOT EXISTS idx_obs_establishment_means
@@ -5873,19 +5867,13 @@ GRANT SELECT ON public.community_observers_with_centroid TO authenticated;
 -- Goal: by default, users see all members on /community/observers/.
 --   A) New users default to profile_public=true (was false from M08).
 --   B) M28 views drop the profile_public requirement (above).
---   C) Backfill existing profile_public=false users to true so they
---      appear immediately. Users who explicitly want privacy can flip
---      profile_public=false (hides /u/ profile page) AND/OR
---      hide_from_leaderboards=true (hides M28 card specifically).
---
--- Idempotent: ALTER COLUMN DEFAULT is no-op on second run; the UPDATE
--- only touches rows that haven't already been backfilled.
+--   C) Existing profile_public=false users were set to true once, on
+--      2026-04-30. Not repeated here: this file runs again on every deploy,
+--      and profile_public=false (hides the /u/ profile page) is now a
+--      member's own choice, like hide_from_leaderboards=true (hides the M28
+--      card).
 -- =====================================================================
 ALTER TABLE public.users ALTER COLUMN profile_public SET DEFAULT true;
-
-UPDATE public.users
-   SET profile_public = true
- WHERE profile_public = false;
 
 -- =====================================================================
 -- Module 26 v1.1 — observation_reaction_summary (2026-04-29)
@@ -7122,6 +7110,89 @@ GRANT EXECUTE ON FUNCTION public.compute_admin_health_digest() TO service_role;
 -- so has_role() checks expiry from its first definition. A daily cron
 -- (auto-revoke-expired-roles-daily) runs auto_revoke_expired_roles() to
 -- soft-revoke any role rows past expiry and write an admin_audit row.
+
+-- The admin roster changes one at a time: anything that can remove the
+-- last admin (revoking the role, deleting the account) takes this lock
+-- first and then checks for another admin, so two such changes at the same
+-- moment cannot both pass the check. An expiring grant needs neither: it
+-- stops counting at expires_at by itself (has_role, the admin function), so
+-- auto_revoke_expired_roles only records what has already happened.
+CREATE OR REPLACE FUNCTION public.lock_admin_roster()
+RETURNS void LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('delete_account:last_admin'));
+END $$;
+REVOKE ALL ON FUNCTION public.lock_admin_roster() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.lock_admin_roster() TO service_role;
+
+-- Whether a person other than p_user (and the former-member account) holds
+-- admin without an expiry. An expiring grant does not count: it stops on
+-- its own, so leaning on it would leave no admin when it does. The one rule
+-- for revoking the role, deleting the account and granting an expiring
+-- admin role.
+CREATE OR REPLACE FUNCTION public.other_admin_exists(p_user uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  RETURN EXISTS (
+    SELECT 1 FROM public.user_roles ur
+     WHERE ur.role = 'admin' AND ur.user_id <> p_user AND ur.user_id <> public.former_member_id()
+       AND ur.revoked_at IS NULL AND ur.expires_at IS NULL);
+END $$;
+REVOKE ALL ON FUNCTION public.other_admin_exists(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.other_admin_exists(uuid) TO service_role;
+
+-- role.revoke (admin Edge Function): revoke an active role, refusing the
+-- last permanent admin's ('last_admin'). True when a role was revoked. Service role
+-- only.
+CREATE OR REPLACE FUNCTION public.revoke_role(p_user uuid, p_role text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF p_role = 'admin' THEN
+    PERFORM public.lock_admin_roster();
+    IF EXISTS (SELECT 1 FROM public.user_roles
+                WHERE user_id = p_user AND role = 'admin' AND revoked_at IS NULL)
+       AND NOT public.other_admin_exists(p_user) THEN
+      RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  UPDATE public.user_roles SET revoked_at = now()
+   WHERE user_id = p_user AND role::text = p_role AND revoked_at IS NULL;
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.revoke_role(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.revoke_role(uuid, text) TO service_role;
+
+-- role.grant (admin Edge Function): grant or extend a role in one step.
+-- An admin grant with an expiry is refused ('last_admin') unless another
+-- person holds admin with none: an expiring grant stops counting at
+-- expires_at by itself, so that is the moment the last admin would be lost.
+-- A first permanent grant, and an expiring grant while another permanent
+-- admin exists, go through. A re-grant clears revoked_at and keeps the
+-- original granted_at / granted_by. Service role only.
+CREATE OR REPLACE FUNCTION public.grant_role(p_user uuid, p_role text, p_expires_at timestamptz, p_granted_by uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF p_role = 'admin' THEN
+    PERFORM public.lock_admin_roster();
+    IF p_expires_at IS NOT NULL AND NOT public.other_admin_exists(p_user) THEN
+      RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by, expires_at)
+  VALUES (p_user, p_role::public.user_role, now(), p_granted_by, p_expires_at)
+  ON CONFLICT (user_id, role) DO UPDATE
+    SET expires_at = EXCLUDED.expires_at, revoked_at = NULL, auto_revoke_reason = NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.grant_role(uuid, text, timestamptz, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.grant_role(uuid, text, timestamptz, uuid) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.auto_revoke_expired_roles()
 RETURNS int
@@ -23003,13 +23074,9 @@ BEGIN
   -- The last admin stays until someone else is one. Admins leaving at the
   -- same time take turns (the lock), so the second sees the first gone.
   IF public.has_role(p_user_id, 'admin') THEN
-    PERFORM pg_advisory_xact_lock(hashtext('delete_account:last_admin'));
+    PERFORM public.lock_admin_roster();
   END IF;
-  IF public.has_role(p_user_id, 'admin') AND NOT EXISTS (
-    SELECT 1 FROM public.user_roles ur
-     WHERE ur.role = 'admin' AND ur.user_id <> p_user_id AND ur.user_id <> fm
-       AND ur.revoked_at IS NULL AND (ur.expires_at IS NULL OR ur.expires_at > now())
-  ) THEN
+  IF public.has_role(p_user_id, 'admin') AND NOT public.other_admin_exists(p_user_id) THEN
     RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
   END IF;
 

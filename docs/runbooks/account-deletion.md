@@ -39,9 +39,17 @@ their observations; everything else of theirs is removed.
    drain without asking for a fresh sign-in: it cannot delete anything more.
 7. The page signs out and clears the offline outbox and `rastrum.*` storage.
 
-The last admin is refused (`last_admin`) until someone else holds the role.
-Admins leaving at the same time take turns on an advisory lock, so the second
-sees the first gone and is refused.
+The last admin is refused (`last_admin`) until someone else holds the role
+without an expiry date (an expiring grant stops on its own, so it does not
+count).
+Admins leaving at the same time take turns on an advisory lock
+(`lock_admin_roster`), so the second sees the first gone and is refused.
+Revoking the admin role (console, `revoke_role`) takes the same lock and
+refuses the last admin the same way (409, "give another person the admin
+role first"). An expiring grant stops counting at its `expires_at` by
+itself, and the expiry job only records that; so granting the role
+(`grant_role`, the same lock) refuses an admin grant with an expiry unless
+another person holds admin without one.
 
 **Whose objects.** A key goes to the queue only from the person's own folders,
 `avatars/<their id>/` and `observations/<their id or one of their
@@ -109,10 +117,6 @@ Anything left unreferenced in their R2 folders is removed by
 - **Display names are not unique.** A display name is replaced only in a
   record already tied to the person; the same name in any other record is
   someone else's and stays.
-- **Revoking an admin role while the last other admin deletes their
-  account** at the same moment (or the expiry job firing then) does not take
-  the deletion's lock, and could leave no admin. Follow-up: the revoke and
-  the expiry job go through the same lock and refuse the last admin.
 - **Usernames are unique only in exact case** (ana and Ana can both exist);
   matching follows that. A unique index on the lower-case name is a later
   change, after counting existing pairs.
