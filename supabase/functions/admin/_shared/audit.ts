@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 export type AuditOp =
   | 'role_grant' | 'role_revoke'
-  | 'user.merge'
+  | 'user.merge' // retired action: kept so its old audit rows still type-check
   | 'user_ban' | 'user_unban' | 'user_delete'
   | 'observation_hide' | 'observation_unhide'
   | 'observation_obscure' | 'observation_force_unobscure'
