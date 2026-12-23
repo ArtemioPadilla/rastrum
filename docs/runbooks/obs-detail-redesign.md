@@ -7,7 +7,7 @@
 ## Architecture
 
 - `src/components/MapPicker.astro` (PR1 #91) — reusable two-mode component
-  (`mode='view'|'edit'`) consumed by `ObservationForm.astro` (edit), the
+  (`mode='view'|'edit'`) consumed by the
   share-obs viewer (view; PR3), and the Location tab (edit; PR5). Per-instance
   HTML IDs (`-${pickerId}` suffix) so multiple instances coexist on one page.
 - `src/components/PhotoGallery.astro` (PR3 #103) — hero + thumbnail strip +
@@ -41,7 +41,7 @@
   On 1.6 Mbps, 150 ms and a 4× slower CPU, the main photo went from 3.7–4.0 s
   to 1.4–1.6 s (2026-12-22).
 - `src/lib/observation-enums.ts` (PR2 #98) — single source of truth for
-  `HABITATS` / `WEATHERS` / `ESTABLISHMENT_MEANS` consumed by `ObservationForm`
+  `HABITATS` / `WEATHERS` / `ESTABLISHMENT_MEANS` consumed by `ObserveView2`
   (create) and `ObsManagePanel.Details` (PR4). `labelFor()` accessor pulls
   bilingual labels from the i18n tree without inline `Record<…>` casts.
 

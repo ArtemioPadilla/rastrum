@@ -4,8 +4,8 @@
  * Provides types, file triage, graph construction, and IndexedDB persistence
  * for the Drop & Discover observation pipeline. All processing is client-side.
  *
- * The engine is intentionally separate from UI rendering so that
- * ObserveView2 (full) and QuickObserveSheet (quick) can share the same logic.
+ * The engine is intentionally separate from UI rendering (ObserveView2 and
+ * PipelineStepper).
  */
 
 // ── Types ──────────────────────────────────────────────────────────────────

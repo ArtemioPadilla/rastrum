@@ -2,8 +2,8 @@
  * State derivation for identifier plugin cards on the AI settings tab.
  *
  * Single source of truth for "what is the card showing right now?". The
- * UI (paintRegistry) and the cascade gates (ObservationForm /
- * ObserveView2) both call deriveCardState so the visual state on the
+ * UI (paintRegistry) and the cascade gates (ObserveView2) both call
+ * deriveCardState so the visual state on the
  * settings tab cannot drift from the runtime gating decision.
  *
  * Also owns the one-shot localStorage migration that retires the

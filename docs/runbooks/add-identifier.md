@@ -85,7 +85,7 @@ to finish before you start typing — it's only ~150 lines.
 
 The `id` is a hard contract: it appears in
 `identifications.source`, in `force_provider`, in i18n labels for the
-profile/edit "Configure" disclosure, in `pluginIdToObservationSource()`.
+profile/edit "Configure" disclosure.
 Renaming it later is painful. Pick something stable on day one.
 
 ---
@@ -115,7 +115,7 @@ That's by design — silently overriding a built-in is a foot-gun.
 ## 4. If your plugin needs hosted weights
 
 This is where most of the operational work lives. BirdNET's ONNX file
-is ~50 MB; SpeciesNet is ~5 GB. Either way you do **not** ship them in
+is ~50 MB; a large vision model can be several GB. Either way you do **not** ship them in
 the static bundle — you serve from R2 and let the user download once.
 
 ### 4a. Add a step to `.github/workflows/bundle-models.yml`

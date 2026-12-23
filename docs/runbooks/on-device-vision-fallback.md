@@ -39,7 +39,6 @@ The opt-in lives in **`isAvailable()`** of each plugin (single source of truth).
 |---|---|
 | `/observe` capability banner | Two separate ✅/❌ rows: "Phi Vision (local)" and "Gemma 4 (local)". Each green when the model is cached AND the opt-in is set. |
 | `/observe` ID pipeline | Both runners conditionally added to `runners` map in parallel; whichever returns a confident answer first wins via `runParallelIdentify`. |
-| `/observe` form | Same — `ObservationForm.astro` adds both runners conditionally. |
 | `/chat` model picker (PR #644) | Explicit chips for Phi and Gemma. Selecting either forces only that model to run. |
 | `/chat` "Compare all" | Fans out to every photo-capable plugin — if both are opted in and cached, both appear in the comparison cards. |
 
