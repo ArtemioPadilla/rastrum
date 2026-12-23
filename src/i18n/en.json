@@ -446,7 +446,11 @@
     "download_cancelled": "Download cancelled.",
     "download_no_webgpu": "This browser can't run on-device AI (it needs WebGPU).",
     "download_no_storage": "This browser can't keep downloads for offline use.",
-    "download_unavailable": "This download isn't available yet."
+    "download_unavailable": "This download isn't available yet.",
+    "account_menu": "Account menu",
+    "breadcrumb": "Breadcrumb",
+    "tour_language": "Tour language",
+    "tour_progress": "Tour progress"
   },
   "offline": {
     "banner": {

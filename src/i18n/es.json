@@ -446,7 +446,11 @@
     "download_cancelled": "Descarga cancelada.",
     "download_no_webgpu": "Este navegador no puede usar IA en el dispositivo (necesita WebGPU).",
     "download_no_storage": "Este navegador no puede guardar descargas para usarlas sin conexión.",
-    "download_unavailable": "Esta descarga aún no está disponible."
+    "download_unavailable": "Esta descarga aún no está disponible.",
+    "account_menu": "Menú de la cuenta",
+    "breadcrumb": "Ruta de navegación",
+    "tour_language": "Idioma del recorrido",
+    "tour_progress": "Progreso del recorrido"
   },
   "offline": {
     "banner": {
