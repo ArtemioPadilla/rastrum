@@ -44,8 +44,24 @@ is_rerun_safe() {
   grep -Fxq -- "$1" <<<"$RERUN_SAFE"
 }
 
+# A read that decides whether to alert is tried up to four times: one bad
+# answer from the API must not leave a failure unreported until the next
+# reconcile. Writes are not repeated (a second POST could open a second issue).
+gh_read() {
+  local out delay
+  for delay in ${GH_READ_DELAYS:-2 5 10} last; do
+    if out=$(gh api "$@"); then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    [ "$delay" = last ] || sleep "$delay"
+  done
+  echo "::error::GitHub API read failed after every retry" >&2
+  return 1
+}
+
 open_issue_for() {
-  gh api "repos/$REPO/issues?labels=ops-alert&state=open&per_page=100" \
+  gh_read "repos/$REPO/issues?labels=ops-alert&state=open&per_page=100" \
     | jq -r --arg t "ops-alert: $1" '.[] | select(.title == $t) | .number' | head -n1
 }
 
@@ -114,7 +130,7 @@ event() {
   if [ -n "$note" ]; then left="Not deployed: $note"; fi
 
   if [ -n "$existing" ]; then
-    count=$(gh api "repos/$REPO/issues/$existing" --jq '.comments')
+    count=$(gh_read "repos/$REPO/issues/$existing" --jq '.comments')
     gh api -X POST "repos/$REPO/issues/$existing/comments" \
       -f body="Still failing (\`$CONCLUSION\`, trigger \`${RUN_EVENT:-?}\`, ${HEAD_SHA:0:7}): [run]($RUN_URL). Consecutive failure #$((count + 2)).${left:+ $left.}" >/dev/null
     echo "commented on #$existing"
@@ -125,7 +141,7 @@ event() {
 
 reconcile() {
   local workflows names=() name id latest conclusion url run_event sha existing line note
-  workflows=$(gh api "repos/$REPO/actions/workflows?per_page=100")
+  workflows=$(gh_read "repos/$REPO/actions/workflows?per_page=100")
   while IFS= read -r line; do
     [ -n "$line" ] && names+=("$line")
   done < <(watched_workflows)
@@ -143,7 +159,7 @@ reconcile() {
     # The newest non-PR run on main decides. Still running (or being
     # re-run) → skip; too fresh → the event path owns it; cancelled or
     # skipped → look one further back.
-    latest=$(gh api "repos/$REPO/actions/workflows/$id/runs?branch=main&per_page=20" \
+    latest=$(gh_read "repos/$REPO/actions/workflows/$id/runs?branch=main&per_page=20" \
       | jq -c --argjson minage "$RECONCILE_MIN_AGE_S" '
           [.workflow_runs[] | select(.event != "pull_request")] as $r
           | if ($r | length) == 0 or $r[0].status != "completed" then empty
