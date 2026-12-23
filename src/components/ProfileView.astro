@@ -734,6 +734,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { formatDelta, escAttr } from '../lib/karma';
   import { logLoadFailure } from '../lib/load-error';
 
@@ -748,7 +749,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     if (!user) return;
 
     const [{ data: u, error: uErr }, { data: events, error: evErr }, { data: expertise, error: exErr }] = await Promise.all([
-      supabase.from('users').select('karma_total').eq('id', user.id).maybeSingle(),
+      memberProfileResult(user.id),
       supabase.from('karma_events')
         .select('delta, created_at')
         .eq('user_id', user.id)

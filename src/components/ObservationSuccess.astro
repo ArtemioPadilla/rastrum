@@ -111,6 +111,7 @@ const isEs = lang === 'es';
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { nextMilestone } from '../lib/milestones';
 
   interface SuccessPayload {
@@ -151,12 +152,8 @@ const isEs = lang === 'es';
       const [firstInSector, obsCountData] = await Promise.allSettled([
         // is_first_in_sector — honest claim; returns false when sector < 50 obs
         supabase.rpc('is_first_in_sector', { p_obs_id: payload.obsId }),
-        // observation_count from users table (populated by community-discovery cron)
-        supabase
-          .from('users')
-          .select('observation_count')
-          .eq('id', user.id)
-          .single(),
+        // observation_count (populated by the community-discovery cron)
+        memberProfileResult(user.id),
       ]);
 
       // First-in-sector badge (only when truthfully true)

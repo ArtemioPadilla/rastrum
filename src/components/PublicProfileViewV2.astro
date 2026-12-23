@@ -271,6 +271,7 @@ const sponsoringI18n = {
   import { showToast } from '../lib/toast';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { openConfirmDialog } from '../lib/confirm-dialog';
+  import { memberProfile, type MemberProfile } from '../lib/member-profile';
   import { tierForKarma } from '../lib/karma-frame';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
 
@@ -350,19 +351,32 @@ const sponsoringI18n = {
       });
     };
 
-    const { data: profile, error: profileErr } = await supabase
+    const { data: row, error: profileErr } = await supabase
       .from('users')
-      .select(`id, username, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
+      .select('id, username, avatar_url, credentialed_researcher')
       .eq('username', username)
-      .maybeSingle<PublicUser>();
+      .maybeSingle<Pick<PublicUser, 'id' | 'username' | 'avatar_url' | 'credentialed_researcher'>>();
     if (profileErr) { failed('profile', profileErr); return; }
-    hideLoadError(loadErrEl);
 
-    if (!profile) {
+    if (!row) {
+      hideLoadError(loadErrEl);
       hide(root.querySelector('[data-pp-loading]'));
       show(root.querySelector('[data-pp-not-found]'));
       return;
     }
+    // Bio, region, counts: member_profiles() blanks them for a closed profile.
+    let fields: MemberProfile | null;
+    try { fields = await memberProfile(row.id); } catch (err) { failed('profile', err); return; }
+    hideLoadError(loadErrEl);
+    const profile: PublicUser = {
+      ...row,
+      bio: fields?.bio ?? null,
+      region_primary: fields?.region_primary ?? null,
+      joined_at: fields?.joined_at ?? null,
+      karma_total: fields?.karma_total ?? null,
+      follower_count: fields?.follower_count ?? null,
+      following_count: fields?.following_count ?? null,
+    };
 
     const isOwner = viewer?.id === profile.id;
 

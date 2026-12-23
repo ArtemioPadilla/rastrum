@@ -212,6 +212,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { SUPABASE_AUTH_STORAGE_KEY } from '../lib/auth';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import {
@@ -305,11 +306,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
     userId: string,
   ): Promise<string | null> {
     try {
-      const { data, error } = await supabase
-        .from('users')
-        .select('country_code')
-        .eq('id', userId)
-        .maybeSingle<{ country_code: string | null }>();
+      const { data, error } = await memberProfileResult(userId);
       // Peer-norm bars are extras: without the country they use no region.
       if (error) return null;
       const v = (data?.country_code ?? '').trim().toUpperCase();

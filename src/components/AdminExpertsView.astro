@@ -97,7 +97,6 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 </div>
 
 <script>
-  import { withMemberNames } from '../lib/member-name';
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
   import { adminClient } from '../lib/admin-client';
 
@@ -233,13 +232,13 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     }
 
     const userIds = Array.from(new Set(rows.map(r => r.user_id)));
-    const { data: profiles } = await supabase
-      .from('users')
-      .select('id, username, is_expert, expert_taxa')
-      .in('id', userIds);
+    const { memberProfiles } = await import('../lib/member-profile');
+    // Without the profiles the rows still list, by id.
+    const profiles = await memberProfiles(userIds).catch(() => new Map());
     const byId = new Map<string, UserLite>();
-    const named = await withMemberNames((profiles ?? []) as UserLite[], (p) => p.id, (p, n) => { p.display_name = n; });
-    named.forEach((p) => byId.set(p.id, p));
+    for (const p of profiles.values()) {
+      byId.set(p.id, { id: p.id, username: p.username, display_name: p.display_name, is_expert: p.is_expert, expert_taxa: p.expert_taxa });
+    }
 
     tbody.innerHTML = rows.map((r: AppRow) => rowHtml(r, byId.get(r.user_id))).join('');
     hide('admin-loading');

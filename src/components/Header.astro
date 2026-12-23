@@ -333,7 +333,7 @@ const docColumns = [
   import { signOut, SUPABASE_AUTH_STORAGE_KEY, HEADER_AVATAR_CACHE_KEY, HEADER_AVATAR_NAME_KEY } from '../lib/auth';
   import { getUserRoles } from '../lib/user-roles';
   import type { UserProfile } from '../lib/types';
-  import { memberNames } from '../lib/member-name';
+  import { memberProfile } from '../lib/member-profile';
   import { tierForKarma } from '../lib/karma-frame';
 
   const signInLink = document.getElementById('sign-in-link');
@@ -387,22 +387,17 @@ const docColumns = [
       }
     }
     try {
-      const supabase = getSupabase();
+      getSupabase();
       const userId = sessionUser?.id;
       if (!userId) return;
       // The name comes from member_name() (a member always gets their own),
       // not from the table. No profile row yet: the email stands in.
-      const [{ data: profile, error: profileError }, names] = await Promise.all([
-        supabase
-          .from('users')
-          .select('username,avatar_url,karma_total')
-          .eq('id', userId)
-          .maybeSingle<Pick<UserProfile,'username'|'avatar_url'> & { karma_total?: number | null }>(),
-        memberNames([userId]),
-      ]);
-      // Without the profile the avatar falls back to the initials.
-      if (profileError) console.warn('[rastrum] header profile failed to load');
-      const name = names.get(userId) || profile?.username || sessionUser?.email?.split('@')[0] || '?';
+      const profile = await memberProfile(userId).catch(() => {
+        // Without the profile the avatar falls back to the initials.
+        console.warn('[rastrum] header profile failed to load');
+        return null;
+      });
+      const name = profile?.display_name || profile?.username || sessionUser?.email?.split('@')[0] || '?';
       const finalSrc = profile?.avatar_url || avatarImg.src || initialsAvatar(name);
       avatarImg.src = finalSrc;
       avatarImg.alt = name;
