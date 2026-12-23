@@ -145,6 +145,14 @@ describe('todayKey / daily state', () => {
     recordShown('dato_curioso');
     expect(dailyCapReached()).toBe(true);
   });
+
+  it("the cap follows the member's own day, as the server counts it", () => {
+    // A surprise on the member's 21st: still capped on their 21st, even when
+    // the device's date (or UTC) has already moved to the 22nd.
+    recordShown('dato_curioso', '2026-12-21');
+    expect(dailyCapReached('2026-12-21')).toBe(true);
+    expect(dailyCapReached('2026-12-22')).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------

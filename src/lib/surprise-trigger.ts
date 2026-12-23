@@ -17,10 +17,12 @@ import {
   pickSurprise,
   dailyCapReached,
   recordShown,
+  todayKey,
   type PickInputs,
   type SurpriseCandidate,
 } from './surprises';
 import { resolveFact } from './surprise-facts';
+import { loadMyLocalDay } from './local-day';
 
 const SURPRISE_SHOW_EVENT = 'rastrum:surprise-show';
 
@@ -188,8 +190,11 @@ function emitShow(candidate: SurpriseCandidate): void {
 export async function maybeShowSurpriseAfterSync(observationId: string): Promise<void> {
   if (typeof window === 'undefined') return;
 
-  // Cheapest gate first: client-side daily cap.
-  if (dailyCapReached()) return;
+  // Cheapest gate first: client-side daily cap, keyed by the member's own
+  // day (the server's cap counts the same day), else the device's.
+  let day = todayKey();
+  try { day = (await loadMyLocalDay(getSupabase())) ?? day; } catch { /* no client: the device's day */ }
+  if (dailyCapReached(day)) return;
 
   const prefs = await fetchUserPrefs();
   if (!prefs || !prefs.surprises_opt_in) return;
@@ -221,7 +226,7 @@ export async function maybeShowSurpriseAfterSync(observationId: string): Promise
   const stored = await recordRemote(observationId, candidate);
   if (!stored) return;
 
-  recordShown(candidate.kind);
+  recordShown(candidate.kind, day);
   emitShow(candidate);
 }
 

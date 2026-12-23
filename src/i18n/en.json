@@ -914,10 +914,10 @@
       "no_attempts": "No identification attempts yet."
     },
     "active_banner": {
-      "today_n": "Today {count} people are observing in {region} · join in",
-      "today_one": "Today 1 person is observing in {region} · join in",
-      "empty": "No observations in {region} yet today — open the season",
-      "aria_label": "Active observers today",
+      "today_n": "In the last 24 hours, {count} people observed in {region} · join in",
+      "today_one": "In the last 24 hours, 1 person observed in {region} · join in",
+      "empty": "No observations in {region} in the last 24 hours — open the season",
+      "aria_label": "Active observers in the last 24 hours",
       "cta_join": "Join in",
       "cta_open": "Open the season"
     },
@@ -2214,7 +2214,7 @@
   },
   "surprises": {
     "section_title": "Field surprises",
-    "section_hint": "Occasionally show a card after a synced observation: a fact, a rare-species call-out, or how many other observers were active today. Off by default. Capped at 1 per day. Rules are public.",
+    "section_hint": "Occasionally show a card after a synced observation: a fact, a rare-species call-out, or how many other observers were active in the last 24 hours. Off by default. Capped at 1 per day. Rules are public.",
     "toggle_label": "Enable field surprises",
     "toggle_off_status": "Off — no surprises will be shown.",
     "toggle_on_status": "On — at most one surprise per day.",
@@ -2226,7 +2226,7 @@
     "kinds": {
       "dato_curioso_title": "Did you know?",
       "rarito_title": "Rare find!",
-      "comunidad_activa_hoy_title": "Community active today"
+      "comunidad_activa_hoy_title": "Community active in the last 24 hours"
     }
   },
   "docs": {

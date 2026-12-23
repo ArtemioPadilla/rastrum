@@ -28,3 +28,28 @@ export function daysBetween(from: string, to: string): number | null {
 export function deviceTimeZone(): string {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
 }
+
+export interface DayCount { bucket_date: string; daily_count: number }
+
+/** The signed-in member's observations per day of their own, the last `days` days (my_calendar_buckets). */
+export async function loadMyDayCounts(c: SupabaseClient, days: number): Promise<DayCount[] | null> {
+  try {
+    const { data, error } = await c.rpc('my_calendar_buckets', { p_days: days });
+    if (error || !Array.isArray(data)) return null;
+    return (data as DayCount[]).filter((r) => ISO_DAY.test(r.bucket_date) && Number.isFinite(r.daily_count));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the member observed on `day`; null when either was unknown. */
+export function observedOn(counts: DayCount[] | null, day: string | null): boolean | null {
+  if (!counts || !day) return null;
+  return counts.some((r) => r.bucket_date === day && r.daily_count > 0);
+}
+
+/** Whether the member has observed today, their own day; null when unknown. */
+export async function observedOnMyDay(c: SupabaseClient): Promise<boolean | null> {
+  const [day, counts] = await Promise.all([loadMyLocalDay(c), loadMyDayCounts(c, 2)]);
+  return observedOn(counts, day);
+}

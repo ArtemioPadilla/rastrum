@@ -52,13 +52,14 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
 <script>
   import { getCachedUser, getSupabase } from '../../lib/supabase';
   import { buildCalendarGrid, type CalendarBucket } from '../../lib/profile-widgets';
+  import { loadMyDayCounts, loadMyLocalDay } from '../../lib/local-day';
 
   const widgets = document.querySelectorAll<HTMLElement>('[data-widget="calendar-heatmap"]');
 
   const PALETTE = ['#e4e4e7', '#bbf7d0', '#86efac', '#22c55e', '#15803d'];
 
-  function render(svg: SVGSVGElement, buckets: CalendarBucket[]) {
-    const cells = buildCalendarGrid(buckets);
+  function render(svg: SVGSVGElement, buckets: CalendarBucket[], endDay: string | null) {
+    const cells = buildCalendarGrid(buckets, endDay ? new Date(`${endDay}T00:00:00Z`) : new Date());
     const CELL = 12;
     const GAP = 2;
     let html = '';
@@ -76,24 +77,33 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
     if (!svg) return;
     let supabase;
     try { supabase = getSupabase(); } catch { return; }
-    let userId = el.dataset.targetUserId ?? null;
-    if (!userId) {
+    let rows: CalendarBucket[];
+    let endDay: string | null = null;
+    const targetId = el.dataset.targetUserId ?? null;
+    if (!targetId) {
+      // The member's own heatmap: days of their own (their zone, else solar
+      // time where they observed), ending on their today.
       const user = await getCachedUser();
       if (!user) return;
-      userId = user.id;
+      const [counts, today] = await Promise.all([loadMyDayCounts(supabase, 365), loadMyLocalDay(supabase)]);
+      if (!counts) return;
+      rows = counts;
+      endDay = today;
+    } else {
+      // Someone else's: UTC days, which say nothing about where they are.
+      const { data, error } = await supabase
+        .from('profile_calendar_buckets')
+        .select('bucket_date, daily_count')
+        .eq('user_id', targetId);
+      if (error) return;
+      rows = (data ?? []) as CalendarBucket[];
     }
-    const { data, error } = await supabase
-      .from('profile_calendar_buckets')
-      .select('bucket_date, daily_count')
-      .eq('user_id', userId);
-    if (error) return;
-    const rows = (data ?? []) as CalendarBucket[];
     if (!rows.length) {
       empty?.classList.remove('hidden');
       svg.classList.add('hidden');
       return;
     }
-    render(svg, rows);
+    render(svg, rows, endDay);
   }
 
   widgets.forEach(hydrate);
