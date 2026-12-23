@@ -490,7 +490,8 @@ const tabs = [
           } catch { /* mediaBlobs missing — render without thumbnail */ }
           all.push({
             id: rec.id,
-            observed_at: rec.created_at,
+            // The photo's date (or the person's), else when it was saved.
+            observed_at: rec.data?.observedAt || rec.created_at,
             sync_status: status,
             state_province: null,
             identifications: rec.data.identification?.scientificName

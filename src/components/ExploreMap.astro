@@ -335,7 +335,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
         const loc = rec.data?.location;
         if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) continue;
         if (loc.lat === 0 && loc.lng === 0) continue;
-        const ts = rec.data?.createdAt;
+        const ts = rec.data ? (rec.data.observedAt || rec.data.createdAt) : undefined;
         const observedMonth = ts ? new Date(ts).getUTCMonth() : null;
         features.push({
           type: 'Feature',

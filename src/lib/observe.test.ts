@@ -43,6 +43,17 @@ describe('buildObservation', () => {
     expect(on.reviewRequested).toBe(true);
   });
 
+  it('keeps the photo date apart from when it was saved, and leaves it out when there is none', () => {
+    const dated = buildObservation({ observerRef: userRef, media: baseMedia, location: baseLoc, observedAt: '2026-12-03T13:15:00.000Z' });
+    expect(dated.observedAt).toBe('2026-12-03T13:15:00.000Z');
+    expect(dated.createdAt).not.toBe(dated.observedAt);
+    const none = buildObservation({ observerRef: userRef, media: baseMedia, location: baseLoc, observedAt: null });
+    expect('observedAt' in none).toBe(false);
+    expect('observedAtPending' in none).toBe(false);
+    const later = buildObservation({ observerRef: userRef, media: baseMedia, location: baseLoc, observedAtPending: true });
+    expect(later.observedAtPending).toBe(true);
+  });
+
   it('respects an explicit id and createdAt', () => {
     const obs = buildObservation({
       id: 'fixed-id',

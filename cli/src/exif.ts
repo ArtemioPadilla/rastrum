@@ -1,6 +1,6 @@
 /**
  * EXIF extraction adapter — wraps `exifr` with the same property-name
- * fallback used by the browser pipeline (`exifLocation` in QuickObserveCapture.astro)
+ * fallback used by the browser pipeline (`exifPlace` in src/lib/photo-meta.ts)
  * so the CLI and the PWA share the same matrix of edge cases.
  */
 import exifr from 'exifr';

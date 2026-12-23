@@ -1135,6 +1135,25 @@
       "confirm_message": "The notes and name you entered for this observation are cleared too.",
       "confirm_yes": "Remove it",
       "confirm_no": "Go back"
+    },
+    "when_where": {
+      "date_label": "Date",
+      "date_now": "Now, when you save",
+      "from_photo": "from the photo",
+      "from_you": "set by you",
+      "from_gps": "where you are now",
+      "from_map": "picked on the map",
+      "change": "Change",
+      "change_date_aria": "Change the date",
+      "date_input_label": "Date and time of the observation",
+      "date_invalid": "Pick a date between 1970 and now.",
+      "ask": "This photo is from {date} and doesn't say where it was taken. Was it here?",
+      "ask_here": "Yes, here",
+      "ask_map": "Pick on the map",
+      "no_place": "No place yet",
+      "finding_here": "Finding where you are…",
+      "dates_differ": "These photos were taken on different days; the date is from the first one.",
+      "places_differ": "These photos were taken more than 1 km apart; the place is from the first one."
     }
   },
   "obs_detail": {

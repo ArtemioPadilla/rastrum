@@ -8,6 +8,7 @@
  * component owns all rendering and Dexie writes.
  */
 import type { EvidenceType, HabitatType, WeatherTag } from './types';
+import { exifDateToIso } from './photo-meta';
 
 /**
  * Normalised, editable row backing a single about-to-be-imported photo.
@@ -55,27 +56,27 @@ export interface ExifSummary {
   CreateDate?: Date | number | string | null;
   /** Last fallback. */
   ModifyDate?: Date | number | string | null;
+  /** "+HH:MM" / "-HH:MM" for DateTimeOriginal (exifr with reviveValues: false). */
+  OffsetTimeOriginal?: string | null;
+  /** The same for CreateDate. */
+  OffsetTimeDigitized?: string | null;
+  /** The same for ModifyDate. */
+  OffsetTime?: string | null;
 }
 
-function asIso(v: unknown): string | null {
+/**
+ * A camera date as ISO UTC, the same way Observe reads it (photo-meta.ts):
+ * the EXIF form with its offset when there is one, else the device's local
+ * time; a date in the future or before 1970 counts as none.
+ */
+function asIso(v: unknown, offset?: unknown): string | null {
   if (v == null) return null;
-  if (v instanceof Date) {
-    const t = v.getTime();
-    return Number.isFinite(t) ? new Date(t).toISOString() : null;
+  if (typeof v === 'number') return Number.isFinite(v) ? exifDateToIso(new Date(v), null) : null;
+  if (typeof v === 'string' && !/^\d{4}:\d{2}:\d{2}/.test(v.trim())) {
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? exifDateToIso(new Date(t), null) : null;
   }
-  if (typeof v === 'number' && Number.isFinite(v)) {
-    return new Date(v).toISOString();
-  }
-  if (typeof v === 'string' && v.trim().length > 0) {
-    // Accept either ISO or the EXIF "YYYY:MM:DD HH:MM:SS" form.
-    const exifLike = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/;
-    const m = v.match(exifLike);
-    let s = v;
-    if (m) s = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`;
-    const t = Date.parse(s);
-    return Number.isFinite(t) ? new Date(t).toISOString() : null;
-  }
-  return null;
+  return exifDateToIso(v, offset);
 }
 
 /** Coerce a number-ish to a finite number or null. */
@@ -101,9 +102,9 @@ export function buildBatchRow(
   const lng = asNum(exif?.longitude ?? null);
   const altitudeM = asNum(exif?.GPSAltitude ?? null);
   const datetime =
-    asIso(exif?.DateTimeOriginal) ??
-    asIso(exif?.CreateDate) ??
-    asIso(exif?.ModifyDate);
+    asIso(exif?.DateTimeOriginal, exif?.OffsetTimeOriginal) ??
+    asIso(exif?.CreateDate, exif?.OffsetTimeDigitized ?? exif?.OffsetTimeOriginal) ??
+    asIso(exif?.ModifyDate, exif?.OffsetTime);
 
   return {
     id: opts.id ?? (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2)),

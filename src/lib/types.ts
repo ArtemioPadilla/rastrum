@@ -68,7 +68,11 @@ export interface MediaFile {
 export interface Observation {
   id: string;
   observerRef: ObserverRef;
-  createdAt: string; // ISO 8601 UTC
+  createdAt: string; // ISO 8601 UTC, when it was saved
+  /** When it was seen (ISO 8601 UTC): the photo's own date or the person's; unset = createdAt. */
+  observedAt?: string | null;
+  /** Saved before its photos were read: the sync reads the date (and a draft's place) from the stored photo. */
+  observedAtPending?: boolean;
 
   photos: MediaFile[];
   primaryPhotoIndex: number;
