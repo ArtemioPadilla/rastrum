@@ -89,7 +89,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         {tr.chat.consent_open_settings}
       </a>
     </div>
-    <p id="chat-dl-progress" class="hidden mt-3 text-xs text-zinc-700 dark:text-zinc-300 font-mono" data-failure-text={JSON.stringify({ cancelled: tr.common.download_cancelled, no_webgpu: tr.common.download_no_webgpu, no_storage: tr.common.download_no_storage, unavailable: tr.common.download_unavailable, other: tr.common.action_error })}></p>
+    <p id="chat-dl-progress" class="hidden mt-3 text-xs text-zinc-700 dark:text-zinc-300 font-mono"></p>
   </div>
 
   <!-- Scrollable message list -->
@@ -211,8 +211,6 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   const downloadBtn     = document.getElementById('chat-download-btn') as HTMLButtonElement | null;
   const downloadLabel   = downloadBtn?.querySelector('[data-cdl]') as HTMLElement | null;
   const dlProgress      = document.getElementById('chat-dl-progress');
-  // Loaded only when a download fails: it is not needed to open the chat.
-  const dlFailed = (err: unknown) => import('../lib/download-failure').then((m) => m.showDownloadFailure(dlProgress, 'chat model download', err));
   const historyEl       = document.getElementById('chat-history');
   const emptyState      = document.getElementById('chat-empty');
   const formEl          = document.getElementById('chat-form') as HTMLFormElement | null;
@@ -833,7 +831,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      await dlFailed(err);
+      if (dlProgress) dlProgress.textContent = errorMessage(err);
     } finally {
       downloadBtn.disabled = false;
       downloadLabel.textContent = DL_DEFAULT;
@@ -859,7 +857,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      await dlFailed(err);
+      if (dlProgress) dlProgress.textContent = errorMessage(err);
     } finally {
       gemmaDownloadBtn.disabled = false;
     }
@@ -1154,7 +1152,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         conversation[placeholderIdx].content = '';
         conversation[placeholderIdx].pending = false;
       } catch (err) {
-        conversation[placeholderIdx].content = 'Error: ' + (errorMessage(err));
+        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
       }
       paintConversation();
@@ -1264,7 +1262,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           }
         }
       } catch (err) {
-        conversation[placeholderIdx].content = 'Error: ' + (errorMessage(err));
+        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
         paintConversation();
         persistAssistantTurn(conversation[placeholderIdx]);
@@ -1324,7 +1322,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           paintConversation();
           persistAssistantTurn(conversation[assistantIdx]);
         } catch (err) {
-          conversation[assistantIdx].content = 'Error: ' + (errorMessage(err));
+          conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
           paintConversation();
           persistAssistantTurn(conversation[assistantIdx]);
         }
@@ -1370,7 +1368,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         paintConversation();
         persistAssistantTurn(conversation[assistantIdx]);
       } catch (err) {
-        conversation[assistantIdx].content = 'Error: ' + (errorMessage(err));
+        conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
         paintConversation();
         persistAssistantTurn(conversation[assistantIdx]);
       }
