@@ -701,6 +701,8 @@
     "username": "Username",
     "username_hint": "3–30 chars, letters/numbers/underscore only",
     "display_name": "Display name",
+    "display_name_placeholder": "Add the name you want others to see",
+    "display_name_hint": "Optional. Without one, people see your @username.",
     "bio": "Bio",
     "bio_placeholder": "A few words about you (optional)",
     "region_primary": "Primary region",

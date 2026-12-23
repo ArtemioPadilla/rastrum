@@ -133,7 +133,9 @@ $$;
 -- the OAuth provider's metadata when present:
 --   Google → user_metadata.picture (preferred) or .avatar_url
 --   GitHub → user_metadata.avatar_url
---   Magic link / OTP → no metadata, falls through to NULL (UI shows initials)
+--   Magic link / OTP → no metadata: avatar and name stay NULL and the UI
+--   shows @username. Never the part of the email before the @: usernames
+--   are random so that members see no part of anyone's email.
 -- ON CONFLICT updates only fields that are still NULL, so a user who later
 -- uploaded their own avatar isn't overwritten on next OAuth re-link.
 CREATE OR REPLACE FUNCTION public.handle_new_user()
@@ -147,8 +149,7 @@ DECLARE
   picked_name text := COALESCE(
     meta->>'full_name',
     meta->>'name',
-    meta->>'user_name',
-    NULLIF(split_part(NEW.email, '@', 1), '')
+    meta->>'user_name'
   );
   -- Adjectives (nature/character themed, Spanish — ASCII only, no accents)
   adjectives text[] := ARRAY[
