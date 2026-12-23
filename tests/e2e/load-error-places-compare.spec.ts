@@ -6,8 +6,8 @@ import { dismissConsent } from './fixtures/journey-helpers';
 // Spanish pages are the same page.
 
 const LEAK = 'permission denied for relation secret_table';
-const place = (id: string, name: string) => ({
-  id, name, obs_count: 3, species_count: 2, observer_count: 1, geometry_geojson: null, centroid_geojson: null,
+const place = (slug: string, name: string) => ({
+  id: `id-${slug}`, slug, name, obs_count: 3, species_count: 2, observer_count: 1, geometry_geojson: null, centroid_geojson: null,
 });
 
 async function backend(page: Page, down: { re: RegExp | null }) {
@@ -24,7 +24,7 @@ async function backend(page: Page, down: { re: RegExp | null }) {
       const json = (b: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(b) });
       if (path === 'rpc/place_geojson_by_slug') {
         const slug = JSON.parse(req.postData() ?? '{}').p_slug;
-        return json(slug === 'missing' ? null : place(`id-${slug}`, slug === 'a' ? 'Oaxaca' : 'Chiapas'));
+        return json(slug === 'missing' ? null : place(slug, slug === 'a' ? 'Oaxaca' : 'Chiapas'));
       }
       if (path === 'rpc/place_top_species') return json([{ scientific_name: 'Canis latrans', obs_count: 2 }]);
       if (path === 'places') return json([{ slug: 'oax', name: 'Oaxaca', place_type: 'state', obs_count: 3 }]);

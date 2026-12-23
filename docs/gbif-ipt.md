@@ -285,7 +285,7 @@ Observer (PWA)
             │
             ├── obs_owner               (observer reads own precise coords)
             ├── obs_public_read         (everyone reads obscured coords)
-            └── obs_credentialed_read   (verified researchers read precise)
+            └── obs_credentialed_read   (verified researchers read rows; public point only)
 
               │
               ├──> CSV export (existing)         /profile/export

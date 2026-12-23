@@ -43,8 +43,8 @@ const isEs = lang === 'es';
   <h2>{isEs ? 'Privacidad de ubicación' : 'Location privacy'}</h2>
   <p>
     {isEs
-      ? 'Las observaciones de especies sensibles (NOM-059 / CITES) usan el nivel de oscurecimiento para reducir la precisión de las coordenadas públicas. Solo el observador o un investigador acreditado puede ver la ubicación exacta. El mapa y las coordenadas mostradas respetan este nivel automáticamente.'
-      : 'Observations of sensitive species (NOM-059 / CITES) use the obscure level to coarsen public coordinates. Only the observer or a credentialed researcher can see the exact location. The map and displayed coordinates respect this level automatically.'}
+      ? 'Las observaciones de especies sensibles (NOM-059 / CITES) usan el nivel de oscurecimiento para reducir la precisión de las coordenadas públicas. Solo el observador puede ver la ubicación exacta; por defecto, el resto ve cualquier observación a cerca de 1 km. El mapa y las coordenadas mostradas respetan este nivel automáticamente.'
+      : 'Observations of sensitive species (NOM-059 / CITES) use the obscure level to coarsen public coordinates. Only the observer can see the exact location; by default everyone else sees any observation at about 1 km. The map and displayed coordinates respect this level automatically.'}
   </p>
 
   <p class="text-sm text-zinc-600 dark:text-zinc-300 mt-8">
