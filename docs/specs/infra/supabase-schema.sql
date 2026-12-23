@@ -869,8 +869,9 @@ REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 -- are restated at the end of this file ("ANON: USERS COLUMN-LEVEL SELECT"
 -- and "AUTHENTICATED: USERS COLUMN-LEVEL SELECT"), where the reasons live;
 -- keep all three lists and MY_PUBLIC_COLUMNS (src/lib/my-profile.ts) in step
--- (tests/unit/users-select-explicit.test.ts checks). anon's is that list
--- without display_name.
+-- (tests/unit/users-select-explicit.test.ts checks). Neither role reads
+-- display_name from the table: names come through member_name(s)(), which
+-- apply each member's real_name setting.
 --
 -- Only columns that already exist are granted (on a fresh database most are
 -- added further down; the end-of-file grants cover them).
@@ -926,7 +927,7 @@ $narrow_users_select_anon$;
 DO $narrow_users_select$
 DECLARE
   v_public CONSTANT text[] := ARRAY[
-    'id', 'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+    'id', 'username', 'bio', 'avatar_url', 'region_primary',
     'country_code', 'joined_at', 'is_expert', 'expert_taxa', 'credentialed_researcher',
     'karma_total', 'karma_updated_at', 'observation_count', 'species_count',
     'obs_count_7d', 'obs_count_30d', 'last_observation_at', 'follower_count',
@@ -984,6 +985,13 @@ BEGIN
   EXECUTE format('REVOKE SELECT (%s) ON public.users FROM authenticated', v_all);
   IF v_auth_cols IS NOT NULL THEN
     EXECUTE format('GRANT SELECT (%s) ON public.users TO authenticated', v_auth_cols);
+  END IF;
+  -- The 30-day leaderboard carries names too (columns granted where it is
+  -- defined). Absent on a fresh database.
+  IF to_regclass('public.karma_leaderboard_30d') IS NOT NULL THEN
+    REVOKE SELECT ON public.karma_leaderboard_30d FROM authenticated;
+    GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+      ON public.karma_leaderboard_30d TO authenticated;
   END IF;
 
   -- 3. After: same checks under the new grants, plus a denial and a write.
@@ -9704,7 +9712,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS karma_leaderboard_30d_user_id_uidx
 CREATE INDEX IF NOT EXISTS karma_leaderboard_30d_karma_idx
   ON public.karma_leaderboard_30d (karma_30d DESC NULLS LAST);
 
-GRANT SELECT ON public.karma_leaderboard_30d TO authenticated;
+-- Column by column for signed-in members too: no display_name (names come
+-- through member_names(), which applies each member's setting). The
+-- table-level REVOKE also drops earlier column grants.
+REVOKE SELECT ON public.karma_leaderboard_30d FROM authenticated;
+GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+  ON public.karma_leaderboard_30d TO authenticated;
 -- Real names are for signed-in members: a visitor reads every column but
 -- display_name. A materialized view has no RLS and cannot call member_name(),
 -- so the column grant is the gate. (The table-level REVOKE also drops anon's
@@ -16873,8 +16886,9 @@ GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defa
 -- A signed-in user reads other users' public columns through the table and
 -- their own private ones only through get_my_profile() (src/lib/my-profile.ts
 -- getMyProfile()). So authenticated gets the anon list plus what signed-in
--- surfaces need about other users:
---   display_name      names in feeds, comments, profiles and the console
+-- surfaces need about other users (not display_name: names, the reader's own
+-- included, come through member_name(s)(), which apply each member's
+-- real_name setting):
 --   centroid_geog     community_observers_with_centroid (M28 Nearby, signed-in
 --                     only by design) and community_observers_nearby()
 --   observer_license  the moderation console filters and shows observers'
@@ -16899,7 +16913,6 @@ GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defa
 GRANT SELECT (
   id,
   username,
-  display_name,
   bio,
   avatar_url,
   region_primary,

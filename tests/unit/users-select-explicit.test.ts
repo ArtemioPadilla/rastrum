@@ -38,7 +38,7 @@ function usersReads(src: string, viewer: 'member' | 'visitor' = 'member'): Array
     const named: Record<string, string> = {
       MY_PUBLIC_COLUMNS, MY_PRIVATE_COLUMNS,
       // getMyProfile()'s table read: the name comes from member_name().
-      MY_TABLE_COLUMNS: MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name').join(', '),
+      MY_TABLE_COLUMNS: MY_PUBLIC_COLUMNS,
     };
     const list = m[4] ?? (m[5] && named[m[5]] ? named[m[5]] : '*');
     out.push({ cols: list.split(',').map((c) => c.trim()).filter(Boolean), raw: m[0].slice(0, 80) });
@@ -143,7 +143,9 @@ describe('public.users reads', () => {
   });
 
   it('the profile forms load every users field they write back (saving must not blank one)', () => {
-    const loaded = new Set([...MY_PUBLIC_COLUMNS.split(','), ...MY_PRIVATE_COLUMNS.split(',')].map((c) => c.trim()));
+    // display_name: loaded through member_name(); the forms do not save when
+    // it could not be read (tests/unit/member-name.test.ts).
+    const loaded = new Set([...MY_PUBLIC_COLUMNS.split(','), ...MY_PRIVATE_COLUMNS.split(','), 'display_name'].map((c) => c.trim()));
     for (const f of ['src/components/ProfileEditForm.astro', 'src/components/ProfileBasicForm.astro']) {
       const src = readFileSync(join(ROOT, f), 'utf8');
       expect(src, f).toContain('getMyProfile({ fresh: true })');
@@ -177,7 +179,7 @@ describe('public.users reads', () => {
       [...block.matchAll(new RegExp(`${name} CONSTANT text\\[\\] := ARRAY\\[([^\\]]*)\\]`, 'g'))]
         .map((m) => [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]));
     // The anon block (no real names) and the guarded one.
-    expect(arrs('v_public')).toEqual([pub.filter((c) => c !== 'display_name'), pub]);
+    expect(arrs('v_public')).toEqual([pub, pub]);
     expect(arrs('v_auth_extra')).toEqual([['centroid_geog', 'observer_license']]);
     // anon is narrowed first, outside the guarded block, so a guard failure
     // cannot leave anon with the blanket full read.
@@ -191,13 +193,13 @@ describe('public.users reads', () => {
     expect(block.indexOf('get_my_profile() returned')).toBeLessThan(authRevoke);
   });
 
-  it('getMyProfile() covers every users column: public from the table (= the anon grant and display_name), private from get_my_profile()', () => {
+  it('getMyProfile() covers every users column: public from the table (= the anon grant), private from get_my_profile(), the name from member_name()', () => {
     const cols = usersColumns();
     expect(cols.size).toBeGreaterThan(40);
     const pub = MY_PUBLIC_COLUMNS.split(',').map((c) => c.trim());
     const priv = MY_PRIVATE_COLUMNS.split(',').map((c) => c.trim());
-    expect([...pub, ...priv].sort()).toEqual([...cols].sort());
-    expect([...pub].sort()).toEqual([...anonGrant(), 'display_name'].sort());
+    expect([...pub, ...priv, 'display_name'].sort()).toEqual([...cols].sort());
+    expect([...pub].sort()).toEqual([...anonGrant()].sort());
     const fn = schema.match(/CREATE OR REPLACE FUNCTION public\.get_my_profile\(\)\s*RETURNS TABLE \(([\s\S]*?)\n\)/);
     const outs = [...(fn?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)].map((m) => m[1]).filter((c) => c !== 'id');
     expect(outs.sort()).toEqual([...priv].sort());

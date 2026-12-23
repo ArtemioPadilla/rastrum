@@ -92,11 +92,14 @@ column grant is the only gate. The authoritative list is the
 | `profile_public`, `profile_privacy` | Real-name gating in explore / share / og-card; `can_see_facet()` (SECURITY INVOKER) reads `profile_privacy` |
 | `gamification_opt_in` | Subqueries in the `user_badges` / `user_streaks` public-read RLS policies and the `user_expertise_regional` view: a visibility switch whose effect is public |
 
-`display_name` is not on the list: real names are for signed-in members. A
-visitor's request leaves it out (`nameColumn()` in `src/lib/member-name.ts`),
-and `member_name()` returns the ones their owners made public. The same goes
-for `karma_leaderboard_30d`, a materialized view whose anon grant is also
-column by column.
+`display_name` is on neither list, for anon or authenticated: names follow
+each member's `real_name` setting, which only `member_name()` /
+`member_names()` apply (SECURITY DEFINER; a member always gets their own).
+Pages ask for usernames and then for names (`src/lib/member-name.ts`,
+`getMyProfile()` for the reader's own). The same goes for
+`karma_leaderboard_30d`, a materialized view whose grants are column by
+column for both roles. `tests/unit/member-name.test.ts` fails on a client
+column list that asks for the name.
 
 Everything else (birthday, centroid, timezone, notification and opt-in
 preferences, activity timestamps, credential bookkeeping, …) is not

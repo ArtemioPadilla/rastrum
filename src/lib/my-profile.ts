@@ -17,7 +17,7 @@ import { getCachedUser, getSupabase } from './supabase';
 
 /** Columns of one's own row read from the table: the public ones. */
 export const MY_PUBLIC_COLUMNS = [
-  'id', 'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+  'id', 'username', 'bio', 'avatar_url', 'region_primary',
   'country_code', 'joined_at', 'is_expert', 'expert_taxa', 'credentialed_researcher',
   'karma_total', 'karma_updated_at', 'observation_count', 'species_count',
   'obs_count_7d', 'obs_count_30d', 'last_observation_at', 'follower_count',
@@ -25,10 +25,10 @@ export const MY_PUBLIC_COLUMNS = [
   'hide_from_leaderboards',
 ].join(', ');
 
-/** What load() reads from the table: the public columns but the name. Names
- *  are read through member_name(), which always gives a member their own, so
- *  this keeps working once the name is off the table's column grant. */
-export const MY_TABLE_COLUMNS = MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name').join(', ');
+/** What load() reads from the table: the public columns. The name is not one
+ *  of them: it comes through member_name(), which always gives a member their
+ *  own. */
+export const MY_TABLE_COLUMNS = MY_PUBLIC_COLUMNS;
 
 /** Columns get_my_profile() returns (besides id). */
 export const MY_PRIVATE_COLUMNS = [

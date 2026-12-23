@@ -178,7 +178,7 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
   });
 
   it('the leaderboard is narrowed with the users columns, to the same list as where it is defined', () => {
-    const grant = /REVOKE SELECT ON public\.karma_leaderboard_30d FROM anon;\s*GRANT SELECT \(([^)]*)\)\s+ON public\.karma_leaderboard_30d TO anon;/;
+    const grant = /REVOKE SELECT ON public\.karma_leaderboard_30d FROM anon;(?:\s|--[^\n]*\n)*GRANT SELECT \(([^)]*)\)\s+ON public\.karma_leaderboard_30d TO anon;/;
     const first = sql.slice(USERS_EARLY_START, USERS_EARLY_END).match(grant)?.[1];
     expect(first).toBeTruthy();
     expect(sql.slice(EARLY_END).match(grant)?.[1]).toBe(first);
