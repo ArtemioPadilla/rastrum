@@ -212,7 +212,7 @@ CREATE TRIGGER on_auth_user_updated
 -- Accounts older than this trigger got their avatar and name copied once, in
 -- 2026. That copy is not repeated here: this file runs again on every deploy,
 -- and a name or photo someone cleared must stay cleared
--- (tests/sql/replay-keeps-data-*.sql).
+-- (tests/sql/replay-keeps-data.sh).
 
 -- ============================================================
 -- TAXA
@@ -3247,7 +3247,7 @@ CREATE INDEX IF NOT EXISTS idx_users_profile_privacy
 
 -- The profile facet from the legacy boolean, only where the matrix has none.
 -- A facet that is set is the member's own choice and is never rewritten: this
--- file runs again on every deploy (tests/sql/replay-keeps-data-*.sql).
+-- file runs again on every deploy (tests/sql/replay-keeps-data.sh).
 UPDATE public.users
 SET profile_privacy = jsonb_set(
   profile_privacy,
