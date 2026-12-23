@@ -18,7 +18,7 @@ Bilingual EN/ES from day one.
 
 - **Public site:** https://rastrum.org
 - **Repo:** https://github.com/ArtemioPadilla/rastrum
-- **License:** MIT (code), AGPL-3.0 (server per README), per-observation CC
+- **License:** MIT (code), per-observation CC
   (BY / BY-NC / CC0)
 
 ---
@@ -105,8 +105,6 @@ src/
 │   ├── taxonomy-synonyms.ts  Lightweight synonym map (Aratinga → Psittacara)
 │   ├── console-tabs.ts     Console tab definitions (admin/mod/expert)
 │   ├── console-keybindings.ts  g-prefix keyboard shortcuts for the console
-│   ├── console-alerts.ts   Operational anomaly checks (stuck webhooks, cron silence)
-│   ├── console-bulk.ts     Bulk selection shared by the entity browsers
 │   ├── identifiers/        Plugin platform — see `13-identifier-registry.md`
 │   │   ├── types.ts        Identifier interface + KeySpec + IdentifyInput
 │   │   ├── registry.ts     Singleton registry (collision-detected)

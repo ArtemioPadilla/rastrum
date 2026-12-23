@@ -56,7 +56,7 @@ External services Rastrum depends on (none of which we self-host):
 - **Anthropic Claude Haiku** for vision fallback — server-side or BYO.
 - **OpenMeteo** for weather backfill — no key required.
 - **OpenFreeMap** for the base map style (until pmtiles loads).
-- **MegaDetector / SpeciesNet** — operator-hosted endpoint, optional.
+- **MegaDetector** — operator-hosted endpoint, optional.
 
 The MCP server (`/functions/v1/mcp`) sits inline with the REST API
 (`/functions/v1/api/*`) — same `rst_*` token, same scope strings, same

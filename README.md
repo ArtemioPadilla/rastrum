@@ -32,7 +32,7 @@ Record or upload audio clips of bird calls, frog calls, insect sounds, and other
 
 ### Camera Trap Ingestion
 
-Bulk-upload camera trap batches with EXIF timestamp clustering. The pipeline funnels through MegaDetector v5 + SpeciesNet (operator-hosted endpoint via `PUBLIC_MEGADETECTOR_ENDPOINT`) and stitches results into per-deployment summaries.
+Bulk-upload camera trap batches with EXIF timestamp clustering. The pipeline funnels through MegaDetector v5 (on-device, or an operator-hosted endpoint via `PUBLIC_MEGADETECTOR_ENDPOINT`), then the standard species cascade, and stitches results into per-deployment summaries.
 
 ### Ecological Evidence
 
@@ -115,7 +115,7 @@ Roadmap details: [`docs/progress.json`](docs/progress.json) v1.1.5 phase. Conven
 | Photo ID — in-browser LLM | WebLLM Phi-3.5-vision-instruct + transformers.js Gemma 4 E2B | Two opt-in parallel runtimes (independent WebGPU code paths) |
 | Translation / field notes | WebLLM Llama-3.2-1B | Local translation + auto-narrative |
 | Audio ID | BirdNET-Lite ONNX (Cornell Lab, NC license) | Bird vocalization classification |
-| Camera trap | MegaDetector v5 + SpeciesNet | Operator-hosted endpoint |
+| Camera trap | MegaDetector v5 | On-device or operator-hosted endpoint |
 | Sharing | OG card Edge Function | `/share/obs/{id}` social cards |
 | MCP server | JSON-RPC 2.0 over HTTP | AI-agent access to user data |
 | Outbox | Dexie (IndexedDB) | Offline-first observation queue |
