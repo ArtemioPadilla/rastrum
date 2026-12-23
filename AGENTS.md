@@ -105,8 +105,6 @@ src/
 │   ├── taxonomy-synonyms.ts  Lightweight synonym map (Aratinga → Psittacara)
 │   ├── console-tabs.ts     Console tab definitions (admin/mod/expert)
 │   ├── console-keybindings.ts  g-prefix keyboard shortcuts for the console
-│   ├── console-alerts.ts   Operational anomaly checks (stuck webhooks, cron silence)
-│   ├── console-bulk.ts     Bulk selection shared by the entity browsers
 │   ├── identifiers/        Plugin platform — see `13-identifier-registry.md`
 │   │   ├── types.ts        Identifier interface + KeySpec + IdentifyInput
 │   │   ├── registry.ts     Singleton registry (collision-detected)

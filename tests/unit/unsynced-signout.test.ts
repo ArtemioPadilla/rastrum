@@ -16,7 +16,6 @@ describe('signing out is never blocked by the unsynced check', () => {
     'src/components/Header.astro',
     'src/components/MobileDrawer.astro',
     'src/components/ProfileEditForm.astro',
-    'src/components/ProfileSecurityForm.astro',
   ])('%s goes ahead when the check itself fails to load', (file) => {
     const src = readFileSync(file, 'utf8');
     expect(src).toMatch(/const goAhead = await import\('\.\.\/lib\/unsynced'\)\s*\.then\(\(m\) => m\.confirmSignOutWithUnsynced\(.*\)\)\s*\.catch\(\(\) => true\);\s*if \(!goAhead\) return;/);
