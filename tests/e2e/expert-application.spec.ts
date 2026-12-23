@@ -23,7 +23,8 @@ async function signedIn(page: Page) {
 
 test('below a raised karma minimum the form explains the requirement (en)', async ({ authedPage: page }) => {
   await signedIn(page);
-  await page.route('**/rest/v1/users*', (r) => json(r, { is_expert: false, karma_total: 78 }));
+  // The member's own is_expert and karma come from member_profiles().
+  await page.route('**/rest/v1/rpc/member_profiles*', (r) => json(r, [{ id: ME, is_expert: false, karma_total: 78 }]));
   await page.route('**/rest/v1/expert_applications*', (r) => json(r, null));
   await page.route('**/rest/v1/rpc/has_karma_privilege*', (r) => json(r, false));
   await page.route('**/rest/v1/karma_thresholds*', (r) => json(r, { min_karma: 100 }));
@@ -36,7 +37,8 @@ test('below a raised karma minimum the form explains the requirement (en)', asyn
 test('an eligible user applies and sees the pending state (es)', async ({ authedPage: page }) => {
   await signedIn(page);
   const inserted: unknown[] = [];
-  await page.route('**/rest/v1/users*', (r) => json(r, { is_expert: false, karma_total: 2000 }));
+  // The member's own is_expert and karma come from member_profiles().
+  await page.route('**/rest/v1/rpc/member_profiles*', (r) => json(r, [{ id: ME, is_expert: false, karma_total: 2000 }]));
   await page.route('**/rest/v1/rpc/has_karma_privilege*', (r) => json(r, true));
   await page.route('**/rest/v1/expert_applications*', (r) => {
     if (r.request().method() === 'POST') {
@@ -64,7 +66,7 @@ test('the Experts tab approves and rejects through the admin function (en)', asy
     { id: 'app-1', user_id: 'u-1', taxa: ['Aves'], credentials: 'Ornithologist', institution: null, orcid: null, status: 'pending', created_at: '2026-12-01T00:00:00Z' },
     { id: 'app-2', user_id: 'u-2', taxa: ['Fungi'], credentials: 'Mycologist', institution: null, orcid: null, status: 'pending', created_at: '2026-12-02T00:00:00Z' },
   ]));
-  await page.route('**/rest/v1/users*', (r) => json(r, [
+  await page.route('**/rest/v1/rpc/member_profiles*', (r) => json(r, [
     { id: 'u-1', username: 'ana', display_name: 'Ana', is_expert: false, expert_taxa: null },
     { id: 'u-2', username: 'beto', display_name: 'Beto', is_expert: false, expert_taxa: null },
   ]));

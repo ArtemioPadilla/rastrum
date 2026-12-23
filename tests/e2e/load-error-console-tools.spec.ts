@@ -87,8 +87,9 @@ test('identifications: a failed identifier lookup is the load error, not "no row
 
 test('expert validation: a failed read of the expert\'s taxa is the load error; "Try again" re-reads', async ({ adminPage: page }) => {
   let down = true;
-  await mock(page, (path, url) => down && path === 'users' && (url.searchParams.get('select') ?? '') === 'expert_taxa', {
-    users: [{ expert_taxa: [] }],
+  // The expert's own taxa come from member_profiles().
+  await mock(page, (path) => down && path === 'rpc/member_profiles', {
+    'rpc/member_profiles': [{ id: 'e2e-user-00000000-0000-0000-0000-000000000001', expert_taxa: [] }],
   });
   await page.goto('/en/console/validation/');
   const block = page.locator('#exp-val-error');
