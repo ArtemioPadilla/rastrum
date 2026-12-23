@@ -6,7 +6,7 @@ import { cropAndRotate, normalizeCropRect, rotatedDims, buildFilterString } from
 import type { Rotation } from './photo-crop';
 
 /** Wires the modal once; returns the function that opens it for a file. */
-export function setupCropModal(root: HTMLElement): (file: File) => void {
+export function setupCropModal(root: HTMLElement): (file: File) => Promise<void> {
   const canvas = document.getElementById('rastrum-crop-canvas') as HTMLCanvasElement | null;
   const stage  = document.getElementById('rastrum-crop-stage') as HTMLElement | null;
   const useBtn    = document.getElementById('rastrum-crop-use')          as HTMLButtonElement | null;
@@ -39,9 +39,9 @@ export function setupCropModal(root: HTMLElement): (file: File) => void {
 
   const HANDLE_RADIUS = 14;
 
-  function openModal(file: File) {
+  function openModal(file: File): Promise<void> {
     prevFocus = document.activeElement;
-    void prepare(file).catch((err) => {
+    return prepare(file).catch((err) => {
       console.warn('[rastrum] crop modal prepare failed', err);
       emit('skip');
       close();
@@ -377,5 +377,5 @@ export function setupCropModal(root: HTMLElement): (file: File) => void {
 
   window.addEventListener('resize', () => { if (state) redraw(); });
 
-  return (file: File) => { void openModal(file); };
+  return openModal;
 }

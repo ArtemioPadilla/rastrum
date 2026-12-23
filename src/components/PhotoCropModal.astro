@@ -168,16 +168,18 @@ const obs = (tr as unknown as { observe: Record<string, string> }).observe;
 
 <script>
   // The modal's code loads on its first open: it is on every page, used on few.
-  let open: Promise<(file: File) => void> | null = null;
+  let open: Promise<(file: File) => Promise<void>> | null = null;
   window.addEventListener('rastrum:cropmodal-open', (ev) => {
     const file = (ev as CustomEvent<{ file: File }>).detail?.file;
     const root = document.getElementById('rastrum-crop-modal');
     if (!file || !root) return;
+    // data-loading: an open is under way (photo-crop-controller.ts waits for it).
+    root.dataset.loading = '1';
     open ??= import('../lib/photo-crop-modal').then((m) => m.setupCropModal(root));
     open.then((show) => show(file)).catch(() => {
       open = null;
       // Could not load (offline before it was cached): keep the photo as it is.
       window.dispatchEvent(new CustomEvent('rastrum:cropmodal-result', { detail: { kind: 'skip', file } }));
-    });
+    }).finally(() => { delete root.dataset.loading; });
   });
 </script>
