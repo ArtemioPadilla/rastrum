@@ -148,8 +148,10 @@ jobs:
         if: env.SPONSORSHIPS_CRON_TOKEN != ''
         run: |
           # Top-level :'var' substitution works (no $$-quoted block).
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
-            -v cron_token="$SPONSORSHIPS_CRON_TOKEN" <<'EOF'
+          # Prints nothing of the result; an error is its SQLSTATE only, so
+          # neither the statement nor the value can reach the log.
+          psql "$SUPABASE_DB_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
+            -v cron_token="$SPONSORSHIPS_CRON_TOKEN" > /dev/null <<'EOF'
           SELECT public.upsert_vault_secret_by_name('sponsorships_cron_token', :'cron_token');
           EOF
           echo "sponsorships_cron_token synced to Vault."
