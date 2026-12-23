@@ -47,7 +47,6 @@ const retryingLabel     = profileStrings.my_observations_retrying      ?? (lang 
 const syncReportBugLabel = profileStrings.my_observations_sync_report_bug ?? (lang === 'es' ? 'Reportar bug' : 'Report bug');
 const retryOkLabel      = profileStrings.my_observations_retry_ok      ?? (lang === 'es' ? 'Sincronizada.' : 'Synced.');
 const lastSyncTpl       = profileStrings.my_observations_last_sync     ?? (lang === 'es' ? 'Última sincronización: {when}' : 'Last sync: {when}');
-const lastSyncNever     = profileStrings.my_observations_last_sync_never ?? (lang === 'es' ? 'Aún no se ha sincronizado nada.' : 'Nothing has synced yet.');
 const lastSyncNow       = profileStrings.my_observations_last_sync_now  ?? (lang === 'es' ? 'ahora mismo' : 'just now');
 const lastSyncMin       = profileStrings.my_observations_last_sync_minutes ?? '{n} min';
 const lastSyncHr        = profileStrings.my_observations_last_sync_hours   ?? '{n} h';
@@ -94,7 +93,6 @@ const tabs = [
   data-label-sync-report-bug={syncReportBugLabel}
   data-label-retry-ok={retryOkLabel}
   data-label-last-sync={lastSyncTpl}
-  data-label-last-sync-never={lastSyncNever}
   data-label-last-sync-now={lastSyncNow}
   data-label-last-sync-min={lastSyncMin}
   data-label-last-sync-hr={lastSyncHr}
@@ -627,8 +625,9 @@ const tabs = [
     if (!stampEl || !root) return;
     let raw: string | null = null;
     try { raw = localStorage.getItem('rastrum.lastSyncAt'); } catch { /* noop */ }
+    // No stamp: say nothing, since rows synced from another device may be listed.
     if (!raw) {
-      stampEl.textContent = root.dataset.labelLastSyncNever ?? '';
+      stampEl.textContent = '';
       return;
     }
     const ts = Date.parse(raw);

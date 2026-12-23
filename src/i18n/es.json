@@ -785,7 +785,6 @@
     "my_observations_sync_report_bug": "Reportar bug",
     "my_observations_retry_ok": "¡Listo! Se sincronizó.",
     "my_observations_last_sync": "Última sincronización: {when}",
-    "my_observations_last_sync_never": "Aún no se ha sincronizado nada en este dispositivo.",
     "my_observations_last_sync_now": "ahora mismo",
     "my_observations_last_sync_minutes": "hace {n} min",
     "my_observations_last_sync_hours": "hace {n} h",
@@ -1274,7 +1273,7 @@
     "location": {
       "current_heading": "Ubicación actual",
       "no_location": "Esta observación no tiene coordenadas establecidas.",
-      "edit_intro": "Arrastra el alfiler o escribe coordenadas. Si la especie es sensible, el mapa público seguirá mostrando solo un área aproximada.",
+      "edit_intro": "Abre el mapa con Editar ubicación y toca el mapa o arrastra el alfiler. Si la especie es sensible, el mapa público seguirá mostrando solo un área aproximada.",
       "edit_button": "Editar ubicación",
       "saving": "Guardando ubicación…"
     },

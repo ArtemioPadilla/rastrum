@@ -785,7 +785,6 @@
     "my_observations_sync_report_bug": "Report bug",
     "my_observations_retry_ok": "Synced.",
     "my_observations_last_sync": "Last sync: {when}",
-    "my_observations_last_sync_never": "Nothing has synced on this device yet.",
     "my_observations_last_sync_now": "just now",
     "my_observations_last_sync_minutes": "{n} min ago",
     "my_observations_last_sync_hours": "{n} h ago",
@@ -1274,7 +1273,7 @@
     "location": {
       "current_heading": "Current location",
       "no_location": "This observation has no coordinates set.",
-      "edit_intro": "Drag the pin or type coordinates. If the species is sensitive, the public map will still show only a coarsened area.",
+      "edit_intro": "Open the map with Edit location, then tap it or drag the pin. If the species is sensitive, the public map will still show only a coarsened area.",
       "edit_button": "Edit location",
       "saving": "Saving location…"
     },
