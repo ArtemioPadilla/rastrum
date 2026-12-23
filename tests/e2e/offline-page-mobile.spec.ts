@@ -96,28 +96,51 @@ test('online, a module that fails to load still counts (a stale chunk is the app
   await expect(page.locator('#report-fab-badge')).toBeVisible();
 });
 
+/** An answer from a host the worker never serves from its cache: proof the network is up. */
+async function networkAnswers(page: Page) {
+  await page.route('https://e2e.supabase.co/**', (r) => r.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: '[]' }));
+}
+const answer = (page: Page) => page.evaluate(async () => { await fetch('https://e2e.supabase.co/rest/v1/ping'); });
+const tune = (page: Page, quietMs: number) => page.evaluate((q) => {
+  const d = (window as unknown as { __rastrum_diag: { lastAnswerAt: number; quietMs: number } }).__rastrum_diag;
+  d.lastAnswerAt = 0;
+  d.quietMs = q;
+}, quietMs);
+
 test('online, one request with no answer among answered ones counts (a broken function, a CORS error)', async ({ page }) => {
   await dismissConsent(page);
+  await networkAnswers(page);
   await page.goto('/en/');
   await page.route('**/__broken__.json', (r) => r.abort('failed'));
-  await page.evaluate(async () => {
-    await fetch('/manifest.webmanifest');
-    await fetch('/__broken__.json').catch(() => {});
-  });
+  await answer(page);
+  await page.evaluate(async () => { await fetch('/__broken__.json').catch(() => {}); });
   await expect(page.locator('#report-fab-badge')).toBeVisible();
 });
 
-test('no request answered at all (a phone on Wi-Fi with no data) is the connection: no badge until something answers', async ({ page }) => {
+test('no request answered (a phone on Wi-Fi with no data) is the connection; when data returns the old failures stay out', async ({ page }) => {
   await dismissConsent(page);
+  // The page's own reads would be answers too: hold them, so only this test's answers count.
+  await page.route(/reppvlqejgoqvitturxp\.supabase\.co/, () => { /* no answer */ });
+  await networkAnswers(page);
   await page.goto('/en/');
   await page.route('**/__nowhere__/**', (r) => r.abort('internetdisconnected'));
-  await page.evaluate(async () => {
-    const d = (window as unknown as { __rastrum_diag: { lastAnswerAt: number; quietMs: number } }).__rastrum_diag;
-    d.lastAnswerAt = 0;
-    d.quietMs = 1000;
-    for (let i = 0; i < 3; i++) await fetch(`/__nowhere__/${i}.json`).catch(() => {});
-  });
+  await tune(page, 300);
+  await page.evaluate(async () => { for (let i = 0; i < 3; i++) await fetch(`/__nowhere__/${i}.json`).catch(() => {}); });
   await expect(page.locator('#report-fab-badge')).toBeHidden();
-  await page.evaluate(async () => { await fetch('/manifest.webmanifest'); });
+  await page.waitForTimeout(500);
+  await answer(page);
+  await expect(page.locator('#report-fab-badge')).toBeHidden();
+  // A failure just before an answer was the app, not the connection.
+  await page.evaluate(async () => { await fetch('/__nowhere__/late.json').catch(() => {}); });
+  await answer(page);
   await expect(page.locator('#report-fab-badge')).toBeVisible();
+});
+
+test('offline, a real script error still counts', async ({ page, context }) => {
+  await dismissConsent(page);
+  await page.goto('/en/');
+  await context.setOffline(true);
+  await page.evaluate(() => { setTimeout(() => { throw new TypeError("Cannot read properties of undefined (reading 'id')"); }, 0); });
+  await expect(page.locator('#report-fab-badge')).toBeVisible();
+  await context.setOffline(false);
 });

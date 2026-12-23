@@ -203,23 +203,40 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     W.__rastrum_diag = diag;
     // Offline, requests fail by the dozen and nothing is broken: such items
     // still go in the report, marked, but do not raise the badge.
-    // A failure that got no answer counts as "offline" only when the
-    // connection is down: the browser says so, or no request has had any
-    // answer for a while (a phone on Wi-Fi with no data still reports
-    // onLine). One request failing while others are answered (a broken
-    // function, a CORS error) is the app and counts. A module that fails to
-    // load (a stale chunk after a deploy) always counts.
+    // Only a failure of the network itself can be "from being offline"; any
+    // other error counts, connection or not. A network failure is offline
+    // when the browser says it is, else it is judged once: it counts if a
+    // request was answered by the network within quietMs before or after it
+    // (others got through, so this one is the app: a broken function, a CORS
+    // error), and is offline if quietMs passes with no answer (a phone on
+    // Wi-Fi with no data still reports onLine). A module that fails to load
+    // (a stale chunk after a deploy) always counts.
     var NETWORK_FAILURE = /failed to fetch|networkerror|load failed|network request failed|internet_disconnected|network error/i;
     var MODULE_FAILURE = /dynamically imported module|importing a module script|module script/i;
-    // Judged when the badge is counted (offlineNow below): a no-answer
-    // failure counts once some request got an answer within QUIET_MS of it.
+    // Hosts the service worker never answers from its cache: an answer from
+    // one of them came from the network.
+    var NETWORK_HOST = /(^|\.)(supabase\.co|anthropic\.com|plantnet\.org|openfreemap\.org|unpkg\.com)$/;
     diag.quietMs = 15000;
     diag.lastAnswerAt = 0;
     function offlineItem(msg) {
       var text = String(msg || '');
-      if (MODULE_FAILURE.test(text)) return false;
+      if (MODULE_FAILURE.test(text) || !NETWORK_FAILURE.test(text)) return false;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-      return NETWORK_FAILURE.test(text) ? 'net' : false;
+      // Answered shortly before: the network was up.
+      if (diag.lastAnswerAt && Date.now() - diag.lastAnswerAt <= diag.quietMs) return false;
+      return 'net';
+    }
+    /** A network answer settles the failures still waiting: within quietMs they count, later they were offline. */
+    function networkAnswered() {
+      var now = Date.now();
+      diag.lastAnswerAt = now;
+      var lists = [diag.console, diag.errors, diag.network];
+      for (var l = 0; l < lists.length; l++) {
+        for (var k = 0; k < lists[l].length; k++) {
+          var it = lists[l][k];
+          if (it.offline === 'net') it.offline = now - it.at <= diag.quietMs ? false : true;
+        }
+      }
     }
 
     // 1. console.error + console.warn + console.log (filtered to [rastrum] prefix)
@@ -285,8 +302,12 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         if (arguments[1] && arguments[1].method) method = arguments[1].method;
         if (typeof url === 'object' && url.method) method = url.method;
         return origFetch.apply(W, arguments).then(function (res) {
-          diag.lastAnswerAt = Date.now();
-          W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
+          var host = '';
+          try { host = new URL(urlStr, W.location.href).hostname; } catch (e) { /* not a URL */ }
+          if (NETWORK_HOST.test(host)) {
+            networkAnswered();
+            W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
+          }
           if (!res.ok) {
             // PlantNet 404 = "not a plant" or quota hint — expected, not a real error.
             var isPlantNetExpected = res.status === 404 && urlStr.indexOf('my-api.plantnet.org') !== -1;
@@ -300,7 +321,9 @@ const repoSlug = 'ArtemioPadilla/rastrum';
                 url: urlStr.slice(0, 200),
                 status: res.status,
                 statusText: res.statusText || '',
-                offline: offlineItem('')
+                // An answer while the browser says it is offline is the worker's
+                // stand-in (its offline page), not the app.
+                offline: typeof navigator !== 'undefined' && navigator.onLine === false
               });
               if (diag.network.length > MAX) diag.network.shift();
               W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -533,13 +556,10 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     var diag = window.__rastrum_diag;
     // Count only 'error' level console items + unhandled errors + network failures
     // (warn/log are informational and don't warrant a badge)
-    // Items from being offline are in the report but not in the count:
-    // captured with no connection, or a no-answer failure with no answered
-    // request within quietMs of it (the network was down, not the app).
+    // Items from being offline are in the report but not in the count; a
+    // network failure not yet judged ('net') waits for the next answer.
     function counts(item) {
-      if (item.offline === true) return false;
-      if (item.offline === 'net') return diag.lastAnswerAt >= item.at - diag.quietMs;
-      return true;
+      return item.offline !== true && item.offline !== 'net';
     }
     var errorCount = 0;
     if (diag) {
