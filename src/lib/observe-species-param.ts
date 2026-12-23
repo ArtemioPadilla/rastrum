@@ -5,7 +5,8 @@
  */
 export interface SuggestedSpecies { scientificName: string; commonName: string | null }
 
-const SCIENTIFIC = /^\p{Lu}[\p{Ll}-]+(?: (?:× ?)?[\p{Ll}-]+){1,3}$/u;
+// A genus alone, a species, or below it with its rank (var. / subsp. / f.).
+const SCIENTIFIC = /^\p{Lu}[\p{Ll}-]+(?: (?:(?:var|subsp|ssp|f)\. )?(?:× ?)?[\p{Ll}-]+){0,3}$/u;
 const COMMON = /^[\p{L}\p{M}][\p{L}\p{M}' ’-]{1,59}$/u;
 
 export function parseSuggestedSpecies(search: string): SuggestedSpecies | null {

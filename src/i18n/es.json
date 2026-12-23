@@ -4135,7 +4135,12 @@
     "quick_camera": "Abrir cámara",
     "quick_confirm": "Confirmar y guardar",
     "quick_edit": "Editar en formulario completo",
-    "quick_discard": "Descartar"
+    "quick_discard": "Descartar",
+    "handoff_unusable": "Rastrum no puede usar {files}: acepta fotos, sonidos y videos.",
+    "handoff_more": "{n} archivos compartidos más no se agregaron: Observar acepta 50 a la vez.",
+    "handoff_waiting": "Hay archivos que compartiste con Rastrum esperando.",
+    "handoff_add": "Agregarlos",
+    "handoff_discard": "Descartar"
   },
   "quick_observe": {
     "heading": "Captura rápida",

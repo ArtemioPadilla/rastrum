@@ -418,18 +418,14 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         if (!turn?.cascadeResult) return;
         const best = turn.cascadeResult.best;
         const observePath = i18nGet('observe-path') || (isEs ? '/es/observar/' : '/en/observe/');
-        const { buildPendingObservation, pluginIdToObservationSource, PENDING_OBSERVATION_KEY } = await attachmentHelpers();
-        const payload = buildPendingObservation({
-          blob_url: turn.cascadeResult.attachmentBlobUrl,
-          mime_type: turn.cascadeResult.attachmentMime,
-          scientific_name: best?.scientific_name ?? '',
-          confidence: best?.confidence ?? 0,
-          source: best ? pluginIdToObservationSource(best.source) : 'human',
-          common_name: best ? (isEs ? best.common_name_es ?? best.common_name_en ?? null : best.common_name_en ?? best.common_name_es ?? null) : null,
+        window.location.href = await (await attachmentHelpers()).handOffToObserve({
+          blobUrl: turn.cascadeResult.attachmentBlobUrl,
+          mime: turn.cascadeResult.attachmentMime,
           kind: turn.cascadeResult.attachmentKind,
+          scientificName: best?.scientific_name,
+          commonName: best ? (isEs ? best.common_name_es ?? best.common_name_en : best.common_name_en ?? best.common_name_es) : null,
+          observePath,
         });
-        try { sessionStorage.setItem(PENDING_OBSERVATION_KEY, payload); } catch { /* private mode */ }
-        window.location.href = observePath;
       });
     });
 

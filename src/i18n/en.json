@@ -4135,7 +4135,12 @@
     "quick_camera": "Open camera",
     "quick_confirm": "Confirm & save",
     "quick_edit": "Edit in full form",
-    "quick_discard": "Discard"
+    "quick_discard": "Discard",
+    "handoff_unusable": "Rastrum can't use {files}: it takes photos, sounds and videos.",
+    "handoff_more": "{n} more shared files were not added: Observe takes 50 at a time.",
+    "handoff_waiting": "Files you shared to Rastrum earlier are waiting.",
+    "handoff_add": "Add them",
+    "handoff_discard": "Discard"
   },
   "quick_observe": {
     "heading": "Quick capture",

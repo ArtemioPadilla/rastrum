@@ -85,7 +85,7 @@ to finish before you start typing — it's only ~150 lines.
 
 The `id` is a hard contract: it appears in
 `identifications.source`, in `force_provider`, in i18n labels for the
-profile/edit "Configure" disclosure, in `pluginIdToObservationSource()`.
+profile/edit "Configure" disclosure.
 Renaming it later is painful. Pick something stable on day one.
 
 ---
