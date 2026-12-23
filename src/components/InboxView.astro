@@ -45,6 +45,7 @@ const subtitleCopy = lang === 'es'
     data-label-kind-follow-accepted={inboxTr.kind_follow_accepted}
     data-label-kind-reaction={inboxTr.kind_reaction}
     data-label-kind-vertex-token-expiring={inboxTr.kind_vertex_token_expiring}
+    data-label-kind-project-owner={inboxTr.kind_project_owner}
     data-label-kind-ops-watch-stale={inboxTr.kind_ops_watch_stale}
     data-label-kind-validator-thanks={inboxTr.kind_validator_thanks}
     data-label-kind-validator-thanks-no-count={inboxTr.kind_validator_thanks_no_count}
@@ -229,6 +230,7 @@ const subtitleCopy = lang === 'es'
     if (kind === 'follow_accepted') return root.dataset.labelKindFollowAccepted ?? '';
     if (kind === 'reaction') return root.dataset.labelKindReaction ?? '';
     if (kind === 'vertex_token_expiring') return root.dataset.labelKindVertexTokenExpiring ?? '';
+    if (kind === 'project_owner') return root.dataset.labelKindProjectOwner ?? '';
     if (kind === OPS_WATCH_STALE) return root.dataset.labelKindOpsWatchStale ?? '';
     return '';
   }
@@ -304,6 +306,10 @@ const subtitleCopy = lang === 'es'
     }
     if (n.kind === OPS_WATCH_STALE) {
       return 'https://github.com/ArtemioPadilla/rastrum/actions/workflows/ops-heartbeat.yml';
+    }
+    if (n.kind === 'project_owner') {
+      const slug = typeof p.slug === 'string' ? (p.slug as string) : '';
+      if (slug) return `/${lang === 'es' ? 'es/proyectos' : 'en/projects'}/detail/?slug=${encodeURIComponent(slug)}`;
     }
     if (n.kind === 'vertex_token_expiring') {
       // Land the sponsor on their credentials page so they can rotate.

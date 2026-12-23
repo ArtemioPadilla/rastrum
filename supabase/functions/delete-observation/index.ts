@@ -56,6 +56,23 @@ function textResponse(body: string, status: number): Response {
   });
 }
 
+type FolderClient = Pick<ReturnType<typeof createClient>, 'from' | 'rpc'>;
+
+/**
+ * Whether observations/<id>/ is not the caller's to empty: <id> is some
+ * user's id, or it is a deleted account's kept folder (kept photos stay
+ * under its old id, which an observation id can be made to equal). Throws
+ * when either answer is missing.
+ */
+export async function folderIsSomeoneElses(db: FolderClient, id: string): Promise<boolean> {
+  const { data, error } = await db.from('users').select('id').eq('id', id).maybeSingle();
+  if (error) throw new Error('users lookup failed');
+  if (data) return true;
+  const { data: kept, error: keptErr } = await db.rpc('media_folder_kept', { p_folder: id });
+  if (keptErr || typeof kept !== 'boolean') throw new Error('folder lookup failed');
+  return kept;
+}
+
 export async function handler(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -115,11 +132,7 @@ export async function handler(req: Request): Promise<Response> {
       { observation_id: obsId, observer_id: user.id },
       mediaHosts(env('R2_PUBLIC_URL'), true),
       {
-        isUserId: async (id) => {
-          const { data, error } = await supaAdmin.from('users').select('id').eq('id', id).maybeSingle();
-          if (error) throw new Error('users lookup failed');
-          return !!data;
-        },
+        isUserId: (id) => folderIsSomeoneElses(supaAdmin, id),
         isKeyUsedElsewhere: async (spellings) => {
           const count = async (table: string, column: string, pattern: string): Promise<number> => {
             let q;

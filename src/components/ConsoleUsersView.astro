@@ -344,7 +344,9 @@ const tr = t(lang);
     if (!session?.access_token) return;
 
     try {
-      const result = await adminClient.user.detail({ user_id: userId }, 'view user identity (admin console)', session.access_token);
+      // The values come back in `result`; the audit row keeps only which fields were read.
+      const result = (await adminClient.user.detail({ user_id: userId }, 'view user identity (admin console)', session.access_token)).result;
+      if (!result) throw new Error('user.detail: no result');
       section.classList.remove('hidden');
       const fmtDate = (s: string | null) => s ? new Date(s).toLocaleDateString() : '—';
       const emailRow = `
@@ -463,7 +465,8 @@ const tr = t(lang);
       if (!session?.access_token) return;
       const payload = raw.includes('@') ? { email: raw } : { user_id: raw };
       try {
-        const result = await adminClient.user.detail(payload, 'email/id lookup (admin console)', session.access_token);
+        const result = (await adminClient.user.detail(payload, 'email/id lookup (admin console)', session.access_token)).result;
+        if (!result) throw new Error('user.detail: no result');
         // Find matching user in list or synthesize a fake row for display
         const found = allUsers.find(u => u.id === result.id);
         if (found) {

@@ -61,8 +61,12 @@
  * GC_DRY_RUN, GC_MAX_DELETES (1..500), GC_ORPHAN_MIN_AGE_DAYS (>= 7).
  */
 
+import { FORMER_MEMBER_ID } from '../_shared/former-member.ts';
 import { createClient } from '@supabase/supabase-js';
 import { requireCronSecret } from '../_shared/cron-auth.ts';
+import { resolveR2Endpoint } from '../_shared/r2-endpoint.ts';
+
+export { resolveR2Endpoint };
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
 import {
   fetchAllPages, keysFromUrl, likeContains, OTHER_REFERENCES, ownedKey, r2KeyFromUrl, R2_PUBLIC_HOSTS, type OwnedKey,
@@ -123,22 +127,6 @@ export interface R2Config {
   bucketName: string;
 }
 
-/** R2_ENDPOINT_URL when set (the value get-upload-url uses), else the
- *  account endpoint from R2_ACCOUNT_ID / CF_ACCOUNT_ID. */
-export function resolveR2Endpoint(env: (k: string) => string | undefined): string | null {
-  const explicit = env('R2_ENDPOINT_URL')?.trim();
-  if (explicit) {
-    try {
-      const u = new URL(explicit);
-      if (u.protocol !== 'https:') return null;
-      return u.origin;
-    } catch {
-      return null;
-    }
-  }
-  const account = env('R2_ACCOUNT_ID') ?? env('CF_ACCOUNT_ID');
-  return account ? `https://${account}.r2.cloudflarestorage.com` : null;
-}
 
 /** Sign one request. `key` is the object key ('' for the bucket itself). */
 export async function signR2(
@@ -465,11 +453,18 @@ export interface GcStore {
   allReferencedKeys(): Promise<Set<string>>;
   /** Re-check one key against every row in any state (optionally ignoring
    *  one media_files row). Throws on error. */
-  isReferenced(key: string, opts: { excludeMediaId?: string }): Promise<boolean>;
+  /** Does another row point at the key? With `owner` (the soft-deleted
+   *  row's observer), only media rows of that observer's observations and
+   *  kept (former-member) ones count: anyone can store any address on their
+   *  own observation, and that must not keep someone's removed photo. */
+  isReferenced(key: string, opts: { excludeMediaId?: string; owner?: string | null }): Promise<boolean>;
   /** Is the row still soft-deleted at or before the cutoff? Throws on error. */
   stillSoftDeleted(mediaId: string, cutoff: Date): Promise<boolean>;
   /** Is this id a users.id? Throws on error. */
   isUserId(id: string): Promise<boolean>;
+  /** Is observations/<folder>/ a deleted account's kept folder (former-
+   *  member media rows point into it)? Throws on error. */
+  folderKept(folder: string): Promise<boolean>;
   /** Hard-deletes only rows still soft-deleted at or before the cutoff. */
   hardDeleteRows(ids: string[], cutoff: Date): Promise<number>;
   /** Does any media_files row (any state) belong to this observation id?
@@ -560,12 +555,13 @@ export async function runGc(
       let failed = false;
       let restoredMidRow = false;
       for (const k of keys) {
-        if (k.via === 'observation' && k.folderId !== row.observer_id && await store.isUserId(k.folderId)) {
+        if (k.via === 'observation' && k.folderId !== row.observer_id
+            && (await store.isUserId(k.folderId) || await store.folderKept(k.folderId))) {
           sd.foreign_url++;
           continue;
         }
         sd.objects++;
-        if (await store.isReferenced(k.key, { excludeMediaId: row.id })) {
+        if (await store.isReferenced(k.key, { excludeMediaId: row.id, owner: row.observer_id })) {
           sd.kept_other_reference++;
           continue;
         }
@@ -679,8 +675,13 @@ type Db = any;
 
 
 export function supabaseStore(db: Db): GcStore {
-  const countMatches = async (table: string, column: string, key: string, excludeMediaId?: string): Promise<number> => {
-    let q = db.from(table).select(column, { count: 'exact', head: true }).like(column, likeContains(key));
+  const countMatches = async (
+    table: string, column: string, key: string, excludeMediaId?: string, owner?: string | null,
+  ): Promise<number> => {
+    let q = table === 'media_files' && owner
+      ? db.from(table).select('id, observations!inner(observer_id)', { count: 'exact', head: true })
+          .in('observations.observer_id', [owner, FORMER_MEMBER_ID]).like(column, likeContains(key))
+      : db.from(table).select(column, { count: 'exact', head: true }).like(column, likeContains(key));
     if (excludeMediaId && table === 'media_files') q = q.neq('id', excludeMediaId);
     const { count, error } = await q;
     if (error || typeof count !== 'number') throw new Error('re-check failed');
@@ -722,10 +723,10 @@ export function supabaseStore(db: Db): GcStore {
       }
       return keys;
     },
-    async isReferenced(key, { excludeMediaId }) {
+    async isReferenced(key, { excludeMediaId, owner }) {
       const checks = [
-        countMatches('media_files', 'url', key, excludeMediaId),
-        countMatches('media_files', 'thumbnail_url', key, excludeMediaId),
+        countMatches('media_files', 'url', key, excludeMediaId, owner),
+        countMatches('media_files', 'thumbnail_url', key, excludeMediaId, owner),
         ...OTHER_REFERENCES.map(({ table, column }) => countMatches(table, column, key)),
       ];
       const counts = await Promise.all(checks);
@@ -744,6 +745,11 @@ export function supabaseStore(db: Db): GcStore {
       const { count, error } = await db.from('users').select('id', { count: 'exact', head: true }).eq('id', id);
       if (error || typeof count !== 'number') throw new Error('user check failed');
       return count > 0;
+    },
+    async folderKept(folder) {
+      const { data, error } = await db.rpc('media_folder_kept', { p_folder: folder });
+      if (error || typeof data !== 'boolean') throw new Error('folder check failed');
+      return data;
     },
     async observationHasMedia(id) {
       const { count, error } = await db.from('media_files').select('id', { count: 'exact', head: true }).eq('observation_id', id);

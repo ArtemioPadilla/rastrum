@@ -9,7 +9,7 @@
  * or R2. Happy-path (real JWT + obs lookup + R2 delete) is skipped.
  */
 import { assertEquals } from '@std/assert';
-import { handler } from './index.ts';
+import { folderIsSomeoneElses, handler } from './index.ts';
 
 // Stub env vars so the config preflight doesn't short-circuit to 500
 // before we get to the contract checks we actually care about.
@@ -58,3 +58,23 @@ Deno.test('delete-observation: POST without Authorization → 401', async () => 
 // Happy-path delete (valid JWT + observation lookup + R2 delete) requires a
 // real Supabase project and a real R2 bucket. TODO: integration test.
 Deno.test.ignore('delete-observation: happy path deletes obs + R2 blobs', () => {});
+
+function fakeDb(opts: { user?: boolean; kept?: boolean | 'error' }) {
+  return {
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: opts.user ? { id: 'u' } : null, error: null }) }) }) }),
+    rpc: () => Promise.resolve(opts.kept === 'error'
+      ? { data: null, error: { message: 'down' } }
+      : { data: opts.kept ?? false, error: null }),
+  } as unknown as Parameters<typeof folderIsSomeoneElses>[0];
+}
+
+Deno.test('delete-observation: a folder is someone else\'s if a user has that id or it is a kept folder', async () => {
+  assertEquals(await folderIsSomeoneElses(fakeDb({ user: true }), 'x'), true);
+  // The caller's observation id equals a deleted account's old id: its
+  // kept photos are not the caller's to delete.
+  assertEquals(await folderIsSomeoneElses(fakeDb({ kept: true }), 'x'), true);
+  assertEquals(await folderIsSomeoneElses(fakeDb({}), 'x'), false);
+  let threw = false;
+  try { await folderIsSomeoneElses(fakeDb({ kept: 'error' }), 'x'); } catch { threw = true; }
+  assertEquals(threw, true);
+});
