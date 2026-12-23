@@ -81,6 +81,9 @@ const sponsoringI18n = {
   <div data-pp-private class="hidden py-12 text-center">
     <p class="text-base font-semibold text-zinc-900 dark:text-zinc-100">{pm.private_profile_empty_title}</p>
     <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{pm.private_profile_empty_body}</p>
+    <div data-pp-private-follow class="mt-4 flex justify-center">
+      <FollowButton lang={lang} />
+    </div>
   </div>
 
   <div data-pp-not-found class="hidden py-12 text-center">
@@ -404,6 +407,12 @@ const sponsoringI18n = {
       // Differentiate signed_in vs private by checking whether viewer was authed.
       if (viewer) {
         show(root.querySelector('[data-pp-private]'));
+        // A private profile opens to followers its owner approves: offer the request.
+        const privateFollow = root.querySelector<HTMLElement>('[data-pp-private-follow] .rastrum-follow-btn');
+        if (privateFollow) {
+          privateFollow.dataset.targetId = profile.id;
+          document.dispatchEvent(new CustomEvent('rastrum:follow-ready'));
+        }
       } else {
         show(root.querySelector('[data-pp-signed-in]'));
       }
@@ -944,7 +953,7 @@ const sponsoringI18n = {
     }
 
     // Wire FollowButton
-    const followRoot = root.querySelector<HTMLElement>('.rastrum-follow-btn');
+    const followRoot = root.querySelector<HTMLElement>('[data-pp-profile] .rastrum-follow-btn');
     if (followRoot) {
       followRoot.dataset.targetId = profile.id;
       document.dispatchEvent(new CustomEvent('rastrum:follow-ready'));

@@ -2783,7 +2783,7 @@
     "nuclear_confirm_confirm": "Yes, hide everything",
     "nuclear_confirm_cancel": "Cancel",
     "private_profile_empty_title": "This profile is private",
-    "private_profile_empty_body": "The owner has not made any public information available. Try a different observer, or browse public observations.",
+    "private_profile_empty_body": "Only followers this person approves can see it. You can ask to follow.",
     "not_found_title": "Profile not found",
     "not_found_body": "We couldn't find an observer with that username. Check the spelling, or browse public observations to discover others.",
     "not_found_cta": "Browse recent observations →",
@@ -2792,6 +2792,7 @@
     "saved_toast": "Privacy saved",
     "save_failed_toast": "Could not save — try again",
     "owner_only_badge": "Only you see this",
+    "profile_private_note": "Private means only your followers see your observations, stats and connections, and you leave leaderboards and search. People who follow you now stay followers (block someone to remove them); new ones need your approval. Your observations also leave other people's validation queue, so only your followers can identify them. Identifications you give others still show your username.",
     "facet": {
       "profile": {
         "label": "Public profile",
