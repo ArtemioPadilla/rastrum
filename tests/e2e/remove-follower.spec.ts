@@ -36,11 +36,14 @@ test('own followers page: a follower can be removed', async ({ authedPage: page 
   await page.goto('/en/profile/u/followers/?username=me_e2e');
   const row = page.locator('[data-fv-list] li').filter({ hasText: '@ana' });
   await expect(row).toBeVisible();
-  await row.locator('[data-fv-remove]').click();
+  const btn = row.locator('[data-fv-remove]');
+  await expect(btn).toHaveAttribute('aria-label', 'Remove @ana');
+  await btn.click();
   const dialog = page.locator('#rastrum-confirm-dialog');
   await expect(dialog).toContainText('Remove @ana from your followers?');
   await dialog.locator('[data-cd-confirm]').click();
   await expect(row).toHaveCount(0);
+  await expect(page.getByText('They no longer follow you.')).toBeVisible();
   expect(followCalls).toEqual([{ action: 'remove', follower_id: ANA.id }]);
 });
 
@@ -50,4 +53,13 @@ test("another member's followers page has no Remove button", async ({ authedPage
   await page.goto('/en/profile/u/followers/?username=someone');
   await expect(page.locator('[data-fv-list] li').filter({ hasText: '@ana' })).toBeVisible();
   await expect(page.locator('[data-fv-remove]')).toHaveCount(0);
+});
+
+test('the Remove button is a 44px touch target on a phone', async ({ authedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await backend(page, { id: ME, username: 'me_e2e' }, []);
+  await dismissConsent(page);
+  await page.goto('/en/profile/u/followers/?username=me_e2e');
+  const box = await page.locator('[data-fv-remove]').boundingBox();
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
 });
