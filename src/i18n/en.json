@@ -1980,7 +1980,23 @@
     "donate_error": "Could not complete the donation. Please try again.",
     "donate_no_pools": "There are no active pools accepting donations right now.",
     "donate_no_credentials": "You need a validated credential before you can donate. Add one in the sponsoring console.",
-    "donate_sign_in": "Sign in to donate calls to a platform pool."
+    "donate_sign_in": "Sign in to donate calls to a platform pool.",
+    "errors": {
+      "sign_in": "Your session has ended. Sign in again, then try once more.",
+      "label_taken": "You already have a key with this name. Pick another name.",
+      "key_refused": "The provider didn't accept this key. Check that you copied all of it and chose the right provider.",
+      "bad_endpoint": "Check the endpoint address: it should be the https address your provider shows.",
+      "bad_model": "Check the model name: copy it exactly as your provider lists it.",
+      "no_such_member": "No member has that username. Check the spelling.",
+      "self": "You can't sponsor yourself.",
+      "already_exists": "This already exists: you sponsor this person, or a request is waiting.",
+      "limits": "Check the limits: they are outside the allowed range.",
+      "key_revoked": "This key was revoked. Choose another key or add a new one.",
+      "three_strike": "This key failed three times in a row. Revoke it and add a new one.",
+      "not_allowed": "Only the person this belongs to can do that.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "That didn't go through. Try again in a moment."
+    }
   },
   "ai_personal_credential": {
     "toggle_label": "Use for my own identifications",
