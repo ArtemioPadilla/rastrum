@@ -200,7 +200,7 @@ export async function handOffToObserve(o: ObserveHandoff): Promise<string> {
     // suggestion still goes, the page's own HTML must not.
     if (!/^(blob|data):/.test(o.blobUrl)) throw new Error('no file');
     const blob = await (await fetch(o.blobUrl)).blob();
-    const type = o.mime || blob.type;
+    const type = o.mime || blob.type || (o.kind === 'audio' ? 'audio/webm' : 'image/jpeg');
     if (!type.startsWith(o.kind === 'audio' ? 'audio/' : 'image/')) throw new Error('not the attachment');
     const ext = (type.split('/')[1] ?? '').split(/[;+]/)[0] || (o.kind === 'audio' ? 'webm' : 'jpg');
     await stashHandoff([new File([blob], `chat-${o.kind}.${ext}`, { type })]);

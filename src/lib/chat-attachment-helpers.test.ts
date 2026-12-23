@@ -150,6 +150,12 @@ describe('chat-attachment-helpers · Save as observation', () => {
     expect(await readHandoff()).toBeNull();
   });
 
+  it('a photo with no type at all still goes, as a photo', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new Blob(['heic-bytes'])));
+    await handOffToObserve({ blobUrl: 'blob:x', mime: '', kind: 'photo', observePath: '/en/observe/' });
+    expect((await readHandoff())?.files[0]).toMatchObject({ name: 'chat-photo.jpeg', type: 'image/jpeg' });
+  });
+
   it('a chat handoff that keeps no file never lets an earlier share open with its species', async () => {
     await stashHandoff([new File(['x'], 'shared-earlier.jpg', { type: 'image/jpeg' })]);
     await handOffToObserve({ blobUrl: '', mime: 'image/jpeg', kind: 'photo', scientificName: 'Agave', observePath: '/en/observe/' });
