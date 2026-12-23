@@ -2774,7 +2774,6 @@
       "delete_choice_label": "Your observations",
       "delete_choice_delete": "Delete them, with their photos and the identifications and comments other people left on them.",
       "delete_choice_anonymous": "Keep them without my name. They stay public under “former member”, at their public location, without notes or device details.",
-      "delete_choice_anonymous_photos": "For now, each photo's address still contains your old account's internal number.",
       "delete_ids_note": "Either way, identifications you made on other people's observations are deleted and no longer count toward their community ID.",
       "delete_final": "This can't be undone. Backup copies, where any are kept, age out within 90 days.",
       "delete_username_label": "Type your username to confirm",

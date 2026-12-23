@@ -84,6 +84,22 @@ BEGIN
   IF (SELECT project_id FROM public.observations WHERE id = 'ad000000-0000-4000-8000-00000000000c') IS NOT NULL THEN
     RAISE EXCEPTION 'FAIL [anon-8]: a kept observation joined a project it was not in';
   END IF;
+
+  -- Test anon-9: the kept photo under A's own id is queued to move to a new
+  -- folder that names no one; the photo in its observation's folder is not.
+  IF (SELECT count(*) FROM public.account_deletion_queue WHERE batch = v_batch AND kind IN ('r2_move', 'storage_move')) <> 1
+     OR NOT EXISTS (
+       SELECT 1 FROM public.account_deletion_queue q
+         JOIN public.media_files m ON m.id::text = split_part(q.value, E'\t', 1)
+        WHERE q.batch = v_batch AND q.kind = 'r2_move'
+          AND split_part(q.value, E'\t', 2) = 'url'
+          AND split_part(q.value, E'\t', 3) = 'observations/' || a || '/2.jpg'
+          AND split_part(q.value, E'\t', 4) ~ '^observations/[0-9a-f-]{36}/2\.jpg$'
+          AND split_part(split_part(q.value, E'\t', 4), '/', 2) NOT IN (SELECT id::text FROM public.users)
+          AND split_part(split_part(q.value, E'\t', 4), '/', 2) <> a::text
+          AND m.observation_id = 'ad000000-0000-4000-8000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [anon-9]: the move of a kept photo out of A''s folder is not queued as expected';
+  END IF;
   IF (SELECT locality FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a2') IS NOT NULL
      OR (SELECT locality FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a1') IS DISTINCT FROM 'Centro' THEN
     RAISE EXCEPTION 'FAIL [anon-7]: place names not as expected';

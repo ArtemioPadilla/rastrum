@@ -2774,7 +2774,6 @@
       "delete_choice_label": "Tus observaciones",
       "delete_choice_delete": "Eliminarlas, con sus fotos y las identificaciones y comentarios que otras personas dejaron en ellas.",
       "delete_choice_anonymous": "Conservarlas sin mi nombre. Siguen públicas como “exmiembro”, en su ubicación pública, sin notas ni datos del dispositivo.",
-      "delete_choice_anonymous_photos": "Por ahora, la dirección de cada foto todavía contiene el número interno de tu cuenta anterior.",
       "delete_ids_note": "En ambos casos, las identificaciones que hiciste en observaciones de otras personas se eliminan y dejan de contar para su identificación de la comunidad.",
       "delete_final": "Esto no se puede deshacer. Las copias de respaldo, si se guardan, caducan en un máximo de 90 días.",
       "delete_username_label": "Escribe tu nombre de usuario para confirmar",

@@ -275,7 +275,7 @@ DECLARE
     -- The queue holds the keys and the auth account still to remove.
     'account_deletion_queue.value',
     -- Addresses: kept photos stay at their keys (observations/<id>/…) until
-    -- the follow-up moves them (anonymous mode; the page says so), and
+    -- the drain moves them (anonymous mode; the moves are queued, anon-9), and
     -- other people's own rows may hold any address, theirs included (B's
     -- row at A's photo below); those rows are B's.
     'media_files.url', 'media_files.thumbnail_url'
@@ -754,6 +754,37 @@ BEGIN
                   WHERE batch = (res->>'batch')::uuid AND kind = 'r2_object'
                     AND value = 'observations/' || a || '/2.jpg') THEN
     RAISE EXCEPTION 'FAIL [planted-2]: A''s photo was kept by a row someone else planted';
+  END IF;
+END $$;
+ROLLBACK;
+
+-- media_key_in_use: exact keys, from media rows and admin-set images.
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+SELECT pg_temp.account_delete_fixture();
+DO $$
+DECLARE
+  a CONSTANT text := 'ad000000-0000-4000-8000-00000000000a';
+BEGIN
+  -- Kept (former-member) photos and staff-set images count, exactly; what
+  -- members write (their own media rows, their avatar) never does.
+  UPDATE public.observations SET observer_id = public.former_member_id()
+   WHERE id = 'ad000000-0000-4000-8000-0000000000a2';
+  UPDATE public.users SET avatar_url = 'https://media.rastrum.org/observations/' || a || '/planted.jpg'
+   WHERE id = 'ad000000-0000-4000-8000-00000000000b';
+  INSERT INTO public.media_files (observation_id, media_type, url) VALUES
+    ('ad000000-0000-4000-8000-0000000000b1', 'photo', 'https://media.rastrum.org/observations/' || a || '/planted2.jpg');
+  UPDATE public.badges SET art_url = 'https://media.rastrum.org/observations/' || a || '/art.png'
+   WHERE key = (SELECT key FROM public.badges ORDER BY key LIMIT 1);
+  IF NOT public.media_key_in_use('observations/' || a || '/2.jpg')
+     OR public.media_key_in_use('observations/' || a || '/2.jp')
+     OR public.media_key_in_use('observations/' || a)
+     OR public.media_key_in_use('observations/' || a || '/planted.jpg')
+     OR public.media_key_in_use('observations/' || a || '/planted2.jpg')
+     OR public.media_key_in_use('avatars/' || a || '/me.jpg')
+     OR ((SELECT count(*) FROM public.badges) > 0 AND NOT public.media_key_in_use('observations/' || a || '/art.png')) THEN
+    RAISE EXCEPTION 'FAIL [inuse-1]: media_key_in_use must count exact kept and staff-set keys only';
   END IF;
 END $$;
 ROLLBACK;

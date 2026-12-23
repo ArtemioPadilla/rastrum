@@ -47,6 +47,10 @@ async function run(opts: { secret?: string; r2?: boolean; failKeys?: boolean }) 
     deleteStorageKeys: () => Promise.resolve(),
     deleteAuthUser: () => Promise.resolve(),
     forgetActor: () => Promise.resolve(),
+    copyObject: () => Promise.resolve('copied' as const),
+    pointMediaAt: () => Promise.resolve('moved' as const),
+    stillReferenced: () => Promise.resolve(false),
+    enqueue: () => Promise.resolve(),
   });
   try {
     const headers: Record<string, string> = {};
