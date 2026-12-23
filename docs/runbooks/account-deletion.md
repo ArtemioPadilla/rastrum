@@ -96,7 +96,17 @@ Anything left unreferenced in their R2 folders is removed by
   someone else's and stays.
 - **Revoking an admin role while the last other admin deletes their
   account** at the same moment (or the expiry job firing then) does not take
-  the deletion's lock, and could leave no admin. Follow-up.
+  the deletion's lock, and could leave no admin. Follow-up: the revoke and
+  the expiry job go through the same lock and refuse the last admin.
+- **Usernames are unique only in exact case** (ana and Ana can both exist);
+  matching follows that. A unique index on the lower-case name is a later
+  change, after counting existing pairs.
+- **A recent session is the second check.** Anyone holding a session signed
+  in within the last 10 minutes, and knowing the (public) username, can
+  delete the account. A design option for later: a short undo window before
+  the drain removes the auth account.
+- **Short display names** (under 3 characters) are not replaced in records
+  about the person.
 - **Research grade.** `recompute_consensus` only promotes, so research grade
   that was reached with the person's vote stays after it is removed.
 
