@@ -404,7 +404,7 @@ const docColumns = [
         : (avatarImg.src || initialsAvatar(name));
       avatarImg.src = finalSrc;
       avatarImg.alt = name;
-      // Apply KarmaFrame ring to the header avatar wrapper (size='sm' → static, no animation)
+      // Apply the karma-tier ring to the header avatar wrapper (size='sm' → static, no animation)
       const avatarFrame = document.getElementById('header-avatar-frame');
       if (avatarFrame) {
         const tier = tierForKarma(profile?.karma_total ?? 0);

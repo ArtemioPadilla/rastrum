@@ -50,7 +50,6 @@ These intentionally do NOT belong to this helper because they hold
 - `rastrum.theme.seasonal` — theme picker
 - `rastrum.community.gps` — session-only; sessionStorage, never localStorage
 - `rastrum.feedback.responses` / `rastrum.survey.*` — survey responses
-- `rastrum.pendingObservation` — outbox handoff
 - `rastrum.formAutoSave.v1` — draft autosave (large payload)
 - `rastrum.headerName` / `rastrum.headerAvatar` — first-paint cache
 - `rastrum.lastSyncAt` — sync clock

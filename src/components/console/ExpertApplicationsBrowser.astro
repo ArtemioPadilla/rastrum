@@ -9,7 +9,8 @@ const isEs = lang === 'es';
 
 <section class="max-w-5xl">
   <div id="ea-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">{c.not_authorized}</div>
-  <div id="ea-shell" class="hidden space-y-4">
+  <div id="ea-load-error" role="alert" class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-800 dark:text-red-200">{tr.common.load_error}</div>
+  <div id="ea-shell" class="hidden space-y-4" data-approved={c.expert_apps_approved_toast} data-rejected={c.expert_apps_rejected_toast} data-note-required={tr.admin.experts.reviewer_note_required} data-load-error={tr.common.load_error}>
     <div class="flex items-center justify-between flex-wrap gap-2">
       <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{c.expertApplications}</h2>
       <select id="ea-status-filter" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-sm">
@@ -33,7 +34,7 @@ const isEs = lang === 'es';
       <div class="absolute right-0 top-0 bottom-0 w-full max-w-md bg-white dark:bg-zinc-900 border-l border-zinc-200 dark:border-zinc-800 shadow-xl overflow-y-auto p-6 space-y-4">
         <div class="flex items-center justify-between">
           <h3 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100" id="ea-detail-heading"></h3>
-          <button id="ea-close" class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-600 text-xl" aria-label="Close">&times;</button>
+          <button id="ea-close" class="text-zinc-600 dark:text-zinc-400 hover:text-zinc-600 text-xl" aria-label={c.expert_apps_close}>&times;</button>
         </div>
         <dl class="space-y-3 text-sm">
           <div><dt class="text-xs font-medium text-zinc-600 dark:text-zinc-300 uppercase">{isEs ? 'Estado' : 'Status'}</dt><dd id="ea-detail-status" class="mt-0.5"></dd></div>
@@ -64,7 +65,7 @@ const isEs = lang === 'es';
 <script>
   import {getCachedSession, getCachedUser, getSupabase} from '../../lib/supabase';
   import { escapeHtml } from '../../lib/escape';
-  const isEs = document.documentElement.lang === 'es';
+  import { logLoadFailure } from '../../lib/load-error';
   const shell = document.getElementById('ea-shell');
   const notAuth = document.getElementById('ea-not-auth');
   const loading = document.getElementById('ea-loading');
@@ -95,7 +96,15 @@ const isEs = lang === 'es';
     if (status) q = q.eq('status', status);
     const { data: rows, count, error } = await q;
     loading.classList.add('hidden');
-    if (error) { listEl.innerHTML = `<p class="text-sm text-red-600 dark:text-red-400">${escapeHtml(error.message)}</p>`; listEl.classList.remove('hidden'); return; }
+    if (error) {
+      logLoadFailure('expert applications', error);
+      const p = document.createElement('p');
+      p.className = 'text-sm text-red-600 dark:text-red-400';
+      p.textContent = shell?.dataset.loadError ?? '';
+      listEl.replaceChildren(p);
+      listEl.classList.remove('hidden');
+      return;
+    }
     if (!rows?.length) { emptyEl.classList.remove('hidden'); return; }
     cachedRows = rows as Record<string, unknown>[];
     listEl.innerHTML = cachedRows.map(r => {
@@ -154,7 +163,8 @@ const isEs = lang === 'es';
     const sb = getSupabase();
     const user = await getCachedUser();
     if (!user) { notAuth?.classList.remove('hidden'); return; }
-    const { data: roles } = await sb.from('user_roles').select('role').eq('user_id', user.id).eq('role', 'admin');
+    const { data: roles, error: rolesErr } = await sb.from('user_roles').select('role').eq('user_id', user.id).eq('role', 'admin');
+    if (rolesErr) { logLoadFailure('admin role check', rolesErr); document.getElementById('ea-load-error')?.classList.remove('hidden'); return; }
     if (!roles?.length) { notAuth?.classList.remove('hidden'); return; }
     shell?.classList.remove('hidden');
     const params = new URLSearchParams(window.location.search);
@@ -172,7 +182,7 @@ const isEs = lang === 'es';
   document.getElementById('ea-approve-btn')?.addEventListener('click', async () => {
     if (!selectedApp) return;
     const errEl = document.getElementById('ea-action-error');
-    try { await callAdmin('expert_app.approve', { application_id: selectedApp.id }); showToast(isEs ? 'Solicitud aprobada.' : 'Application approved.'); closeDetail(); await load(); }
+    try { await callAdmin('expert_app.approve', { application_id: selectedApp.id }); showToast(shell?.dataset.approved ?? ''); closeDetail(); await load(); }
     catch (err) { if (errEl) { errEl.textContent = (err as Error).message; errEl.classList.remove('hidden'); } }
   });
 
@@ -181,8 +191,8 @@ const isEs = lang === 'es';
     const noteEl = document.getElementById('ea-note') as HTMLTextAreaElement | null;
     const errEl = document.getElementById('ea-action-error');
     const note = noteEl?.value.trim() ?? '';
-    if (!note) { if (errEl) { errEl.textContent = isEs ? 'La nota del revisor es requerida.' : 'Reviewer note is required.'; errEl.classList.remove('hidden'); } return; }
-    try { await callAdmin('expert_app.reject', { application_id: selectedApp.id, reviewer_note: note }); showToast(isEs ? 'Solicitud rechazada.' : 'Application rejected.'); closeDetail(); await load(); }
+    if (!note) { if (errEl) { errEl.textContent = shell?.dataset.noteRequired ?? ''; errEl.classList.remove('hidden'); } return; }
+    try { await callAdmin('expert_app.reject', { application_id: selectedApp.id, reviewer_note: note }); showToast(shell?.dataset.rejected ?? ''); closeDetail(); await load(); }
     catch (err) { if (errEl) { errEl.textContent = (err as Error).message; errEl.classList.remove('hidden'); } }
   });
 </script>

@@ -74,7 +74,7 @@ PostHog → Errors automatically. For caught errors that you want logged anyway
 | `sign_in_initiated` | `SignInForm.astro` — Google, GitHub, passkey, email OTP request | `{ method }` |
 | `sign_in_completed` | `SignInForm.astro` | `{ method }` |
 | `sign_in_failed` | `SignInForm.astro` — OTP verify, passkey, OAuth error | `{ method, error }` |
-| `observation_saved` | `ObservationForm.astro` — successful save | — |
+| `observation_saved` | `ObserveView2.astro` — successful save | `{ draft }` |
 | `identification_suggested` | `SuggestIdModal.astro` — submit | `{ scientific_name, confidence, promoted_to_research_grade }` |
 | `identification_promoted_to_research_grade` | `SuggestIdModal.astro` — when an ID tips the obs | `{ scientific_name }` |
 | `observation_reaction_toggled` | `ReactionStrip.astro` | `{ target, kind, action }` |

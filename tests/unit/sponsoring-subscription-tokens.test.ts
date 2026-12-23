@@ -16,9 +16,12 @@ describe('sponsoring page: no Claude subscription tokens', () => {
 
   it('refuses one before sending it, and maps the server refusal', () => {
     expect(view).toMatch(/isSubscriptionToken\(secret\)/);
-    expect(view).toMatch(/subscription_token_not_accepted/);
+    // the server's refusal is read as its own kind, with the same sentence
+    const kinds = readFileSync(resolve(__dirname, '../../src/lib/sponsor-error.ts'), 'utf8');
+    expect(kinds).toMatch(/subscription_token_not_accepted: 'subscription_token'/);
+    expect(view).toMatch(/subscription_token: tr\.sponsoring\.subscription_token_refused/);
     // resuming a sponsorship says why it was refused
-    expect(view).toMatch(/else if \(r\.error\) showToast\(\{ message: subscriptionTokenMessage\(r\.error\)/);
+    expect(view).toMatch(/else if \(r\.error\) showToast\(\{ message: failText\(r\.error/);
   });
 
   it('never offers a subscription token as the credential to sponsor or fund a pool with', () => {

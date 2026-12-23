@@ -6,7 +6,7 @@
 
 ## TL;DR
 
-- **Pages**: `src/pages/{en,es}/{console,consola}/**/index.astro` — wrap
+- **Pages**: `src/pages/en/console/<route>/index.astro` and `src/pages/es/consola/<route>/index.astro` — wrap
   page bodies in `ConsoleLayout`, not `BaseLayout`.
 - **Layout**: `src/components/ConsoleLayout.astro` — owns the sidebar,
   role pills, header chrome, and keybindings. No public `Header.astro` /

@@ -549,7 +549,16 @@
     "onnx_base_cached": "Cached on this device",
     "onnx_base_not_downloaded": "Not downloaded",
     "onnx_base_attribution": "Model: TensorFlow Model Garden (Apache-2.0). ImageNet labels are English common names — treat results as hints, not research-grade IDs.",
-    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable."
+    "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable.",
+    "errors": {
+      "rate_limited": "Too many attempts. Wait a few minutes, then try again.",
+      "bad_code": "That code is wrong or has expired. Check it, or send a new one.",
+      "offline": "No connection. Check your internet and try again.",
+      "bad_email": "That email address doesn't look right. Check it and try again.",
+      "no_passkey": "This account has no passkey yet. Sign in with your email, then add one in Settings.",
+      "cancelled": "Sign-in was cancelled. Try again when you're ready.",
+      "other": "We couldn't sign you in. Try again in a moment, or use another way to sign in."
+    }
   },
   "signin": {
     "confirm": {
@@ -1561,7 +1570,11 @@
     "gbif_include_multimedia": "Include multimedia extension (image URLs)",
     "gbif_download": "Download DwC-A ZIP",
     "gbif_empty": "No observation can go in this archive: it holds only what the site shows the public, so nothing from a private profile, nothing hidden and no fully withheld location. The CSV above has all of yours.",
-    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI."
+    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI.",
+    "error_sign_in": "Your session has ended. Sign in again, then download.",
+    "error_bad_filter": "Check the dates and the bounding box (west,south,east,north), then try again.",
+    "error_offline": "No connection. Check your internet and try again.",
+    "error_other": "We couldn't make the file. Try again in a moment."
   },
   "vision": {
     "title": "Our Vision",
@@ -1973,7 +1986,23 @@
     "donate_error": "Could not complete the donation. Please try again.",
     "donate_no_pools": "There are no active pools accepting donations right now.",
     "donate_no_credentials": "You need a validated credential before you can donate. Add one in the sponsoring console.",
-    "donate_sign_in": "Sign in to donate calls to a platform pool."
+    "donate_sign_in": "Sign in to donate calls to a platform pool.",
+    "errors": {
+      "sign_in": "Your session has ended. Sign in again, then try once more.",
+      "label_taken": "You already have a key with this name. Pick another name.",
+      "key_refused": "The provider didn't accept this key. Check that you copied all of it and chose the right provider.",
+      "bad_endpoint": "Check the endpoint address: it should be the https address your provider shows.",
+      "bad_model": "Check the model name: copy it exactly as your provider lists it.",
+      "no_such_member": "No member has that username. Check the spelling.",
+      "self": "You can't sponsor yourself.",
+      "already_exists": "This already exists: you sponsor this person, or a request is waiting.",
+      "limits": "Check the limits: they are outside the allowed range.",
+      "key_revoked": "This key was revoked. Choose another key or add a new one.",
+      "three_strike": "This key failed three times in a row. Revoke it and add a new one.",
+      "not_allowed": "Only the person this belongs to can do that.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "That didn't go through. Try again in a moment."
+    }
   },
   "ai_personal_credential": {
     "toggle_label": "Use for my own identifications",
@@ -2379,7 +2408,13 @@
     "revoke_confirm": "Revoke this token? This cannot be undone.",
     "cancel": "Cancel",
     "revoke_failed": "Failed to revoke token.",
-    "create_failed_tmpl": "Failed to create token: {msg}"
+    "create_failed": {
+      "sign_in": "Your session has ended. Sign in again, then create the token.",
+      "scopes": "Choose at least one of the listed scopes, then try again.",
+      "admin_only": "The admin scope is for admins only. Untick it and try again.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "We couldn't create the token. Try again in a moment."
+    }
   },
   "explore_pages": {
     "recent": {
@@ -4018,7 +4053,8 @@
     },
     "audit_empty": "No audit entries match the current filters.",
     "more_pages": "More pages",
-    "kb_help_more": "More pages"
+    "kb_help_more": "More pages",
+    "expert_apps_close": "Close"
   },
   "projects": {
     "title": "Projects",
@@ -4141,7 +4177,12 @@
     "quick_camera": "Open camera",
     "quick_confirm": "Confirm & save",
     "quick_edit": "Edit in full form",
-    "quick_discard": "Discard"
+    "quick_discard": "Discard",
+    "handoff_unusable": "Rastrum can't use {files}: it takes photos, sounds and videos.",
+    "handoff_more": "{n} more shared files were not added: Observe takes 50 at a time.",
+    "handoff_waiting": "Files you shared to Rastrum earlier are waiting.",
+    "handoff_add": "Add them",
+    "handoff_discard": "Discard"
   },
   "quick_observe": {
     "heading": "Quick capture",

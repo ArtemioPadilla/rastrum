@@ -1,6 +1,5 @@
 ---
 import DropZone from "./DropZone.astro";
-import PhotoCropModal from "./PhotoCropModal.astro";
 import PipelineStepper from "./PipelineStepper.astro";
 import MapPicker from "./MapPicker.astro";
 import LocationPrecisionField from "./LocationPrecisionField.astro";
@@ -78,6 +77,16 @@ const weathers = WEATHERS;
   <!-- Drop Zone — promoted above capability/AI selector/chips so the primary
        action wins the first fold (#942 PR5 redo, Fogg ability lever). -->
   <DropZone lang={lang} />
+  <!-- Files shared from another app that Observe cannot take, in words. -->
+  <p id="obs2-handoff-unusable" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-template={tr.observe2.handoff_unusable} data-more={tr.observe2.handoff_more}></p>
+  <!-- A share left unsaved on an earlier visit: offered again, not re-added by itself. -->
+  <div id="obs2-handoff-waiting" role="status" class="hidden rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2 text-sm text-emerald-900 dark:text-emerald-100">
+    <div class="flex flex-wrap items-center gap-2">
+      <p class="flex-1 min-w-[12rem]">{tr.observe2.handoff_waiting}</p>
+      <button type="button" data-handoff="add" class="min-h-[44px] rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 font-semibold text-white">{tr.observe2.handoff_add}</button>
+      <button type="button" data-handoff="discard" class="min-h-[44px] rounded-lg border border-emerald-700 dark:border-emerald-500 px-3 py-1.5 font-medium text-emerald-900 dark:text-emerald-100">{tr.observe2.handoff_discard}</button>
+    </div>
+  </div>
   <!-- Near-repeat of a photo saved on this device in the last 7 days
        (signed-in only). One line; never blocks saving. -->
   <div id="obs2-dup" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-similar={tr.observe.dedupe.similar}
@@ -372,7 +381,6 @@ const weathers = WEATHERS;
 </div>
 
 <!-- Photo crop/rotate modal (#787) — single global instance, triggered by DropZone edit buttons -->
-<PhotoCropModal lang={lang} />
 
 <script>
 import type { PipelineFile, PipelineNode, PipelineState } from '../lib/pipeline-engine';
@@ -806,6 +814,9 @@ if (demoMode) {
   setTimeout(() => { void loadDemoImage(); }, 50);
 }
 
+// Photos shared from another app, or saved from chat, wait in Cache Storage.
+if (!demoMode) setTimeout(() => { void import('../lib/observe-handoff').then((m) => m.deliverHandoff()).catch(() => {}); }, 50);
+
 async function loadDemoImage(): Promise<void> {
   try {
     const url = '/demo/dahlia-coccinea.jpg';
@@ -826,7 +837,8 @@ const idCard          = document.getElementById('obs2-id-card');
 (async () => {
   try {
     const db = await loadPipelineState('__latest__');
-    if (db && pipelineCanResume(db.status)) {
+    // data-handoff: the same share is offered with its files (observe-handoff.ts).
+    if (db && pipelineCanResume(db.status) && !resumeBanner?.dataset.handoff) {
       resumeBanner?.classList.remove('hidden');
       document.getElementById('obs2-resume-btn')?.addEventListener('click', () => {
         resumePipeline(db);
@@ -1441,7 +1453,7 @@ postForm?.addEventListener('submit', async (e) => {
 
     // No GPS fix and no map pick → save as a draft (sync engine skips it
     // until a location is added) instead of syncing a (0,0) null-island
-    // record that ExploreMap filters out. Mirrors QuickObserveSheet.
+    // record that ExploreMap filters out.
     const savedAsDraft = !location;
 
     // Far outside the species' known range (#742): ask once, never block.
@@ -1474,6 +1486,7 @@ postForm?.addEventListener('submit', async (e) => {
       isRangeExtension,
       locationPrecision: readPrecision('obs2-precision'),
     });
+    document.dispatchEvent(new Event('rastrum:obs-saved'));
     // Funnel count only: no location, species or ids. PostHog exists only
     // after analytics consent.
     window.posthog?.capture('observation_saved', { draft: savedAsDraft });

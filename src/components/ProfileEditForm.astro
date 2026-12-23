@@ -1840,9 +1840,6 @@ const sectionLabels = {
   }
   paintRegistry().catch(() => {});
 
-  // Streak push reminder toggle moved into StreakRemindersSection.astro,
-  // mounted directly on the /settings/preferences/ tab.
-
   // ── Identity linking (issue #286) ──────────────────────────────────────────
   const identityList = document.getElementById('identity-list');
   const identityStatus = document.getElementById('identity-status') as HTMLElement | null;

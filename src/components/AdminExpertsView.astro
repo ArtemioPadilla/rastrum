@@ -89,6 +89,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     data-label-approved={adminTr.approved}
     data-label-rejected={adminTr.rejected}
     data-label-error={adminTr.error_generic}
+    data-label-load-error={tr.common.load_error}
     data-label-empty={adminTr.empty}
     data-label-not-auth={adminTr.not_authorized}
     data-label-note={adminTr.reviewer_note_label}
@@ -99,6 +100,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 <script>
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
   import { adminClient } from '../lib/admin-client';
+  import { logLoadFailure } from '../lib/load-error';
 
   type AppRow = {
     id: string;
@@ -128,6 +130,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     approved:  i18nEl?.dataset.labelApproved  ?? 'Approved',
     rejected:  i18nEl?.dataset.labelRejected  ?? 'Rejected',
     error:     i18nEl?.dataset.labelError     ?? 'Something went wrong',
+    loadError: i18nEl?.dataset.labelLoadError ?? '',
     empty:     i18nEl?.dataset.labelEmpty     ?? 'No pending applications.',
     notAuth:   i18nEl?.dataset.labelNotAuth   ?? 'Not authorized',
     note:      i18nEl?.dataset.labelNote      ?? 'Reason for rejecting',
@@ -199,10 +202,16 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
       return;
     }
 
-    const { data: roleRows } = await supabase
+    const { data: roleRows, error: roleErr } = await supabase
       .from('user_roles')
       .select('role, revoked_at')
       .eq('user_id', user.id);
+    if (roleErr) {
+      hide('admin-loading');
+      logLoadFailure('admin role check', roleErr);
+      showError(labels.loadError);
+      return;
+    }
     const now = Date.now();
     const isAdmin = (roleRows ?? []).some((r: { role: string; revoked_at: string | null }) =>
       r.role === 'admin' && (!r.revoked_at || new Date(r.revoked_at).getTime() > now)
@@ -221,7 +230,8 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 
     if (error) {
       hide('admin-loading');
-      showError(error.message);
+      logLoadFailure('expert applications', error);
+      showError(labels.loadError);
       return;
     }
 
@@ -234,7 +244,10 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     const userIds = Array.from(new Set(rows.map(r => r.user_id)));
     const { memberProfiles } = await import('../lib/member-profile');
     // Without the profiles the rows still list, by id.
-    const profiles = await memberProfiles(userIds).catch(() => new Map());
+    const profiles = await memberProfiles(userIds).catch((err: unknown) => {
+      logLoadFailure('applicant profiles', err);
+      return new Map();
+    });
     const byId = new Map<string, UserLite>();
     for (const p of profiles.values()) {
       byId.set(p.id, { id: p.id, username: p.username, display_name: p.display_name, is_expert: p.is_expert, expert_taxa: p.expert_taxa });

@@ -2,8 +2,8 @@
  * make-drop-target.ts — Shared drag & drop utility (issue #790).
  *
  * Extracts the drag-and-drop wiring logic from DropZone.astro into a
- * reusable function so ObsManagePanel, QuickObserveSheet, and BatchImporter
- * can all get the same UX without duplicating event-listener boilerplate.
+ * reusable function so drop targets (ObsManagePanel today) get the same UX
+ * without duplicating event-listener boilerplate.
  *
  * Usage:
  *   import { makeDropTarget } from '../lib/make-drop-target';
