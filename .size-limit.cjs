@@ -22,14 +22,15 @@ const DIST = path.resolve(__dirname, 'dist');
 // Order is the order of the bundle-* entries in tests/ratchets.json.
 //
 // Budgets live in tests/ratchets.json (the bundle-* entries): brotli kB,
-// set at the measured size + 5%. scripts/ratchet.mjs also fails a PR whose
-// bundle shrank more than 10% below its budget and gives the new number, so
-// a saving is kept. Raise a budget only in that file, with the reason in the
+// set at the measured size + 5%, plus `noise` (50 B): chunk names are content
+// hashes, so a page's size moves a few bytes when code it doesn't use changes.
+// scripts/ratchet.mjs also fails a PR whose bundle shrank more than 10% below
+// its budget and gives the new number, so a saving is kept. Raise a budget only in that file, with the reason in the
 // PR (docs/qa-policy.md §6). NEVER raise one as a CI re-run workaround.
 const { ratchets } = JSON.parse(fs.readFileSync(path.join(__dirname, 'tests/ratchets.json'), 'utf8'));
 const ROUTES = Object.values(ratchets)
   .filter(r => r.size_limit_name)
-  .map(r => ({ name: r.size_limit_name, html: r.route, limit: `${r.value} kB` }));
+  .map(r => ({ name: r.size_limit_name, html: r.route, limit: `${Number((r.value + (r.noise ?? 0)).toFixed(3))} kB` }));
 
 function chunksFor(htmlRel) {
   const htmlAbs = path.join(DIST, htmlRel);

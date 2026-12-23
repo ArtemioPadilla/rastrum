@@ -796,6 +796,8 @@
     "country_inferred_title": "Lo dedujimos de tu región. Elige un país para reemplazarlo.",
     "community_visible": "Mostrarme en descubrimiento y clasificaciones de la comunidad",
     "community_visible_hint": "Cuando está activo, tu perfil público puede aparecer en la página de Comunidad y en las clasificaciones. Puedes desactivarlo cuando quieras.",
+    "location_precision_default": "Ubicación que ven los demás en observaciones nuevas",
+    "location_precision_default_hint": "Igual puedes elegir en cada observación. Tú siempre ves tus puntos exactos, y las especies protegidas se ocultan más elijas lo que elijas.",
     "community_visible_disabled": "Haz tu perfil público para habilitar el descubrimiento en la comunidad.",
     "identities_heading": "Métodos de inicio de sesión",
     "identities_hint": "Vincula otro método para evitar crear cuentas duplicadas accidentalmente.",
@@ -971,6 +973,12 @@
     "saved_not_uploaded": "Guardada en este dispositivo. Aún no se ha subido; lo seguiremos intentando.",
     "media_rejected_too_large": "Un archivo no se subió porque es demasiado grande. El resto de la observación se guardó y sincronizó; el archivo sigue en este dispositivo.",
     "media_rejected_unsupported": "Un archivo no se subió porque su tipo no es compatible. El resto de la observación se guardó y sincronizó; el archivo sigue en este dispositivo.",
+    "precision_legend": "Ubicación que ven los demás",
+    "precision_approx": "Aproximada (cerca de 1 km)",
+    "precision_exact": "Exacta",
+    "precision_hint": "Con Aproximada, los demás ven un punto a menos de 1 km de donde estabas; tú siempre ves el exacto. Las especies protegidas se ocultan más, elijas lo que elijas.",
+    "media_rejected_location": "Una foto o un video no se subió porque lleva datos de ubicación que no se pueden quitar. El resto de la observación se guardó y sincronizó; el archivo sigue en este dispositivo. Puedes agregar en su lugar una captura de pantalla o una copia compartida sin ubicación.",
+    "identify_location_unclearable": "Esta foto lleva datos de ubicación que no se pueden quitar, así que no se envió a identificar. Una captura de pantalla o una copia compartida sin ubicación sí se puede identificar.",
     "identify_failed": "No pudimos identificar esta foto ahora. Puedes intentarlo de nuevo o nombrarla tú.",
     "signout_unsynced_title": "Observaciones sin subir",
     "signout_unsynced_body_one": "Este dispositivo guarda 1 observación que aún no se ha subido. Si cierras sesión y se borran los datos de este navegador, se pierde. Sigue con la sesión hasta que se haya subido.",
@@ -1098,7 +1106,15 @@
     "obs_hidden_by_mod_no_reason": "Sin razón especificada.",
     "obs_hidden_by_mod_appeal_link": "Ver razón / Apelar",
     "exposure_label": "Exposición",
-    "exposure_aria": "Ajustar exposición"
+    "exposure_aria": "Ajustar exposición",
+    "audio_no_mic": "No se pudo usar el micrófono aquí. Puedes agregar una grabación que ya tengas.",
+    "audio_pick_file": "Elegir un archivo de audio",
+    "outlier": {
+      "title": "A ~{km} km del rango conocido",
+      "message": "Este registro está a ~{km} km del rango conocido en GBIF y Rastrum. ¿Es correcto? Puede ser un descubrimiento (una extensión de rango), un ejemplar escapado o cultivado, o una identificación equivocada.",
+      "confirm": "Es correcto, guardar",
+      "review": "Revisar"
+    }
   },
   "obs_detail": {
     "tabs": {
@@ -1115,6 +1131,7 @@
       "establishment": "Origen",
       "observer": "Observado por",
       "sensitive": "Esta observación es de una especie sensible. Las coordenadas precisas se ocultan para protegerla.",
+      "approximate_note": "La ubicación se muestra a cerca de 1 km de donde se observó.",
       "report_btn": "Reportar observación",
       "reactions_help": "Toca el corazón para marcar como favorita.",
       "community_ids": "Sugerencias de la comunidad",
@@ -1137,6 +1154,7 @@
       "privacy_show": "Mostrar coordenadas precisas",
       "privacy_10km": "Aproximar a ~10 km",
       "privacy_20km": "Aproximar a ~20 km",
+      "privacy_1km": "Aproximada (cerca de 1 km)",
       "privacy_5km": "Aproximar a ~5 km",
       "privacy_hide": "Ocultar ubicación completamente",
       "delete_obs": "Eliminar observación",
@@ -1794,10 +1812,12 @@
     "creds_load_failed": "No se pudieron cargar las credenciales.",
     "add_credential_first": "Agrega una credencial primero.",
     "three_strike_msg": "Tres strikes: revoca y vuelve a crear.",
+    "subscription_token_refused": "Los tokens de suscripción de Claude (sk-ant-oat…) no sirven aquí. Agrega una API key de Anthropic (sk-ant-api03-…).",
+    "subscription_token_stored": "Token de suscripción: ya no se usa. Rótalo a una API key para seguir patrocinando.",
     "report_dialog_unavailable": "Diálogo de reporte no disponible — recarga la página.",
     "credential_label": "Etiqueta",
     "credential_label_help": "Un nombre amigable para reconocer esta credencial.",
-    "credential_secret": "API key o token de larga duración",
+    "credential_secret": "API key",
     "secret_help": "Se guarda cifrada en Supabase Vault. Solo se descifra al momento de la llamada dentro del Edge Function. Nunca aparece en logs.",
     "validate_btn": "Guardar y validar",
     "test_btn": "Probar",
@@ -1808,7 +1828,6 @@
     "test_not_supported": "No probable para este proveedor — se validará al usarse por primera vez",
     "test_paste_first": "Pega una clave primero",
     "kind_api_key": "API key",
-    "kind_oauth_token": "Token de larga duración (OAuth)",
     "rotate_btn": "Rotar",
     "revoke_btn": "Revocar",
     "validated_at": "Validada {when}",
@@ -1988,7 +2007,7 @@
       "Algae": "Algas"
     },
     "credentialed_badge": "Investigador acreditado",
-    "credentialed_hint": "Puedes leer coordenadas precisas de especies sensibles, sujeto a avisos BC/TK."
+    "credentialed_hint": "Ves las observaciones de otras personas en los mismos puntos públicos que todos; solo cada observador ve sus puntos exactos."
   },
   "admin": {
     "experts": {
@@ -2227,7 +2246,7 @@
     "what_body": "Rastrum permite que miembros de la comunidad compartan sus credenciales de proveedores de IA para que todos puedan identificar especies — incluso sin su propia API key.",
     "sponsor_heading": "Conviértete en sponsor",
     "sponsor_body": "Ve a Perfil → Patrocinios, agrega tu credencial API, luego invita beneficiarios o dona a un pool de plataforma.",
-    "sponsor_step_1": "Ve a Perfil → Patrocinios IA y agrega una credencial Anthropic (API key sk-ant-api03-… o long-lived token sk-ant-oat01-…).",
+    "sponsor_step_1": "Ve a Perfil → Patrocinios IA y agrega una API key de Anthropic (sk-ant-api03-…).",
     "sponsor_step_2": "La credencial se guarda cifrada en Supabase Vault. Solo el Edge Function de Rastrum la puede descifrar al momento de la llamada. Nunca aparece en logs ni en el navegador.",
     "sponsor_step_3": "Agrega a tus amigos por nombre de usuario, define una cuota mensual (default 200 calls/mes, máx 10,000), y elige la prioridad si tienes múltiples credenciales.",
     "sponsor_step_4": "Cuando un amigo identifica una foto, Rastrum usa tu credencial automáticamente. Tú ganas karma social por compartir.",
@@ -2244,7 +2263,7 @@
     "privacy_mutual_optin": "Para que la relación sea visible públicamente, ambas partes tienen que dar su consentimiento.",
     "cost_heading": "Estimaciones de costo",
     "cost_body": "Los costos dependen del modelo. Claude Haiku 4.5 cuesta ~$0.30 por 100 llamadas. Consulta el selector de modelos para estimaciones actuales.",
-    "cost_detail": "Las identificaciones cuentan contra tu cuota Anthropic, no contra Rastrum. Si usas un long-lived token (OAT) contra tu suscripción Pro/Max, las llamadas son efectivamente gratuitas dentro de tu plan.",
+    "cost_detail": "Las identificaciones cuentan contra tu cuota Anthropic, no contra Rastrum.",
     "rules_heading": "Reglas de uso",
     "rule_byo_wins": "BYO siempre gana",
     "rule_byo_wins_detail": "Si un usuario configura su propia API key, esa se usa primero. El patrocinio solo aplica cuando no hay BYO.",
@@ -2416,20 +2435,21 @@
     },
     "places": {
       "title": "Lugares",
-      "subtitle": "Explora áreas protegidas, zonas H3 y lugares comunitarios en Rastrum.",
+      "subtitle": "Explora áreas protegidas, zonas del mapa y lugares comunitarios en Rastrum.",
       "search_placeholder": "Buscar por nombre…",
       "filter_label": "Tipo de lugar",
       "filter_all": "Todos los tipos",
       "filter_protected_area": "Áreas protegidas",
-      "filter_h3_cell": "Zonas H3",
+      "filter_h3_cell": "Zonas del mapa",
       "filter_custom": "Personalizados",
       "filter_community": "Comunitarios",
       "empty": "No hay lugares que coincidan con tu búsqueda.",
+      "empty_zones": "Aún no hay zonas. Una zona aparece donde alguien comparte una observación con su ubicación exacta; las aproximadas (el valor por defecto) no crean zonas.",
       "loading": "Cargando lugares…",
       "obs_count": "{count} obs",
       "species_count": "{count} spp",
       "type_protected_area": "Área protegida",
-      "type_h3_cell": "Zona H3",
+      "type_h3_cell": "Zona del mapa",
       "type_custom": "Personalizado",
       "type_community": "Comunitario",
       "prev": "Anterior",
@@ -3010,6 +3030,7 @@
     "obs_obscure_none": "Pública",
     "obs_obscure_01deg": "0.1°",
     "obs_obscure_02deg": "0.2°",
+    "obs_obscure_1km": "1 km",
     "obs_obscure_5km": "5 km",
     "obs_obscure_full": "Total",
     "obs_license_any": "Cualquier licencia",
@@ -3952,7 +3973,9 @@
       "next": "Siguiente",
       "start": "Empezar"
     },
-    "audit_empty": "Ninguna entrada de auditoría coincide con los filtros."
+    "audit_empty": "Ninguna entrada de auditoría coincide con los filtros.",
+    "more_pages": "Más páginas",
+    "kb_help_more": "Más páginas"
   },
   "projects": {
     "title": "Proyectos",

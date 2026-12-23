@@ -302,8 +302,10 @@ Two paths:
 
 - **Sensitive species are obscured automatically.** If your observation
   matches NOM-059-SEMARNAT-2010 or CITES appendices, the public-readable
-  coordinates are coarsened to ~10×10 km. Only you and credentialed
-  researchers see the precise location.
+  coordinates are coarsened (about 11 or 22 km). Only you see the precise
+  location.
+- **Approximate by default.** Every other observation is shown to others
+  at about 1 km unless you choose "Exact" for it, or as your default.
 - **Voluntary obscuration.** On the observation form, set the "Obscure
   coordinates" toggle. The same coarsening applies.
 

@@ -636,6 +636,10 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/member-names.sql
 
+      - name: Run location-precision suite
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/location-precision.sql
+
       - name: Run audit-search suite
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/audit-search.sql
@@ -645,6 +649,12 @@ jobs:
         # file: links kept, repeats change nothing, wrong files refused.
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/conanp-import.sql
+
+      - name: Run retention-sweep suite
+        # retention_sweep(): dry run counts only; applied run deletes only rows
+        # past each limit; service_role only. Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/retention.sql
 
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert

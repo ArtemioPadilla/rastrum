@@ -112,6 +112,7 @@ const credit = t(lang).explore_pages.places.credit;
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { escapeHtml } from '../lib/escape';
   import { geometryBounds, parseLocationToGeoJSON } from '../lib/geo';
+  import { placeLabel } from '../lib/place-label';
 
   const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
 
@@ -122,7 +123,7 @@ const credit = t(lang).explore_pages.places.credit;
     obs: 'observaciones', species: 'especies', observers: 'observadores',
     tab_recent: 'Recientes', tab_species: 'Especies',
     tab_observers: 'Observadores', tab_nearby: 'Cerca',
-    type: { protected_area: 'Área Protegida', h3_cell: 'Zona H3', custom: 'Lugar Custom', community: 'Comunitario' },
+    type: { protected_area: 'Área Protegida', h3_cell: 'Zona del mapa', custom: 'Lugar Custom', community: 'Comunitario' },
     source: { conanp: 'CONANP', wdpa: 'WDPA', user: 'Usuario', auto_h3: 'Auto', nominatim: 'OSM' },
     no_obs: 'Sin observaciones aún.', no_species: 'Sin especies identificadas.',
     obs_label: (n: number) => `${n} obs`,
@@ -132,7 +133,7 @@ const credit = t(lang).explore_pages.places.credit;
     obs: 'observations', species: 'species', observers: 'observers',
     tab_recent: 'Recent', tab_species: 'Species',
     tab_observers: 'Observers', tab_nearby: 'Nearby',
-    type: { protected_area: 'Protected Area', h3_cell: 'H3 Zone', custom: 'Custom Place', community: 'Community' },
+    type: { protected_area: 'Protected Area', h3_cell: 'Map zone', custom: 'Custom Place', community: 'Community' },
     source: { conanp: 'CONANP', wdpa: 'WDPA', user: 'User', auto_h3: 'Auto', nominatim: 'OSM' },
     no_obs: 'No observations yet.', no_species: 'No species identified.',
     obs_label: (n: number) => `${n} obs`,
@@ -188,7 +189,7 @@ const credit = t(lang).explore_pages.places.credit;
 
     document.getElementById('place-credit')!.classList.toggle('hidden', place.source !== 'conanp');
 
-    document.getElementById('place-name')!.textContent = place.name;
+    document.getElementById('place-name')!.textContent = placeLabel(place, lang === 'es');
 
     const locLine = [place.state_province, place.country_code].filter(Boolean).join(', ');
     if (locLine) document.getElementById('place-location-line')!.textContent = locLine;
@@ -368,7 +369,7 @@ const credit = t(lang).explore_pages.places.credit;
     const base = lang === 'es' ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     list.innerHTML = places.map((p: { slug: string; name: string; obs_count: number }) =>
       `<a href="${base}${encodeURIComponent(p.slug)}" class="flex items-center justify-between py-2 border-b border-zinc-100 dark:border-zinc-800 last:border-0 hover:text-emerald-700">
-        <span class="text-sm">📍 ${escapeHtml(p.name)}</span>
+        <span class="text-sm">📍 ${escapeHtml(placeLabel(p, lang === 'es'))}</span>
         <span class="text-xs text-zinc-600 dark:text-zinc-400">${tr.obs_label(p.obs_count)}</span>
       </a>`
     ).join('');
