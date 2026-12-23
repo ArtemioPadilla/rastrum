@@ -3,6 +3,10 @@
  * mode (fast, deterministic, no flaky preview server).
  *
  * Adjust budgets here if a regression is intentional. Be honest about it.
+ *
+ * No upload: the full reports stay on the runner. lhci.yml publishes scores
+ * and assertion results only (scripts/lhci-scores.mjs); guarded by
+ * tests/unit/ci-log-hygiene.test.ts.
  */
 // The accessibility floor is a ratchet: tests/ratchets.json
 // (lighthouse-accessibility), checked again after the run by
@@ -54,9 +58,6 @@ module.exports = {
         'cumulative-layout-shift':    ['warn',  { maxNumericValue: 0.1 }],
         'total-blocking-time':        ['warn',  { maxNumericValue: 200 }],
       },
-    },
-    upload: {
-      target: 'temporary-public-storage',
     },
   },
 };
