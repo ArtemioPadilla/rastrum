@@ -361,7 +361,7 @@
       "title": "Gobernanza y licencias",
       "lede": "Las decisiones se toman en abierto, por las personas que hacen el trabajo.",
       "license_title": "Licencia",
-      "license_body": "El código está bajo licencia MIT. El servidor (Edge Functions desplegadas) es AGPL-3.0 — si corres una instancia pública de Rastrum con modificaciones, debes compartirlas. Cada observación lleva su propia licencia Creative Commons, elegida por quien la contribuye (CC BY, CC BY-NC o CC0).",
+      "license_body": "Todo el código está bajo licencia MIT: puedes usarlo, cambiarlo y compartirlo si conservas el aviso de licencia. Cada observación lleva su propia licencia Creative Commons, elegida por quien la contribuye (CC BY, CC BY-NC o CC0).",
       "decisions_title": "Cómo se toman las decisiones",
       "decisions_body": "Los temas del roadmap viven como GitHub Issues con etiquetas públicas. Cualquiera puede abrir un issue, comentar o enviar un pull request. Los cambios arquitectónicos pasan por una especificación escrita en docs/specs/modules/ antes de aterrizar como código. El mantenedor tiene la última palabra cuando no surge consenso, pero el sesgo siempre es publicar el camino más debatido.",
       "contribute_title": "Cómo contribuir",
@@ -384,7 +384,7 @@
     }
   },
   "footer": {
-    "license": "Licencia AGPL-3.0",
+    "license": "Licencia MIT",
     "source": "Código en GitHub",
     "tagline": "Biodiversidad, observada en tu idioma.",
     "description_short": "Observación de biodiversidad open-source para América Latina.",
@@ -397,7 +397,7 @@
     "links": {
       "github_issues": "Issues ↗",
       "github_discussions": "Discusiones ↗",
-      "license_summary": "MIT (código) · AGPL-3.0 (servidor) · CC observaciones",
+      "license_summary": "MIT (código) · CC observaciones",
       "privacy": "Privacidad",
       "terms": "Términos",
       "faq": "FAQ",
@@ -1627,7 +1627,7 @@
   },
   "team": {
     "title": "Código Abierto",
-    "description": "Rastrum tiene licencia AGPL-3.0 y es impulsado por la comunidad. Cada observación, cada validación, cada línea de código fortalece el acervo global de conocimiento sobre biodiversidad."
+    "description": "Rastrum tiene licencia MIT y es impulsado por la comunidad. Cada observación, cada validación, cada línea de código fortalece el acervo global de conocimiento sobre biodiversidad."
   },
   "how_it_works": {
     "title": "Cómo Funciona",
