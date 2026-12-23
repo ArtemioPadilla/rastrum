@@ -17,7 +17,8 @@ const realCaches = (globalThis as { caches?: unknown }).caches;
 beforeEach(() => {
   sw = loadServiceWorker();
   (globalThis as { caches?: unknown }).caches = sw.caches;
-  document.body.innerHTML = '<p id="obs2-handoff-unusable" class="hidden" data-template="Cannot use {files}."></p>';
+  document.body.innerHTML = '<p id="obs2-handoff-unusable" class="hidden" data-template="Cannot use {files}." data-more="{n} more not added."></p>'
+    + '<div id="obs2-handoff-waiting" class="hidden"><button data-handoff="add"></button><button data-handoff="discard"></button></div>';
 });
 afterEach(() => {
   (globalThis as { caches?: unknown }).caches = realCaches;
@@ -49,6 +50,14 @@ describe('the service worker keeps what is shared', () => {
     expect(new URL(es.headers.get('location')!).pathname).toBe('/es/observar/');
     // A new share replaces what was waiting.
     expect(await stashKeys()).toEqual([`${STASH}/0`, `${STASH}/meta`]);
+  });
+
+  it('keeps the first 50 of a larger share and counts the rest', async () => {
+    const res = await share(Array.from({ length: 52 }, (_, i) => ['image', jpeg(`p${i}.jpg`)] as [string, File]));
+    expect(res.status).toBe(303);
+    const h = await readHandoff();
+    expect(h?.files).toHaveLength(50);
+    expect(h?.more).toBe(2);
   });
 
   it('a share with no file still opens Observe and leaves nothing behind', async () => {
@@ -92,12 +101,31 @@ describe('Observe takes them in and clears the stash only once saved', () => {
 
     await deliverHandoff();
     expect(dropped.map((fs) => fs.map((f) => f.name))).toEqual([['a.jpg', 'b.jpg']]);
-    // A reload before saving brings them back.
     expect(await stashKeys()).toHaveLength(3);
-    expect((await readHandoff())?.files).toHaveLength(2);
 
     document.dispatchEvent(new Event('rastrum:obs-saved'));
     await vi.waitFor(async () => expect(await stashKeys()).toEqual([]));
+  });
+
+  it('left unsaved, the next visit offers them instead of adding them again by itself', async () => {
+    await share([['image', jpeg('a.jpg')]]);
+    await deliverHandoff();
+    const dropped = vi.fn();
+    document.addEventListener('rastrum:files-dropped', dropped);
+    const waiting = document.getElementById('obs2-handoff-waiting')!;
+
+    await deliverHandoff();
+    expect(dropped).not.toHaveBeenCalled();
+    expect(waiting.classList.contains('hidden')).toBe(false);
+    (waiting.querySelector('[data-handoff="add"]') as HTMLButtonElement).click();
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(waiting.classList.contains('hidden')).toBe(true);
+    expect(await stashKeys()).toHaveLength(2);
+
+    await deliverHandoff();
+    (waiting.querySelector('[data-handoff="discard"]') as HTMLButtonElement).click();
+    await vi.waitFor(async () => expect(await stashKeys()).toEqual([]));
+    expect(dropped).toHaveBeenCalledTimes(1);
   });
 
   it('only unusable files: says so in words, puts nothing in the form, clears', async () => {

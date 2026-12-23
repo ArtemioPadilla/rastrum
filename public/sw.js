@@ -325,21 +325,25 @@ async function stashSharedFiles(req) {
   const files = ['image', 'video', 'audio']
     .flatMap((k) => formData.getAll(k))
     .filter((f) => f instanceof File && f.size > 0);
+  // Observe takes up to 50 at a time (MAX_FILES in observe-handoff.ts) and
+  // says how many more were shared.
+  const kept = files.slice(0, 50);
   const cache = await caches.open(SHARE_TARGET_CACHE);
   for (const r of await cache.keys()) await cache.delete(r);
-  for (let i = 0; i < files.length; i++) {
-    await cache.put(`${SHARE_STASH}/${i}`, new Response(files[i], {
+  for (let i = 0; i < kept.length; i++) {
+    await cache.put(`${SHARE_STASH}/${i}`, new Response(kept[i], {
       headers: {
-        'Content-Type': files[i].type || 'application/octet-stream',
-        'X-Rastrum-File-Name': encodeURIComponent(files[i].name || `shared-${i + 1}`),
+        'Content-Type': kept[i].type || 'application/octet-stream',
+        'X-Rastrum-File-Name': encodeURIComponent(kept[i].name || `shared-${i + 1}`),
       },
     }));
   }
-  if (!files.length) return;
+  if (!kept.length) return;
   await cache.put(`${SHARE_STASH}/meta`, new Response(JSON.stringify({
     v: 1,
     at: Date.now(),
-    n: files.length,
+    n: kept.length,
+    more: files.length - kept.length,
     title: String(formData.get('title') ?? ''),
     text: String(formData.get('text') ?? ''),
   }), { headers: { 'Content-Type': 'application/json' } }));

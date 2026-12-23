@@ -141,6 +141,15 @@ describe('chat-attachment-helpers · Save as observation', () => {
     expect((await readHandoff())?.files[0]).toMatchObject({ name: 'chat-audio.webm', type: 'audio/webm;codecs=opus' });
   });
 
+  it('a turn restored from history (no file) or a body that is not the attachment is not stashed', async () => {
+    const restored = await handOffToObserve({ blobUrl: '', mime: 'image/jpeg', kind: 'photo', scientificName: 'Agave', observePath: '/en/observe/' });
+    expect(restored).toBe('/en/observe/?species=Agave');
+    expect(await readHandoff()).toBeNull();
+    vi.stubGlobal('fetch', async () => new Response('<!doctype html>', { headers: { 'content-type': 'text/html' } }));
+    await handOffToObserve({ blobUrl: 'blob:x', mime: '', kind: 'photo', observePath: '/en/observe/' });
+    expect(await readHandoff()).toBeNull();
+  });
+
   it('if the file cannot be read, Observe still opens with the suggestion', async () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError('revoked'); });
     const href = await handOffToObserve({ blobUrl: 'blob:gone', mime: 'image/jpeg', kind: 'photo', scientificName: 'Puma concolor', observePath: '/en/observe/' });

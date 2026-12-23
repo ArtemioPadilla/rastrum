@@ -2,8 +2,9 @@
  * Sharing photos to Rastrum from another app: the OS POSTs them to
  * /share-target, the service worker keeps them and opens Observe, and the
  * photos are in the form, in the sharer's language, online or offline,
- * signed out. The stash survives a reload and is cleared once the
- * observation is saved. Serves the local build on its own port and registers
+ * signed out. A reload before saving offers them again (Add / Discard); the
+ * stash is cleared once the observation is saved. Serves the local build on
+ * its own port and registers
  * the worker itself (see fixtures/dist-server.ts).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -48,7 +49,7 @@ test.beforeEach(() => { expect(existsSync(join(process.cwd(), 'dist', 'sw.js')))
 test.describe('English', () => {
   test.use({ locale: 'en-US' });
 
-  test('two shared photos open in Observe and are still there after a reload', async ({ page, context }) => {
+  test('two shared photos open in Observe, and a reload offers them again', async ({ page, context }) => {
     const site = await serveDist();
     await context.route((url) => url.origin !== site.origin, (route) => route.abort());
     await dismissConsent(page);
@@ -65,7 +66,11 @@ test.describe('English', () => {
       await expect(page.locator('#dz-previews img[alt="flor.jpg"]')).toBeVisible();
       expect(await stashSize(page)).toBe(3);
 
+      // Not saved: a reload offers them again instead of adding them by itself.
       await page.reload();
+      await expect(page.locator('#obs2-handoff-waiting')).toBeVisible();
+      await expect(page.locator('#dz-previews img')).toHaveCount(0);
+      await page.locator('#obs2-handoff-waiting [data-handoff="add"]').click();
       await expect(page.locator('#dz-previews img')).toHaveCount(2);
       expect(errors).toEqual([]);
     } finally {

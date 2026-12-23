@@ -79,7 +79,15 @@ const weathers = WEATHERS;
        action wins the first fold (#942 PR5 redo, Fogg ability lever). -->
   <DropZone lang={lang} />
   <!-- Files shared from another app that Observe cannot take, in words. -->
-  <p id="obs2-handoff-unusable" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-template={tr.observe2.handoff_unusable}></p>
+  <p id="obs2-handoff-unusable" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-template={tr.observe2.handoff_unusable} data-more={tr.observe2.handoff_more}></p>
+  <!-- A share left unsaved on an earlier visit: offered again, not re-added by itself. -->
+  <div id="obs2-handoff-waiting" role="status" class="hidden rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2 text-sm text-emerald-900 dark:text-emerald-100">
+    <div class="flex flex-wrap items-center gap-2">
+      <p class="flex-1 min-w-[12rem]">{tr.observe2.handoff_waiting}</p>
+      <button type="button" data-handoff="add" class="min-h-[44px] rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 font-semibold text-white">{tr.observe2.handoff_add}</button>
+      <button type="button" data-handoff="discard" class="min-h-[44px] rounded-lg border border-emerald-700 dark:border-emerald-500 px-3 py-1.5 font-medium text-emerald-900 dark:text-emerald-100">{tr.observe2.handoff_discard}</button>
+    </div>
+  </div>
   <!-- Near-repeat of a photo saved on this device in the last 7 days
        (signed-in only). One line; never blocks saving. -->
   <div id="obs2-dup" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-similar={tr.observe.dedupe.similar}
