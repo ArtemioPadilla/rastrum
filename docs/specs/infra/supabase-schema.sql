@@ -5698,6 +5698,130 @@ GRANT UPDATE (country_code, country_code_source, hide_from_leaderboards)
 -- PR14: users.timezone is user-writable so Profile → Edit can persist it.
 GRANT UPDATE (timezone) ON public.users TO authenticated;
 
+-- ─────────────────────────────────────────────────────────────────────
+-- A member's calendar day: streaks, the streak reminder, the at-risk
+-- notice and badges by day count the day where the person was, not UTC
+-- (an observation at 19:00 in Mexico is 01:00 UTC the next day).
+--
+-- The zone is the member's own when we know one, checked against the
+-- names Postgres knows: users.timezone (Profile, set by the person), else
+-- the zone of their most recent push subscription (their device's own,
+-- sent when they turned reminders on). Most members have neither, so
+-- then a day is solar at a longitude (UTC + 4 min per degree east, as
+-- badge_eligible_night_count does): the observation's own, or for "now"
+-- their latest observation's. In Mexico solar time runs up to an hour
+-- behind the clock, so only an observation in the first minutes after
+-- midnight can fall on the day before. UTC only with no zone and no place.
+-- The page asks my_local_day() for "today", so both sides agree.
+-- ─────────────────────────────────────────────────────────────────────
+-- `p_zone` when Postgres knows it as a region name (America/Mexico_City,
+-- UTC), else NULL. Tried rather than looked up: scanning pg_timezone_names
+-- reads the whole tz database, once per member in the nightly jobs. A POSIX
+-- string such as '-06' is refused: Postgres reads its sign backwards.
+CREATE OR REPLACE FUNCTION public.known_zone(p_zone text)
+RETURNS text
+LANGUAGE plpgsql STABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF p_zone IS NULL OR (p_zone NOT LIKE '%/%' AND p_zone <> 'UTC') OR p_zone ~ '[0-9]' THEN
+    RETURN NULL;
+  END IF;
+  PERFORM now() AT TIME ZONE p_zone;
+  RETURN p_zone;
+EXCEPTION WHEN invalid_parameter_value THEN
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.member_day_zone(p_user_id uuid)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT public.known_zone(u.timezone) FROM public.users u WHERE u.id = p_user_id),
+    (SELECT z FROM (
+       SELECT public.known_zone(s.tz) AS z, s.last_seen_at
+         FROM public.push_subscriptions s
+        WHERE s.user_id = p_user_id
+     ) k
+     WHERE k.z IS NOT NULL
+     ORDER BY k.last_seen_at DESC
+     LIMIT 1))
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_day_zone(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.member_day_zone(uuid) TO service_role;
+
+-- The longitude "now" is judged at for a member with no zone: where they
+-- last observed, among the observations a streak counts from (synced).
+CREATE OR REPLACE FUNCTION public.member_day_longitude(p_user_id uuid)
+RETURNS double precision
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT ST_X(o.location::geometry)
+    FROM public.observations o
+   WHERE o.observer_id = p_user_id AND o.location IS NOT NULL AND o.sync_status = 'synced'
+   ORDER BY o.observed_at DESC
+   LIMIT 1
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_day_longitude(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.member_day_longitude(uuid) TO service_role;
+
+-- The day `p_at` falls on in zone `p_zone` (a name known_zone checked),
+-- else in solar time at `p_lng`, else in UTC.
+CREATE OR REPLACE FUNCTION public.local_day(p_at timestamptz, p_zone text, p_lng double precision)
+RETURNS date
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE
+    WHEN p_zone IS NOT NULL THEN (p_at AT TIME ZONE p_zone)::date
+    WHEN p_lng IS NOT NULL AND p_lng BETWEEN -180 AND 180
+      THEN ((p_at AT TIME ZONE 'UTC') + make_interval(secs => p_lng * 240))::date
+    ELSE (p_at AT TIME ZONE 'UTC')::date
+  END
+$$;
+
+-- A member's day at `p_at` (default now): "today" for their streak.
+CREATE OR REPLACE FUNCTION public.member_day(p_user_id uuid, p_at timestamptz DEFAULT now())
+RETURNS date
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_zone text := public.member_day_zone(p_user_id);
+BEGIN
+  RETURN public.local_day(p_at, v_zone,
+    CASE WHEN v_zone IS NULL THEN public.member_day_longitude(p_user_id) END);
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_day(uuid, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.member_day(uuid, timestamptz) TO service_role;
+
+-- "Today" for the signed-in member, as their streak counts it.
+CREATE OR REPLACE FUNCTION public.my_local_day()
+RETURNS date
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE WHEN (SELECT auth.uid()) IS NOT NULL THEN public.member_day((SELECT auth.uid())) END
+$$;
+REVOKE EXECUTE ON FUNCTION public.my_local_day() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_local_day() TO authenticated;
+
+-- "Today" for several members at once (streak-push), service role only.
+CREATE OR REPLACE FUNCTION public.members_day(p_user_ids uuid[])
+RETURNS TABLE (user_id uuid, day date)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT u, public.member_day(u) FROM unnest(p_user_ids) AS u
+$$;
+REVOKE EXECUTE ON FUNCTION public.members_day(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.members_day(uuid[]) TO service_role;
+
 -- 2) Partial indexes — every list query operates on an already-filtered
 -- set, so opted-out / private users add zero cost to anyone's query plan.
 CREATE INDEX IF NOT EXISTS idx_users_lb_obs_count ON public.users (observation_count DESC)
@@ -8248,7 +8372,8 @@ AS $$
   SELECT jsonb_build_object(
     'total_observations',    (SELECT COUNT(*) FROM observations WHERE sync_status = 'synced'),
     'total_species',         (SELECT COUNT(DISTINCT primary_taxon_id) FROM observations WHERE sync_status = 'synced' AND primary_taxon_id IS NOT NULL),
-    'active_observers_30d',  (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE sync_status = 'synced' AND observed_at >= now() - interval '30 days'),
+    -- Who used the app: when an observation was saved (created_at), not when it was seen.
+    'active_observers_30d',  (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE sync_status = 'synced' AND created_at >= now() - interval '30 days'),
     'public_projects',       (SELECT COUNT(*) FROM projects WHERE visibility = 'public'),
     'observations_7d',       (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '7 days' AND sync_status = 'synced'),
     'as_of',                 now()
@@ -8280,7 +8405,8 @@ AS $$
     'total_observations',    (SELECT COUNT(*) FROM observations WHERE sync_status = 'synced'),
     'observations_7d',       (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '7 days' AND sync_status = 'synced'),
     'observations_30d',      (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '30 days' AND sync_status = 'synced'),
-    'active_users_7d',       (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE observed_at >= now() - interval '7 days'),
+    -- Who used the app: when an observation was saved (created_at), not when it was seen.
+    'active_users_7d',       (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE created_at >= now() - interval '7 days'),
     'total_species',         (SELECT COUNT(DISTINCT primary_taxon_id) FROM observations WHERE primary_taxon_id IS NOT NULL),
     'public_projects',       (SELECT COUNT(*) FROM projects WHERE visibility = 'public'),
     'as_of',                 now()
@@ -13183,8 +13309,9 @@ AS $$
     (SELECT count(DISTINCT primary_taxon_id)::int FROM observations
        WHERE sync_status='synced' AND observed_at >= now() - interval '30 days'
          AND primary_taxon_id IS NOT NULL),
+    -- Who used the app: when an observation was saved, not when it was seen.
     (SELECT count(DISTINCT observer_id)::int FROM observations
-       WHERE sync_status='synced' AND observed_at >= now() - interval '30 days');
+       WHERE sync_status='synced' AND created_at >= now() - interval '30 days');
 $$;
 GRANT EXECUTE ON FUNCTION public.home_pulse_stats() TO anon, authenticated;
 
@@ -13750,14 +13877,24 @@ DECLARE
   v_freezes_used      integer;
   v_prev_current      integer;
   v_freeze_consumed   boolean := false;
+  -- The member's own days (member_day_zone / local_day), not UTC ones.
+  v_zone      text := public.member_day_zone(p_user_id);
+  v_lng       double precision;
+  v_today     date;
 BEGIN
-  SELECT array_agg(DISTINCT (observed_at AT TIME ZONE 'UTC')::date ORDER BY (observed_at AT TIME ZONE 'UTC')::date DESC)
+  IF v_zone IS NULL THEN v_lng := public.member_day_longitude(p_user_id); END IF;
+  v_today := public.local_day(now(), v_zone, v_lng);
+
+  SELECT array_agg(DISTINCT q.day ORDER BY q.day DESC)
   INTO qualifying_days
-  FROM public.observations o
-  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
-  WHERE o.observer_id = p_user_id
-    AND o.sync_status = 'synced'
-    AND COALESCE(i.confidence, 0) >= 0.4;
+  FROM (
+    SELECT public.local_day(o.observed_at, v_zone, COALESCE(ST_X(o.location::geometry), v_lng)) AS day
+    FROM public.observations o
+    JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+    WHERE o.observer_id = p_user_id
+      AND o.sync_status = 'synced'
+      AND COALESCE(i.confidence, 0) >= 0.4
+  ) q;
 
   IF qualifying_days IS NULL THEN
     -- Edge case: no qualifying observations right now (never logged, all
@@ -13799,7 +13936,7 @@ BEGIN
     d := qualifying_days[i];
     IF prev - d = 1 THEN
       cur := cur + 1;
-    ELSIF prev - d = 2 AND NOT uses_grace AND (CURRENT_DATE - prev) <= 30 THEN
+    ELSIF prev - d = 2 AND NOT uses_grace AND (v_today - prev) <= 30 THEN
       cur := cur + 1;
       uses_grace := true;
     ELSE
@@ -13817,9 +13954,15 @@ BEGIN
   INTO v_prev_current, v_freezes_available, v_freezes_used
   FROM public.user_streaks s
   WHERE s.user_id = p_user_id;
+  -- No row yet (a member's first streak): nothing used, nothing available.
+  -- Without this the insert below writes NULL into NOT NULL columns and the
+  -- first recompute of anyone who already has observations fails.
+  v_prev_current      := COALESCE(v_prev_current, 0);
+  v_freezes_available := COALESCE(v_freezes_available, 0);
+  v_freezes_used      := COALESCE(v_freezes_used, 0);
 
   -- If today's not in the list and yesterday was the most recent, streak is at risk.
-  IF (CURRENT_DATE - last_q) > 1 THEN
+  IF (v_today - last_q) > 1 THEN
     -- Missed day detected: try to consume a freeze before resetting.
     IF v_freezes_available > 0 AND v_prev_current > 0 THEN
       -- Consume one freeze: preserve cur from what we computed above (streak alive).
@@ -14634,20 +14777,30 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
 BEGIN
+  -- The member's own day (member_day_zone / local_day), for "today" and for
+  -- the observation alike.
   RETURN QUERY
-    SELECT DISTINCT u.id
-      FROM public.users u
-     WHERE u.birthday IS NOT NULL
-       AND EXTRACT(MONTH FROM (now() AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date) = EXTRACT(MONTH FROM u.birthday)
-       AND EXTRACT(DAY   FROM (now() AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date) = EXTRACT(DAY   FROM u.birthday)
+    SELECT DISTINCT b.id
+      FROM (
+        SELECT u.id, u.birthday, z.zone,
+               CASE WHEN z.zone IS NULL THEN public.member_day_longitude(u.id) END AS lng
+          FROM public.users u
+          CROSS JOIN LATERAL (SELECT public.member_day_zone(u.id) AS zone) z
+         WHERE u.birthday IS NOT NULL
+           AND (p_user_id IS NULL OR u.id = p_user_id)
+      ) b
+     -- Today or yesterday: badges-nightly runs at 07:30 UTC, the start of the
+     -- day in the Americas, so a birthday is judged the morning after too.
+     CROSS JOIN LATERAL (SELECT public.local_day(now(), b.zone, b.lng) - n AS day
+                           FROM (VALUES (0), (1)) AS back(n)) t
+     WHERE EXTRACT(MONTH FROM t.day) = EXTRACT(MONTH FROM b.birthday)
+       AND EXTRACT(DAY   FROM t.day) = EXTRACT(DAY   FROM b.birthday)
        AND EXISTS (
          SELECT 1 FROM public.observations o
-          WHERE o.observer_id = u.id
+          WHERE o.observer_id = b.id
             AND o.sync_status = 'synced'
-            AND (o.observed_at AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date
-                = (now() AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date
-       )
-       AND (p_user_id IS NULL OR u.id = p_user_id);
+            AND public.local_day(o.observed_at, b.zone, COALESCE(ST_X(o.location::geometry), b.lng)) = t.day
+       );
 END
 $$;
 

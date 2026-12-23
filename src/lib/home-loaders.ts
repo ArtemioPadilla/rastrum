@@ -3,6 +3,7 @@ import type { HeroInputs } from './home-hero';
 import { pickCardImageUrl } from './media-url';
 import { getMyProfile } from './my-profile';
 import { logLoadFailure } from './load-error';
+import { deviceTimeZone, loadMyLocalDay } from './local-day';
 
 type Client = SupabaseClient;
 
@@ -75,13 +76,14 @@ export async function loadStreak(c: Client, userId: string): Promise<StreakSnap 
 }
 
 export async function loadHeroInputs(c: Client, userId: string, now: Date): Promise<HeroInputs> {
-  const [streak, watchlistHit, pendingIdsCount, profile] = await Promise.all([
+  const [streak, watchlistHit, pendingIdsCount, profile, today] = await Promise.all([
     loadStreak(c, userId),
     loadWatchlistHit(c, userId),
     loadValidateCount(c),
     // timezone is not a public users column: the own row comes through
     // getMyProfile() (get_my_profile()).
     getMyProfile().catch(() => null),
+    loadMyLocalDay(c),
   ]);
   return {
     streak,
@@ -89,7 +91,9 @@ export async function loadHeroInputs(c: Client, userId: string, now: Date): Prom
     pendingIdsCount,
     expertTaxonGroup: profile?.expert_taxa?.[0] ?? null,
     now,
-    userTimezone: profile?.timezone ?? 'UTC',
+    // The hour of day where the person is: their saved zone, else this device's.
+    userTimezone: profile?.timezone ?? deviceTimeZone(),
+    today,
   };
 }
 

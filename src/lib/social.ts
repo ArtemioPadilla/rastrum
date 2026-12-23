@@ -9,6 +9,7 @@
  * social schema. RLS is enforced server-side; we never gate on the client.
  */
 import {getCachedUser, getSupabase} from './supabase';
+import { daysBetween } from './local-day';
 import type {
   ReactionTarget, ReactionKind, ReportTarget, ReportReason, FollowTier,
 } from './types.social';
@@ -216,14 +217,17 @@ function utcStartOfDay(d: Date): number {
  * 2 days ago — the SQL allows a single 30-day grace miss, so the streak may
  * still be alive on the server.
  */
-export function summarizeStreak(row: StreakRow | null | undefined, now: Date = new Date()): StreakSummary {
+export function summarizeStreak(row: StreakRow | null | undefined, now: Date = new Date(), today: string | null = null): StreakSummary {
   if (!row || (row.current_days === 0 && row.longest_days === 0 && !row.last_qualifying_day)) {
     return { state: 'none', current: 0, longest: 0, lastDayIso: null, daysSinceLast: null };
   }
+  // `today` is the member's day as the streak counts it (my_local_day()); the
+  // streak's days are theirs, so a UTC "today" would be a day off in the evening.
   const lastDate = row.last_qualifying_day ? parseUtcDate(row.last_qualifying_day) : null;
-  const daysSinceLast = lastDate
+  const fromToday = today && row.last_qualifying_day ? daysBetween(row.last_qualifying_day.slice(0, 10), today) : null;
+  const daysSinceLast = fromToday ?? (lastDate
     ? Math.floor((utcStartOfDay(now) - utcStartOfDay(lastDate)) / MS_PER_DAY)
-    : null;
+    : null);
 
   let state: StreakState;
   if (row.current_days === 0) {

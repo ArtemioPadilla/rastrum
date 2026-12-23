@@ -11,6 +11,8 @@ export interface HeroInputs {
   expertTaxonGroup: string | null;
   now: Date;
   userTimezone: string;
+  /** The member's day as their streak counts it (my_local_day()); null when it could not be read. */
+  today?: string | null;
 }
 
 function localParts(d: Date, tz: string): { hour: number; minute: number; isoDay: string } {
@@ -71,7 +73,7 @@ export function resolveHeroState(inputs: HeroInputs): HeroState {
   if (
     inputs.streak &&
     inputs.streak.currentDays >= 1 &&
-    inputs.streak.lastObsLocalDay !== isoDay &&
+    inputs.streak.lastObsLocalDay !== (inputs.today ?? isoDay) &&
     hour >= 18
   ) {
     return {
