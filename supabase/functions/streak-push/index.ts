@@ -147,20 +147,18 @@ async function sendPushNoPayload(
   return { ok: res.ok, status: res.status };
 }
 
-// ─────────────── tz / "yesterday" helper ───────────────
+// ─────────────── "yesterday" ───────────────
 //
-// "Streak about to break" == last_qualifying_day is exactly one day before
-// today *in the user's local tz*. We compute the tz-local date with
-// Intl.DateTimeFormat — Deno supports it without extra deps.
-function tzLocalDate(tz: string, when = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(when);
-}
+// "Streak about to break" == the last qualifying day is exactly the day
+// before the member's today. Both are the member's own days as
+// recompute_streak counts them (member_day() in supabase-schema.sql), so
+// the server says which day it is for each one (members_day).
 
-function tzYesterday(tz: string, when = new Date()): string {
-  const d = new Date(when.getTime() - 24 * 3600 * 1000);
-  return tzLocalDate(tz, d);
+/** Whole days from `from` to `to`, both YYYY-MM-DD calendar days. */
+export function daysBetween(from: string, to: string): number | null {
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  if (!iso.test(from) || !iso.test(to)) return null;
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 // ─────────────── HTTP handler ───────────────
@@ -254,6 +252,27 @@ export async function handler(
   const streakByUser = new Map<string, { last: string | null; days: number }>();
   (streaks ?? []).forEach(s => streakByUser.set(s.user_id, { last: s.last_qualifying_day, days: s.current_days }));
 
+  // The subscriptions this run is for (their device at 19:xx when hourly),
+  // and each of their members' today, as the streak counts it.
+  const due = subs.filter((sub) =>
+    (!hourly || localHour(resolveTz(sub.tz), now) === STREAK_LOCAL_HOUR)
+    && optedIn.has(sub.user_id)
+    && (streakByUser.get(sub.user_id)?.days ?? 0) >= 1);
+  const askDay = Array.from(new Set(due.map((sub) => sub.user_id)));
+  const todayByUser = new Map<string, string>();
+  if (askDay.length) {
+    const { data: days, error: daysErr } = await db
+      .rpc('members_day', { p_user_ids: askDay })
+      .returns<{ user_id: string; day: string }[]>();
+    if (daysErr) {
+      await recordFunctionError('streak-push', 'member_day_read_failed', { severity: 'error' });
+      return new Response(JSON.stringify({ error: 'member_day_read_failed', sent: 0 }), {
+        status: 500, headers: { 'content-type': 'application/json' },
+      });
+    }
+    (days ?? []).forEach((d) => todayByUser.set(d.user_id, d.day));
+  }
+
   const privateKey = await importVapidPrivateKey(vapidPriv, vapidPub);
 
   let sent = 0;
@@ -261,13 +280,12 @@ export async function handler(
   let errored = 0;
   let cleanupErrors = 0;
 
-  for (const sub of subs) {
-    if (hourly && localHour(resolveTz(sub.tz), now) !== STREAK_LOCAL_HOUR) continue;
-    if (!optedIn.has(sub.user_id)) continue;
+  for (const sub of due) {
     const streak = streakByUser.get(sub.user_id);
-    if (!streak || streak.days < 1) continue;
-    // "1 day from breaking" == last qualifying day was yesterday in their tz.
-    if (streak.last !== tzYesterday(sub.tz, now)) continue;
+    if (!streak) continue;
+    // "1 day from breaking" == the last qualifying day was the member's yesterday.
+    const today = todayByUser.get(sub.user_id);
+    if (!streak.last || !today || daysBetween(streak.last, today) !== 1) continue;
     candidates++;
 
     // Profile → Notifications (#870): toggle and quiet hours; fail closed.

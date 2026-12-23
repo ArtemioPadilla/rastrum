@@ -135,12 +135,14 @@ describe('home-loaders', () => {
         }) }) }),
       }),
       'rpc:pending_validation_count': () => Promise.resolve({ data: 0, error: null }),
+      'rpc:my_local_day': () => Promise.resolve({ data: '2026-05-09', error: null }),
     });
     myProfile = { timezone: 'America/Mexico_City', expert_taxa: ['Aves'] };
     const inputs = await loadHeroInputs(c as never, 'u1', new Date('2026-05-09T20:00:00Z'));
     expect(inputs.streak).toMatchObject({ currentDays: 5, lastObsLocalDay: '2026-05-08' });
     expect(inputs.pendingIdsCount).toBe(0);
     expect(inputs.userTimezone).toBe('America/Mexico_City');
+    expect(inputs.today).toBe('2026-05-09');
     expect(inputs.expertTaxonGroup).toBe('Aves');
     expect(inputs.watchlistHit).toBeNull();
   });
@@ -153,10 +155,16 @@ describe('home-loaders', () => {
       'rpc:pending_validation_count': () => Promise.resolve({ data: null, error: { message: 'x' } }),
     });
     myProfile = null;
+    // No zone saved: the hour is this device's (the suite runs on UTC; a phone in Mexico is not).
+    const tz = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockReturnValue({ timeZone: 'America/Mexico_City' } as Intl.ResolvedDateTimeFormatOptions);
     const inputs = await loadHeroInputs(c as never, 'u1', new Date('2026-05-09T20:00:00Z'));
+    tz.mockRestore();
     expect(inputs.streak).toBeNull();
     expect(inputs.pendingIdsCount).toBe(0);
-    expect(inputs.userTimezone).toBe('UTC');
+    expect(inputs.userTimezone).toBe('America/Mexico_City');
+    // my_local_day not answering: no server day, the hero falls back to the hour's zone.
+    expect(inputs.today).toBeNull();
     expect(inputs.expertTaxonGroup).toBeNull();
     expect(inputs.watchlistHit).toBeNull();
   });

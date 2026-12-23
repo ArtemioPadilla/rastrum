@@ -1429,6 +1429,262 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- A member's own day (member_day_zone / local_day / member_day): streaks
+-- count the day where the person was, not UTC. Mexico (UTC-6, no DST since
+-- 2022) is the case that broke: 18:00-24:00 there is the next UTC day.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$ BEGIN IF current_user <> session_user THEN RAISE EXCEPTION 'ROLE GUARD: expected session user %, running as %', session_user, current_user; END IF; END $$;
+
+DO $$
+DECLARE
+  mx  constant text := 'America/Mexico_City';
+  lng constant double precision := -99.13;  -- Mexico City
+  c record;
+BEGIN
+  -- 18:00-24:00 in Mexico, on both sides of midnight UTC, with a zone and
+  -- in solar time at the longitude: all the 21st, as the person lived it.
+  FOR c IN SELECT * FROM (VALUES
+    ('2026-12-21 17:30:00-06'::timestamptz, 'before midnight UTC (23:30Z)'),
+    ('2026-12-21 18:00:00-06'::timestamptz, '18:00 local is 00:00Z on the 22nd'),
+    ('2026-12-21 19:00:00-06'::timestamptz, 'after midnight UTC (01:00Z on the 22nd)'),
+    ('2026-12-21 23:50:00-06'::timestamptz, 'late evening (05:50Z on the 22nd)')
+  ) AS t(at, what) LOOP
+    IF public.local_day(c.at, mx, NULL) <> date '2026-12-21' THEN
+      RAISE EXCEPTION 'FAIL [member-day zone]: % is %', c.what, public.local_day(c.at, mx, NULL);
+    END IF;
+    IF public.local_day(c.at, NULL, lng) <> date '2026-12-21' THEN
+      RAISE EXCEPTION 'FAIL [member-day solar]: % is %', c.what, public.local_day(c.at, NULL, lng);
+    END IF;
+  END LOOP;
+  -- Past midnight local it is the 22nd with a zone. Solar time runs ~37 min
+  -- behind the clock in Mexico City, so just after midnight it is still the
+  -- 21st: the documented edge of the rule without a zone.
+  IF public.local_day('2026-12-22 00:10:00-06', mx, NULL) <> date '2026-12-22' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: 00:10 local on the 22nd is not the 22nd';
+  END IF;
+  IF public.local_day('2026-12-22 00:50:00-06', NULL, lng) <> date '2026-12-22' THEN
+    RAISE EXCEPTION 'FAIL [member-day solar]: 00:50 local on the 22nd is not the 22nd';
+  END IF;
+  -- No zone and no place: UTC.
+  IF public.local_day('2026-12-21 19:00:00-06', NULL, NULL) <> date '2026-12-22' THEN
+    RAISE EXCEPTION 'FAIL [member-day utc]: without zone or place the day is not UTC''s';
+  END IF;
+  RAISE NOTICE 'member-day: local_day boundaries passed';
+END $$;
+
+DO $$
+DECLARE
+  v_uid uuid := '88880000-0000-0000-0000-0000000000d1';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (v_uid, 'member_day_zone@example.test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (v_uid, 'member_day_zone', 'Zone') ON CONFLICT (id) DO NOTHING;
+
+  IF public.member_day_zone(v_uid) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: a member with no zone got one';
+  END IF;
+  -- A device's zone, from its push subscription.
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth, tz, last_seen_at)
+  VALUES (v_uid, 'https://push.test/old', 'k', 'a', 'America/Bogota', now() - interval '2 days'),
+         (v_uid, 'https://push.test/new', 'k', 'a', 'America/Cancun', now());
+  IF public.member_day_zone(v_uid) IS DISTINCT FROM 'America/Cancun' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: the most recent device zone was not used (got %)', public.member_day_zone(v_uid);
+  END IF;
+  -- A zone Postgres does not know is skipped, never an error.
+  UPDATE public.users SET timezone = 'Mars/Olympus' WHERE id = v_uid;
+  IF public.member_day_zone(v_uid) IS DISTINCT FROM 'America/Cancun' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: an unknown profile zone was not skipped';
+  END IF;
+  -- The person's own choice wins.
+  UPDATE public.users SET timezone = 'America/Tijuana' WHERE id = v_uid;
+  IF public.member_day_zone(v_uid) IS DISTINCT FROM 'America/Tijuana' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: the profile zone did not win';
+  END IF;
+  -- Only zones Postgres knows by region name; a POSIX string reads its sign backwards.
+  IF public.known_zone('America/Mexico_City') IS DISTINCT FROM 'America/Mexico_City'
+     OR public.known_zone('UTC') IS DISTINCT FROM 'UTC'
+     OR public.known_zone('-06') IS NOT NULL
+     OR public.known_zone('EST') IS NOT NULL  -- an abbreviation: a fixed offset, not a place's clock
+     OR public.known_zone('Etc/GMT+6') IS NOT NULL
+     OR public.known_zone('Mars/Olympus') IS NOT NULL
+     OR public.known_zone('') IS NOT NULL
+     OR public.known_zone(NULL) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: known_zone accepts or refuses the wrong names';
+  END IF;
+  -- "Now" without a zone is judged where they last observed, among synced
+  -- observations: an unsynced one elsewhere does not move their day.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES (gen_random_uuid(), v_uid, now() - interval '1 hour', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+         (gen_random_uuid(), v_uid, now(), ST_SetSRID(ST_MakePoint(100.5, 13.75), 4326)::geography, 'pending');
+  IF public.member_day_longitude(v_uid) IS DISTINCT FROM -99.13::double precision THEN
+    RAISE EXCEPTION 'FAIL [member-day longitude]: % is not where they last observed (synced)', public.member_day_longitude(v_uid);
+  END IF;
+  RAISE NOTICE 'member-day: zone precedence passed';
+END $$;
+
+DO $$
+DECLARE
+  v_uid  uuid := '88880000-0000-0000-0000-0000000000d2';
+  v_tz   uuid := '88880000-0000-0000-0000-0000000000d3';
+  mx     constant text := 'America/Mexico_City';
+  -- "Today" for an observer in Mexico City: solar time there with no zone
+  -- saved, the clock with one (they differ in the first minutes after midnight).
+  v_solar date := public.local_day(now(), NULL, -99.13);
+  v_clock date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  v_d    date;
+  r      record;
+  u      uuid;
+BEGIN
+  FOREACH u IN ARRAY ARRAY[v_uid, v_tz] LOOP
+    v_d := CASE WHEN u = v_tz THEN v_clock ELSE v_solar END;
+    INSERT INTO auth.users (id, email) VALUES (u, u || '@example.test') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username, display_name) VALUES (u, 'md_' || left(u::text, 4) || right(u::text, 2), 'Day') ON CONFLICT (id) DO NOTHING;
+    -- Two days before yesterday at 19:00 (01:00 UTC the next day) and
+    -- yesterday at 10:00, Mexico City: two days the person observed, which
+    -- UTC days counted as one.
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+    VALUES (gen_random_uuid(), u, ((v_d - 2) + time '19:00') AT TIME ZONE mx,
+            ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+           (gen_random_uuid(), u, ((v_d - 1) + time '10:00') AT TIME ZONE mx,
+            ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced');
+    INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary)
+    SELECT o.id, 'Quercus rugosa', 0.9, 'human', true FROM public.observations o WHERE o.observer_id = u;
+  END LOOP;
+  UPDATE public.users SET timezone = mx WHERE id = v_tz;
+
+  FOREACH u IN ARRAY ARRAY[v_uid, v_tz] LOOP
+    v_d := CASE WHEN u = v_tz THEN v_clock ELSE v_solar END;
+    PERFORM public.recompute_streak(u);
+    SELECT current_days, last_qualifying_day INTO r FROM public.user_streaks WHERE user_id = u;
+    IF r.current_days IS DISTINCT FROM 2 THEN
+      RAISE EXCEPTION 'FAIL [member-day streak]: Monday 19:00 and Tuesday 10:00 in Mexico are 2 days, got % (zone %)', r.current_days, public.member_day_zone(u);
+    END IF;
+    IF r.last_qualifying_day IS DISTINCT FROM v_d - 1 THEN
+      RAISE EXCEPTION 'FAIL [member-day streak]: last day % is not yesterday %', r.last_qualifying_day, v_d - 1;
+    END IF;
+  END LOOP;
+  -- "Today" as the page and the reminder see it is the streak's own.
+  IF public.member_day(v_uid) <> v_solar THEN
+    RAISE EXCEPTION 'FAIL [member-day today]: member_day % is not solar today % where they last observed', public.member_day(v_uid), v_solar;
+  END IF;
+  IF (SELECT day FROM public.members_day(ARRAY[v_tz]) ) <> (now() AT TIME ZONE mx)::date THEN
+    RAISE EXCEPTION 'FAIL [member-day today]: members_day does not use the saved zone';
+  END IF;
+  RAISE NOTICE 'member-day: streak counts the observer''s own days';
+END $$;
+
+-- Birthday badge on the member's own day. Kiritimati (UTC+14) and Pago Pago
+-- (UTC-11) are on either side of UTC: at any hour at least one of them is
+-- on another date than UTC, so a UTC rule always misses one. Their zones
+-- come from a push subscription; one profile zone is not a real one.
+DO $$
+DECLARE
+  z  record;
+  hit uuid[];
+BEGIN
+  FOR z IN SELECT * FROM (VALUES
+    ('88880000-0000-0000-0000-0000000000e1'::uuid, 'Pacific/Kiritimati', NULL::text),
+    ('88880000-0000-0000-0000-0000000000e2'::uuid, 'Pacific/Pago_Pago', 'Mars/Olympus')
+  ) AS t(id, tz, profile_tz) LOOP
+    INSERT INTO auth.users (id, email) VALUES (z.id, z.id || '@example.test') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username, display_name, timezone, birthday)
+    VALUES (z.id, 'bday_' || right(z.id::text, 2), 'B', z.profile_tz,
+            make_date(2000, extract(month FROM (now() AT TIME ZONE z.tz))::int, extract(day FROM (now() AT TIME ZONE z.tz))::int))
+    ON CONFLICT (id) DO UPDATE SET timezone = EXCLUDED.timezone, birthday = EXCLUDED.birthday;
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth, tz)
+    VALUES (z.id, 'https://push.test/' || z.id, 'k', 'a', z.tz);
+    INSERT INTO public.observations (id, observer_id, observed_at, sync_status)
+    VALUES (gen_random_uuid(), z.id, now(), 'synced');
+  END LOOP;
+  SELECT array_agg(x) INTO hit FROM public.badge_eligible_birthday_observation() AS x
+   WHERE x IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  IF cardinality(hit) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [member-day birthday]: on their own birthday, observing today, only % of 2 eligible', COALESCE(cardinality(hit), 0);
+  END IF;
+  -- The morning after still counts: badges-nightly runs at 07:30 UTC, the
+  -- start of the day in the Americas. Birthday yesterday, observed then.
+  UPDATE public.users u
+     SET birthday = make_date(2000, extract(month FROM (now() - interval '1 day') AT TIME ZONE p.tz)::int,
+                                    extract(day   FROM (now() - interval '1 day') AT TIME ZONE p.tz)::int)
+    FROM public.push_subscriptions p
+   WHERE p.user_id = u.id AND u.id IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  UPDATE public.observations SET observed_at = now() - interval '1 day'
+   WHERE observer_id IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  SELECT array_agg(x) INTO hit FROM public.badge_eligible_birthday_observation() AS x
+   WHERE x IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  IF cardinality(hit) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [member-day birthday]: the morning after their birthday, only % of 2 eligible', COALESCE(cardinality(hit), 0);
+  END IF;
+  RAISE NOTICE 'member-day: birthday badge counts the member''s own day';
+END $$;
+
+-- Who may ask: a member asks only for their own day; the per-member
+-- functions are the service role's.
+DO $$
+DECLARE
+  f text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.member_day_zone(uuid)', 'public.member_day_longitude(uuid)',
+                           'public.member_day(uuid,timestamp with time zone)', 'public.members_day(uuid[])'] LOOP
+    IF has_function_privilege('anon', f::regprocedure, 'EXECUTE') OR has_function_privilege('authenticated', f::regprocedure, 'EXECUTE') THEN
+      RAISE EXCEPTION 'FAIL [member-day grants]: % is callable by browser roles', f;
+    END IF;
+  END LOOP;
+  IF has_function_privilege('anon', 'public.my_local_day()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [member-day grants]: anon can call my_local_day()';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+-- The two birthday members above: at any hour one of their days is not UTC's.
+SET LOCAL "request.jwt.claim.sub" = '88880000-0000-0000-0000-0000000000e1';
+DO $$
+BEGIN
+  IF public.my_local_day() IS DISTINCT FROM (now() AT TIME ZONE 'Pacific/Kiritimati')::date THEN
+    RAISE EXCEPTION 'FAIL [member-day my_local_day]: % is not the caller''s own day (Kiritimati)', public.my_local_day();
+  END IF;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = '88880000-0000-0000-0000-0000000000e2';
+DO $$
+BEGIN
+  IF public.my_local_day() IS DISTINCT FROM (now() AT TIME ZONE 'Pacific/Pago_Pago')::date THEN
+    RAISE EXCEPTION 'FAIL [member-day my_local_day]: % is not the caller''s own day (Pago Pago)', public.my_local_day();
+  END IF;
+  RAISE NOTICE 'member-day: my_local_day answers the caller''s own day';
+END $$;
+RESET ROLE;
+
+-- Who used the app counts when an observation was saved: an old photo
+-- uploaded today counts, a recent one saved long ago does not.
+DO $$
+DECLARE
+  v_uid    uuid := '88880000-0000-0000-0000-0000000000d4';
+  v_other  uuid := '88880000-0000-0000-0000-0000000000d5';
+  before_n int;
+  after_n  int;
+BEGIN
+  SELECT active_observers_30d INTO before_n FROM public.home_pulse_stats();
+  INSERT INTO auth.users (id, email) VALUES (v_uid, 'active_old_photo@example.test'), (v_other, 'active_saved_long_ago@example.test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (v_uid, 'active_old_photo', 'A'), (v_other, 'active_saved_ago', 'B') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  VALUES (gen_random_uuid(), v_uid, now() - interval '2 years', now(), 'synced');
+  SELECT active_observers_30d INTO after_n FROM public.home_pulse_stats();
+  IF after_n - before_n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [active-by-created_at]: an old photo saved today does not count (% more)', after_n - before_n;
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  VALUES (gen_random_uuid(), v_other, now() - interval '1 day', now() - interval '40 days', 'synced');
+  SELECT active_observers_30d INTO before_n FROM public.home_pulse_stats();
+  IF before_n <> after_n THEN
+    RAISE EXCEPTION 'FAIL [active-by-created_at]: an observation saved 40 days ago counts as active';
+  END IF;
+  RAISE NOTICE 'member-day: active observers counted by when they saved';
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- ai_accuracy view + ai_accuracy_weekly snapshot (autonomy plan 2.7)
 -- service_role only: RLS on the table with NO policy, and both objects
 -- REVOKEd from anon/authenticated. There is deliberately no policy to cover.
