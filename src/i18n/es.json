@@ -558,7 +558,10 @@
       "no_passkey": "Esta cuenta aún no tiene llave de acceso. Entra con tu correo y agrégala en Ajustes.",
       "cancelled": "Se canceló el inicio de sesión. Vuelve a intentarlo cuando quieras.",
       "other": "No pudimos iniciar tu sesión. Inténtalo de nuevo en un momento o entra de otra forma."
-    }
+    },
+    "guest_waiting_one": "Tienes 1 observación guardada en este navegador que aún no se ha subido.",
+    "guest_waiting_many": "Tienes {n} observaciones guardadas en este navegador que aún no se han subido.",
+    "guest_waiting_how": "Para conservarlas, inicia sesión aquí mismo, en este navegador: con Google, GitHub o una passkey, o escribiendo en esta página el código del correo si lo trae. El enlace del correo también sirve si se abre en este mismo navegador; en otro navegador o app no están."
   },
   "signin": {
     "confirm": {
@@ -840,7 +843,8 @@
       "unit_habitats": "tipos",
       "unit_validations": "IDs",
       "unit_spread": "km²"
-    }
+    },
+    "my_observations_elsewhere": "Si guardaste observaciones antes de iniciar sesión, en otro navegador o app, siguen allí: abre Rastrum en ese navegador e inicia sesión."
   },
   "observe": {
     "local_fallback_sponsored": "Sin modelo on-device para fotos — usando patrocinado.",
@@ -1060,7 +1064,7 @@
     "share_copied": "Enlace copiado al portapapeles.",
     "share_failed": "No se pudo compartir — copia la URL manualmente.",
     "draft_save_button": "Guardar borrador",
-    "guest_saved_local": "Está guardada solo en este teléfono. Ingresa para publicarla y recibir ayuda de la comunidad.",
+    "guest_saved_local": "Está guardada solo en este navegador. Ingresa aquí mismo para publicarla y recibir ayuda de la comunidad.",
     "guest_saved_cta": "Crear cuenta o ingresar",
     "draft_saved_offline": "Guardada como borrador. Agrega una ubicación luego para sincronizar.",
     "draft_no_media": "Agrega al menos una foto, audio o video antes de guardar un borrador.",
