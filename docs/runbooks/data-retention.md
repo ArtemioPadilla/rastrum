@@ -64,9 +64,12 @@ when the row is older than 26 hours or when `held` is not empty.
    table, the limit and the rows past it, without deleting.
 2. If the count is wrong (a clock, a wrong limit), fix the cause. Until
    then every run holds the table again and the heartbeat stays red.
-3. If the count is right, the usual cause is a long pause: after weeks
+3. If the count is right, the usual causes are a long pause (after weeks
    without a run, a short-limit table can legitimately be more than a
-   quarter old. The owner decides. With their yes, release that table for
+   quarter old) or a burst reaching its limit together (one incident's
+   hundreds of errors in a small `function_errors`, 90 days later). The
+   table stays held, and the heartbeat red, until it is released. The
+   owner decides. With their yes, release that table for
    one session and run the job once:
 
    ```sql
