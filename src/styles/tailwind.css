@@ -4,10 +4,11 @@
  * (@tailwindcss/postcss). Component <style> blocks that use @apply start
  * with `@reference "../styles/tailwind.css";`.
  *
- * Moving from Tailwind 3 changed nothing on screen: the blocks below keep
- * v3's choices where v4's defaults differ (palette, dark variant, hover,
- * borders, rings, placeholders, button cursor). Remove one only with a
- * visual check of the pages it touches.
+ * Moving from Tailwind 3 changed what is on screen by at most two colour
+ * levels (colours with an opacity), and the `hidden` attribute now wins over
+ * a display class: the blocks below keep v3's choices where v4's defaults
+ * differ (palette, dark variant, hover, borders, rings, placeholders, button
+ * cursor). Remove one only with a visual check of the pages it touches.
  */
 /* The default theme as values, not variables: a utility carries `1rem`, as
    v3's did, instead of `calc(var(--spacing) * 4)`, and no variable is

@@ -1,15 +1,16 @@
 /**
  * Tailwind 4 keeps Tailwind 3's rendering. src/styles/tailwind.css carries
  * the configuration and the v3 choices where v4's defaults differ;
- * postcss.config.mjs fixes three output differences (colour duplicates,
- * `hidden` order, space-y/divide on siblings). These tests fail if one of
- * them goes away.
+ * postcss.config.mjs fixes three output differences (`hidden` order,
+ * space-y/divide on siblings, cascade layers). These tests fail if one of
+ * them goes away, or if a Tailwind update changes the shape a fix matches.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import postcss from 'postcss';
-import config, { dropColorMixDuplicates, hiddenAfterDisplay, v3SiblingSpacing, oklabAsHex, oklabToHex, textSetsLineHeight, hiddenNotImportant, withoutLayers } from '../../postcss.config.mjs';
+import tailwind from '@tailwindcss/postcss';
+import config, { hiddenAfterDisplay, v3SiblingSpacing, withoutLayers } from '../../postcss.config.mjs';
 
 const ROOT = join(__dirname, '..', '..');
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
@@ -103,6 +104,28 @@ describe('source uses v4 names the way v3 rendered', () => {
     expect(bad).toEqual([]);
   });
 
+  it('a breakpoint text size next to leading-* has its own leading, as v3 rendered it', () => {
+    // In v4 `leading-relaxed` wins over `md:text-lg`'s line height; in v3 the
+    // breakpoint's size set it. text-5xl and up have line-height 1 either way.
+    const bad: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(f, 'utf8');
+      // Every string literal (class, className, classList, templates), and
+      // each class:list={[...]} as one list of classes.
+      const lists = [...text.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`]*)`/g)].map((m) => m[1] ?? m[2] ?? m[3])
+        .concat([...text.matchAll(/class:list=\{\[([\s\S]*?)\]\}/g)].map((m) => m[1].replace(/["'`,]/g, ' ')));
+      for (const list of lists) {
+        const toks = list.split(/[\s"'`]+/);
+        if (!toks.some((t) => /^leading-/.test(t))) continue;
+        for (const t of toks) {
+          const v = /^(sm|md|lg|xl|2xl):text-(xs|sm|base|lg|xl|2xl|3xl|4xl)$/.exec(t);
+          if (v && !toks.some((x) => x.startsWith(`${v[1]}:leading-`))) bad.push(`${f.slice(ROOT.length + 1)}: ${t}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('a component <style> that uses @apply references the entry', () => {
     const bad: string[] = [];
     for (const f of files.filter((x) => x.endsWith('.astro'))) {
@@ -117,18 +140,7 @@ describe('source uses v4 names the way v3 rendered', () => {
 describe('postcss.config.mjs output fixes', () => {
   it('runs every fix after Tailwind', () => {
     const names = (config.plugins as Array<{ postcssPlugin?: string }>).map((p) => p.postcssPlugin);
-    expect(names.slice(1)).toEqual(['drop-color-mix-duplicates', 'hidden-after-display', 'v3-sibling-spacing', 'oklab-as-hex', 'text-sets-line-height', 'hidden-not-important', 'without-layers']);
-  });
-
-  it('text-* sets its own line height, so a later rule wins as in v3', async () => {
-    const out = await run(textSetsLineHeight,
-      '.text-sm{font-size:.875rem;line-height:var(--tw-leading,1.25rem)}.leading-tight{--tw-leading:1.25;line-height:1.25}.x{line-height:var(--y,1)}');
-    expect(out).toBe('.text-sm{font-size:.875rem;line-height:1.25rem}.leading-tight{--tw-leading:1.25;line-height:1.25}.x{line-height:var(--y,1)}');
-  });
-
-  it('the [hidden] attribute loses to a display class, as in v3', async () => {
-    const out = await run(hiddenNotImportant, "[hidden]:where(:not([hidden='until-found'])){display:none!important}.x{display:none!important}");
-    expect(out).toBe("[hidden]:where(:not([hidden='until-found'])){display:none}.x{display:none!important}");
+    expect(names.slice(1)).toEqual(['hidden-after-display', 'v3-sibling-spacing', 'without-layers']);
   });
 
   it('writes no cascade layers, so specificity and order decide as in v3', async () => {
@@ -144,31 +156,6 @@ describe('postcss.config.mjs output fixes', () => {
       + '@layer utilities{.p-4{padding:1rem}}@layer base{a{color:red}}@layer components{.prose{color:blue}}'
       + '@layer utilities{.m-1{margin:1px}}@layer properties{@supports (x:y){*{--tw-a:0}}}@property --tw-a{syntax:"*"}');
     expect(out).toBe('@supports (x:y){*{--tw-a:0}}a{color:red}.prose{color:blue}.p-4{padding:1rem}.m-1{margin:1px}@property --tw-a{syntax:"*"}');
-  });
-
-  it('writes oklab() back as the sRGB hex Tailwind 3 shipped', async () => {
-    // The values Tailwind's minifier writes for white/90, zinc-900/50 and sky-500/5.
-    expect(oklabToHex(1, 0, 5.96046e-8, 0.9)).toBe('#ffffffe6');
-    expect(oklabToHex(0.210331, 0.00160407, -0.0056366, 0.5)).toBe('#18181b80');
-    expect(oklabToHex(0.684687, -0.0798356, -0.124464, 0.05)).toBe('#0ea5e90d');
-    const out = await run(oklabAsHex, '.a{background-color:oklab(0% none none/.4)}.b{--tw-gradient-to:oklab(100% 0 5.96046e-8/.9) var(--p)}.c{color:red}');
-    expect(out).toBe('.a{background-color:#00000066}.b{--tw-gradient-to:#ffffffe6 var(--p)}.c{color:red}');
-  });
-
-  it('drops a color-mix() copy only where the exact colour is already there', async () => {
-    const out = await run(dropColorMixDuplicates,
-      '.a{color:#0006}.b{color:red}'
-      + '@supports (color:color-mix(in lab, red, red)){.a{color:color-mix(in oklab,#000 40%,transparent)}'
-      + '.c{color:color-mix(in oklab,var(--x) 40%,transparent)}}');
-    expect(out).toContain('.a{color:#0006}');
-    expect(out).not.toMatch(/\.a\{color:color-mix/);
-    expect(out).toMatch(/@supports \(color:color-mix\(in lab, red, red\)\)\{\.c\{color:color-mix/);
-  });
-
-  it('keeps a media query\'s copy when only the plain rule outside it has the colour', async () => {
-    const out = await run(dropColorMixDuplicates,
-      '.a{color:#0006}@media (width>=40rem){@supports (color:color-mix(in lab, red, red)){.a{color:color-mix(in oklab,#000 40%,transparent)}}}');
-    expect(out).toMatch(/@media \(width>=40rem\)\{@supports/);
   });
 
   it('puts display:none last in its run of display rules', async () => {
@@ -192,4 +179,52 @@ describe('postcss.config.mjs output fixes', () => {
     expect(out).toContain('.dark\\:divide-zinc-800\\/60:is(.dark *)>:not([hidden])~:not([hidden]){border-color:C}');
     expect(out).toContain(':where(.other>:not(:last-child)){margin-block-end:B}');
   });
+});
+
+// Tailwind itself on the real entry, minified as in a build and not as in
+// `astro dev`. If an update changes what Tailwind writes, a fix above would
+// match nothing and quietly stop working; these fail first and say which.
+describe('Tailwind still writes the shapes the fixes match', () => {
+  const entry = css.replace(/^@source '\.\.\/\*\*[^\n]*\n/m, '')
+    + "\n@source inline('hidden inline-flex md:hidden md:block space-y-4 md:space-x-2 divide-y');\n";
+  const compile = async (minify: boolean, after: postcss.AcceptedPlugin[] = []) =>
+    (await postcss([tailwind({ base: ROOT, optimize: minify ? { minify: true } : false }), ...after])
+      .process(entry, { from: join(ROOT, 'src/styles/tailwind.css') })).css.replace(/\s+/g, ' ');
+  const pos = (out: string, sel: RegExp) => out.search(sel);
+
+  for (const minify of [true, false]) {
+    describe(minify ? 'build' : 'dev', () => {
+      it('hiddenAfterDisplay: .hidden comes before .inline-flex, one display rule each', async () => {
+        const raw = await compile(minify);
+        const hidden = pos(raw, /\.hidden ?\{ ?display: ?none;? ?\}/);
+        const flex = pos(raw, /\.inline-flex ?\{ ?display: ?inline-flex;? ?\}/);
+        expect(hidden, 'Tailwind no longer writes .hidden as one display:none rule: check hiddenAfterDisplay still applies').toBeGreaterThan(-1);
+        expect(flex, 'Tailwind no longer writes .inline-flex as one display rule: check hiddenAfterDisplay still applies').toBeGreaterThan(-1);
+        expect(hidden, 'Tailwind writes .hidden after .inline-flex by itself now: hiddenAfterDisplay can be removed').toBeLessThan(flex);
+        const fixed = await compile(minify, [hiddenAfterDisplay]);
+        expect(pos(fixed, /\.hidden ?\{/), 'hiddenAfterDisplay did not move .hidden').toBeGreaterThan(pos(fixed, /\.inline-flex ?\{/));
+        expect(pos(fixed, /\.md\\:hidden ?\{/), 'hiddenAfterDisplay did not move md:hidden').toBeGreaterThan(pos(fixed, /\.md\\:block ?\{/));
+      });
+
+      it('v3SiblingSpacing: space-* and divide-* are :where(X > :not(:last-child))', async () => {
+        const raw = await compile(minify);
+        for (const c of ['space-y-4', 'md\\\\:space-x-2', 'divide-y']) {
+          expect(raw, `Tailwind writes ${c} in a new shape: update or remove v3SiblingSpacing`)
+            .toMatch(new RegExp(`:where\\(\\.${c} ?> ?:not\\(:last-child\\)\\)`));
+        }
+        const fixed = await compile(minify, [v3SiblingSpacing]);
+        expect(fixed, 'v3SiblingSpacing left a v4 sibling rule').not.toMatch(/:not\(:last-child\)/);
+        expect(fixed).toMatch(/\.space-y-4 ?> ?:not\(\[hidden\]\) ?~ ?:not\(\[hidden\]\) ?\{ ?[^}]*margin-top/);
+        expect(fixed).toMatch(/\.divide-y ?> ?:not\(\[hidden\]\) ?~ ?:not\(\[hidden\]\) ?\{ ?[^}]*border-top-width/);
+      });
+
+      it('withoutLayers: Tailwind writes top-level @layer blocks', async () => {
+        const raw = await compile(minify);
+        expect(raw, 'Tailwind writes no @layer utilities block: check withoutLayers still applies').toMatch(/@layer utilities ?\{/);
+        const fixed = await compile(minify, [withoutLayers]);
+        expect(fixed, 'withoutLayers left a cascade layer').not.toMatch(/@layer\b/);
+        expect(pos(fixed, /\.space-y-4\b/), 'utilities are no longer after preflight').toBeGreaterThan(pos(fixed, /::file-selector-button/));
+      });
+    });
+  }
 });

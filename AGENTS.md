@@ -173,8 +173,13 @@ docs/
   configuration (there is no JavaScript config file): sources, safelist (`@source
   inline`), the dark variant and v3's palette. It and `postcss.config.mjs`
   keep Tailwind 3's rendering where v4's defaults differ (hex palette, `hidden`
-  after other display utilities, `space-y-*`/`divide-*` on siblings, border,
-  ring and placeholder colours); `tests/unit/tailwind-v4.test.ts` guards them.
+  after other display utilities, `space-y-*`/`divide-*` on siblings, no
+  cascade layers, border, ring and placeholder colours);
+  `tests/unit/tailwind-v4.test.ts` guards them and fails if a Tailwind update
+  changes what a PostCSS fix matches. Each fix says when it can be removed.
+  A `leading-*` wins over every `text-*` size, also `md:text-lg`: give the
+  breakpoint its own `md:leading-*`. The `hidden` attribute wins over a
+  display class.
   A component `<style>` that uses `@apply` starts with
   `@reference "../styles/tailwind.css";`. Gradients take `/srgb`
   (`bg-linear-to-b/srgb`) to blend as v3 did.
