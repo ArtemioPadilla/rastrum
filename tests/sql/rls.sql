@@ -6508,3 +6508,102 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- A suspended member reads their own notice and ban, and sends an appeal;
+-- another member reads none of it and cannot appeal for them. A is
+-- suspended (by the admin function, here the superuser), B is someone else.
+-- policy:public.notifications.notif_owner_read
+-- policy:public.user_bans.user_bans_mod_read
+-- policy:public.ban_appeals.ban_appeals_self_insert
+-- policy:public.ban_appeals.ban_appeals_self_read
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  a uuid := 'a9000000-0000-4000-8000-0000000000a1';
+  b uuid := 'a9000000-0000-4000-8000-0000000000b1';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'sb-a@test.rastrum'), (b, 'sb-b@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES (a, 'sb_suspended'), (b, 'sb_other')
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username;
+  INSERT INTO public.user_bans (id, user_id, reason, expires_at)
+  VALUES ('a9000000-0000-4000-8000-00000000ba01', a, 'spam links', now() + interval '7 days');
+  -- A revoked one: not appealable.
+  INSERT INTO public.user_bans (id, user_id, reason, revoked_at)
+  VALUES ('a9000000-0000-4000-8000-00000000ba02', a, 'old', now());
+  INSERT INTO public.notifications (user_id, kind, payload)
+  VALUES (a, 'ban_received', jsonb_build_object('ban_id', 'a9000000-0000-4000-8000-00000000ba01', 'reason', 'spam links', 'appealable', true));
+END $$;
+
+-- The suspended member.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9000000-0000-4000-8000-0000000000a1';
+DO $$
+BEGIN
+  IF (SELECT payload->>'reason' FROM public.notifications WHERE kind = 'ban_received') IS DISTINCT FROM 'spam links' THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot read their own suspension notice and its reason';
+  END IF;
+  IF (SELECT reason FROM public.user_bans WHERE id = 'a9000000-0000-4000-8000-00000000ba01') IS DISTINCT FROM 'spam links' THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot read their own ban (the appeal page needs it)';
+  END IF;
+  -- The notice can be marked read.
+  UPDATE public.notifications SET read_at = now() WHERE kind = 'ban_received';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot mark their notice read';
+  END IF;
+  INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+  VALUES ('a9000000-0000-4000-8000-00000000ba01', 'a9000000-0000-4000-8000-0000000000a1',
+          'These were links to my own field notes, not spam.');
+  IF (SELECT count(*) FROM public.ban_appeals) <> 1 THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot read back the appeal they sent';
+  END IF;
+  BEGIN
+    INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+    VALUES ('a9000000-0000-4000-8000-00000000ba02', 'a9000000-0000-4000-8000-0000000000a1',
+            'Appealing a suspension that was already lifted.');
+    RAISE EXCEPTION 'FAIL [suspended-member]: appealed a lifted suspension';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Someone else.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9000000-0000-4000-8000-0000000000b1';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.notifications WHERE user_id = 'a9000000-0000-4000-8000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member reads the suspension notice';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_bans WHERE user_id = 'a9000000-0000-4000-8000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member reads the ban';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ban_appeals) THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member reads the appeal';
+  END IF;
+  BEGIN
+    INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+    VALUES ('a9000000-0000-4000-8000-00000000ba01', 'a9000000-0000-4000-8000-0000000000a1',
+            'Sending an appeal in someone else''s name.');
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member sent an appeal as the suspended one';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+    VALUES ('a9000000-0000-4000-8000-00000000ba01', 'a9000000-0000-4000-8000-0000000000b1',
+            'Appealing a suspension that is not mine.');
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member appealed a suspension that is not theirs';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.notifications SET read_at = now() WHERE user_id = 'a9000000-0000-4000-8000-0000000000a1';
+  IF FOUND THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member changed the suspension notice';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
