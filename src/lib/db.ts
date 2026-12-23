@@ -36,7 +36,7 @@ export interface MediaBlobRecord {
   uploaded: boolean;
   upload_url?: string;                   // R2 URL once uploaded
   /** The server refused this file for good; the observation syncs without it. */
-  upload_rejected?: 'unsupported_type' | 'too_large';
+  upload_rejected?: 'unsupported_type' | 'too_large' | 'location';
   /** The person has been told this file did not upload. */
   rejection_notified?: boolean;
   /** When the file was written to this device (not indexed). */

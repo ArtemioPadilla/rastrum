@@ -8,7 +8,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { walkMedia, classifyExt, type MediaEntry } from './walker.js';
 import { readExif } from './exif.js';
-import { clearPhotoLocation } from './media-location.js';
+import { clearPhotoLocation, photoLocationLeft } from './media-location.js';
 import { ApiClient, putBytes, uploadWithSizeFallback, type ApiClientOpts } from './api-client.js';
 import { isAlreadyUploaded, loadLog, recordEntry, saveLog, summary, type ImportLog } from './log.js';
 
@@ -96,6 +96,12 @@ async function processOne(
   } catch (err) {
     recordEntry(log, entry.path, { status: 'failed', error: `read: ${(err as Error).message}` });
     logLine(`FAIL   ${entry.path}  (read: ${(err as Error).message})`);
+    return;
+  }
+  if (await photoLocationLeft(bytes)) {
+    const why = 'location data that cannot be removed; not uploaded (export it without location)';
+    recordEntry(log, entry.path, { status: 'failed', error: why });
+    logLine(`FAIL   ${entry.path}  (${why})`);
     return;
   }
 
