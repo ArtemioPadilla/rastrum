@@ -11,6 +11,7 @@ import {
   tourSaveOnNext,
   PRESETS,
   type PrivacyMatrix,
+  bannerOffersDefaults,
 } from './privacy-presets';
 
 describe('privacy presets', () => {
@@ -210,5 +211,19 @@ describe('what the welcome tour reads and writes', () => {
   it('Next gives a new account the recommendation, and adds nothing to a pick already saved', () => {
     expect(tourSaveOnNext({ state: 'default' }, null)).toBe('researcher');
     expect(tourSaveOnNext({ state: 'default' }, 'private_observer')).toBeNull();
+  });
+});
+
+describe('the intro banner\'s one-tap defaults', () => {
+  it('is offered only to an account still on the untouched default', () => {
+    expect(bannerOffersDefaults({ profile_privacy: null, profile_public: true })).toBe(true);
+    expect(bannerOffersDefaults({ profile_privacy: { ...DEFAULT_MATRIX }, profile_public: true })).toBe(true);
+  });
+
+  it('is not offered to someone who chose, or whose settings could not be read', () => {
+    expect(bannerOffersDefaults({ profile_privacy: { ...PRESETS.private_observer }, profile_public: false })).toBe(false);
+    expect(bannerOffersDefaults({ profile_privacy: { ...DEFAULT_MATRIX, profile: 'signed_in' }, profile_public: true })).toBe(false);
+    expect(bannerOffersDefaults({ profile_privacy: null, profile_public: false })).toBe(false);
+    expect(bannerOffersDefaults(null)).toBe(false);
   });
 });

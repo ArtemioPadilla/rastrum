@@ -202,6 +202,19 @@ export function classifySavedPrivacy(raw: Partial<Record<string, string>> | null
   return p === 'custom' ? { state: 'custom' } : { state: 'preset', preset: p };
 }
 
+/**
+ * Whether the intro banner may offer its one-tap recommended defaults: only to
+ * an account whose saved settings are still the untouched default. Anyone who
+ * already chose, or whose settings couldn't be read, reviews them instead.
+ */
+export function bannerOffersDefaults(
+  profile: { profile_privacy?: Partial<Record<string, string>> | null; profile_public?: boolean | null } | null | undefined,
+): boolean {
+  if (!profile) return false;
+  if (profile.profile_public === false) return false;
+  return classifySavedPrivacy(profile.profile_privacy).state === 'default';
+}
+
 /** The preset the tour shows selected: the person's pick, else what the account has. */
 export function tourSelectedPreset(saved: SavedPrivacy | null, tapped: PresetKey | null): PresetKey | null {
   if (tapped) return tapped;

@@ -62,4 +62,10 @@ describe('OnboardingTour — privacy step visual affordance', () => {
   it('the banner\'s recommended defaults keep profile_public in step with the profile facet', () => {
     expect(BANNER).toMatch(/profile_privacy: PRESETS\.researcher,\s*profile_public: PRESETS\.researcher\.profile === 'public',/);
   });
+
+  it('the banner offers one-tap defaults only when bannerOffersDefaults says so', () => {
+    expect(BANNER).toMatch(/const offerDefaults = bannerOffersDefaults\(data\);/);
+    expect(BANNER).toMatch(/getElementById\('privacy-intro-default'\)\?\.classList\.toggle\('hidden', !offerDefaults\)/);
+    expect(BANNER).toMatch(/addEventListener\('click', async \(\) => \{\s*if \(!offerDefaults\) return;/);
+  });
 });

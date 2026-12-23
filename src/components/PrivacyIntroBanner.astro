@@ -38,7 +38,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { PRESETS } from '../lib/privacy-presets';
+  import { PRESETS, bannerOffersDefaults } from '../lib/privacy-presets';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
   import { logLoadFailure } from '../lib/load-error';
   import { showToast } from '../lib/toast';
@@ -53,6 +53,9 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
     // Not a public users column: read through get_my_profile().
     const data = await getMyProfile();
     if (data && data.dismissed_privacy_intro_at) return;
+    // A one-tap reset must not undo a choice the person already made.
+    const offerDefaults = bannerOffersDefaults(data);
+    document.getElementById('privacy-intro-default')?.classList.toggle('hidden', !offerDefaults);
     banner.classList.remove('hidden');
 
     document.getElementById('privacy-intro-dismiss')?.addEventListener('click', async () => {
@@ -69,6 +72,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
     });
 
     document.getElementById('privacy-intro-default')?.addEventListener('click', async () => {
+      if (!offerDefaults) return;
       banner.classList.add('hidden');
       try {
         const { error } = await supabase
