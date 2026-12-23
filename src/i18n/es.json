@@ -1107,6 +1107,8 @@
     "obs_hidden_by_mod_appeal_link": "Ver razón / Apelar",
     "exposure_label": "Exposición",
     "exposure_aria": "Ajustar exposición",
+    "audio_no_mic": "No se pudo usar el micrófono aquí. Puedes agregar una grabación que ya tengas.",
+    "audio_pick_file": "Elegir un archivo de audio",
     "outlier": {
       "title": "A ~{km} km del rango conocido",
       "message": "Este registro está a ~{km} km del rango conocido en GBIF y Rastrum. ¿Es correcto? Puede ser un descubrimiento (una extensión de rango), un ejemplar escapado o cultivado, o una identificación equivocada.",
