@@ -4597,6 +4597,7 @@
       "open_scientist": "Anyone can see your profile, your observations, your name and your activity.",
       "researcher": "Anyone can see your observations; your name, area and activity only people who are signed in.",
       "private_observer": "Only followers you approve (and moderators) see your profile and observations, and they leave the community validation queue."
-    }
+    },
+    "keep_current": "Your current settings stay as they are unless you pick one"
   }
 }

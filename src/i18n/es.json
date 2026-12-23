@@ -4597,6 +4597,7 @@
       "open_scientist": "Cualquiera ve tu perfil, tus observaciones, tu nombre y tu actividad.",
       "researcher": "Cualquiera ve tus observaciones; tu nombre, tu zona y tu actividad, solo quien tiene cuenta.",
       "private_observer": "Solo los seguidores que apruebes (y los moderadores) ven tu perfil y tus observaciones, y estas salen de la cola de validación de la comunidad."
-    }
+    },
+    "keep_current": "Tus ajustes actuales no cambian si no eliges una opción"
   }
 }

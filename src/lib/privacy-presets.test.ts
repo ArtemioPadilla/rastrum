@@ -6,6 +6,9 @@ import {
   FACET_KEYS,
   normalizeMatrix,
   nuclearPrivateMatrix,
+  classifySavedPrivacy,
+  tourSelectedPreset,
+  tourSaveOnNext,
   PRESETS,
   type PrivacyMatrix,
 } from './privacy-presets';
@@ -176,5 +179,36 @@ describe('one source for the preset matrices', () => {
     const matrixLiteral = /\bpokedex\s*:\s*['"](public|signed_in|private)['"]/;
     const offenders = files.filter((f) => !f.endsWith('privacy-presets.ts') && matrixLiteral.test(readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('what the welcome tour reads and writes', () => {
+  it('classifies what an account has saved', () => {
+    expect(classifySavedPrivacy(null)).toEqual({ state: 'default' });
+    expect(classifySavedPrivacy(DEFAULT_MATRIX)).toEqual({ state: 'default' });
+    expect(classifySavedPrivacy(applyPreset('private_observer'))).toEqual({ state: 'preset', preset: 'private_observer' });
+    expect(classifySavedPrivacy(applyPreset('open_scientist'))).toEqual({ state: 'preset', preset: 'open_scientist' });
+    expect(classifySavedPrivacy({ ...DEFAULT_MATRIX, bio: 'private' })).toEqual({ state: 'custom' });
+  });
+
+  it('selects the pick, else what the account has, else nothing', () => {
+    expect(tourSelectedPreset({ state: 'default' }, null)).toBe('researcher');
+    expect(tourSelectedPreset({ state: 'preset', preset: 'private_observer' }, null)).toBe('private_observer');
+    expect(tourSelectedPreset({ state: 'custom' }, null)).toBeNull();
+    expect(tourSelectedPreset({ state: 'unreadable' }, null)).toBeNull();
+    expect(tourSelectedPreset(null, null)).toBeNull();
+    expect(tourSelectedPreset({ state: 'custom' }, 'open_scientist')).toBe('open_scientist');
+  });
+
+  it('Next never writes over a matrix the person set, nor one it could not read', () => {
+    expect(tourSaveOnNext({ state: 'preset', preset: 'private_observer' }, null)).toBeNull();
+    expect(tourSaveOnNext({ state: 'custom' }, null)).toBeNull();
+    expect(tourSaveOnNext({ state: 'unreadable' }, null)).toBeNull();
+    expect(tourSaveOnNext(null, null)).toBeNull();
+  });
+
+  it('Next gives a new account the recommendation, and adds nothing to a pick already saved', () => {
+    expect(tourSaveOnNext({ state: 'default' }, null)).toBe('researcher');
+    expect(tourSaveOnNext({ state: 'default' }, 'private_observer')).toBeNull();
   });
 });

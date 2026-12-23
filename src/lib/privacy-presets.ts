@@ -185,3 +185,39 @@ export function detectPreset(matrix: PrivacyMatrix): PresetKey | 'custom' {
 export function nuclearPrivateMatrix(): PrivacyMatrix {
   return { ...PRIVATE_OBSERVER };
 }
+
+/** What an account has saved, as the welcome tour needs to know it. */
+export type SavedPrivacy =
+  | { state: 'default' }                    // never set: the database default
+  | { state: 'preset'; preset: PresetKey }  // set, and equal to a preset
+  | { state: 'custom' }                     // set to something no preset matches
+  | { state: 'unreadable' };                // could not be read
+
+/** Classifies a stored `profile_privacy` value (null: no row or no value yet). */
+export function classifySavedPrivacy(raw: Partial<Record<string, string>> | null | undefined): SavedPrivacy {
+  if (raw == null) return { state: 'default' };
+  const m = normalizeMatrix(raw);
+  if (matricesEqual(m, DEFAULT_MATRIX)) return { state: 'default' };
+  const p = detectPreset(m);
+  return p === 'custom' ? { state: 'custom' } : { state: 'preset', preset: p };
+}
+
+/** The preset the tour shows selected: the person's pick, else what the account has. */
+export function tourSelectedPreset(saved: SavedPrivacy | null, tapped: PresetKey | null): PresetKey | null {
+  if (tapped) return tapped;
+  if (saved?.state === 'default') return 'researcher';
+  if (saved?.state === 'preset') return saved.preset;
+  return null;
+}
+
+/**
+ * What leaving the tour's privacy step with Next saves. A pick was saved
+ * when it was tapped, so nothing more. Without a pick, only an account
+ * still on the database default takes the recommendation (the first-time
+ * flow); a matrix the person set, or one that could not be read (or is
+ * still loading, `null`), is never written over.
+ */
+export function tourSaveOnNext(saved: SavedPrivacy | null, tapped: PresetKey | null): PresetKey | null {
+  if (tapped) return null;
+  return saved?.state === 'default' ? 'researcher' : null;
+}

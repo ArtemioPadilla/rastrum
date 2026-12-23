@@ -5,7 +5,6 @@ const I18N = {
   en: JSON.parse(readFileSync(new URL('../../src/i18n/en.json', import.meta.url), 'utf-8')),
   es: JSON.parse(readFileSync(new URL('../../src/i18n/es.json', import.meta.url), 'utf-8')),
 };
-const PRESET_KEY = 'rastrum.onboarding.privacyPreset';
 
 /**
  * Onboarding tour smoke + a11y. The tour mounts globally in BaseLayout,
@@ -43,7 +42,11 @@ test.describe('OnboardingTour', () => {
     }
   });
 
-  test('privacy step: researcher is chosen by default, another pick is saved and still shown on going back', async ({ page }) => {
+  test('privacy step: signed out, no preset is chosen for the person; a pick is still shown on going back', async ({ page }) => {
+    // Signed out here: there are no saved settings, so nothing is
+    // pre-selected and no "your settings stay" line is shown. Which preset
+    // is selected for a signed-in account, and what Next saves, is in
+    // onboarding-privacy-preset-mobile.spec.ts.
     const dialog = await openTour(page);
     await nextTimes(page, 5);
     await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 6 of 7/i);
@@ -51,16 +54,15 @@ test.describe('OnboardingTour', () => {
     await expect(buttons).toHaveCount(3);
     expect(await buttons.evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.preset)))
       .toEqual(['open_scientist', 'researcher', 'private_observer']);
-    await expect(dialog.locator('[data-preset="researcher"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(dialog.locator('[data-preset="open_scientist"]')).toHaveAttribute('aria-pressed', 'false');
-    expect(await page.evaluate((k) => localStorage.getItem(k), PRESET_KEY)).toBe('researcher');
+    await expect(dialog.locator('[data-preset="researcher"]')).toHaveAttribute('aria-pressed', 'false');
+    await page.waitForTimeout(500);
+    await expect(dialog.locator('[data-preset-keep]')).toBeHidden();
 
     await dialog.locator('[data-preset="open_scientist"]').click();
     await expect(dialog.locator('[data-preset="open_scientist"]')).toHaveAttribute('aria-pressed', 'true');
-    await expect(dialog.locator('[data-preset="researcher"]')).toHaveAttribute('aria-pressed', 'false');
+    await expect(dialog.locator('[data-preset-keep]')).toBeHidden();
     await page.locator('#onb-next').click();
     await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 7 of 7/i);
-    expect(await page.evaluate((k) => localStorage.getItem(k), PRESET_KEY)).toBe('open_scientist');
 
     await page.locator('#onb-back').click();
     await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 6 of 7/i);
