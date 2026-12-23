@@ -28,7 +28,7 @@ jobs:
           PGCONNECT_TIMEOUT: 15
         run: |
           set -uo pipefail
-          if ! out=$(psql "$SUPABASE_DB_URL" -q -v ON_ERROR_STOP=1 -At -F '|' 2>/dev/null <<'SQL'
+          if ! out=$(psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -q -v ON_ERROR_STOP=1 -At -F '|' 2>/dev/null <<'SQL'
           BEGIN TRANSACTION READ ONLY;
           SELECT table_name, keep_for, older_rows FROM public.retention_sweep(false) ORDER BY table_name;
           ROLLBACK;

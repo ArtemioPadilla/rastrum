@@ -32,7 +32,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Weekly consensus_win / consensus_loss counts"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT date_trunc('week', created_at) AS week,
                        reason,
@@ -48,7 +48,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Avg win delta by rarity_bucket"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT rarity_bucket,
                        round(avg(delta), 2) AS avg_delta,
@@ -64,7 +64,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Users in grace vs exited grace"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT count(*) FILTER (WHERE grace_until > now())           AS in_grace,
                        count(*) FILTER (WHERE grace_until <= now()
@@ -72,25 +72,26 @@ jobs:
                 FROM public.users;"
           echo "::endgroup::"
 
-      - name: "(d) Top-5 karma users + top-5 expertise taxa"
+      - name: "(d) Karma concentration + top-5 expertise taxa"
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          echo "::group::Top-5 users by karma_total"
-          # User IDs are redacted to 8-char prefixes — the full UUID is not
-          # needed for "is karma concentrating at the top?" analysis and
-          # keeps prod identifiers out of CI logs (which would be indexed
-          # if the repo is ever made public).
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          echo "::group::Karma held by the top 5 users"
+          # Totals only: no id, prefix or per-member value (Actions logs of
+          # this repository are public).
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
             --pset=border=2 --pset=format=aligned \
-            -c "SELECT left(id::text, 8) || '…' AS id_prefix, karma_total
-                FROM public.users
-               ORDER BY karma_total DESC
-               LIMIT 5;"
+            -c "WITH ranked AS (
+                  SELECT karma_total, row_number() OVER (ORDER BY karma_total DESC) AS rn
+                  FROM public.users)
+                SELECT count(*) FILTER (WHERE karma_total > 0)         AS users_with_karma,
+                       coalesce(sum(karma_total) FILTER (WHERE rn <= 5), 0) AS top5_karma,
+                       coalesce(sum(karma_total), 0)                   AS all_karma
+                FROM ranked;"
           echo "::endgroup::"
 
           echo "::group::Top-5 taxa by user_expertise coverage"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT taxon_id, count(*) AS users
                 FROM public.user_expertise
@@ -104,7 +105,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           echo "::group::Negative-karma user count"
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
             --pset=border=2 --pset=format=aligned \
             -c "SELECT count(*) AS negative_karma_users
                 FROM public.users

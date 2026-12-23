@@ -73,7 +73,7 @@ case "${1:-}" in
 esac
 db="${1:?usage: check-seed.sh <seed> [--exact] <db-url>}"
 
-out=$(psql "$db" -v ON_ERROR_STOP=1 -At -F '|' -v keys="$keys" <<SQL
+out=$(psql "$db" -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -At -F '|' -v keys="$keys" <<SQL
 WITH want AS (SELECT unnest(string_to_array(:'keys', E'\n')) AS key),
      have AS (SELECT $KEY_SQL AS key FROM $TABLE)
 SELECT
