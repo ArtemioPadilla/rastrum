@@ -201,6 +201,12 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     var MAX = 30;
     var diag = { console: [], network: [], errors: [] };
     W.__rastrum_diag = diag;
+    // Offline, requests fail by the dozen and nothing is broken: such items
+    // still go in the report, marked, but do not raise the badge.
+    var NETWORK_FAILURE = /failed to fetch|networkerror|load failed|network request failed|internet_disconnected|network error/i;
+    function offlineItem(msg) {
+      return (typeof navigator !== 'undefined' && navigator.onLine === false) || NETWORK_FAILURE.test(String(msg || ''));
+    }
 
     // 1. console.error + console.warn + console.log (filtered to [rastrum] prefix)
     var origError = console.error.bind(console);
@@ -222,7 +228,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         if (typeof a === 'object') { try { return JSON.stringify(a); } catch { return String(a); } }
         return String(a);
       }).join(' ');
-      diag.console.push({ ts: new Date().toISOString(), level: level, msg: msg.slice(0, 500) });
+      diag.console.push({ ts: new Date().toISOString(), level: level, msg: msg.slice(0, 500), offline: offlineItem(msg) });
       if (diag.console.length > MAX) diag.console.shift();
     }
     console.error = function () { capture('error', arguments); origError.apply(console, arguments); W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge(); };
@@ -234,7 +240,8 @@ const repoSlug = 'ArtemioPadilla/rastrum';
       diag.errors.push({
         ts: new Date().toISOString(),
         msg: (ev.message || 'Unknown error').slice(0, 300),
-        src: ev.filename ? (ev.filename + ':' + ev.lineno + ':' + ev.colno) : ''
+        src: ev.filename ? (ev.filename + ':' + ev.lineno + ':' + ev.colno) : '',
+        offline: offlineItem(ev.message)
       });
       if (diag.errors.length > MAX) diag.errors.shift();
       W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -248,7 +255,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         : (r && typeof r === 'object' && typeof r.message === 'string' && r.message)
           ? r.message
           : (typeof r === 'string' && r) ? r : 'Unhandled rejection';
-      diag.errors.push({ ts: new Date().toISOString(), msg: msg.slice(0, 300), src: 'promise' });
+      diag.errors.push({ ts: new Date().toISOString(), msg: msg.slice(0, 300), src: 'promise', offline: offlineItem(msg) });
       if (diag.errors.length > MAX) diag.errors.shift();
       W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
     });
@@ -274,7 +281,8 @@ const repoSlug = 'ArtemioPadilla/rastrum';
                 method: method.toUpperCase(),
                 url: urlStr.slice(0, 200),
                 status: res.status,
-                statusText: res.statusText || ''
+                statusText: res.statusText || '',
+                offline: offlineItem('')
               });
               if (diag.network.length > MAX) diag.network.shift();
               W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -287,12 +295,14 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           // surface as AbortError; logging them pollutes bug reports.
           var isAbort = err && (err.name === 'AbortError' || (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError'));
           if (!isAbort) {
+            // No answer at all is the network, not the app.
             diag.network.push({
               ts: new Date().toISOString(),
               method: method.toUpperCase(),
               url: urlStr.slice(0, 200),
               status: 0,
-              statusText: err && err.message ? err.message.slice(0, 100) : 'Network error'
+              statusText: err && err.message ? err.message.slice(0, 100) : 'Network error',
+              offline: true
             });
             if (diag.network.length > MAX) diag.network.shift();
             W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -504,12 +514,14 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     var diag = window.__rastrum_diag;
     // Count only 'error' level console items + unhandled errors + network failures
     // (warn/log are informational and don't warrant a badge)
+    // Items marked offline (captured with no connection, or a request that
+    // got no answer) are in the report but not in the count.
     var errorCount = 0;
     if (diag) {
-      errorCount += diag.errors.length;
-      errorCount += diag.network.length;
+      for (var e = 0; e < diag.errors.length; e++) if (!diag.errors[e].offline) errorCount++;
+      for (var n = 0; n < diag.network.length; n++) if (!diag.network[n].offline) errorCount++;
       for (var i = 0; i < diag.console.length; i++) {
-        if (diag.console[i].level === 'error') errorCount++;
+        if (diag.console[i].level === 'error' && !diag.console[i].offline) errorCount++;
       }
     }
     var count = errorCount > 99 ? '99+' : String(errorCount);
