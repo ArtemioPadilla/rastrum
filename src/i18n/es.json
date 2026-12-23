@@ -1107,6 +1107,8 @@
     "obs_hidden_by_mod_appeal_link": "Ver razón / Apelar",
     "exposure_label": "Exposición",
     "exposure_aria": "Ajustar exposición",
+    "audio_no_mic": "No se pudo usar el micrófono aquí. Puedes agregar una grabación que ya tengas.",
+    "audio_pick_file": "Elegir un archivo de audio",
     "outlier": {
       "title": "A ~{km} km del rango conocido",
       "message": "Este registro está a ~{km} km del rango conocido en GBIF y Rastrum. ¿Es correcto? Puede ser un descubrimiento (una extensión de rango), un ejemplar escapado o cultivado, o una identificación equivocada.",
@@ -1790,7 +1792,7 @@
     },
     "cards": {
       "more_actions": "Más acciones",
-      "block_user_confirm": "¿Bloquear a @{{handle}}? Desaparecerá de tus feeds y no verán sus reacciones mutuas. Puedes deshacerlo en Ajustes → Privacidad.",
+      "block_user_confirm": "¿Bloquear a @{{handle}}? Desaparecerá de tus feeds y no verán sus reacciones mutuas. Cualquier seguimiento entre ustedes termina, y desbloquear no lo restaura. Puedes desbloquear en Ajustes → Privacidad.",
       "block_user_confirm_title": "¿Bloquear a este usuario?",
       "block_user_success": "Usuario bloqueado.",
       "block_user_error": "No se pudo bloquear. Intenta de nuevo.",
@@ -2789,7 +2791,7 @@
     "nuclear_confirm_confirm": "Sí, ocultar todo",
     "nuclear_confirm_cancel": "Cancelar",
     "private_profile_empty_title": "Este perfil es privado",
-    "private_profile_empty_body": "El propietario no ha publicado información. Prueba con otro observador o explora observaciones públicas.",
+    "private_profile_empty_body": "Solo pueden verlo los seguidores que aprueba esta persona. Puedes pedir seguirla.",
     "not_found_title": "Perfil no encontrado",
     "not_found_body": "No encontramos un observador con ese nombre de usuario. Revisa la ortografía o explora observaciones públicas para descubrir a otros.",
     "not_found_cta": "Explorar observaciones recientes →",
@@ -2798,6 +2800,13 @@
     "saved_toast": "Privacidad guardada",
     "save_failed_toast": "No se pudo guardar — intenta de nuevo",
     "owner_only_badge": "Solo lo ves tú",
+    "profile_private_lines": [
+      "Solo quienes te siguen ven tus observaciones, estadísticas y conexiones. El equipo de moderación también.",
+      "Sales de las tablas de líderes y de la búsqueda. La clasificación mensual puede tardar hasta 6 horas en actualizarse.",
+      "Quienes ya te siguen se quedan; bloquea a alguien para quitarlo. Las personas nuevas necesitan tu aprobación.",
+      "Tus observaciones salen de la cola de validación de las demás personas, así que solo quienes te siguen pueden identificarlas.",
+      "Las identificaciones que das a otras personas siguen mostrando tu nombre de usuario."
+    ],
     "facet": {
       "profile": {
         "label": "Perfil público",
