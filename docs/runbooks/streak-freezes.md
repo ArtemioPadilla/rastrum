@@ -7,8 +7,24 @@ Streak freezes are auto-consumed credits that preserve a user's streak when they
 ## How It Works
 
 1. **Earning:** +1 freeze is granted every 7-day streak milestone (cur_streak % 7 == 0). Hard cap: **2**.
-2. **Consuming:** When `recompute_streak` detects a missed day (`CURRENT_DATE - last_qualifying_day > 1`), it checks `streak_freezes_available`. If > 0: streak is preserved, freeze decremented, `streak_freeze_used` incremented, and a `karma_events` row is inserted with `reason='streak_freeze_consumed'` and `delta=0`.
+2. **Consuming:** When `recompute_streak` detects a missed day (the member's today minus `last_qualifying_day` is more than 1), it checks `streak_freezes_available`. If > 0: streak is preserved, freeze decremented, `streak_freeze_used` incremented, and a `karma_events` row is inserted with `reason='streak_freeze_consumed'` and `delta=0`.
 3. **Reset:** If `streak_freezes_available == 0` at miss time, streak resets to 0 as before.
+
+## Whose day
+
+Every streak day, "today" and "yesterday" is the member's own calendar day,
+not UTC's (an observation at 19:00 in Mexico is 01:00 UTC the next day).
+`member_day_zone(uid)` gives their zone: `users.timezone` when Postgres
+knows it, else the zone of their most recent push subscription. Without
+one, `local_day()` uses solar time at a longitude: the observation's own,
+or for "now" where they last observed. In Mexico solar time runs up to an
+hour behind the clock, so an observation in the first minutes after
+midnight can count for the day before; a zone in Profile avoids it. The
+page (`my_local_day()`), the streak reminder (`members_day()`) and the
+birthday badge ask the same functions, so they agree with the streak.
+
+`scripts/sql/streak-day-rule-change.sql` counts (read-only, counts only)
+how many streaks the UTC rule and the member's-day rule give differently.
 
 ## Schema Columns (user_streaks)
 

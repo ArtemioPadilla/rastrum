@@ -45,6 +45,25 @@ describe('resolveHeroState', () => {
     }
   });
 
+  it("streak_at_risk: the member's day from the server decides \"today\", not the hour's zone", () => {
+    // The streak counts the member's own days (my_local_day()); the device's
+    // UTC date has already moved on, theirs has not, and they observed today.
+    const r = resolveHeroState({
+      ...baseInputs,
+      streak: { currentDays: 5, lastObsLocalDay: '2026-05-09' },
+      now: new Date('2026-05-10T19:00:00Z'),
+      today: '2026-05-09',
+    });
+    expect(r.kind).toBe('observe_default');
+    const risk = resolveHeroState({
+      ...baseInputs,
+      streak: { currentDays: 5, lastObsLocalDay: '2026-05-08' },
+      now: new Date('2026-05-10T19:00:00Z'),
+      today: '2026-05-09',
+    });
+    expect(risk.kind).toBe('streak_at_risk');
+  });
+
   it('streak_at_risk: skipped if user observed today', () => {
     const r = resolveHeroState({
       ...baseInputs,

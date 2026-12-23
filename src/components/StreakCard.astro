@@ -84,6 +84,7 @@ const tr = t(lang);
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { summarizeStreak, formatStreakDays, type StreakRow, type StreakState } from '../lib/social';
+  import { loadMyLocalDay } from '../lib/local-day';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type Lang = 'en' | 'es';
@@ -118,8 +119,8 @@ const tr = t(lang);
     return '🌱';
   }
 
-  function paintRow(root: HTMLElement, lang: Lang, row: StreakRow | null) {
-    const sum = summarizeStreak(row);
+  function paintRow(root: HTMLElement, lang: Lang, row: StreakRow | null, today: string | null) {
+    const sum = summarizeStreak(row, new Date(), today);
     setText(root, '.streak-state-label', stateLabel(sum.state, root));
     setText(root, '.streak-current', formatStreakDays(sum.current, lang));
     setText(root, '.streak-longest', formatStreakDays(sum.longest, lang));
@@ -127,7 +128,8 @@ const tr = t(lang);
     const lastLabel = root.dataset.labelLast ?? '';
     const neverLabel = root.dataset.labelNever ?? '';
     const lastText = sum.lastDayIso
-      ? `${lastLabel}: ${new Date(sum.lastDayIso + (sum.lastDayIso.length === 10 ? 'T00:00:00Z' : '')).toLocaleDateString(lang === 'es' ? 'es' : 'en')}`
+      // A calendar day, shown as that day (read at UTC midnight, so no zone moves it).
+      ? `${lastLabel}: ${new Date(sum.lastDayIso.slice(0, 10) + 'T00:00:00Z').toLocaleDateString(lang === 'es' ? 'es' : 'en', { timeZone: 'UTC' })}`
       : `${lastLabel}: ${neverLabel}`;
     setText(root, '.streak-last', lastText);
 
@@ -208,11 +210,14 @@ const tr = t(lang);
   async function loadRow(supabase: ReturnType<typeof getSupabase>, root: HTMLElement, lang: Lang, userId: string): Promise<void> {
     const errEl = document.getElementById('streak-load-error');
     hideLoadError(errEl);
-    const { data: row, error } = await supabase
-      .from('user_streaks')
-      .select('current_days, longest_days, last_qualifying_day, updated_at')
-      .eq('user_id', userId)
-      .maybeSingle<StreakRow>();
+    const [{ data: row, error }, today] = await Promise.all([
+      supabase
+        .from('user_streaks')
+        .select('current_days, longest_days, last_qualifying_day, updated_at')
+        .eq('user_id', userId)
+        .maybeSingle<StreakRow>(),
+      loadMyLocalDay(supabase),
+    ]);
     if (error) {
       hide(root, '.streak-display');
       logLoadFailure('streak', error);
@@ -220,7 +225,7 @@ const tr = t(lang);
       return;
     }
     show(root, '.streak-display');
-    paintRow(root, lang, row ?? null);
+    paintRow(root, lang, row ?? null, today);
   }
 
   function start() {

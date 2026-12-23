@@ -199,6 +199,16 @@ describe('summarizeStreak', () => {
     expect(s.daysSinceLast).toBe(2);
   });
 
+  it("counts days from the member's own today when the server gives it", () => {
+    // 21:00 on the 24th in Mexico is 03:00 UTC on the 25th: the streak's last
+    // day (the 24th, theirs) is today for them, not yesterday.
+    const evening = new Date('2026-04-25T03:00:00Z');
+    const row = { current_days: 5, longest_days: 9, last_qualifying_day: '2026-04-24' };
+    expect(summarizeStreak(row, evening, '2026-04-24')).toMatchObject({ state: 'active', daysSinceLast: 0 });
+    expect(summarizeStreak({ ...row, last_qualifying_day: '2026-04-22' }, evening, '2026-04-24'))
+      .toMatchObject({ state: 'at_risk', daysSinceLast: 2 });
+  });
+
   it('returns "broken" when current is 0 but longest is positive', () => {
     const s = summarizeStreak(
       { current_days: 0, longest_days: 12, last_qualifying_day: '2026-04-01' },

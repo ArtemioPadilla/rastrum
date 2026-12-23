@@ -60,8 +60,6 @@ public.badges.badges_public_read  # justification: initial seed 2026-05-24; back
 public.ban_appeals.ban_appeals_mod_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.ban_appeals.ban_appeals_no_client_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.ban_appeals.ban_appeals_no_client_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.ban_appeals.ban_appeals_self_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.ban_appeals.ban_appeals_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.blocks.blocks_owner_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.blocks.blocks_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.blocks.blocks_owner_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -100,7 +98,6 @@ public.notifications_sent.notifications_sent_no_client_update  # justification: 
 public.notifications.notif_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.notifications.notif_no_client_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.notifications.notif_owner_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.notifications.notif_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.notifications.notif_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_reactions.obsreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.photo_reactions.photoreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -141,7 +138,6 @@ public.trails.trails_owner_write  # justification: initial seed 2026-05-24; back
 public.user_api_tokens.tokens_delete_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_api_tokens.tokens_select_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_badges.user_badges_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.user_bans.user_bans_mod_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_bans.user_bans_no_client_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_bans.user_bans_no_client_insert  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_bans.user_bans_no_client_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched

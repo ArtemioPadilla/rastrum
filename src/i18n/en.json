@@ -446,7 +446,11 @@
     "download_cancelled": "Download cancelled.",
     "download_no_webgpu": "This browser can't run on-device AI (it needs WebGPU).",
     "download_no_storage": "This browser can't keep downloads for offline use.",
-    "download_unavailable": "This download isn't available yet."
+    "download_unavailable": "This download isn't available yet.",
+    "account_menu": "Account menu",
+    "breadcrumb": "Breadcrumb",
+    "tour_language": "Tour language",
+    "tour_progress": "Tour progress"
   },
   "offline": {
     "banner": {
@@ -781,7 +785,6 @@
     "my_observations_sync_report_bug": "Report bug",
     "my_observations_retry_ok": "Synced.",
     "my_observations_last_sync": "Last sync: {when}",
-    "my_observations_last_sync_never": "Nothing has synced on this device yet.",
     "my_observations_last_sync_now": "just now",
     "my_observations_last_sync_minutes": "{n} min ago",
     "my_observations_last_sync_hours": "{n} h ago",
@@ -1292,7 +1295,7 @@
     "location": {
       "current_heading": "Current location",
       "no_location": "This observation has no coordinates set.",
-      "edit_intro": "Drag the pin or type coordinates. If the species is sensitive, the public map will still show only a coarsened area.",
+      "edit_intro": "Open the map with Edit location, then tap it or drag the pin. If the species is sensitive, the public map will still show only a coarsened area.",
       "edit_button": "Edit location",
       "saving": "Saving location…"
     },
@@ -1830,7 +1833,19 @@
       "request_reject_aria": "Reject {{actor}}'s follow request",
       "request_accepted": "You accepted {{actor}}'s request",
       "request_rejected": "You rejected {{actor}}'s request",
-      "request_failed": "Could not update this request. Please try again."
+      "request_failed": "Could not update this request. Please try again.",
+      "kind_comment": "{{actor}} commented on your observation",
+      "kind_comment_reply": "{{actor}} replied to your comment",
+      "kind_mention": "{{actor}} mentioned you",
+      "kind_identification": "There is a new identification on your observation",
+      "kind_badge": "You earned a new badge. See it on your profile",
+      "kind_digest": "Your summary is ready. See it on your profile",
+      "kind_ban_received": "Your account is suspended. Reason: {{reason}}. Open this to see the details and to appeal.",
+      "kind_ban_received_no_reason": "Your account is suspended. Open this to see the details and to appeal.",
+      "kind_ban_lifted": "Your suspension has been lifted. You can take part again.",
+      "kind_appeal_rejected": "Your appeal was reviewed and the suspension stays. Reviewer's note: {{note}}",
+      "kind_appeal_rejected_no_note": "Your appeal was reviewed and the suspension stays. Open this to see your appeals.",
+      "kind_unknown": "You have a new notice."
     },
     "report": {
       "button": "Report",

@@ -58,11 +58,16 @@ describe('weekly validator thank-you', () => {
   it('InboxView gives the kind its own template, link and disclosure', () => {
     const src = read('src/components/InboxView.astro');
     expect(src).toContain("const VALIDATOR_THANKS = 'expert_id_lottery_win'");
-    expect(src).toContain('data-label-kind-validator-thanks={inboxTr.kind_validator_thanks}');
-    expect(src).toContain('data-label-kind-validator-thanks-no-count={inboxTr.kind_validator_thanks_no_count}');
+    // Its two sentences reach the page with every other kind's (VIEW_KEYS).
+    const view = read('src/lib/notification-view.ts');
+    expect(view).toMatch(/'kind_validator_thanks', 'kind_validator_thanks_no_count'/);
+    expect(view).toMatch(/case 'expert_id_lottery_win'/);
+    expect(src).toContain('VIEW_KEYS.map');
     expect(src).toContain('data-algorithm="validator_thanks_draw"');
-    // The text is escaped, never injected from the payload.
-    expect(src).toContain('escapeText(validatorThanksText(n))');
+    // The text is escaped, never injected from the payload: the template is
+    // escaped first, then each value.
+    expect(src).toContain('if (html) out = escapeText(out);');
+    expect(src).toContain('join(esc(val))');
   });
 
   it('is disclosed in the algorithms catalog, pointing at the notification settings', () => {

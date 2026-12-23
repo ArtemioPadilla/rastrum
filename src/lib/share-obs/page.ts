@@ -361,6 +361,8 @@ function wireSocial(row: ObservationRow, viewer: Viewer): void {
     comments.querySelector('.comments-signin a')?.setAttribute('href', signIn);
     show('social-mount');
     document.dispatchEvent(new CustomEvent('rastrum:comments-ready'));
+    // A link to the comments (an inbox notice) lands on them once they show.
+    if (location.hash === '#comments') comments.scrollIntoView();
   }
   const ask = el<HTMLAnchorElement>('ask-rastrum-link');
   if (ask && viewer.signedIn) {

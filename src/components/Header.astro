@@ -230,7 +230,7 @@ const docColumns = [
       <SyncPill lang={locale} />
       <BellIcon lang={locale} />
       <div id="avatar-wrap" class="hidden relative shrink-0">
-        <button id="avatar-btn" data-tour="avatar-btn" aria-label="Account menu" class="block rounded-full focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
+        <button id="avatar-btn" data-tour="avatar-btn" aria-label={tr.common.account_menu} class="block rounded-full focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
           <span
             id="header-avatar-frame"
             class="inline-block rounded-full ring-offset-2 ring-offset-white dark:ring-offset-zinc-900"
@@ -277,7 +277,7 @@ const docColumns = [
       </a>
       <button
         id="theme-toggle"
-        aria-label="Toggle dark mode"
+        aria-label={tr.nav.drawer.toggle_theme}
         class="hidden md:block p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
       >
         <svg aria-hidden="true" class="w-5 h-5 hidden dark:block" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
