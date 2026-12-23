@@ -1,15 +1,13 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dismissConsent } from './fixtures/journey-helpers';
 
-// The quick-taxon chip rows on Observe (ObserveView2) and the classic form
-// (ObservationForm): every hint is visible, single-select with aria-pressed,
+// The quick-taxon chip row on Observe (ObserveView2): every hint is visible, single-select with aria-pressed,
 // and the row wraps on a phone instead of pushing the page sideways.
 // Routing of the selected hint into the cascade is covered by
 // tests/unit/taxon-hint-chips.test.ts.
 
 const SURFACES = [
   { name: 'observe', chip: '.obs2-taxon-chip', paths: { en: '/en/observe/', es: '/es/observar/' } },
-  { name: 'classic form', chip: '.taxon-chip', paths: { en: '/en/observe/classic/', es: '/es/observar/clasico/' } },
 ] as const;
 
 const LABELS = {
