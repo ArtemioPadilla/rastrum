@@ -23,9 +23,8 @@ async function mockBackend(page: Page, followStatus = 200, blocked: string[] = [
   await page.route('**/auth/v1/user*', (r) => r.fulfill(json({ id: ME, aud: 'authenticated', role: 'authenticated', email: 'e2e@rastrum.test' })));
   await page.route('**/rest/v1/notifications*', (r) => r.fulfill(json([])));
   await page.route('**/rest/v1/follows*', (r) => r.fulfill(json(REQUESTS)));
-  await page.route('**/rest/v1/users*', (r) => r.fulfill(json(USERS)));
-  // Names follow each person's setting: they come from member_names().
-  await page.route('**/rest/v1/rpc/member_names*', (r) => r.fulfill(json(USERS.map(({ id, display_name }) => ({ id, display_name })))));
+  // Names follow each person's setting: they come from member_profiles().
+  await page.route('**/rest/v1/rpc/member_profiles*', (r) => r.fulfill(json(USERS)));
   await page.route('**/rest/v1/blocks*', (r) => r.fulfill(json(blocked.map((id) => ({ blocked_id: id })))));
   await page.route('**/functions/v1/follow*', async (r) => {
     if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 200, body: 'ok' });
