@@ -14733,8 +14733,11 @@ ALTER TABLE public.featured_observers ENABLE ROW LEVEL SECURITY;
 
 -- Publicly readable
 DROP POLICY IF EXISTS "featured_observers_public_read" ON public.featured_observers;
+-- A private profile is never featured, for anyone (as in every ranking).
 CREATE POLICY "featured_observers_public_read" ON public.featured_observers
-  FOR SELECT USING (true);
+  FOR SELECT USING (
+    user_id NOT IN (SELECT u.id FROM public.users u WHERE u.profile_privacy ->> 'profile' = 'private')
+  );
 
 GRANT SELECT ON public.featured_observers TO authenticated, anon;
 -- Only service_role (admin console) can insert/update

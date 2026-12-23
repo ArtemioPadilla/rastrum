@@ -5771,6 +5771,7 @@ ROLLBACK;
 -- policy:public.observations.obs_credentialed_read
 -- policy:public.observations.obs_collaborator_read
 -- policy:public.observations.obs_private_profile_gate
+-- policy:public.featured_observers.featured_observers_public_read
 -- policy:public.follows.follows_read
 -- policy:public.follows.follows_public_read
 -- policy:public.user_badges.user_badges_public_read
@@ -5814,6 +5815,9 @@ BEGIN
   INSERT INTO public.user_streaks (user_id, current_days, longest_days) VALUES (p, 3, 5)
   ON CONFLICT (user_id) DO NOTHING;
   INSERT INTO public.activity_events (actor_id, kind, visibility) VALUES (p, 'observation_created', 'public');
+  INSERT INTO public.featured_observers (month_date, user_id) VALUES
+    ('2099-01-01', p), ('2099-02-01', u)
+  ON CONFLICT (month_date) DO NOTHING;
   INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES (m, 'moderator', now(), m)
   ON CONFLICT DO NOTHING;
 
@@ -5906,6 +5910,12 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from the expertise ranking';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is observer of the month';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public observer of the month is missing';
   END IF;
   -- Identifications and comments the private person gave others stay, under their account.
   IF NOT EXISTS (SELECT 1 FROM public.identifications
@@ -6057,6 +6067,9 @@ BEGIN
     RAISE EXCEPTION 'FAIL [private-profile]: a non-collaborator reads a hidden observation';
   END IF;
   -- Still out of lists, even for a follower.
+  IF EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is observer of the month for a follower';
+  END IF;
   IF EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in the expertise ranking for a follower';
   END IF;

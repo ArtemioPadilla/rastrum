@@ -79,7 +79,6 @@ public.dwc_export_log.dwc_export_log_service_insert  # justification: initial se
 public.events.events_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.expert_applications.expert_apps_read_admin  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.expert_applications.expert_apps_read_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.featured_observers.featured_observers_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.function_errors.function_errors_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.function_errors.function_errors_no_client_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.gc_orphan_media_log.gc_orphan_media_log_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
