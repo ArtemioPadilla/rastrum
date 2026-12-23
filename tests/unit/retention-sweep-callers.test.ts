@@ -1,8 +1,9 @@
 /**
- * retention_sweep() deletes only when called with true, and nothing may do
- * that until the owner says yes: no cron job, workflow, Edge Function or
- * script calls it except the manual dry-run workflow, which passes false
- * inside a read-only transaction and prints names and counts only.
+ * retention_sweep() deletes only when called with true, and exactly one
+ * caller does: retention_sweep_nightly(), which pg_cron runs once a day
+ * ('retention-sweep-nightly') and nothing else calls. The only other caller
+ * is the manual dry-run workflow, which passes false inside a read-only
+ * transaction and prints names and counts only.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -28,6 +29,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 const SCHEMA = 'docs/specs/infra/supabase-schema.sql';
+const CRON = 'docs/specs/infra/cron-schedules.sql';
 const WORKFLOW = '.github/workflows/retention-dry-run.yml';
 
 // Every file that could run SQL (workflows, cron and schema SQL, Edge
@@ -44,20 +46,57 @@ function callers(): Map<string, string[]> {
 }
 
 describe('retention_sweep callers', () => {
-  it('only the schema (definition) and the dry-run workflow mention it', () => {
-    expect([...callers().keys()].sort()).toEqual([WORKFLOW, SCHEMA].sort());
+  it('only the schema, the cron schedules and the dry-run workflow mention it', () => {
+    expect([...callers().keys()].sort()).toEqual([CRON, SCHEMA, WORKFLOW].sort());
   });
 
-  it('the schema defines it, revokes it from clients and grants it to service_role only, and never calls it', () => {
+  it('the schema defines both functions, keeps them from clients, and calls the sweep with true once, from the nightly function', () => {
     const lines = callers().get(SCHEMA)!;
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toMatch(/^CREATE OR REPLACE FUNCTION public\.retention_sweep\(p_apply boolean DEFAULT false\)/);
-    expect(lines[1]).toMatch(/^REVOKE ALL ON FUNCTION public\.retention_sweep\(boolean\) FROM PUBLIC, anon, authenticated;$/);
-    expect(lines[2]).toMatch(/^GRANT EXECUTE ON FUNCTION public\.retention_sweep\(boolean\) TO service_role;$/);
+    expect(lines).toEqual([
+      expect.stringMatching(/^CREATE OR REPLACE FUNCTION public\.retention_sweep\(p_apply boolean DEFAULT false\)/),
+      'REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;',
+      'GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;',
+      'CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()',
+      '  FOR r IN SELECT * FROM public.retention_sweep(true) LOOP',
+      'REVOKE ALL ON FUNCTION public.retention_sweep_nightly() FROM PUBLIC, anon, authenticated;',
+      'GRANT EXECUTE ON FUNCTION public.retention_sweep_nightly() TO service_role;',
+    ]);
+    const schema = read(SCHEMA);
+    const body = schema.slice(schema.indexOf('CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()'));
+    expect(body.slice(0, body.indexOf('$$;'))).toContain('retention_sweep(true)');
   });
 
-  it('no cron schedule mentions it', () => {
-    expect(read('docs/specs/infra/cron-schedules.sql')).not.toMatch(/retention_sweep/);
+  it('nothing anywhere passes true to it except that one line', () => {
+    const deleting: string[] = [];
+    for (const [f, lines] of callers()) {
+      for (const l of lines) {
+        if (/retention_sweep\s*\(\s*(true|p_apply\s*=>\s*true|[^)\s])/i.test(l) && !/retention_sweep\(false\)/.test(l)
+            && !/^(CREATE|REVOKE|GRANT)\b/.test(l.trim())) deleting.push(`${f}: ${l.trim()}`);
+      }
+    }
+    expect(deleting).toEqual([`${SCHEMA}: FOR r IN SELECT * FROM public.retention_sweep(true) LOOP`]);
+  });
+
+  it('pg_cron runs the nightly function once a day, and nothing else schedules or calls it', () => {
+    const lines = callers().get(CRON)!;
+    expect(lines).toEqual(['    $$ SELECT public.retention_sweep_nightly(); $$']);
+    expect(read(CRON)).toMatch(/cron\.schedule\(\s*'retention-sweep-nightly',\s*'\d+ \d+ \* \* \*',\s*\$\$ SELECT public\.retention_sweep_nightly\(\); \$\$\s*\)/);
+    expect(read(CRON).match(/retention_sweep(?!_nightly)/g)).toBeNull();
+  });
+
+  it('runs at a minute no other job uses', () => {
+    const all = read(CRON) + read(SCHEMA);
+    const schedules = [...all.matchAll(/cron\.schedule\(\s*'([^']+)',\s*'([^']+)'/g)].map((m) => ({ name: m[1], when: m[2] }));
+    const mine = schedules.find((j) => j.name === 'retention-sweep-nightly')!;
+    const minute = Number(mine.when.split(' ')[0]);
+    const minutes = (field: string): number[] => field.split(',').flatMap((f) => {
+      if (f === '*') return Array.from({ length: 60 }, (_, i) => i);
+      const step = f.match(/^\*\/(\d+)$/);
+      if (step) return Array.from({ length: 60 }, (_, i) => i).filter((i) => i % Number(step[1]) === 0);
+      return [Number(f)];
+    });
+    const clash = schedules.filter((j) => j.name !== mine.name && minutes(j.when.split(' ')[0]).includes(minute));
+    expect(clash).toEqual([]);
   });
 });
 

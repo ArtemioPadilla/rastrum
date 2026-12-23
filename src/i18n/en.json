@@ -4115,7 +4115,6 @@
   },
   "observe2": {
     "heading": "Log observation",
-    "classic_link": "Use classic form",
     "pipeline_heading": "Processing your files",
     "pipeline_ready": "Ready to save",
     "pipeline_processing": "Identifying species...",
