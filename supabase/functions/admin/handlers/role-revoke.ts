@@ -34,7 +34,7 @@ export const roleRevokeHandler: ActionHandler<RoleRevokePayload> = {
     // a revoke and an account deletion at the same moment cannot leave none.
     const { error } = await admin.rpc('revoke_role', { p_user: payload.target_user_id, p_role: payload.role });
     if (error?.message === 'last_admin') {
-      throw new HttpError(409, 'This is the last admin without an expiry date. Give another person the admin role without one first.');
+      throw new HttpError(409, 'This is the only permanent admin. Give another person the admin role with no expiry date first.');
     }
     if (error) throw new Error(`role.revoke: ${error.message}`);
 

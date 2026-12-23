@@ -51,7 +51,7 @@ export const roleGrantHandler: ActionHandler<RoleGrantPayload> = {
       p_granted_by: actor.id,
     });
     if (error?.message === 'last_admin') {
-      throw new HttpError(409, 'This would leave no admin without an expiry date. Give another person the admin role without one first.');
+      throw new HttpError(409, 'This would leave no permanent admin. Give another person the admin role with no expiry date first.');
     }
     if (error) throw new Error(`role.grant: ${error.message}`);
 

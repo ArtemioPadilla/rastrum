@@ -127,7 +127,7 @@ export async function handler(req: Request): Promise<Response> {
       if (delErr.message === 'last_admin') {
         return json(409, {
           error: 'last_admin',
-          hint: 'You are the only admin without an expiry date. Give another person the admin role without one (Console → Roles) first.',
+          hint: 'You are the only permanent admin. Give another person the admin role with no expiry date (Console → Roles) first.',
         });
       }
       return json(500, { error: 'delete_failed' });

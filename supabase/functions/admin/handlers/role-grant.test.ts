@@ -40,5 +40,5 @@ Deno.test('role.grant: an expiring grant that would leave no permanent admin is 
     HttpError,
   );
   assertEquals((err as HttpError).status, 409);
-  assertEquals((err as HttpError).message.includes('without one first'), true);
+  assertEquals((err as HttpError).message.includes('with no expiry date first'), true);
 });
