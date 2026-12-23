@@ -13,7 +13,12 @@ Everyone else (signed out, signed in, pending followers, credentialed
 researchers) sees none of it. People who already followed the member stay
 followers; new follows are requests the member accepts or rejects from the
 inbox (`follows_approval_guard` stores them as `pending`). To remove an
-existing follower, the member blocks them.
+existing follower, the member blocks them: a block made from now on deletes
+the follow both ways (`blocks_end_follows`), no new follow is accepted while
+it stands (`follows_approval_guard`), and unblocking brings no one back.
+Follows kept by older blocks stay until either person ends them; the rule
+closes them while the block stands. A "Remove follower" action is the
+follow-up.
 
 ## The rule
 
@@ -73,11 +78,18 @@ Kept as before:
   refreshed every 6 hours, so a member who just went private can stay on it
   until the next refresh (the setting says so). Everything else applies on
   the next request.
-- **Second step.** Profile fields kept on `users` (counts, recent activity,
-  bio, region, expertise) move behind a function that answers per viewer,
-  and the columns are revoked from client roles.
-- **Removing a follower** is done by blocking them for now; a "Remove
-  follower" action that deletes the follow is the follow-up.
+- **Second step.** Some profile columns on `users` move behind a function
+  in the second step.
+
+## Guard
+
+db-validate check 5 (`infra/lint-schema-security.sql`) fails when a
+SECURITY DEFINER function anon or signed-in users can call, or a
+materialized view they can read, reads `observations`, `media_files`,
+`follows`, `user_badges`, `user_streaks`, `activity_events` or
+`species_lists` without applying the rule, unless it is on
+`tests/sql/private-profile-reader-allowlist.txt` with a reason (own rows
+only, unattributed counts, returns nothing). The list only shrinks.
 
 ## Count before merging
 

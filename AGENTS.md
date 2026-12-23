@@ -226,6 +226,9 @@ const item = map[key];
   `profiles_closed_to()` (policies: `<col> NOT IN (SELECT
   public.profiles_closed_to((SELECT auth.uid())))`) or its one-member form
   `profile_closed_to()`; a new list or search leaves private profiles out.
+  A definer function or materialized view clients can reach that reads
+  member tables without it fails db-validate check 5 unless it is on
+  [`tests/sql/private-profile-reader-allowlist.txt`](tests/sql/private-profile-reader-allowlist.txt).
   Runbook: [`docs/runbooks/private-profiles.md`](docs/runbooks/private-profiles.md).
 
 ### Schema security invariants
