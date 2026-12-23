@@ -156,6 +156,8 @@ const closed = isHidden('sponsorPools');
     let credentials = [];
     try {
       [pools, credentials] = await Promise.all([listActivePools(), listCredentials()]);
+      // A Claude subscription token cannot fund a pool.
+      credentials = credentials.filter(function(c) { return !c.revoked_at && c.kind !== 'oauth_token'; });
     } catch {
       loadingEl?.classList.add('hidden');
       emptyEl?.classList.remove('hidden');

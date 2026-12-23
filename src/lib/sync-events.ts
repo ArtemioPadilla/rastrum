@@ -29,7 +29,7 @@ export const SYNC_EVENTS = {
 export interface MediaRejectedDetail {
   observation_id: string;
   blob_id: string;
-  reason: 'unsupported_type' | 'too_large';
+  reason: 'unsupported_type' | 'too_large' | 'location';
 }
 
 export type SyncDoneDetail = {

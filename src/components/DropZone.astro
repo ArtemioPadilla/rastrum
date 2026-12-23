@@ -10,6 +10,7 @@
  *
  * Dispatches `rastrum:files-dropped` CustomEvent with `{ files: File[] }`.
  */
+import { t } from '../i18n/utils';
 
 interface Props {
   lang: 'en' | 'es';
@@ -29,6 +30,7 @@ const audioLabel     = isEs ? 'Grabar audio' : 'Record audio';
 const dragOverLabel  = isEs ? 'Suelta los archivos' : 'Drop files here';
 const pasteHint      = isEs ? 'También puedes pegar (Ctrl+V)' : 'You can also paste (Ctrl+V)';
 const editPhotoLabel = isEs ? 'Editar foto' : 'Edit photo';
+const obsTr = t(lang).observe;
 ---
 
 {/*
@@ -86,15 +88,20 @@ const editPhotoLabel = isEs ? 'Editar foto' : 'Edit photo';
         {galleryLabel}
       </button>
 
-      <button id="dz-audio-btn" type="button"
+      <button id="dz-audio-btn" type="button" aria-pressed="false"
+        data-stop={obsTr.audio_stop} data-denied={obsTr.audio_permission}
+        data-no-mic={obsTr.audio_no_mic} data-pick-file={obsTr.audio_pick_file}
         class="flex items-center gap-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/50 transition-colors"
       >
         <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"/>
         </svg>
-        {audioLabel}
+        <span data-dz-audio-label>{audioLabel}</span>
       </button>
     </div>
+    <!-- Elapsed time while recording: visible only; a live region would read it five times a second. -->
+    <p id="dz-audio-timer" aria-hidden="true" class="hidden text-xs font-mono text-zinc-700 dark:text-zinc-300"></p>
+    <p id="dz-audio-status" role="status" class="hidden text-xs text-zinc-700 dark:text-zinc-300"></p>
 
     <p class="text-[10px] text-zinc-600 dark:text-zinc-400 mt-1">{pasteHint}</p>
   </div>
@@ -139,7 +146,13 @@ const addMoreBtn = document.getElementById('dz-add-more-btn') as HTMLButtonEleme
 // ── Button → input wiring ──────────────────────────────────────────────────
 capBtn?.addEventListener('click', () => capInput?.click());
 galBtn?.addEventListener('click', () => galInput?.click());
-audBtn?.addEventListener('click', () => audInput?.click());
+// Records in the page where the browser can (MediaRecorder); otherwise, and
+// if the recorder fails to load, it opens the audio file picker.
+audBtn?.addEventListener('click', () => {
+  if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) return audInput?.click();
+  const pick = () => audInput?.click();
+  import('../lib/dropzone-audio').then((m) => m.toggleAudioRecording(pick)).catch(pick);
+});
 // "+ add more" tile — opens gallery so the user can append more files after an initial drop
 addMoreBtn?.addEventListener('click', () => galInput?.click());
 

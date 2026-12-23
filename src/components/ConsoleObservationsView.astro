@@ -44,6 +44,7 @@ const tr = t(lang);
         <option value="none">{tr.console.obs_obscure_none}</option>
         <option value="0.1deg">{tr.console.obs_obscure_01deg}</option>
         <option value="0.2deg">{tr.console.obs_obscure_02deg}</option>
+        <option value="1km">{tr.console.obs_obscure_1km}</option>
         <option value="5km">{tr.console.obs_obscure_5km}</option>
         <option value="full">{tr.console.obs_obscure_full}</option>
       </select>
@@ -154,6 +155,7 @@ const tr = t(lang);
         <option value="none">{tr.console.obs_obscure_none}</option>
         <option value="0.1deg">{tr.console.obs_obscure_01deg}</option>
         <option value="0.2deg">{tr.console.obs_obscure_02deg}</option>
+        <option value="1km">{tr.console.obs_obscure_1km}</option>
         <option value="5km">{tr.console.obs_obscure_5km}</option>
         <option value="full">{tr.console.obs_obscure_full}</option>
       </select>
@@ -484,7 +486,7 @@ const tr = t(lang);
         await adminClient.observation.unhide({ observation_id: payload.observation_id }, reason, session.access_token);
       } else if (action === 'observation.obscure') {
         const sel = document.getElementById('slideover-obs-obscure-select') as HTMLSelectElement | null;
-        const level = (sel?.value ?? payload.obscure_level) as 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+        const level = (sel?.value ?? payload.obscure_level) as 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
         await adminClient.observation.obscure({ observation_id: payload.observation_id, obscure_level: level }, reason, session.access_token);
       } else if (action === 'observation.license_override') {
         const sel = document.getElementById('slideover-obs-license-select') as HTMLSelectElement | null;
