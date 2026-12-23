@@ -1,10 +1,10 @@
 /**
  * Shared observation-creation helper.
  *
- * Both the single-photo ObservationForm and the batch importer need to
- * push an Observation + media blobs into the Dexie outbox in exactly the
- * same shape, so the sync engine handles them identically. This module
- * centralises that path so the two callsites can't drift.
+ * The observe page, quick capture and the batch importer all push an
+ * Observation + media blobs into the Dexie outbox in exactly the same
+ * shape, so the sync engine handles them identically. This module
+ * centralises that path so the callsites can't drift.
  *
  * See docs/specs/modules/02-observation.md and docs/specs/modules/19-batch-photo-importer.md.
  */

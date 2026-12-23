@@ -92,5 +92,5 @@ fallthrough on unknown kinds.
 - **Helpers:** `src/lib/chat-bubble-html.ts` (escapeHtml,
   entityChipHtml, canonicalEntityUrl), `src/lib/parse-attach-querystring.ts`.
 - **Components:** `src/components/ChatEntityPicker.astro`. ChatView +
-  MobileDrawer modified in-place. (An `AskRastrumButton.astro` was never
+  MobileDrawer modified in-place. (An AskRastrumButton component was never
   mounted and was removed in 2026-12.)

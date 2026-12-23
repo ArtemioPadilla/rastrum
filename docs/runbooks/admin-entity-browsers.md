@@ -109,7 +109,7 @@ Each per-entity view follows an identical recipe:
      the shared keys (`'user' | 'id' | 'taxon' | 'contains'`), and the
      pagination line from `console.entityBrowser.{pageOnly,noResults,range}`.
 
-3. **Add page wrappers** under `src/pages/{en,es}/{console,consola}/<route>/index.astro`.
+3. **Add page wrappers** under `src/pages/en/console/<route>/index.astro` and `src/pages/es/consola/<ruta>/index.astro`.
    Two ~10-line files, one per locale, each mounts the view with the
    right `lang` prop. Routes go in `src/i18n/utils.ts`'s `routes`
    map + the `routeTree` label pair.

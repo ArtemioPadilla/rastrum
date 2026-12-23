@@ -487,7 +487,7 @@ const sponsoringI18n = {
       avatarEl.src = profile.avatar_url || initialsAvatar(name);
       avatarEl.alt = name;
     }
-    // Apply KarmaFrame ring to the avatar wrapper (size='lg' → full animation)
+    // Apply the karma-tier ring to the avatar wrapper (size='lg' → full animation)
     const avatarFrame = root.querySelector<HTMLElement>('[data-pp-avatar-frame]');
     if (avatarFrame) {
       const tier = tierForKarma(profile.karma_total ?? 0);

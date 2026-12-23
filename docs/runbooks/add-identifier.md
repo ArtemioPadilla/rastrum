@@ -115,7 +115,7 @@ That's by design — silently overriding a built-in is a foot-gun.
 ## 4. If your plugin needs hosted weights
 
 This is where most of the operational work lives. BirdNET's ONNX file
-is ~50 MB; SpeciesNet is ~5 GB. Either way you do **not** ship them in
+is ~50 MB; a large vision model can be several GB. Either way you do **not** ship them in
 the static bundle — you serve from R2 and let the user download once.
 
 ### 4a. Add a step to `.github/workflows/bundle-models.yml`
