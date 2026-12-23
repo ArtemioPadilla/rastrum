@@ -3,7 +3,9 @@ name: Retention dry run
 # Counts, per table, the rows retention_sweep() would delete. Deletes
 # nothing: it calls retention_sweep(false) inside a read-only transaction,
 # and prints table names, limits and counts only (Actions logs are public).
-# Manual only. Deleting needs the owner's yes and a separate change.
+# Manual only. The deleting run is the nightly pg_cron job
+# retention-sweep-nightly (docs/runbooks/data-retention.md); this one shows
+# what it would delete before it runs.
 #
 # Required secret: SUPABASE_DB_URL
 

@@ -64,6 +64,12 @@ redeploys those (`db-apply.yml` does the same for the SQL files). The workflow's
 "all functions" list is derived from `ls supabase/functions/` at
 runtime so it can't drift from disk.
 
+**Retiring a function** = delete its folder and add its name, with a
+reason, to [`infra/retired-functions.txt`](infra/retired-functions.txt):
+the next deploy deletes it from the project and checks it answers 404. To
+bring it back, remove the name and deploy it. A function missing from disk
+is never deleted unless it is listed there.
+
 Manual dispatch is still available for surgical rollback / redeploy /
 secrets resync:
 
@@ -82,7 +88,7 @@ src/
 ├── components/             Astro components — both pages + shared widgets
 │   ├── *View.astro         Shared per-feature views (RoadmapView, TasksView,
 │   │                       ProfileView, ExploreMap, ExportView, …)
-│   ├── *Form.astro         Forms (ObservationForm, ProfileEditForm, SignInForm)
+│   ├── *Form.astro         Forms (ProfileEditForm, SignInForm)
 │   ├── Header.astro        Verb-first chrome (Observe/Explore ▾/Chat | About/Docs ▾)
 │   ├── MegaMenu.astro      3-col dropdown shell, used by Docs ▾
 │   ├── MobileBottomBar.astro 5-slot bottom bar with center camera FAB (signed-in)
@@ -510,8 +516,8 @@ mobile layout. Three reusable components fell out:
 
 1. **`MapPicker.astro`** — `mode='view'|'edit'`, `pickerId` per instance
    (HTML IDs are suffixed `-${pickerId}` so multiple instances coexist).
-   Consumed by `ObservationForm.astro` (edit), `ShareObsView.astro` (view),
-   and `ObsManagePanel.Location` (edit; PR5).
+   Consumed by `ShareObsView.astro` (view) and `ObsManagePanel.Location`
+   (edit; PR5).
 2. **`PhotoGallery.astro`** — native lightbox (~106 lines: keyboard ←/→/Esc
    + swipe + per-photo share + `canShare` probe + dynamic "Photo N of M"
    aria-labels). `mode='owner'` renders a delete button per photo whose
@@ -598,7 +604,7 @@ Node-only deps (`exifr`, AWS SDK). The CLI authenticates with an
 Two contracts that must stay aligned:
 
 1. **EXIF parsing parity with the PWA** — `cli/src/exif.ts` mirrors
-   `ObservationForm.fillFromExif()` for property-name fallback
+   `exifLocation()` in `QuickObserveCapture.astro` for property-name fallback
    (`latitude` / `Latitude` / `GPSLatitude`) and the (0,0)
    null-island rejection.
 2. **Project auto-tagging happens server-side** via M29's trigger.
