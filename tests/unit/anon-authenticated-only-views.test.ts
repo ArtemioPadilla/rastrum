@@ -24,6 +24,10 @@ function authenticatedOnlyViews(): string[] {
   }).sort();
 }
 
+/** Views anon reads column by column: revoked at table level like the others,
+ *  but not closed. tests/sql/rls.sql (anon-users-3) asserts what is denied. */
+const byColumn = (v: string) => new RegExp(`GRANT\\s+SELECT\\s*\\([^)]*\\)\\s+ON\\s+public\\.${v}\\s+TO\\s+anon;`, 'i').test(schema);
+
 describe('authenticated-only views are closed to anon', () => {
   const found = authenticatedOnlyViews();
 
@@ -38,7 +42,12 @@ describe('authenticated-only views are closed to anon', () => {
     expect(revoke, `add REVOKE SELECT ON public.${v} FROM anon; to the anon block at the end`).toBeGreaterThan(blanket);
   });
 
-  it.each(found)('%s: asserted in tests/sql/rls.sql (anon-users-2)', (v) => {
+  it('the only one read column by column is the 30-day leaderboard', () => {
+    expect(found.filter(byColumn)).toEqual(['karma_leaderboard_30d']);
+    expect(rls.split('Test anon-users-3')[1]?.split('END $$;')[0]).toContain('PERFORM display_name FROM public.karma_leaderboard_30d');
+  });
+
+  it.each(found.filter((v) => !byColumn(v)))('%s: asserted in tests/sql/rls.sql (anon-users-2)', (v) => {
     const block = rls.split('Test anon-users-2')[1]?.split('END $$;')[0] ?? '';
     expect(block).toContain(`'public.${v}'`);
   });

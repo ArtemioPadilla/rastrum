@@ -2432,7 +2432,7 @@ BEGIN;
 DO $$
 DECLARE
   granted CONSTANT text[] := ARRAY[
-    'id','username','display_name','bio','avatar_url','region_primary','country_code',
+    'id','username','bio','avatar_url','region_primary','country_code',
     'joined_at','is_expert','expert_taxa','credentialed_researcher','karma_total',
     'karma_updated_at','observation_count','species_count','obs_count_7d','obs_count_30d',
     'last_observation_at','follower_count','following_count','profile_public',
@@ -2450,7 +2450,10 @@ BEGIN
     END IF;
   END LOOP;
   -- The private ones by name, so a renamed or dropped column cannot slip by.
-  IF has_column_privilege('anon', 'public.users', 'birthday', 'SELECT')
+  -- display_name: real names are for signed-in members (member_name() gives
+  -- a visitor the ones made public).
+  IF has_column_privilege('anon', 'public.users', 'display_name', 'SELECT')
+     OR has_column_privilege('anon', 'public.users', 'birthday', 'SELECT')
      OR has_column_privilege('anon', 'public.users', 'centroid_geog', 'SELECT')
      OR has_column_privilege('anon', 'public.users', 'timezone', 'SELECT')
      OR has_column_privilege('anon', 'public.users', 'notification_prefs', 'SELECT')
@@ -2509,8 +2512,21 @@ BEGIN
     RAISE EXCEPTION 'FAIL [anon-users-3]: anon read community_observers_with_centroid';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-  PERFORM id, username, display_name, avatar_url, profile_public, profile_privacy, karma_total
+  BEGIN
+    PERFORM display_name FROM public.users LIMIT 1;
+    RAISE EXCEPTION 'FAIL [anon-users-3]: anon read users.display_name';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM display_name FROM public.karma_leaderboard_30d LIMIT 1;
+    RAISE EXCEPTION 'FAIL [anon-users-3]: anon read names in karma_leaderboard_30d';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM id, username, avatar_url, profile_public, profile_privacy, karma_total
      FROM public.users LIMIT 1;
+  -- What the leaderboard and the home page ask for when signed out.
+  PERFORM user_id, username, avatar_url, country_code, karma_30d, species_count
+     FROM public.karma_leaderboard_30d LIMIT 1;
 END $$;
 
 -- Test anon-users-4: every relation anon may read still reads in full: views
@@ -2592,6 +2608,7 @@ END $$;
 
 -- Test my-profile-2: it returns exactly the users columns anon may not read
 -- (plus id), so the owner can read everything the table grants withhold.
+-- Except display_name: signed-in members read it from the table (auth-users-1).
 DO $$
 DECLARE
   outs text[];
@@ -2603,7 +2620,8 @@ BEGIN
   SELECT array_agg(attname::text ORDER BY attname) INTO private
     FROM pg_attribute
    WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped
-     AND NOT has_column_privilege('anon', 'public.users', attname, 'SELECT');
+     AND NOT has_column_privilege('anon', 'public.users', attname, 'SELECT')
+     AND attname <> 'display_name';
   IF outs IS DISTINCT FROM private THEN
     RAISE EXCEPTION 'FAIL [my-profile-2]: get_my_profile() returns %, the non-public columns are %', outs, private;
   END IF;
@@ -2745,6 +2763,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   -- Other users' public columns still read; own private ones via the RPC.
+  PERFORM display_name FROM public.karma_leaderboard_30d LIMIT 1;
   PERFORM id, username, display_name, centroid_geog, observer_license
      FROM public.users WHERE id = 'a2000000-0000-0000-0000-0000000000b2';
   IF NOT EXISTS (SELECT 1 FROM public.get_my_profile() WHERE id = 'a2000000-0000-0000-0000-0000000000a1') THEN

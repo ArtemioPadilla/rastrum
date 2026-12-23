@@ -86,12 +86,17 @@ column grant is the only gate. The authoritative list is the
 | Column(s) | Needed by (signed out) |
 |---|---|
 | `id`, `username`, `avatar_url` | Every surface that names an observer: profile, explore, discover, share/obs, comments, followers/following, og-card |
-| `display_name` | Nothing in the current code. Kept until installed apps from before 2026-12-22 have updated, then removed. Signed-out code reads names through `member_name()`, which follows the owner's `real_name` setting |
 | `bio`, `region_primary`, `joined_at`, `credentialed_researcher`, `follower_count`, `following_count` | Public profile header |
 | `karma_total`, `karma_updated_at` | Profile karma, comments, explore, `profile_karma` view |
 | `country_code`, `expert_taxa`, `is_expert`, `observation_count`, `species_count`, `obs_count_7d`, `obs_count_30d`, `last_observation_at`, `hide_from_leaderboards` | `community_observers` view, home recent strip, active-observers / region-pool RPCs |
 | `profile_public`, `profile_privacy` | Real-name gating in explore / share / og-card; `can_see_facet()` (SECURITY INVOKER) reads `profile_privacy` |
 | `gamification_opt_in` | Subqueries in the `user_badges` / `user_streaks` public-read RLS policies and the `user_expertise_regional` view: a visibility switch whose effect is public |
+
+`display_name` is not on the list: real names are for signed-in members. A
+visitor's request leaves it out (`nameColumn()` in `src/lib/member-name.ts`),
+and `member_name()` returns the ones their owners made public. The same goes
+for `karma_leaderboard_30d`, a materialized view whose anon grant is also
+column by column.
 
 Everything else (birthday, centroid, timezone, notification and opt-in
 preferences, activity timestamps, credential bookkeeping, …) is not
@@ -109,6 +114,7 @@ DEFINER, returns the caller's row; client: `getMyProfile()` in
 
 | Column | Needed by |
 |---|---|
+| `display_name` | Names in feeds, comments, profiles, console |
 | `centroid_geog` | `community_observers_with_centroid` (M28 Nearby, signed-in only) and `community_observers_nearby()` |
 | `observer_license` | Moderation console: filter / show observers' default licence |
 
@@ -128,7 +134,7 @@ apply that stops part-way:
 The end-of-file blocks (`ANON: …`, `AUTHENTICATED: USERS COLUMN-LEVEL
 SELECT`) restate the lists as plain grants for columns added later in the
 file. `tests/unit/users-select-explicit.test.ts` keeps all lists equal to
-`MY_PUBLIC_COLUMNS`. `scripts/db-sentinel.sql` repeats the live check against
+`MY_PUBLIC_COLUMNS` (anon's without `display_name`). `scripts/db-sentinel.sql` repeats the live check against
 the final grants after every apply (including the `notification_prefs`
 update); `tests/sql/rls.sql` (`auth-users-*`) asserts the exact grant,
 cross-user denials and every settings write.

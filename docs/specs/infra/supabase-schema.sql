@@ -869,7 +869,8 @@ REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 -- are restated at the end of this file ("ANON: USERS COLUMN-LEVEL SELECT"
 -- and "AUTHENTICATED: USERS COLUMN-LEVEL SELECT"), where the reasons live;
 -- keep all three lists and MY_PUBLIC_COLUMNS (src/lib/my-profile.ts) in step
--- (tests/unit/users-select-explicit.test.ts checks).
+-- (tests/unit/users-select-explicit.test.ts checks). anon's is that list
+-- without display_name.
 --
 -- Only columns that already exist are granted (on a fresh database most are
 -- added further down; the end-of-file grants cover them).
@@ -893,7 +894,7 @@ REVOKE INSERT, UPDATE, DELETE          ON ALL TABLES IN SCHEMA public FROM anon;
 DO $narrow_users_select_anon$
 DECLARE
   v_public CONSTANT text[] := ARRAY[
-    'id', 'username', 'display_name', 'bio', 'avatar_url', 'region_primary',
+    'id', 'username', 'bio', 'avatar_url', 'region_primary',
     'country_code', 'joined_at', 'is_expert', 'expert_taxa', 'credentialed_researcher',
     'karma_total', 'karma_updated_at', 'observation_count', 'species_count',
     'obs_count_7d', 'obs_count_30d', 'last_observation_at', 'follower_count',
@@ -911,6 +912,13 @@ BEGIN
   EXECUTE format('REVOKE SELECT (%s) ON public.users FROM anon', v_all);
   IF v_anon_cols IS NOT NULL THEN
     EXECUTE format('GRANT SELECT (%s) ON public.users TO anon', v_anon_cols);
+  END IF;
+  -- The 30-day leaderboard carries names too (columns granted where it is
+  -- defined). Absent on a fresh database.
+  IF to_regclass('public.karma_leaderboard_30d') IS NOT NULL THEN
+    REVOKE SELECT ON public.karma_leaderboard_30d FROM anon;
+    GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+      ON public.karma_leaderboard_30d TO anon;
   END IF;
 END
 $narrow_users_select_anon$;
@@ -9467,7 +9475,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS karma_leaderboard_30d_user_id_uidx
 CREATE INDEX IF NOT EXISTS karma_leaderboard_30d_karma_idx
   ON public.karma_leaderboard_30d (karma_30d DESC NULLS LAST);
 
-GRANT SELECT ON public.karma_leaderboard_30d TO anon, authenticated;
+GRANT SELECT ON public.karma_leaderboard_30d TO authenticated;
+-- Real names are for signed-in members: a visitor reads every column but
+-- display_name. A materialized view has no RLS and cannot call member_name(),
+-- so the column grant is the gate. (The table-level REVOKE also drops anon's
+-- column grants.)
+REVOKE SELECT ON public.karma_leaderboard_30d FROM anon;
+GRANT SELECT (user_id, username, avatar_url, country_code, species_count, karma_30d, wins_30d, events_30d)
+  ON public.karma_leaderboard_30d TO anon;
 
 -- Initial population. Safe to run on each apply: REFRESH on an MV that's
 -- already been refreshed is just a no-op write. Non-concurrent so it works
@@ -16513,7 +16528,9 @@ REVOKE SELECT ON public.moderator_trust_scores FROM anon;
 --    Worker, and the users subqueries inside public-read RLS policies
 --    (user_badges, user_streaks, follows: profile_public,
 --    gamification_opt_in) and SECURITY INVOKER helpers (can_see_facet reads
---    profile_privacy). Every other column is private to anon: birthday,
+--    profile_privacy). Not display_name: real names are for signed-in
+--    members, and a visitor gets the ones made public through member_name().
+--    Every other column is private to anon: birthday,
 --    centroid_geog, timezone, notification_prefs, opt-in preferences,
 --    activity timestamps, credential bookkeeping, and so on.
 --
@@ -16531,7 +16548,6 @@ REVOKE SELECT ON public.moderator_trust_scores FROM anon;
 GRANT SELECT (
   id,
   username,
-  display_name,
   bio,
   avatar_url,
   region_primary,
@@ -16579,6 +16595,7 @@ GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defa
 -- their own private ones only through get_my_profile() (src/lib/my-profile.ts
 -- getMyProfile()). So authenticated gets the anon list plus what signed-in
 -- surfaces need about other users:
+--   display_name      names in feeds, comments, profiles and the console
 --   centroid_geog     community_observers_with_centroid (M28 Nearby, signed-in
 --                     only by design) and community_observers_nearby()
 --   observer_license  the moderation console filters and shows observers'
