@@ -1,0 +1,9 @@
+# Edge Functions taken out of service. deploy-functions.yml deletes each one
+# still deployed in the project, then checks it answers 404. A name here must
+# not exist under supabase/functions/ (tests/unit/retired-functions.test.ts).
+# To retire a function: delete its folder and add its name here. To bring one
+# back: remove its line and deploy it.
+#
+# <name> <reason>
+stripe-webhook   payments are not offered; its source was removed
+export-trail-pdf trail PDF export was removed; its source was removed
