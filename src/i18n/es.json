@@ -2777,7 +2777,7 @@
       "delete_reauth_link": "Volver a iniciar sesión",
       "delete_mismatch": "Ese no es tu nombre de usuario.",
       "delete_no_username": "Primero elige un nombre de usuario en tu perfil y vuelve aquí.",
-      "delete_last_admin": "Eres la única persona administradora. Da el rol de administración a alguien más (Consola → Roles) y vuelve a intentarlo.",
+      "delete_last_admin": "Eres la única persona con el rol de administración permanente. Da ese rol, sin fecha de vencimiento, a alguien más (Consola → Roles) y vuelve a intentarlo.",
       "delete_rate_limited": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo.",
       "delete_failed": "No se pudo eliminar tu cuenta y no se cambió nada. Inténtalo más tarde.",
       "delete_unknown": "No pudimos confirmar la eliminación. Vuelve a intentarlo en unos minutos: si se hizo, intentarlo de nuevo la termina.",
