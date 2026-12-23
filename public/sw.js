@@ -393,7 +393,7 @@ self.addEventListener('fetch', (event) => {
       } catch (swErr) {
         console.warn('[rastrum-sw] share-target stash error:', swErr);
       }
-      const es = /^es\b/i.test(req.headers.get('accept-language') ?? '');
+      const es = requestLang(req, url) === 'es';
       return Response.redirect(new URL(es ? '/es/observar/' : '/en/observe/', self.location.href).href, 303);
     })());
     return;
