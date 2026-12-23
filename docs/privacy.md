@@ -117,8 +117,8 @@ to confirm, and you choose what happens to your observations:
 - **Keep them without your name**: they stay public under "former member", at
   their public location, without notes, device details or photo EXIF. Their
   licence stays as you chose it (people may have reused them under CC BY /
-  CC BY-NC / CC0). For now, each kept photo's address still contains your old
-  account's internal number.
+  CC BY-NC / CC0). Kept photos are moved to new addresses that do not name
+  your account.
 
 Either way your profile, sign-in, API tokens, saved keys, sponsorships,
 follows, comments, reactions and notifications are removed, and so are your

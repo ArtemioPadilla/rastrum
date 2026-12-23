@@ -12,11 +12,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { r2Client } from './r2-client.ts';
+import { copyR2Object, R2Error } from './r2-objects.ts';
 
 export interface QueueRow {
   id: number;
   batch: string;
-  kind: 'r2_object' | 'storage_object' | 'auth_user';
+  kind: 'r2_object' | 'storage_object' | 'r2_move' | 'storage_move' | 'auth_user';
   value: string;
   attempts: number;
 }
@@ -31,7 +32,25 @@ export interface DrainOps {
   /** After the auth account: rows that keep their id without a foreign key
    *  (a rate-limit bucket written by a retry, errors recorded since). */
   forgetActor(id: string): Promise<void>;
+  /** Server-side copy within R2 or Storage of object names (decoded):
+   *  'copied' once confirmed (also when the copy is already there),
+   *  'missing' when the source does not exist. Throws otherwise. */
+  copyObject(store: Store, from: string, to: string): Promise<'copied' | 'missing'>;
+  /** Point a media row's column from one key to another, only if it still
+   *  holds the first: 'moved', or 'gone' (row deleted or changed). */
+  pointMediaAt(mediaId: string, column: MediaColumn, from: string, to: string): Promise<'moved' | 'gone'>;
+  /** Whether the key is still in use, exactly, by something members cannot
+   *  write: a kept media row or a staff-set image (media_key_in_use). Keys
+   *  as stored in addresses. */
+  stillReferenced(key: string): Promise<boolean>;
+  /** Add a row to the queue (an old key to delete after a move). */
+  enqueue(batch: string, kind: 'r2_object' | 'storage_object', value: string): Promise<void>;
 }
+
+export type Store = 'r2' | 'storage';
+export type MediaColumn = 'url' | 'thumbnail_url';
+
+export interface MoveValue { mediaId: string; column: MediaColumn; from: string; to: string }
 
 export interface DrainResult {
   done: number;
@@ -58,12 +77,80 @@ export const MAX_ATTEMPTS = 24;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const OBJECT_RE = new RegExp(`^(og/${UUID}\\.png|(avatars|observations)/${UUID}/[^\\x00-\\x1f\\x7f]+)$`);
 const USER_RE = new RegExp(`^${UUID}$`);
+const MOVE_TO_RE = new RegExp(`^observations/${UUID}/[^\\x00-\\x1f\\x7f]+$`);
+
+/** A move row's value: media id, column, from key, to key (tab-separated);
+ *  null unless every part has its only allowed shape. */
+export function parseMoveValue(value: string): MoveValue | null {
+  const parts = value.split('\t');
+  if (parts.length !== 4) return null;
+  const [mediaId, column, from, to] = parts;
+  if (!USER_RE.test(mediaId) || (column !== 'url' && column !== 'thumbnail_url')) return null;
+  if (!OBJECT_RE.test(from) || !from.startsWith('observations/') || from.includes('..')) return null;
+  if (!MOVE_TO_RE.test(to) || to.includes('..') || to === from) return null;
+  return { mediaId, column, from, to };
+}
 
 /** Whether a queue row's value has the only shape its kind may take. */
 export function validQueueValue(kind: string, value: string): boolean {
   if (kind === 'r2_object' || kind === 'storage_object') return OBJECT_RE.test(value) && !value.includes('..');
   if (kind === 'auth_user') return USER_RE.test(value);
+  if (kind === 'r2_move' || kind === 'storage_move') return parseMoveValue(value) !== null;
   return false;
+}
+
+/**
+ * A kept photo out of the person's own folder: copy (confirmed), point the
+ * row at the copy if it still holds the old key, and only then queue the
+ * old key for deletion, once no media row points at it (url and thumbnail
+ * can share one key, each with its own move). If the row is gone or
+ * changed, the copy is removed and the old key is left to whatever still
+ * uses it (gc otherwise). Each step can be repeated: a retry after a
+ * failure redoes the copy and finds the row already moved.
+ */
+async function moveRow(row: QueueRow, ops: DrainOps): Promise<number> {
+  const mv = parseMoveValue(row.value)!;
+  const store: Store = row.kind === 'r2_move' ? 'r2' : 'storage';
+  const oldKind = store === 'r2' ? 'r2_object' : 'storage_object';
+  // Addresses hold keys percent-encoded; object names are decoded.
+  let copy: 'copied' | 'missing';
+  try { copy = await ops.copyObject(store, objectName(mv.from), objectName(mv.to)); } catch { throw new Error('copy_failed'); }
+  // No source (an upload that never landed, an object already removed):
+  // nothing to copy, but the row still stops naming them.
+  let res: 'moved' | 'gone';
+  try { res = await ops.pointMediaAt(mv.mediaId, mv.column, mv.from, mv.to); } catch { throw new Error('media_update_failed'); }
+  if (res === 'gone' && copy === 'copied') {
+    try {
+      if (!(await ops.stillReferenced(mv.to))) {
+        const name = objectName(mv.to);
+        if (store === 'r2') await ops.deleteKeys([name]); else await ops.deleteStorageKeys([name]);
+      }
+    } catch { throw new Error('copy_cleanup_failed'); }
+  }
+  if (copy === 'missing') return 0;
+  let referenced: boolean;
+  try { referenced = await ops.stillReferenced(mv.from); } catch { throw new Error('reference_check_failed'); }
+  if (!referenced) {
+    try { await ops.enqueue(row.batch, oldKind, mv.from); } catch { throw new Error('enqueue_failed'); }
+  }
+  return 0;
+}
+
+/** A Storage copy error: the destination already there (a retry after a
+ *  copy that went through) is a copy; only a missing source object is
+ *  'missing'. Anything else, a missing bucket included, is an error: a
+ *  misconfiguration must not repoint rows to addresses that do not exist. */
+export function storageCopyOutcome(error: { message?: string; statusCode?: string | number }): 'copied' | 'missing' {
+  const status = String(error.statusCode ?? '');
+  const msg = (error.message ?? '').toLowerCase();
+  if (status === '409' || msg.includes('already exists')) return 'copied';
+  if (status === '404' && msg.includes('object not found') && !msg.includes('bucket')) return 'missing';
+  throw new Error('storage_copy_failed');
+}
+
+/** An object name from a key as an address holds it (percent-encoded). */
+export function objectName(key: string): string {
+  try { return decodeURIComponent(key); } catch { return key; }
 }
 
 /** Do one row's work. Throws a short fixed code on failure. */
@@ -75,10 +162,11 @@ export async function drainRow(row: QueueRow, ops: DrainOps): Promise<number> {
     return 0;
   }
   if (row.kind === 'storage_object') {
-    try { await ops.deleteStorageKeys([row.value]); } catch { throw new Error('storage_delete_failed'); }
+    try { await ops.deleteStorageKeys([objectName(row.value)]); } catch { throw new Error('storage_delete_failed'); }
     return 1;
   }
-  try { await ops.deleteKeys([row.value]); } catch { throw new Error('r2_delete_failed'); }
+  if (row.kind === 'r2_move' || row.kind === 'storage_move') return await moveRow(row, ops);
+  try { await ops.deleteKeys([objectName(row.value)]); } catch { throw new Error('r2_delete_failed'); }
   return 1;
 }
 
@@ -165,6 +253,40 @@ export function liveDrainOps(
       const { error } = await db.auth.admin.deleteUser(id);
       // Already gone is done.
       if (error && (error as { status?: number }).status !== 404) throw new Error('auth_delete_failed');
+    },
+    async copyObject(store, from, to) {
+      if (store === 'r2') {
+        try {
+          await copyR2Object({ endpoint: r2.endpoint, accessKeyId: r2.accessKeyId, secretAccessKey: r2.secretAccessKey, bucketName: r2.bucket }, from, to);
+        } catch (e) {
+          if (e instanceof R2Error && e.status === 404 && e.code === 'NoSuchKey') return 'missing';
+          throw e;
+        }
+        return 'copied';
+      }
+      const { error } = await db.storage.from('media').copy(from, to);
+      if (!error) return 'copied';
+      return storageCopyOutcome(error);
+    },
+    async pointMediaAt(mediaId, column, from, to) {
+      const { data, error } = await db.from('media_files').select('url, thumbnail_url').eq('id', mediaId).maybeSingle();
+      if (error) throw new Error('media_read_failed');
+      const current = (data as Record<MediaColumn, string | null> | null)?.[column] ?? null;
+      if (!current || !current.includes(from)) return 'gone';
+      const next = current.replace(from, to);
+      const { data: updated, error: upErr } = await db.from('media_files')
+        .update({ [column]: next }).eq('id', mediaId).eq(column, current).select('id');
+      if (upErr) throw new Error('media_update_failed');
+      return (updated ?? []).length > 0 ? 'moved' : 'gone';
+    },
+    async stillReferenced(key) {
+      const { data, error } = await db.rpc('media_key_in_use', { p_key: key });
+      if (error || typeof data !== 'boolean') throw new Error('reference_check_failed');
+      return data;
+    },
+    async enqueue(batch, kind, value) {
+      const { error } = await db.from('account_deletion_queue').insert({ batch, kind, value });
+      if (error) throw new Error('enqueue_failed');
     },
     async forgetActor(id) {
       const { error: rlErr } = await db.from('rate_limit_buckets').delete().eq('actor_id', id);
