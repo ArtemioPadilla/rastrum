@@ -155,6 +155,7 @@ const tr = t(lang);
   const emailInput = document.getElementById('email') as HTMLInputElement | null;
   const sendBtn    = document.getElementById('send-btn') as HTMLButtonElement | null;
   const sendLabel  = sendBtn?.querySelector('[data-label]') as HTMLElement | null;
+  const sendLabelText = sendLabel?.textContent ?? '';
   const emailErr   = document.getElementById('email-err') as HTMLParagraphElement | null;
 
   const codeForm   = document.getElementById('code-form') as HTMLFormElement | null;
@@ -283,13 +284,13 @@ const tr = t(lang);
     const { error } = await requestEmailOtp(email, nextPath);
     if (error) {
       sendBtn.disabled = false;
-      sendLabel.textContent = isEs ? 'Enviar código' : 'Send code';
+      sendLabel.textContent = sendLabelText;
       showFailure(emailErr, error, 'email_otp');
       return;
     }
 
     sendBtn.disabled = true;
-    sendLabel.textContent = isEs ? 'Enviar código' : 'Send code';
+    sendLabel.textContent = sendLabelText;
     pendingEmail = email;
     emailForm.classList.add('hidden');
     codeForm?.classList.remove('hidden');
