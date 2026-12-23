@@ -332,7 +332,6 @@ const docColumns = [
   import { getCachedUser, getSupabase, onAuthChange } from '../lib/supabase';
   import { signOut, SUPABASE_AUTH_STORAGE_KEY, HEADER_AVATAR_CACHE_KEY, HEADER_AVATAR_NAME_KEY } from '../lib/auth';
   import { getUserRoles } from '../lib/user-roles';
-  import type { UserProfile } from '../lib/types';
   import { memberProfile } from '../lib/member-profile';
   import { tierForKarma } from '../lib/karma-frame';
 
@@ -377,7 +376,7 @@ const docColumns = [
     if (sessionUser) {
       const meta = (sessionUser.user_metadata ?? {}) as Record<string, string | undefined>;
       const fastSrc = meta.picture || meta.avatar_url;
-      const fastName = meta.full_name || meta.name || meta.user_name || sessionUser.email?.split('@')[0] || '?';
+      const fastName = meta.full_name || meta.name || meta.user_name || '?';
       if (fastSrc) {
         avatarImg.src = fastSrc;
         avatarImg.alt = fastName;
@@ -391,14 +390,18 @@ const docColumns = [
       const userId = sessionUser?.id;
       if (!userId) return;
       // The name comes from member_name() (a member always gets their own),
-      // not from the table. No profile row yet: the email stands in.
+      // not from the table. Never a part of the email.
       const profile = await memberProfile(userId).catch(() => {
         // Without the profile the avatar falls back to the initials.
         console.warn('[rastrum] header profile failed to load');
         return null;
       });
-      const name = profile?.display_name || profile?.username || sessionUser?.email?.split('@')[0] || '?';
-      const finalSrc = profile?.avatar_url || avatarImg.src || initialsAvatar(name);
+      const name = profile?.display_name || profile?.username || '?';
+      // With the profile read, its photo or the initials of the name; the
+      // quick guess painted before it (or a cached one) is not kept.
+      const finalSrc = profile
+        ? (profile.avatar_url || initialsAvatar(name))
+        : (avatarImg.src || initialsAvatar(name));
       avatarImg.src = finalSrc;
       avatarImg.alt = name;
       // Apply KarmaFrame ring to the header avatar wrapper (size='sm' → static, no animation)

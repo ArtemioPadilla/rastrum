@@ -139,7 +139,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -f docs/specs/infra/supabase-schema.sql
 
       - name: Sync cron token to Vault (idempotent)
         env:
@@ -148,8 +148,10 @@ jobs:
         if: env.SPONSORSHIPS_CRON_TOKEN != ''
         run: |
           # Top-level :'var' substitution works (no $$-quoted block).
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
-            -v cron_token="$SPONSORSHIPS_CRON_TOKEN" <<'EOF'
+          # Prints nothing of the result; an error is its SQLSTATE only, so
+          # neither the statement nor the value can reach the log.
+          psql "$SUPABASE_DB_URL" -X -q -At -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
+            -v cron_token="$SPONSORSHIPS_CRON_TOKEN" > /dev/null <<'EOF'
           SELECT public.upsert_vault_secret_by_name('sponsorships_cron_token', :'cron_token');
           EOF
           echo "sponsorships_cron_token synced to Vault."
@@ -160,7 +162,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f docs/specs/infra/cron-schedules.sql
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -f docs/specs/infra/cron-schedules.sql
 
       - name: Sentinel verify (critical tables and functions exist)
         # Always runs when schema was applied — confirms the apply actually
@@ -171,7 +173,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f scripts/db-sentinel.sql
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -f scripts/db-sentinel.sql
 
       - name: Backfill primary_taxon_id (idempotent — runs after every schema apply)
         # Resolves taxon_id on identifications that have scientific_name but no
@@ -185,8 +187,8 @@ jobs:
         run: |
           # First create any missing taxa from scientific_names in identifications,
           # then resolve taxon_id on identifications + backfill primary_taxon_id.
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f scripts/backfill-taxa-from-identifications.sql
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f scripts/backfill-primary-taxon-id.sql
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -f scripts/backfill-taxa-from-identifications.sql
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -f scripts/backfill-primary-taxon-id.sql
           echo "::notice::primary_taxon_id backfill complete"
 
       - name: Diagnose location trigger (always — non-fatal)
@@ -194,7 +196,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -f scripts/diagnose-location-trigger.sql || true
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -f scripts/diagnose-location-trigger.sql || true
           echo "::notice::location trigger diagnosis complete"
 
       - name: Backfill place_id (idempotent — runs after every schema apply)
@@ -205,7 +207,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f scripts/backfill-place-id.sql
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -f scripts/backfill-place-id.sql
           echo "::notice::place_id backfill complete"
 
       # After the schema, so a column the seed sets already exists, and after
@@ -219,7 +221,7 @@ jobs:
           set -euo pipefail
           for s in $(bash scripts/check-seed.sh --names); do
             echo "applying $(bash scripts/check-seed.sh "$s" --file)"
-            psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -f "$(bash scripts/check-seed.sh "$s" --file)" > /dev/null
+            psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -q -f "$(bash scripts/check-seed.sh "$s" --file)" > /dev/null
           done
 
       - name: Every seed row is in the database
@@ -239,7 +241,7 @@ jobs:
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -c "SELECT public.refresh_taxon_rarity();"
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -c "SELECT public.refresh_taxon_rarity();"
 
       # Names what this run left unapplied, as an annotation titled
       # "Undeployed" that scripts/ops-alert.sh copies into the alert issue.
