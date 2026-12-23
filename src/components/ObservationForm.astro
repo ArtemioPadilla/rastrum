@@ -1,6 +1,7 @@
 ---
 import { t } from '../i18n/utils';
 import MapPicker from './MapPicker.astro';
+import LocationPrecisionField from './LocationPrecisionField.astro';
 import WhyThisSpecies from './WhyThisSpecies.astro';
 import {
   HABITATS,
@@ -486,6 +487,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
         <button type="button" id="gps-manual-btn" class="text-xs text-emerald-700 dark:text-emerald-400 underline">{tr.observe.gps_manual}</button>
         <MapPicker mode="edit" lang={lang} pickerId="observe" initialCoords={null} />
       </div>
+      <LocationPrecisionField lang={lang} id="observe-precision" />
     </div>
 
     <!-- Habitat / weather -->
@@ -690,6 +692,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
   import { selfHealChunk } from '../lib/chunk-reload';
   import { syncOutbox, registerSyncTriggers } from '../lib/sync';
   import { resolveObserverRef, saveObservationToOutbox } from '../lib/observe';
+  import { readPrecision } from '../lib/location-precision';
   import { identifyFailedMessage, localStepFailedMessage, saveFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
   import { checkOutlier, formatDistanceKm } from '../lib/outlier-alert';
   import { openConfirmDialog } from '../lib/confirm-dialog';
@@ -2790,6 +2793,7 @@ const photoPraiseJson = JSON.stringify(photoPraiseTree);
       isRangeExtension: confirmedRangeExtension,
       lifeStage: ((document.getElementById('obs-life-stage') as HTMLSelectElement)?.value || null) as Observation['lifeStage'],
       vitalStatus: ((document.getElementById('obs-vital-status') as HTMLSelectElement)?.value || null) as Observation['vitalStatus'],
+      locationPrecision: readPrecision('observe-precision'),
       asDraft,
     };
   }

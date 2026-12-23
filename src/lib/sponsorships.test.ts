@@ -12,13 +12,20 @@ vi.mock('./supabase', () => ({
 }));
 
 import { detectAnyKind, detectKind, getClaudeEligibility } from './sponsorships';
+import { isSubscriptionToken } from './subscription-token';
+
+// Fake values built at run time: only the prefix matters.
+const fake = (kind: string) => ['sk', 'ant', kind, 'x'].join('-');
 
 describe('detectKind (legacy — Anthropic only)', () => {
   it('matches sk-ant-api03-*', () => {
     expect(detectKind('sk-ant-api03-abc')).toBe('api_key');
   });
-  it('matches sk-ant-oat01-*', () => {
-    expect(detectKind('sk-ant-oat01-abc')).toBe('oauth_token');
+  it('does not offer Claude subscription tokens', () => {
+    expect(detectKind(fake('oat01'))).toBeNull();
+    expect(isSubscriptionToken(fake('oat01'))).toBe(true);
+    expect(isSubscriptionToken(`  ${fake('oat02')}`)).toBe(true);
+    expect(isSubscriptionToken(fake('api03'))).toBe(false);
   });
   it('returns null for OpenAI / Gemini / Bedrock JSON', () => {
     expect(detectKind('sk-proj-abc')).toBeNull();
@@ -30,7 +37,8 @@ describe('detectKind (legacy — Anthropic only)', () => {
 describe('detectAnyKind (M32 — multi-provider)', () => {
   it('prefers Anthropic prefixes over generic sk-', () => {
     expect(detectAnyKind('sk-ant-api03-abc')).toBe('api_key');
-    expect(detectAnyKind('sk-ant-oat01-abc')).toBe('oauth_token');
+    // A subscription token is not an OpenAI key either.
+    expect(detectAnyKind(fake('oat01'))).toBeNull();
   });
   it('falls through to OpenAI for plain sk-*', () => {
     expect(detectAnyKind('sk-proj-abc')).toBe('openai_api_key');

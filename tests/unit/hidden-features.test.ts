@@ -51,7 +51,7 @@ describe('hidden features', () => {
     const tab = CONSOLE_TABS.find((t) => t.id === 'bioblitz')!;
     expect(tab).toBeDefined();
     expect(isListed(tab)).toBe(false);
-    expect(CONSOLE_TABS.filter((t) => t.id !== 'bioblitz').every(isListed)).toBe(true);
+    expect(CONSOLE_TABS.filter((t) => t.feature).map((t) => t.id)).toEqual(['bioblitz']);
     expect(read('src/components/ConsoleLayout.astro')).toMatch(/isListed\(t\)/);
   });
 

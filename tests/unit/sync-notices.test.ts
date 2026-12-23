@@ -31,6 +31,11 @@ describe('observe-flow sentences carry no error text', () => {
   it('a refused file says why and that it stayed on the device', () => {
     expect(mediaRejectedMessage('too_large', 'en')).toBe(en.observe.media_rejected_too_large);
     expect(mediaRejectedMessage('unsupported_type', 'es')).toBe(es.observe.media_rejected_unsupported);
+    expect(mediaRejectedMessage('location', 'en')).toBe(en.observe.media_rejected_location);
+    expect(mediaRejectedMessage('location', 'es')).toBe(es.observe.media_rejected_location);
+    const unclearable = Object.assign(new Error('x'), { name: 'LocationNotClearedError' });
+    expect(identifyFailedMessage(unclearable, 'en')).toBe(en.observe.identify_location_unclearable);
+    expect(identifyFailedMessage(unclearable, 'es')).toBe(es.observe.identify_location_unclearable);
   });
 
   it('a local action that failed is never read as a cancelled download', () => {

@@ -16,18 +16,20 @@
  */
 import { readPoint } from '../_shared/geo.ts';
 
-export type ObscureLevel = 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+export type ObscureLevel = 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
 
 const METRES_PER_DEG = 111_320;
 
 /** Grid cell in degrees per level; mirrors public.obscure_cell_deg(). */
 export const CELL_DEG: Record<Exclude<ObscureLevel, 'none' | 'full'>, number> = {
+  '1km': 1 / 111,
   '0.1deg': 0.1,
   '0.2deg': 0.2,
   '5km': 5 / 111,
 };
 
 const GENERALIZATION: Record<Exclude<ObscureLevel, 'none'>, string> = {
+  '1km': 'Coordinates generalized to the centre of a 1 km grid cell',
   '0.1deg': 'Coordinates generalized to the centre of a 0.1 degree grid cell',
   '0.2deg': 'Coordinates generalized to the centre of a 0.2 degree grid cell',
   '5km': 'Coordinates generalized to the centre of a 5 km grid cell',

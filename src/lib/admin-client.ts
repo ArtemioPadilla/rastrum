@@ -20,7 +20,7 @@ interface SensitiveReadUserAuditPayload {
   limit?: number;
 }
 
-type ObscureLevel = 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+type ObscureLevel = 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
 type ObservationLicense = 'CC BY 4.0' | 'CC BY-NC 4.0' | 'CC0';
 
 interface ObsHidePayload { observation_id: string }

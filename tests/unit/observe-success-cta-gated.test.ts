@@ -13,10 +13,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 describe('observe success CTA is sync-gated (#1074)', () => {
+  // The success UI lives in the module Observe loads for its first save.
   const src = readFileSync(
-    join(process.cwd(), 'src/components/ObserveView2.astro'),
+    join(process.cwd(), 'src/lib/observe-after-save.ts'),
     'utf8',
   );
+  const view = readFileSync(join(process.cwd(), 'src/components/ObserveView2.astro'), 'utf8');
+
+  it('Observe hands the saved observation to that module', () => {
+    expect(view).toMatch(/m\.showSaved\(\{ obsId: obs\.id/);
+  });
 
   it('listens for the sync-row-done event before enabling the CTA', () => {
     expect(src).toMatch(/SYNC_EVENTS\.rowDone/);

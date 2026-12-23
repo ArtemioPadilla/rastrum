@@ -60,7 +60,7 @@ describe('first-observation welcome: what it says', () => {
   });
 
   it('a hidden location takes the second line, whatever the licence', () => {
-    for (const level of ['0.1deg', '0.2deg', '5km', 'full']) {
+    for (const level of ['1km', '0.1deg', '0.2deg', '5km', 'full']) {
       expect(welcomeLines({ ...facts, obscureLevel: level }, en)).toEqual([en.id_unknown, en.location_hidden]);
     }
   });

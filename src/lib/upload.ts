@@ -17,7 +17,8 @@ const R2_PUBLIC_URL = import.meta.env.PUBLIC_R2_MEDIA_URL;
 /** The server refused this file for good (a type it never stores, or too
  *  large): retrying cannot help. */
 export class UploadRejectedError extends Error {
-  constructor(public readonly reason: 'unsupported_type' | 'too_large') {
+  /** `location`: the file claims a position that cannot be removed (never sent). */
+  constructor(public readonly reason: 'unsupported_type' | 'too_large' | 'location') {
     super(`upload rejected: ${reason}`);
   }
 }
