@@ -106,6 +106,10 @@ async function run(w: World, body: unknown, opts: { method?: string; auth?: bool
     forgetActor() {
       return Promise.resolve();
     },
+    copyObject: () => Promise.resolve(),
+    pointMediaAt: () => Promise.resolve('moved' as const),
+    stillReferenced: () => Promise.resolve(false),
+    enqueue: () => Promise.resolve(),
   }));
   try {
     const headers: Record<string, string> = { 'content-type': 'application/json' };

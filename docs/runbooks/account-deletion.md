@@ -57,6 +57,17 @@ In anonymous mode only rows in the person's own folders pass to former member
 (that is what makes a folder kept); a row with an address on our storage in
 someone else's folder is deleted instead. Outside addresses stay.
 
+**Kept photos move.** In anonymous mode a kept photo whose key is under
+`observations/<their id>/` (the API/CLI layout, which names them) is queued
+as an `r2_move` / `storage_move` to `observations/<new folder>/…`, one new
+folder per observation derived from the deletion's random batch. The drain
+copies it (R2: a confirmed CopyObjectResult), points the media row at the
+copy only if the row still holds the old key, and only then queues the old
+key for deletion, once no media row points at it. If the row is gone or
+changed, the copy is removed. A retry after a partial move finds it done.
+Photos already under their observation's own folder are not moved (that
+address names the observation, not the person).
+
 When the auth account goes, the drain also removes the rate-limit bucket a
 retry may have written and clears `function_errors.actor_id` for it (neither
 has a foreign key).
@@ -83,11 +94,13 @@ Anything left unreferenced in their R2 folders is removed by
 
 ## Known limits
 
-- **Photo addresses in anonymous mode.** Kept photos stay at their R2 keys,
-  and a key made by the app is `observations/<observer id>/…`, so a kept
-  photo's address still holds the former account's id. Moving them needs an
-  object copy the vendored S3 client does not include; tracked as a
-  follow-up.
+- **Photo addresses, until the drain runs.** A kept photo under
+  `observations/<their id>/…` keeps that address until the drain has moved it
+  (normally within the request; else the next hourly run).
+- **A reused observation id.** If someone gives a new observation the id of
+  one deleted earlier whose files gc has not removed yet, and then leaves
+  anonymously, those leftover files become a kept folder and gc keeps them
+  (storage only; nobody's uploads are affected).
 - **Mentions by other people.** What other people wrote in their own name
   stays as written, including an @mention of the person: comments,
   observation notes, and the message of someone else's ban appeal.

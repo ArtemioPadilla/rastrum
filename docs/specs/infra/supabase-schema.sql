@@ -22698,7 +22698,7 @@ CREATE TRIGGER former_member_no_block BEFORE INSERT OR UPDATE ON public.blocks
 CREATE TABLE IF NOT EXISTS public.account_deletion_queue (
   id          bigserial PRIMARY KEY,
   batch       uuid NOT NULL,
-  kind        text NOT NULL CHECK (kind IN ('r2_object', 'storage_object', 'auth_user')),
+  kind        text NOT NULL CHECK (kind IN ('r2_object', 'storage_object', 'r2_move', 'storage_move', 'auth_user')),
   value       text NOT NULL,
   attempts    integer NOT NULL DEFAULT 0,
   last_error  text,
@@ -22707,7 +22707,7 @@ CREATE TABLE IF NOT EXISTS public.account_deletion_queue (
 CREATE INDEX IF NOT EXISTS account_deletion_queue_batch_idx ON public.account_deletion_queue (batch);
 ALTER TABLE public.account_deletion_queue DROP CONSTRAINT IF EXISTS account_deletion_queue_kind_check;
 ALTER TABLE public.account_deletion_queue ADD CONSTRAINT account_deletion_queue_kind_check
-  CHECK (kind IN ('r2_object', 'storage_object', 'auth_user'));
+  CHECK (kind IN ('r2_object', 'storage_object', 'r2_move', 'storage_move', 'auth_user'));
 ALTER TABLE public.account_deletion_queue ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.account_deletion_queue FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_deletion_queue TO service_role;
@@ -23057,6 +23057,22 @@ BEGIN
      WHERE o.observer_id = p_user_id AND p.visibility <> 'public' AND p.owner_user_id <> fm
     ON CONFLICT (project_id, user_id) DO NOTHING;
     -- The precise point is replaced by the public one (none for 'full').
+    -- A kept photo's address under observations/<their id>/ would still
+    -- name them: the drain copies it to observations/<a new folder per
+    -- observation>/ (derived from this deletion's random batch, so nothing
+    -- links it back), points the row there, and only then queues the old
+    -- key for deletion. Value: media id, column, from key, to key (tabs).
+    INSERT INTO public.account_deletion_queue (batch, kind, value)
+    SELECT DISTINCT v_batch,
+           CASE WHEN public.media_url_key(x.u) IS NOT NULL THEN 'r2_move' ELSE 'storage_move' END,
+           m.id::text || E'\t' || x.col || E'\t' || kk.k || E'\t'
+             || 'observations/' || md5(v_batch::text || m.observation_id::text)::uuid::text || '/'
+             || substr(kk.k, length('observations/' || p_user_id::text || '/') + 1)
+      FROM public.media_files m
+      CROSS JOIN LATERAL (VALUES ('url', m.url), ('thumbnail_url', m.thumbnail_url)) x(col, u)
+      CROSS JOIN LATERAL (SELECT coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) AS k) kk
+     WHERE m.observation_id = ANY (v_obs)
+       AND kk.k LIKE 'observations/' || p_user_id::text || '/%';
     -- That move is not an edit, and must not link an observation to a
     -- project it was not in (the link trigger would now judge it as former
     -- member): project_id and last_material_edit_at are put back after.

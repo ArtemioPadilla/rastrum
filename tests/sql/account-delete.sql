@@ -275,7 +275,7 @@ DECLARE
     -- The queue holds the keys and the auth account still to remove.
     'account_deletion_queue.value',
     -- Addresses: kept photos stay at their keys (observations/<id>/…) until
-    -- the follow-up moves them (anonymous mode; the page says so), and
+    -- the drain moves them (anonymous mode; the moves are queued, anon-9), and
     -- other people's own rows may hold any address, theirs included (B's
     -- row at A's photo below); those rows are B's.
     'media_files.url', 'media_files.thumbnail_url'

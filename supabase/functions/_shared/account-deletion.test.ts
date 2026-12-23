@@ -1,5 +1,5 @@
 import { assertEquals } from '@std/assert';
-import { drainQueue, drainRow, MAX_ATTEMPTS, validQueueValue, type DrainOps, type QueueRow } from './account-deletion.ts';
+import { drainQueue, drainRow, MAX_ATTEMPTS, parseMoveValue, validQueueValue, type DrainOps, type QueueRow } from './account-deletion.ts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 const U = '11111111-1111-4111-8111-111111111111';
@@ -28,6 +28,10 @@ function fakeOps(fail: { keys?: boolean; auth?: boolean; forget?: boolean } = {}
     deleteStorageKeys: (keys) => (done.push(...keys.map((k) => `storage:${k}`)), Promise.resolve()),
     deleteAuthUser: (id) => fail.auth ? Promise.reject(new Error('x')) : (done.push(`auth:${id}`), Promise.resolve()),
     forgetActor: (id) => fail.forget ? Promise.reject(new Error('x')) : (forgot.push(id), Promise.resolve()),
+    copyObject: () => Promise.resolve(),
+    pointMediaAt: () => Promise.resolve('moved' as const),
+    stillReferenced: () => Promise.resolve(false),
+    enqueue: () => Promise.resolve(),
   };
   return { ops, done, forgot };
 }
@@ -185,4 +189,106 @@ Deno.test('drainQueue: after the auth account, the rows that keep its id without
   const failing = fakeOps({ forget: true });
   const r2 = await drainQueue(again.db, failing.ops);
   assertEquals([r2.failed, again.deleted, again.notes[0].patch.last_error], [1, [], 'forget_failed']);
+});
+
+// ── Moving a kept photo out of the person's own folder ────────────────────
+const MEDIA = '44444444-4444-4444-8444-444444444444';
+const NEWF = '55555555-5555-4555-8555-555555555555';
+const FROM = `observations/${U}/2.jpg`;
+const TO = `observations/${NEWF}/2.jpg`;
+const mv = (column = 'url', from = FROM, to = TO) => [MEDIA, column, from, to].join('\t');
+
+/** Objects and media rows in memory; every step is logged. */
+function moveWorld(opts: { rows?: Record<string, { url: string | null; thumbnail_url: string | null }>; failCopy?: boolean } = {}) {
+  const objects = new Set<string>([FROM]);
+  const rows = opts.rows ?? { [MEDIA]: { url: `https://media.rastrum.org/${FROM}`, thumbnail_url: null } };
+  const log: string[] = [];
+  const queued: string[] = [];
+  const ops: DrainOps = {
+    deleteKeys: (keys) => { for (const k of keys) { objects.delete(k); log.push(`delete:${k}`); } return Promise.resolve(); },
+    deleteStorageKeys: (keys) => { for (const k of keys) log.push(`sdelete:${k}`); return Promise.resolve(); },
+    deleteAuthUser: () => Promise.resolve(),
+    forgetActor: () => Promise.resolve(),
+    copyObject: (store, from, to) => {
+      if (opts.failCopy || !objects.has(from)) return Promise.reject(new Error('x'));
+      objects.add(to); log.push(`copy:${store}:${from}>${to}`); return Promise.resolve();
+    },
+    pointMediaAt: (id, column, from, to) => {
+      const r = rows[id];
+      if (!r || !r[column]?.includes(from)) return Promise.resolve('gone' as const);
+      r[column] = r[column]!.replace(from, to); log.push(`point:${column}`);
+      return Promise.resolve('moved' as const);
+    },
+    stillReferenced: (key) => Promise.resolve(Object.values(rows).some((r) => r.url?.includes(key) || r.thumbnail_url?.includes(key))),
+    enqueue: (_b, kind, value) => { queued.push(`${kind}:${value}`); log.push(`enqueue:${value}`); return Promise.resolve(); },
+  };
+  return { ops, objects, rows, log, queued };
+}
+
+Deno.test('parseMoveValue: only a media id, a column and keys of the allowed shapes', () => {
+  assertEquals(parseMoveValue(mv())?.to, TO);
+  assertEquals(parseMoveValue(mv('notes')), null);
+  assertEquals(parseMoveValue(mv('url', `avatars/${U}/me.jpg`)), null);
+  assertEquals(parseMoveValue(mv('url', FROM, `og/${NEWF}.png`)), null);
+  assertEquals(parseMoveValue(mv('url', FROM, `observations/${NEWF}/../x.jpg`)), null);
+  assertEquals(parseMoveValue(mv('url', FROM, FROM)), null);
+  assertEquals(parseMoveValue([MEDIA, 'url', FROM].join('\t')), null);
+  assertEquals(validQueueValue('r2_move', mv()), true);
+});
+
+Deno.test('move: copy first, then the row, and only then the old key is queued', async () => {
+  const w = moveWorld();
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 0 }, w.ops);
+  assertEquals(w.log, [`copy:r2:${FROM}>${TO}`, 'point:url', `enqueue:${FROM}`]);
+  assertEquals(w.rows[MEDIA].url, `https://media.rastrum.org/${TO}`);
+  assertEquals(w.queued, [`r2_object:${FROM}`]);
+});
+
+Deno.test('move: a failed copy changes nothing and keeps the row for a retry', async () => {
+  const w = moveWorld({ failCopy: true });
+  let code = '';
+  try { await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 0 }, w.ops); } catch (e) { code = (e as Error).message; }
+  assertEquals(code, 'copy_failed');
+  assertEquals([w.log, w.queued, w.rows[MEDIA].url], [[], [], `https://media.rastrum.org/${FROM}`]);
+});
+
+Deno.test('move: url and thumbnail on one key: the old key is queued only after the second', async () => {
+  const both = `https://media.rastrum.org/${FROM}`;
+  const w = moveWorld({ rows: { [MEDIA]: { url: both, thumbnail_url: both } } });
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv('url'), attempts: 0 }, w.ops);
+  assertEquals(w.queued, []);
+  await drainRow({ id: 2, batch: B1, kind: 'r2_move', value: mv('thumbnail_url'), attempts: 0 }, w.ops);
+  assertEquals(w.queued, [`r2_object:${FROM}`]);
+});
+
+Deno.test('move: a row gone or changed: the copy is removed, the old key left to what uses it', async () => {
+  const w = moveWorld({ rows: { [MEDIA]: { url: 'https://elsewhere.example/x.jpg', thumbnail_url: null } } });
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 0 }, w.ops);
+  assertEquals(w.objects.has(TO), false);
+  // Nothing points at the old key either: it is queued.
+  assertEquals(w.queued, [`r2_object:${FROM}`]);
+  const kept = moveWorld({ rows: { [MEDIA]: { url: 'https://elsewhere.example/x.jpg', thumbnail_url: null },
+                                   other: { url: `https://media.rastrum.org/${FROM}`, thumbnail_url: null } } });
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 0 }, kept.ops);
+  assertEquals(kept.queued, []);
+});
+
+Deno.test('move: a retry after the row moved keeps the copy and queues the old key', async () => {
+  const w = moveWorld();
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 0 }, w.ops);
+  // Again, the old object still there (the queue row was not removed) ...
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 1 }, w.ops);
+  assertEquals([w.rows[MEDIA].url, w.objects.has(TO)], [`https://media.rastrum.org/${TO}`, true]);
+  assertEquals(w.queued, [`r2_object:${FROM}`, `r2_object:${FROM}`]);
+  // ... and once it has been deleted: the copy cannot run, the move is done.
+  w.objects.delete(FROM);
+  await drainRow({ id: 1, batch: B1, kind: 'r2_move', value: mv(), attempts: 2 }, w.ops);
+  assertEquals(w.rows[MEDIA].url, `https://media.rastrum.org/${TO}`);
+});
+
+Deno.test('move: Storage photos move within Storage and queue a Storage key', async () => {
+  const w = moveWorld({ rows: { [MEDIA]: { url: `https://abc.supabase.co/storage/v1/object/public/media/${FROM}`, thumbnail_url: null } } });
+  await drainRow({ id: 1, batch: B1, kind: 'storage_move', value: mv(), attempts: 0 }, w.ops);
+  assertEquals(w.log[0], `copy:storage:${FROM}>${TO}`);
+  assertEquals(w.queued, [`storage_object:${FROM}`]);
 });
