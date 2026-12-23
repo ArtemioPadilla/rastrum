@@ -38,7 +38,6 @@ on:
           - enrich-environment
           - enrich-taxon
           - export-dwca
-          - export-trail-pdf
           - follow
           - gc-orphan-media
           - generate-wrapped

@@ -95,17 +95,3 @@ test('export: a count that failed is "—", not 0, and the export stays availabl
   await expect(page.locator('#count')).toHaveText('—');
   await expect(page.locator('#download-btn')).toBeEnabled();
 });
-
-test('trails: a failed read is not "no trails"; "Try again" re-reads', async ({ authedPage: page }) => {
-  let down = true;
-  await mock(page, (path) => (down && path === 'trails' ? 'fail' : []));
-  await page.goto('/en/explore/trails/');
-  const block = page.locator('#nearby-trails-load-error');
-  await expect(block).toBeVisible();
-  await expect(page.locator('#my-trails-load-error')).toBeVisible();
-  await expect(page.locator('body')).not.toContainText(LEAK);
-  down = false;
-  await block.getByRole('button').click();
-  await expect(block).toBeHidden();
-  await expect(page.locator('#nearby-trails-list')).not.toBeEmpty();
-});
