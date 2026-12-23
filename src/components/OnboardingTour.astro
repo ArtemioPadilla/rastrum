@@ -231,8 +231,9 @@ const presetDesc = tr.privacy_presets.desc;
       </div>
     )}
 
-    <!-- Navigation footer -->
-    <div class="mt-5 flex items-center justify-between gap-2">
+    <!-- Navigation footer. Below sm the dots take their own row, so Skip,
+         Back and Next fit a 320 px phone in either language. -->
+    <div class="mt-5 flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
       <button
         id="onb-skip"
         type="button"
@@ -241,7 +242,7 @@ const presetDesc = tr.privacy_presets.desc;
 
       <div
         id="onb-dots"
-        class="flex items-center gap-1.5"
+        class="order-first flex w-full items-center justify-center gap-1.5 sm:order-none sm:w-auto"
         role="group"
         aria-label="Tour progress"
       >
@@ -254,7 +255,7 @@ const presetDesc = tr.privacy_presets.desc;
         <span class="onb-dot w-2 h-2 rounded-full" data-i="6"></span>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="ml-auto flex shrink-0 items-center gap-2">
         <button
           id="onb-back"
           type="button"

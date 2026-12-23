@@ -166,6 +166,33 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
   });
 }
 
+for (const width of [320, 360, 390]) {
+  for (const path of ['/en/', '/es/']) {
+    test(`every tour step's buttons stay inside the dialog at ${width} px (${path})`, async ({ authedPage: page }) => {
+      await page.setViewportSize({ width, height: 740 });
+      await answerPatch(page, 204);
+      await savedMatrix(page, PRIVATE_MATRIX);
+      await dismissConsent(page);
+      await page.goto(path);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('rastrum:replay-onboarding')));
+      const tooltip = page.locator('#onb-tooltip');
+      await expect(tooltip).toBeVisible();
+      for (let step = 1; step <= 7; step++) {
+        await expect(page.locator('#onb-step-label')).toHaveText(new RegExp(String(step)));
+        const box = (await tooltip.boundingBox())!;
+        for (const id of ['onb-skip', 'onb-back', 'onb-next']) {
+          const btn = page.locator(`#${id}`);
+          if (!(await btn.isVisible())) continue;
+          const b = (await btn.boundingBox())!;
+          expect(b.x, `${id} step ${step}`).toBeGreaterThanOrEqual(box.x - 0.5);
+          expect(b.x + b.width, `${id} step ${step}`).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        }
+        if (step < 7) await page.locator('#onb-next').click();
+      }
+    });
+  }
+}
+
 test('a pick whose preset list cannot load says so too, and sends nothing', async ({ authedPage: page }) => {
   const bodies = await answerPatch(page, 204);
   await page.route(/privacy-presets[^/]*\.js/, (route) => route.abort());
