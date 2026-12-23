@@ -67,5 +67,10 @@ describe('OnboardingTour — privacy step visual affordance', () => {
     expect(BANNER).toMatch(/const offerDefaults = bannerOffersDefaults\(data\);/);
     expect(BANNER).toMatch(/getElementById\('privacy-intro-default'\)\?\.classList\.toggle\('hidden', !offerDefaults\)/);
     expect(BANNER).toMatch(/addEventListener\('click', async \(\) => \{\s*if \(!offerDefaults\) return;/);
+    // Decided again from a fresh read at tap time, before anything is written.
+    const click = BANNER.slice(BANNER.indexOf("'privacy-intro-default')?.addEventListener"));
+    const recheck = click.indexOf('bannerOffersDefaults(await getMyProfile({ fresh: true }))');
+    expect(recheck).toBeGreaterThan(-1);
+    expect(recheck).toBeLessThan(click.indexOf('.update('));
   });
 });

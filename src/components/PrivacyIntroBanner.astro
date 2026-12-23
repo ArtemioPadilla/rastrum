@@ -75,6 +75,13 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
       if (!offerDefaults) return;
       banner.classList.add('hidden');
       try {
+        // The settings may have been chosen since the page loaded (the tour,
+        // another tab): read them again so this can't undo that choice.
+        if (!bannerOffersDefaults(await getMyProfile({ fresh: true }))) {
+          banner.classList.remove('hidden');
+          document.getElementById('privacy-intro-default')?.classList.add('hidden');
+          return;
+        }
         const { error } = await supabase
           .from('users')
           .update({
