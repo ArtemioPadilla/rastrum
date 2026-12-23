@@ -71,7 +71,7 @@ jobs:
 
       - name: Lighthouse CI
         if: github.event_name == 'pull_request'
-        run: npx lhci autorun --upload.target=temporary-public-storage
+        run: npx lhci autorun
         continue-on-error: false
 
       - name: Upload artifact
