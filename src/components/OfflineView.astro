@@ -41,6 +41,8 @@ const observeHref = getLocalizedPath(lang, routes.observe[lang] + '/');
 </section>
 
 <script>
+  import { getAlternateUrl } from '../i18n/utils';
+
   const view = document.getElementById('offline-view');
   const lang = view?.dataset.lang === 'es' ? 'es' : 'en';
 
@@ -50,7 +52,25 @@ const observeHref = getLocalizedPath(lang, routes.observe[lang] + '/');
   let leaving = false;
   window.addEventListener('beforeunload', () => { leaving = true; });
   window.addEventListener('pagehide', () => { leaving = true; });
+  // Back from the back/forward cache, or a beforeunload that did not leave.
+  window.addEventListener('pageshow', () => { leaving = false; });
   window.addEventListener('online', () => { if (navigator.onLine && !leaving) window.location.reload(); });
+
+  // This page was built for its own address but is shown under the one the
+  // person asked for: links made from the page's path (the language switch,
+  // a return path) must point to that address, not to an offline page.
+  const OFFLINE_PATHS: Record<string, 'en' | 'es'> = { '/en/offline/': 'en', '/es/sin-conexion/': 'es' };
+  const here = window.location.pathname + window.location.search;
+  if (!(window.location.pathname in OFFLINE_PATHS)) {
+    for (const a of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      const url = new URL(a.href, window.location.href);
+      if (url.origin !== window.location.origin) continue;
+      const target = OFFLINE_PATHS[url.pathname];
+      if (target) { a.href = getAlternateUrl(window.location.pathname, target) + window.location.search; continue; }
+      const next = url.searchParams.get('next');
+      if (next && next in OFFLINE_PATHS) { url.searchParams.set('next', here); a.href = url.pathname + url.search + url.hash; }
+    }
+  }
 
   /** Pages of this language the worker keeps a copy of, with their titles. */
   async function listOpened(): Promise<void> {

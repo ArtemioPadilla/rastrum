@@ -49,4 +49,11 @@ describe('offline, a page with no copy here', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('Inicio');
   });
+
+  it('with no offline page here (a cache from before it existed), the home page as before', async () => {
+    const shell = await sw.caches.open(sw.read<string>('VERSION'));
+    await shell.delete('https://rastrum.org/es/sin-conexion/');
+    const res = await navigate('/es/explorar/mapa/');
+    expect(await res.text()).toContain('Inicio');
+  });
 });

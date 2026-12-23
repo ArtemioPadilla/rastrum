@@ -203,14 +203,23 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     W.__rastrum_diag = diag;
     // Offline, requests fail by the dozen and nothing is broken: such items
     // still go in the report, marked, but do not raise the badge.
-    // A module that fails to load is the app (a stale chunk after a deploy),
-    // never "just the network": it always counts.
+    // A failure that got no answer counts as "offline" only when the
+    // connection is down: the browser says so, or no request has had any
+    // answer for a while (a phone on Wi-Fi with no data still reports
+    // onLine). One request failing while others are answered (a broken
+    // function, a CORS error) is the app and counts. A module that fails to
+    // load (a stale chunk after a deploy) always counts.
     var NETWORK_FAILURE = /failed to fetch|networkerror|load failed|network request failed|internet_disconnected|network error/i;
     var MODULE_FAILURE = /dynamically imported module|importing a module script|module script/i;
+    // Judged when the badge is counted (offlineNow below): a no-answer
+    // failure counts once some request got an answer within QUIET_MS of it.
+    diag.quietMs = 15000;
+    diag.lastAnswerAt = 0;
     function offlineItem(msg) {
       var text = String(msg || '');
       if (MODULE_FAILURE.test(text)) return false;
-      return (typeof navigator !== 'undefined' && navigator.onLine === false) || NETWORK_FAILURE.test(text);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+      return NETWORK_FAILURE.test(text) ? 'net' : false;
     }
 
     // 1. console.error + console.warn + console.log (filtered to [rastrum] prefix)
@@ -233,7 +242,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         if (typeof a === 'object') { try { return JSON.stringify(a); } catch { return String(a); } }
         return String(a);
       }).join(' ');
-      diag.console.push({ ts: new Date().toISOString(), level: level, msg: msg.slice(0, 500), offline: offlineItem(msg) });
+      diag.console.push({ ts: new Date().toISOString(), at: Date.now(), level: level, msg: msg.slice(0, 500), offline: offlineItem(msg) });
       if (diag.console.length > MAX) diag.console.shift();
     }
     console.error = function () { capture('error', arguments); origError.apply(console, arguments); W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge(); };
@@ -244,6 +253,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     W.addEventListener('error', function (ev) {
       diag.errors.push({
         ts: new Date().toISOString(),
+        at: Date.now(),
         msg: (ev.message || 'Unknown error').slice(0, 300),
         src: ev.filename ? (ev.filename + ':' + ev.lineno + ':' + ev.colno) : '',
         offline: offlineItem(ev.message)
@@ -260,7 +270,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         : (r && typeof r === 'object' && typeof r.message === 'string' && r.message)
           ? r.message
           : (typeof r === 'string' && r) ? r : 'Unhandled rejection';
-      diag.errors.push({ ts: new Date().toISOString(), msg: msg.slice(0, 300), src: 'promise', offline: offlineItem(msg) });
+      diag.errors.push({ ts: new Date().toISOString(), at: Date.now(), msg: msg.slice(0, 300), src: 'promise', offline: offlineItem(msg) });
       if (diag.errors.length > MAX) diag.errors.shift();
       W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
     });
@@ -275,6 +285,8 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         if (arguments[1] && arguments[1].method) method = arguments[1].method;
         if (typeof url === 'object' && url.method) method = url.method;
         return origFetch.apply(W, arguments).then(function (res) {
+          diag.lastAnswerAt = Date.now();
+          W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
           if (!res.ok) {
             // PlantNet 404 = "not a plant" or quota hint — expected, not a real error.
             var isPlantNetExpected = res.status === 404 && urlStr.indexOf('my-api.plantnet.org') !== -1;
@@ -283,6 +295,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             if (!isPlantNetExpected && !isMissingProbe) {
               diag.network.push({
                 ts: new Date().toISOString(),
+                at: Date.now(),
                 method: method.toUpperCase(),
                 url: urlStr.slice(0, 200),
                 status: res.status,
@@ -303,6 +316,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             // No answer at all is the network, not the app.
             diag.network.push({
               ts: new Date().toISOString(),
+              at: Date.now(),
               method: method.toUpperCase(),
               url: urlStr.slice(0, 200),
               status: 0,
@@ -519,14 +533,20 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     var diag = window.__rastrum_diag;
     // Count only 'error' level console items + unhandled errors + network failures
     // (warn/log are informational and don't warrant a badge)
-    // Items marked offline (captured with no connection, or a request that
-    // got no answer) are in the report but not in the count.
+    // Items from being offline are in the report but not in the count:
+    // captured with no connection, or a no-answer failure with no answered
+    // request within quietMs of it (the network was down, not the app).
+    function counts(item) {
+      if (item.offline === true) return false;
+      if (item.offline === 'net') return diag.lastAnswerAt >= item.at - diag.quietMs;
+      return true;
+    }
     var errorCount = 0;
     if (diag) {
-      for (var e = 0; e < diag.errors.length; e++) if (!diag.errors[e].offline) errorCount++;
-      for (var n = 0; n < diag.network.length; n++) if (!diag.network[n].offline) errorCount++;
+      for (var e = 0; e < diag.errors.length; e++) if (counts(diag.errors[e])) errorCount++;
+      for (var n = 0; n < diag.network.length; n++) if (counts(diag.network[n])) errorCount++;
       for (var i = 0; i < diag.console.length; i++) {
-        if (diag.console[i].level === 'error' && !diag.console[i].offline) errorCount++;
+        if (diag.console[i].level === 'error' && counts(diag.console[i])) errorCount++;
       }
     }
     var count = errorCount > 99 ? '99+' : String(errorCount);

@@ -53,9 +53,16 @@ for (const lang of ['es', 'en'] as const) {
           // Nothing in the bottom bar is marked as the current page.
           // (The sign-in link is always green; it is not a "you are here" mark.)
           expect(await page.locator('#mobile-bottom-bar a.text-emerald-700:not([href*="/sign-in/"]):not([href*="/ingresar/"])').count(), path).toBe(0);
+          // Links built for the offline page's own address point to this page.
+          expect(await page.locator('a[href^="/en/offline/"], a[href^="/es/sin-conexion/"]').count(), path).toBe(0);
           // The failed requests do not light the report button's badge.
           await expect(page.locator('#report-fab-badge')).toBeHidden();
         }
+
+        // The language switch on the map's offline page goes to the map in the other language.
+        const other = lang === 'es' ? '/en/explore/map/' : '/es/explorar/mapa/';
+        await page.goto(`${site.origin}${c.pages[0]}`);
+        expect(await page.locator(`a[href="${other}"]`).count()).toBeGreaterThan(0);
 
         // A page that is here (home) still loads offline; its failed reads
         // (recent observations and the like) do not light the badge either.
@@ -86,5 +93,31 @@ test('online, a module that fails to load still counts (a stale chunk is the app
   await dismissConsent(page);
   await page.goto('/en/');
   await page.evaluate(() => { void Promise.reject(new TypeError('Failed to fetch dynamically imported module: /_astro/gone.js')); });
+  await expect(page.locator('#report-fab-badge')).toBeVisible();
+});
+
+test('online, one request with no answer among answered ones counts (a broken function, a CORS error)', async ({ page }) => {
+  await dismissConsent(page);
+  await page.goto('/en/');
+  await page.route('**/__broken__.json', (r) => r.abort('failed'));
+  await page.evaluate(async () => {
+    await fetch('/manifest.webmanifest');
+    await fetch('/__broken__.json').catch(() => {});
+  });
+  await expect(page.locator('#report-fab-badge')).toBeVisible();
+});
+
+test('no request answered at all (a phone on Wi-Fi with no data) is the connection: no badge until something answers', async ({ page }) => {
+  await dismissConsent(page);
+  await page.goto('/en/');
+  await page.route('**/__nowhere__/**', (r) => r.abort('internetdisconnected'));
+  await page.evaluate(async () => {
+    const d = (window as unknown as { __rastrum_diag: { lastAnswerAt: number; quietMs: number } }).__rastrum_diag;
+    d.lastAnswerAt = 0;
+    d.quietMs = 1000;
+    for (let i = 0; i < 3; i++) await fetch(`/__nowhere__/${i}.json`).catch(() => {});
+  });
+  await expect(page.locator('#report-fab-badge')).toBeHidden();
+  await page.evaluate(async () => { await fetch('/manifest.webmanifest'); });
   await expect(page.locator('#report-fab-badge')).toBeVisible();
 });

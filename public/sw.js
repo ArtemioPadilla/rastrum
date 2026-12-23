@@ -243,6 +243,9 @@ function handleNavigation(event, url) {
     } catch (err) {
       const fallback = await offlinePage(event.request, url);
       if (fallback) return fallback;
+      // No offline page here (a cache from before it existed): the home page.
+      const home = await caches.match(requestLang(event.request, url) === 'es' ? '/es/' : '/en/');
+      if (home) return home;
       throw err;
     }
   })());
