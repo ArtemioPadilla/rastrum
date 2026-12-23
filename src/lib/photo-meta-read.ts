@@ -6,7 +6,7 @@
  */
 import { photoMetaFromExif, type PhotoMeta } from './photo-meta';
 
-export async function readPhotoMeta(file: Blob, now: number = Date.now()): Promise<PhotoMeta> {
+export async function readPhotoMeta(file: Blob | ArrayBuffer, now: number = Date.now()): Promise<PhotoMeta> {
   try {
     const { parse } = await import('exifr');
     const exif = await parse(file, { gps: true, tiff: true, exif: true, reviveValues: false }) as Record<string, unknown> | undefined;

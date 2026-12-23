@@ -3,7 +3,7 @@
  * a sync, say where the observation is, and confirm with a toast. Loaded
  * on the first save, so the page carries none of it until then.
  */
-import { syncOutbox } from './sync';
+import { promoteDraftsWithGps, syncOutbox } from './sync';
 import { SYNC_EVENTS, type SyncRowDetail } from './sync-events';
 import { t } from '../i18n/utils';
 
@@ -13,6 +13,8 @@ import { t } from '../i18n/utils';
  * either way and syncs on the next visit).
  */
 export async function syncSoon(): Promise<void> {
+  // A draft saved before its photos were read gets them read now.
+  await promoteDraftsWithGps().catch(() => {});
   try {
     const locks = (navigator as Navigator & { locks?: LockManager }).locks;
     if (locks?.request) {

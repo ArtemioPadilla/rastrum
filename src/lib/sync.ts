@@ -21,6 +21,7 @@ import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
 import { saveOwnObservation } from './observation-write';
 import { observedAtFor } from './photo-meta';
+import { photosReady, readPhotosLater } from './photo-date-later';
 import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
 import { oneAtATime } from './one-at-a-time';
@@ -771,8 +772,11 @@ async function syncOutboxInner(): Promise<SyncResult> {
           // Re-fetch the updated record so syncOne uses the upgraded observer
           const upgraded = await db.observations.get(rec.id);
           if (upgraded) {
+            // Saved before its photos were read: it waits for them (photo-date-later.ts).
+            const ready = await photosReady(upgraded);
+            if (!ready) continue;
             try {
-              await syncOne(upgraded);
+              await syncOne(ready);
               synced++;
               emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
               maybeFireSurprise(rec.id);
@@ -796,8 +800,12 @@ async function syncOutboxInner(): Promise<SyncResult> {
       skipped_guest++;
       continue;
     }
+    // Saved before its photos were read: it waits until their date (and,
+    // for an old photo, a place) is known instead of syncing the save time.
+    const ready = await photosReady(rec);
+    if (!ready) continue;
     try {
-      await syncOne(rec);
+      await syncOne(ready);
       synced++;
       emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
       maybeFireSurprise(rec.id);
@@ -966,6 +974,13 @@ export async function promoteDraftsWithGps(): Promise<number> {
   const drafts = await db.observations.where('sync_status').equals('draft').toArray();
   let promoted = 0;
   for (const rec of drafts) {
+    // A draft saved before its photos were read gets their date and place
+    // first, and waits while the reader cannot load.
+    if (rec.data?.observedAtPending) {
+      const later = await readPhotosLater(rec);
+      if (!later.read) continue;
+      rec.data = later.rec.data;
+    }
     const loc = rec.data?.location;
     const hasFix = loc
       && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)

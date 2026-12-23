@@ -49,6 +49,9 @@ describe('buildObservation', () => {
     expect(dated.createdAt).not.toBe(dated.observedAt);
     const none = buildObservation({ observerRef: userRef, media: baseMedia, location: baseLoc, observedAt: null });
     expect('observedAt' in none).toBe(false);
+    expect('observedAtPending' in none).toBe(false);
+    const later = buildObservation({ observerRef: userRef, media: baseMedia, location: baseLoc, observedAtPending: true });
+    expect(later.observedAtPending).toBe(true);
   });
 
   it('respects an explicit id and createdAt', () => {

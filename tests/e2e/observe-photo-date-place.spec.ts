@@ -12,6 +12,10 @@ import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissConsent, collectPageErrors, mockIdentify } from './fixtures/journey-helpers';
+import { test as authTest } from './fixtures/auth';
+import { seedOutbox } from './fixtures/outbox';
+
+const ME = 'e2e-user-00000000-0000-0000-0000-000000000001';
 
 const FIXTURES = join(process.cwd(), 'tests/e2e/fixtures/photos');
 const jpeg = (name: string) => ({ name, mimeType: 'image/jpeg', buffer: readFileSync(join(FIXTURES, name)) });
@@ -26,11 +30,18 @@ async function open(page: Page, path: string) {
   await page.goto(path);
 }
 
-async function saveAndRead(page: Page) {
-  await page.context().setOffline(true);
+async function saveAndRead(page: Page, offline = true) {
+  // A guest's observation never syncs; offline keeps it so even if that changed.
+  if (offline) await page.context().setOffline(true);
   await page.locator('#obs2-save-btn').click();
   await expect(page.locator('#obs2-success')).toBeVisible();
-  return page.evaluate(() => new Promise<Array<{ sync_status: string; data: { observedAt?: string; createdAt: string; location: { lat: number; lng: number; capturedFrom: string } } }>>((resolve, reject) => {
+  return readRows(page);
+}
+
+type Row = { sync_status: string; data: { observedAt?: string; observedAtPending?: boolean; createdAt: string; location: { lat: number; lng: number; capturedFrom: string } } };
+
+function readRows(page: Page): Promise<Row[]> {
+  return page.evaluate(() => new Promise<Row[]>((resolve, reject) => {
     const req = indexedDB.open('rastrum-v1');
     req.onerror = () => reject(req.error);
     req.onsuccess = () => {
@@ -88,6 +99,12 @@ test('an old photo without GPS, unanswered, saves a draft without a place', asyn
   await page.setInputFiles('#dz-gallery-input', jpeg('old-no-gps.jpg'));
   await expect(page.locator('#obs2-where-ask')).toBeVisible({ timeout: 15_000 });
 
+  // The first Save shows the question instead of saving without a place.
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-where-here')).toBeFocused();
+  await expect(page.locator('#obs2-success')).toBeHidden();
+
+  // The second saves as it is: a draft without a place.
   const rows = await saveAndRead(page);
   expect(rows[0].sync_status).toBe('draft');
   expect(rows[0].data.observedAt).toBe(TAKEN_AT);
@@ -158,6 +175,42 @@ test('the date can be changed by keyboard, and the change is saved', async ({ pa
   expect(rows[0].data.observedAt).toBe('2026-12-02T10:30:00.000Z');
 });
 
+test('closing the date editor drops an invalid date, and Save works again', async ({ page }) => {
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('old-gps.jpg'));
+  await expect(page.locator('#obs2-when-text')).toContainText('from the photo', { timeout: 15_000 });
+  const change = page.getByRole('button', { name: 'Change the date' });
+  await change.click();
+  const input = page.getByLabel('Date and time of the observation');
+  await input.fill('2999-01-01T10:00');
+  await input.dispatchEvent('change');
+  await expect(page.locator('#obs2-when-error')).toBeVisible();
+  await change.click();
+  await expect(page.locator('#obs2-when-error')).toBeHidden();
+
+  const rows = await saveAndRead(page);
+  expect(rows[0].data.observedAt).toBe(TAKEN_AT);
+});
+
+test("new photos replace a date typed for the last ones", async ({ page }) => {
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('far-gps.jpg'));
+  await expect(page.locator('#obs2-when-text')).toContainText('from the photo', { timeout: 15_000 });
+  await page.getByRole('button', { name: 'Change the date' }).click();
+  const input = page.getByLabel('Date and time of the observation');
+  await input.fill('2026-12-02T10:30');
+  await input.dispatchEvent('change');
+  await expect(page.locator('#obs2-when-text')).toContainText('set by you');
+
+  await page.evaluate(async (bytes) => {
+    const file = new File([new Uint8Array(bytes)], 'otra.jpg', { type: 'image/jpeg' });
+    document.dispatchEvent(new CustomEvent('rastrum:files-dropped', { detail: { files: [file] } }));
+  }, [...jpeg('old-gps.jpg').buffer]);
+  await expect(page.locator('#obs2-when-text')).toContainText('from the photo');
+  await expect(page.locator('#obs2-when-edit')).toBeHidden();
+  await expect(page.locator('#obs2-gps-status')).toContainText('19.4333');
+});
+
 test('photos a day and more than 1 km apart: one sentence says so, nothing blocks', async ({ page }) => {
   await open(page, '/en/observe/');
   await page.setInputFiles('#dz-gallery-input', [jpeg('old-gps.jpg'), jpeg('far-gps.jpg')]);
@@ -195,4 +248,93 @@ test.describe('location access denied', () => {
     await expect(page.locator('#obs2-where-ask')).toBeHidden();
     await expect(page.locator('#obs2-gps-status')).toContainText(/permission denied|Could not get location/);
   });
+});
+
+/** Holds the date-and-place reader's download for `ms`, as a slow connection would. */
+async function slowReader(page: Page, ms: number) {
+  await page.route('**/_astro/observe-when-where*', async (route) => {
+    await new Promise((r) => setTimeout(r, ms));
+    await route.continue();
+  });
+}
+
+test('a quick Save on a slow connection waits for the photo to be read', async ({ page }) => {
+  await slowReader(page, 2_000);
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('old-gps.jpg'));
+  await expect(page.locator('#obs2-save-btn')).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#obs2-when-text')).not.toContainText('from the photo');
+
+  // Online: the reader is still downloading when Save is tapped.
+  const rows = await saveAndRead(page, false);
+  expect(rows[0].data.observedAt).toBe(TAKEN_AT);
+  expect(rows[0].data.location.capturedFrom).toBe('exif');
+  expect(rows[0].data.observedAtPending).toBeUndefined();
+});
+
+test('a slow read that ends with an old photo and no place asks before saving', async ({ page }) => {
+  await slowReader(page, 2_000);
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('old-no-gps.jpg'));
+  await expect(page.locator('#obs2-save-btn')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-where-ask')).toBeVisible();
+  await expect(page.locator('#obs2-where-here')).toBeFocused();
+  await expect(page.locator('#obs2-success')).toBeHidden();
+});
+
+/** The outbox rows, once `done` holds for every one of them. */
+async function rowsWhen(page: Page, done: (r: Row) => boolean): Promise<Row[]> {
+  let rows: Row[] = [];
+  await expect.poll(async () => {
+    rows = await readRows(page);
+    return rows.length > 0 && rows.every(done);
+  }, { timeout: 15_000 }).toBe(true);
+  return rows;
+}
+
+test("a read slower than the wait: saved, then the stored photo's own date and place are read", async ({ page }) => {
+  await slowReader(page, 30_000);
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('old-gps.jpg'));
+  await expect(page.locator('#obs2-save-btn')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-success')).toBeVisible({ timeout: 10_000 });
+
+  const rows = await rowsWhen(page, (r) => r.data.observedAtPending === false);
+  expect(rows[0].data.observedAt).toBe(TAKEN_AT);
+  expect(rows[0].data.location.capturedFrom).toBe('exif');
+  expect(rows[0].sync_status).not.toBe('draft');
+});
+
+test('a read slower than the wait, a photo just taken without GPS: the position the device had is kept', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(Date.parse(TAKEN_AT) + 5 * 60_000));
+  await slowReader(page, 30_000);
+  await open(page, '/en/observe/');
+  await page.setInputFiles('#dz-gallery-input', jpeg('old-no-gps.jpg'));
+  await expect(page.locator('#obs2-save-btn')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-success')).toBeVisible({ timeout: 10_000 });
+
+  const rows = await rowsWhen(page, (r) => r.data.observedAtPending === false);
+  expect(rows[0].data.observedAt).toBe(TAKEN_AT);
+  expect(rows[0].data.location.capturedFrom).toBe('gps');
+  expect(rows[0].sync_status).not.toBe('draft');
+});
+
+authTest("the pending list shows the photo's date, not the day it was saved", async ({ authedPage: page }) => {
+  await page.addInitScript(() => localStorage.setItem('rastrum.onboarding.seen', 'v1'));
+  await page.route('**/auth/v1/user*', (route) => route.fulfill({
+    contentType: 'application/json', body: JSON.stringify({ id: ME, aud: 'authenticated', role: 'authenticated' }),
+  }));
+  await page.route('**/rest/v1/**', (route) => route.fulfill({ contentType: 'application/json', body: '[]' }));
+  await page.goto('/es/perfil/observaciones/');
+  await seedOutbox(page, { observations: [{
+    id: 'local-photo-date', observer_kind: 'user', sync_status: 'pending', created_at: '2026-12-22T09:00:00Z',
+    data: { observerRef: { kind: 'user', id: ME }, createdAt: '2026-12-22T09:00:00Z', observedAt: TAKEN_AT },
+  }] });
+  await page.reload();
+  const list = page.locator('main');
+  await expect(list).toContainText(new Date(TAKEN_AT).toLocaleDateString('es'));
+  await expect(list).not.toContainText(new Date('2026-12-22T09:00:00Z').toLocaleDateString('es'));
 });

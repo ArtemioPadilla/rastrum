@@ -454,8 +454,12 @@ let photoMetaRun = 0;
 let placeHere = false;
 let manualObservedAt: string | null = null;
 let whenInvalid = false;
+// The read of the current photos, while it runs; Save waits for it (briefly).
+let photoMetaPending: Promise<void> | null = null;
+// Save shows the "was it here?" question once before saving without a place.
+let askedAtSave = false;
 /** An old photo with no place, not yet answered: the status line belongs to the question. */
-const asking = () => !!photoMeta?.askWhere && !placeHere;
+const asking = () => !!photoMeta?.askWhere && !placeHere && location?.capturedFrom !== 'manual';
 let bestResult: { scientific_name: string; common_name_en: string | null; confidence: number; source: string } | null = null;
 let identifyErrorReason: string | null = null;
 let cardAttempts: import('../lib/identify-cascade-client').IdentifyAttempt[] = [];
@@ -1400,6 +1404,9 @@ function readWhenWhere(files: ReadonlyArray<PipelineFile>) {
   placeHere = false;
   manualObservedAt = null;
   whenInvalid = false;
+  // New photos: the last ones' place and typed date no longer apply (a map pick does).
+  if (location?.capturedFrom !== 'manual') location = null;
+  if (whenWhereMod) void whenWhereMod.then((m) => m.resetWhenWhere()).catch(() => {});
   const done = (meta: typeof photoMeta) => {
     if (run !== photoMetaRun) return;
     photoMeta = meta ?? NO_META;
@@ -1409,8 +1416,17 @@ function readWhenWhere(files: ReadonlyArray<PipelineFile>) {
     }).catch(() => {});
     applyLocation();
   };
-  if (!files.some((f) => f.kind === 'photo')) return done(NO_META);
-  whenWhere().then((m) => m.readFilesMeta(files)).then(done, () => done(NO_META));
+  askedAtSave = false;
+  if (!files.some((f) => f.kind === 'photo')) { photoMetaPending = null; return done(NO_META); }
+  photoMetaPending = whenWhere().then((m) => m.readFilesMeta(files)).then(done, () => done(NO_META));
+}
+
+/** Waits up to `ms` for the photos' date and place; true when they were read. */
+async function photosRead(ms = 4000): Promise<boolean> {
+  if (photoMeta) return true;
+  if (!photoMetaPending) return false;
+  await Promise.race([photoMetaPending, new Promise((r) => setTimeout(r, ms))]);
+  return !!photoMeta;
 }
 
 /** The date the observation records: the person's, else the photo's, else when it is saved. */
@@ -1420,8 +1436,11 @@ document.getElementById('obs2-when-change')?.addEventListener('click', () => {
   const edit = document.getElementById('obs2-when-edit');
   const btn = document.getElementById('obs2-when-change');
   if (edit && !edit.classList.contains('hidden')) {
+    // Closing drops an invalid value: the date stays what the line says.
     edit.classList.add('hidden');
     btn?.setAttribute('aria-expanded', 'false');
+    whenInvalid = false;
+    document.getElementById('obs2-when-error')?.classList.add('hidden');
     return;
   }
   const iso = observedAtForSave();
@@ -1553,6 +1572,16 @@ postForm?.addEventListener('submit', async (e) => {
   if (whenInvalid) { document.getElementById('obs2-observed-at')?.focus(); return; }
   if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = isEs ? 'Guardando...' : 'Saving...'; }
   if (errorEl) errorEl.classList.add('hidden');
+  // The photo's own date and place must not lose to a quick tap on a slow connection.
+  const read = await photosRead();
+  if (read && asking() && !askedAtSave) {
+    askedAtSave = true;
+    resetSaveBtn();
+    const ask = document.getElementById('obs2-where-ask');
+    ask?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.getElementById('obs2-where-here')?.focus();
+    return;
+  }
 
   try {
     const observerRef = await resolveObserverRef();
@@ -1592,12 +1621,17 @@ postForm?.addEventListener('submit', async (e) => {
     // No GPS fix and no map pick → save as a draft (sync engine skips it
     // until a location is added) instead of syncing a (0,0) null-island
     // record that ExploreMap filters out.
-    const savedAsDraft = !location;
+    // Photos not read in time: the position the device had goes in, held as
+    // a draft until the sync has read them (photo-date-later.ts) and knows
+    // whether the photo's own place or the "was it here?" rule applies.
+    const pendingRead = !read && !!photoMetaPending;
+    const saveLoc = location ?? (pendingRead ? liveFix : null);
+    const savedAsDraft = !saveLoc;
 
     // Far outside the species' known range (#742): ask once, never block.
     // "Review" keeps the form as it is.
     const range = await extras()
-      .then((m) => m.checkRangeBeforeSave(identifiedSpecies, location))
+      .then((m) => m.checkRangeBeforeSave(identifiedSpecies, saveLoc))
       .catch(() => 'save');
     if (range === 'review') return resetSaveBtn();
     const isRangeExtension = range === 'extension';
@@ -1605,8 +1639,8 @@ postForm?.addEventListener('submit', async (e) => {
     const obs = await saveObservationToOutbox({
       observerRef,
       media: mediaInputs,
-      location: location ?? { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' },
-      asDraft: savedAsDraft,
+      location: saveLoc ?? { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' },
+      asDraft: savedAsDraft || pendingRead,
       identification: identifiedSpecies ? {
         scientificName: identifiedSpecies,
         confidence: observerOwned ? 0 : (bestResult?.confidence ?? 0),
@@ -1624,6 +1658,7 @@ postForm?.addEventListener('submit', async (e) => {
       isRangeExtension,
       locationPrecision: readPrecision('obs2-precision'),
       observedAt: observedAtForSave(),
+      observedAtPending: pendingRead,
     });
     document.dispatchEvent(new Event('rastrum:obs-saved'));
     // Funnel count only: no location, species or ids. PostHog exists only

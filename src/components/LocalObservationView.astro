@@ -134,7 +134,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
     // Meta line: date · location · habitat
     const metaEl = document.getElementById('local-obs-meta');
     if (metaEl) {
-      const date = new Date(rec.created_at).toLocaleString(lang === 'es' ? 'es' : 'en');
+      const date = new Date(rec.data?.observedAt || rec.created_at).toLocaleString(lang === 'es' ? 'es' : 'en');
       const loc = rec.data?.location;
       const locStr = loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng) && !(loc.lat === 0 && loc.lng === 0)
         ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : (isEs ? 'sin ubicación' : 'no location');
