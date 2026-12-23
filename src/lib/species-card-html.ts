@@ -35,15 +35,15 @@ export function renderSpeciesCard(d: CardData, labels: CardLabels): string {
   const href = d.href ? ` href="${escAttr(d.href)}"` : '';
   const star = pill && (pill.tone === 'amber' || pill.tone === 'amber-light') ? '★ ' : '';
   return `<${tag}${href} class="block group rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 overflow-hidden hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors" data-taxon-id="${escAttr(d.taxonId)}">
-    <div class="relative aspect-[16/10] bg-gradient-to-br from-emerald-50 to-cyan-50 dark:from-zinc-800 dark:to-zinc-900">
+    <div class="relative aspect-16/10 bg-linear-to-br/srgb from-emerald-50 to-cyan-50 dark:from-zinc-800 dark:to-zinc-900">
       ${d.thumbnailUrl
         ? `<img src="${escAttr(d.thumbnailUrl)}" alt="${escAttr(d.scientificName)}" loading="lazy" class="absolute inset-0 w-full h-full object-cover">`
         : `<span class="absolute inset-0 flex items-center justify-center text-xs text-zinc-600 dark:text-zinc-400">${escAttr(labels.no_photo)}</span>`}
       ${pill && pillLabel
-        ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold shadow-sm ${TONE_CLASS[pill.tone]}">${star}${escAttr(pillLabel)}</span>`
+        ? `<span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold shadow-xs ${TONE_CLASS[pill.tone]}">${star}${escAttr(pillLabel)}</span>`
         : ''}
       ${d.inDex
-        ? `<span class="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-700 text-white text-xs flex items-center justify-center shadow-sm" aria-label="${escAttr(labels.in_dex)}" title="${escAttr(labels.in_dex)}">✓</span>`
+        ? `<span class="absolute top-2 right-2 w-6 h-6 rounded-full bg-emerald-700 text-white text-xs flex items-center justify-center shadow-xs" aria-label="${escAttr(labels.in_dex)}" title="${escAttr(labels.in_dex)}">✓</span>`
         : ''}
     </div>
     <div class="p-3">

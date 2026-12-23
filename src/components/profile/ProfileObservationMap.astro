@@ -26,7 +26,7 @@ const mapPath = lang === 'es' ? '/es/explorar/mapa/' : '/en/explore/map/';
   <header class="flex items-baseline justify-between mb-3">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">{heading}</h2>
     {ownerOnly && (
-      <span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded">
+      <span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-sm">
         {ownerPill}
       </span>
     )}
@@ -38,9 +38,9 @@ const mapPath = lang === 'es' ? '/es/explorar/mapa/' : '/en/explore/map/';
   <LoadError id="profile-observation-map-load-error" lang={lang} />
 
   <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3">
-    <div class="aspect-[4/3] rounded-lg bg-emerald-50 dark:bg-emerald-900/20 flex items-center justify-center text-emerald-700 dark:text-emerald-400 text-xs font-medium" data-stat="pin-count">—</div>
-    <div class="aspect-[4/3] rounded-lg bg-zinc-50 dark:bg-zinc-800/50 flex items-center justify-center text-zinc-700 dark:text-zinc-300 text-xs font-medium" data-stat="region-count">—</div>
-    <div class="aspect-[4/3] rounded-lg bg-zinc-50 dark:bg-zinc-800/50 flex items-center justify-center text-zinc-700 dark:text-zinc-300 text-xs font-medium" data-stat="recent-date">—</div>
+    <div class="aspect-4/3 rounded-lg bg-emerald-50 dark:bg-emerald-900/20 flex items-center justify-center text-emerald-700 dark:text-emerald-400 text-xs font-medium" data-stat="pin-count">—</div>
+    <div class="aspect-4/3 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 flex items-center justify-center text-zinc-700 dark:text-zinc-300 text-xs font-medium" data-stat="region-count">—</div>
+    <div class="aspect-4/3 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 flex items-center justify-center text-zinc-700 dark:text-zinc-300 text-xs font-medium" data-stat="recent-date">—</div>
   </div>
 
   <a href={mapPath} class="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline">{cta} →</a>

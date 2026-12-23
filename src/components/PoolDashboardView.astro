@@ -13,7 +13,7 @@ const poolTr = tr.sponsoring.pool_dashboard;
       <p class="text-xs text-zinc-600 dark:text-zinc-400">{poolTr.subtitle}</p>
     </div>
     <button id="pool-dash-refresh" type="button"
-      class="text-xs text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 min-h-[28px]"
+      class="text-xs text-emerald-700 dark:text-emerald-400 hover:text-emerald-900 dark:hover:text-emerald-200 px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 min-h-[28px]"
       aria-label={lang === 'es' ? 'Actualizar' : 'Refresh'}>
       ↻
     </button>
@@ -135,7 +135,7 @@ const poolTr = tr.sponsoring.pool_dashboard;
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div class="flex items-center gap-2">
             <span class="text-sm font-mono font-medium text-zinc-700 dark:text-zinc-300">${escHtml(pool.preferred_model)}</span>
-            <span class="text-[10px] px-1.5 py-0.5 rounded uppercase tracking-wider ${statusBadgeClass(pool.status)}">${escHtml(pool.status)}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded-sm uppercase tracking-wider ${statusBadgeClass(pool.status)}">${escHtml(pool.status)}</span>
           </div>
           <span class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400">${escHtml(pool.id.slice(0, 8))}…</span>
         </div>

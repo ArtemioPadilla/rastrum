@@ -22,7 +22,7 @@ const tr = t(lang);
 >
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.taxa_intro}</p>
 
-  <div id="taxa-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="taxa-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -34,9 +34,9 @@ const tr = t(lang);
           id="taxa-search"
           type="search"
           placeholder={tr.console.taxa_search_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
-        <select id="taxa-filter-kingdom" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
+        <select id="taxa-filter-kingdom" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
           <option value="">{tr.console.taxa_all_kingdoms}</option>
           <option value="Plantae">Plantae</option>
           <option value="Animalia">Animalia</option>
@@ -87,14 +87,14 @@ const tr = t(lang);
         <button
           id="taxa-btn-flag"
           title={tr.console.taxa_flag_coming}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
         >
           {tr.console.taxa_flag_btn}
         </button>
         <button
           id="taxa-btn-recompute"
           title={tr.console.taxa_recompute_coming}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
         >
           {tr.console.taxa_recompute_btn}
         </button>
@@ -108,7 +108,7 @@ const tr = t(lang);
         <h4 class="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{tr.console.taxa_flag_slide_heading}</h4>
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.taxa_flag_flag_label}</label>
-          <select id="taxa-flag-type" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+          <select id="taxa-flag-type" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
             <option value="nom059_status">NOM-059 (E/P/A/Pr)</option>
             <option value="cites_appendix">{tr.console.taxa_flag_cites}</option>
             <option value="iucn_category">{tr.console.taxa_flag_iucn}</option>
@@ -117,20 +117,20 @@ const tr = t(lang);
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.taxa_flag_value_label}</label>
           <input id="taxa-flag-value" type="text" placeholder=""
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
         </div>
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.taxa_flag_reason_label}</label>
           <textarea id="taxa-flag-reason" rows="2" placeholder={tr.console.taxa_flag_reason_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
         </div>
         <div class="flex gap-2">
           <button id="taxa-flag-submit"
-            class="inline-flex items-center px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-800 text-white text-sm transition-colors">
+            class="inline-flex items-center px-3 py-1.5 rounded-sm bg-zinc-700 hover:bg-zinc-800 text-white text-sm transition-colors">
             {tr.console.taxa_flag_submit}
           </button>
           <button id="taxa-flag-cancel"
-            class="inline-flex items-center px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400">
+            class="inline-flex items-center px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400">
             {tr.console.cancel}
           </button>
         </div>
@@ -255,10 +255,10 @@ const tr = t(lang);
       const isSelected = tx.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const rarity = rarityMap.get(tx.id);
       const bucketBadge = rarity
-        ? `<span class="text-[10px] rounded px-1.5 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">B${rarity.bucket}</span>`
+        ? `<span class="text-[10px] rounded-sm px-1.5 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">B${rarity.bucket}</span>`
         : '';
       const conservation = tx.nom059_status || tx.cites_appendix
-        ? `<span class="text-[10px] rounded px-1.5 py-0.5 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300">${escHtml(taxaLabels.labelProtected ?? '')}</span>`
+        ? `<span class="text-[10px] rounded-sm px-1.5 py-0.5 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300">${escHtml(taxaLabels.labelProtected ?? '')}</span>`
         : '';
       return `<li data-taxa-id="${escHtml(tx.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="font-medium text-sm italic text-zinc-900 dark:text-zinc-100 truncate">${escHtml(tx.scientific_name)}</div>

@@ -156,7 +156,7 @@ const labels = {
 
   function renderDrilldown(r: Row): string {
     const json = JSON.stringify(r, null, 2);
-    return `<pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(json)}</pre>`;
+    return `<pre class="whitespace-pre-wrap break-all rounded-sm bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(json)}</pre>`;
   }
 
   async function init(): Promise<void> {

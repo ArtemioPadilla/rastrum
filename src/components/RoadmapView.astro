@@ -184,7 +184,7 @@ const payloadJson = JSON.stringify({
   </header>
 
   <!-- Status hero -->
-  <section class="not-prose rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-sky-500/5 to-transparent dark:from-emerald-500/10 dark:via-sky-500/10 p-6">
+  <section class="not-prose rounded-2xl border border-emerald-500/30 bg-linear-to-br/srgb from-emerald-500/10 via-sky-500/5 to-transparent dark:from-emerald-500/10 dark:via-sky-500/10 p-6">
     <div class="flex flex-col sm:flex-row sm:items-center gap-4">
       <div class="shrink-0 w-20 h-20 rounded-full border-4 border-emerald-500/30 flex items-center justify-center bg-white dark:bg-zinc-950">
         <span class="text-2xl font-bold text-emerald-700 dark:text-emerald-400">{launchPct}%</span>
@@ -256,7 +256,7 @@ const payloadJson = JSON.stringify({
               return (
                 <div id={`item-${item.id}`} class="flex items-start gap-2.5">
                   <div class:list={[
-                    "mt-0.5 w-4 h-4 rounded shrink-0 border-2 flex items-center justify-center transition-colors",
+                    "mt-0.5 w-4 h-4 rounded-sm shrink-0 border-2 flex items-center justify-center transition-colors",
                     symbol === 'check' ? "bg-emerald-500 border-emerald-500"
                     : symbol === 'block' ? "border-amber-500 bg-amber-500/20"
                     : "border-zinc-300 dark:border-zinc-700 bg-transparent"
@@ -291,7 +291,7 @@ const payloadJson = JSON.stringify({
                 id={`item-${item.id}`}
                 data-roadmap-item
                 data-id={item.id}
-                class="min-h-[1.75rem]"
+                class="min-h-7"
               ></div>
             ))}
           </div>
@@ -311,7 +311,7 @@ const payloadJson = JSON.stringify({
         {govItems.map(item => (
           <div class="flex items-start gap-2.5">
             <div class:list={[
-              "mt-0.5 w-4 h-4 rounded shrink-0 border-2 flex items-center justify-center",
+              "mt-0.5 w-4 h-4 rounded-sm shrink-0 border-2 flex items-center justify-center",
               item.done ? "bg-amber-500 border-amber-500" : "border-amber-400/50 dark:border-amber-500/40 bg-transparent"
             ]}>
               {item.done && (
@@ -374,7 +374,7 @@ const payloadJson = JSON.stringify({
           ? 'text-zinc-600 dark:text-zinc-300 line-through'
           : 'text-zinc-700 dark:text-zinc-300';
         const inner = `
-<div class="mt-0.5 w-4 h-4 rounded shrink-0 border-2 flex items-center justify-center transition-colors ${checkboxClass}">${
+<div class="mt-0.5 w-4 h-4 rounded-sm shrink-0 border-2 flex items-center justify-center transition-colors ${checkboxClass}">${
   symbol === 'check'
     ? '<svg class="w-2.5 h-2.5 text-white" fill="none" viewBox="0 0 12 12" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M2 6l3 3 5-5"/></svg>'
     : symbol === 'block'

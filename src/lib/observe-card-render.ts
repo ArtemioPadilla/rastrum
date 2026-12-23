@@ -156,5 +156,5 @@ export function renderProgressiveCardHtml(vm: CardViewModel, s: CardStrings): st
   }
   const actions = actionsRow(vm, s);
   const trace = renderTracePanel(vm, s);
-  return `<div data-card-state="${vm.state}" class="observe-card p-3 rounded-lg bg-white dark:bg-zinc-800 shadow-sm">${inner}${actions}${trace}</div>`;
+  return `<div data-card-state="${vm.state}" class="observe-card p-3 rounded-lg bg-white dark:bg-zinc-800 shadow-xs">${inner}${actions}${trace}</div>`;
 }

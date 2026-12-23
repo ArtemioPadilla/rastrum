@@ -69,12 +69,12 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       <p class="text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">{eDesc}</p>
     </div>
     <label class="inline-flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-300 cursor-pointer select-none">
-      <input id="errors-auto-refresh" type="checkbox" class="rounded" />
+      <input id="errors-auto-refresh" type="checkbox" class="rounded-sm" />
       <span>{eActions.autoRefresh ?? 'Auto-refresh (30s)'}</span>
     </label>
   </header>
 
-  <div id="errors-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="errors-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -82,62 +82,62 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
 
   <div id="errors-shell" class="hidden space-y-4">
     <!-- Filters -->
-    <form id="errors-filters" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end rounded border border-zinc-200 dark:border-zinc-800 p-3 bg-white dark:bg-zinc-950" role="search">
+    <form id="errors-filters" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end rounded-sm border border-zinc-200 dark:border-zinc-800 p-3 bg-white dark:bg-zinc-950" role="search">
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.function ?? 'Function'}</span>
-        <select id="errors-fn" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+        <select id="errors-fn" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
           <option value="">{eFilters.any ?? '— any —'}</option>
         </select>
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.code ?? 'Code'}</span>
-        <select id="errors-code" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+        <select id="errors-code" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
           <option value="">{eFilters.any ?? '— any —'}</option>
         </select>
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.from ?? 'From'}</span>
-        <input id="errors-from" type="datetime-local" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="errors-from" type="datetime-local" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.to ?? 'To'}</span>
-        <input id="errors-to" type="datetime-local" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="errors-to" type="datetime-local" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.actor ?? 'Actor'}</span>
-        <input id="errors-actor" type="text" placeholder={tr.console.placeholder_user} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="errors-actor" type="text" placeholder={tr.console.placeholder_user} class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <div class="flex flex-col gap-1 text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300">{eFilters.state ?? 'State'}</span>
-        <div class="flex rounded border border-zinc-300 dark:border-zinc-700 overflow-hidden text-xs" role="tablist">
+        <div class="flex rounded-sm border border-zinc-300 dark:border-zinc-700 overflow-hidden text-xs" role="tablist">
           <button id="errors-state-unack" type="button" role="tab" aria-selected="true" class="px-2.5 py-1.5 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-medium">{eFilters.stateUnack ?? 'Unacknowledged'}</button>
           <button id="errors-state-all" type="button" role="tab" aria-selected="false" class="px-2.5 py-1.5 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300">{eFilters.stateAll ?? 'All'}</button>
         </div>
       </div>
       <div class="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-        <button id="errors-clear" type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.console.entityBrowser.clearFilters}</button>
-        <button id="errors-bulk-ack" type="button" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+        <button id="errors-clear" type="reset" class="px-2.5 py-1 rounded-sm text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.console.entityBrowser.clearFilters}</button>
+        <button id="errors-bulk-ack" type="button" class="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled>
           {eActions.acknowledgeAll ?? 'Acknowledge all matching'}
         </button>
       </div>
     </form>
 
     <!-- Top codes mini-bar -->
-    <div id="errors-top-codes" class="hidden rounded border border-zinc-200 dark:border-zinc-800 p-3 bg-zinc-50/50 dark:bg-zinc-900/30">
+    <div id="errors-top-codes" class="hidden rounded-sm border border-zinc-200 dark:border-zinc-800 p-3 bg-zinc-50/50 dark:bg-zinc-900/30">
       <p class="text-[11px] uppercase tracking-wide text-zinc-600 dark:text-zinc-400 font-medium mb-2">{eTopCodes}</p>
       <div id="errors-top-codes-list" class="flex flex-wrap gap-1.5"></div>
     </div>
 
-    <p id="errors-toast" class="hidden rounded border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-900/20 p-2 text-xs text-emerald-900 dark:text-emerald-100" role="status" aria-live="polite"></p>
-    <p id="errors-error" class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
+    <p id="errors-toast" class="hidden rounded-sm border border-emerald-300 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-900/20 p-2 text-xs text-emerald-900 dark:text-emerald-100" role="status" aria-live="polite"></p>
+    <p id="errors-error" class="hidden rounded-sm border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
 
     <!-- Loading skeleton -->
     <div id="errors-skeleton" class="space-y-2" aria-busy="true" aria-label={eLoading}>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
     </div>
 
     <!-- Empty state -->
@@ -146,9 +146,9 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     </div>
 
     <!-- Results table -->
-    <div id="errors-rows" class="hidden overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+    <div id="errors-rows" class="hidden overflow-x-auto rounded-sm border border-zinc-200 dark:border-zinc-800">
       <table class="min-w-full text-sm">
-        <thead class="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900/40 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300 backdrop-blur">
+        <thead class="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900/40 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300 backdrop-blur-sm">
           <tr>
             <th class="px-3 py-2">{eCols.timestamp ?? 'Timestamp'}</th>
             <th class="px-3 py-2">{eCols.function ?? 'Function / code'}</th>
@@ -174,7 +174,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
       {eSlide.notes ?? 'Notes (optional)'}
     </span>
-    <textarea id="error-ack-notes" rows="3" maxlength="2000" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm"></textarea>
+    <textarea id="error-ack-notes" rows="3" maxlength="2000" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm"></textarea>
   </label>
 </ConsoleSlideOver>
 
@@ -189,7 +189,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
       {eSlide.notes ?? 'Notes (optional)'}
     </span>
-    <textarea id="error-ack-bulk-notes" rows="3" maxlength="2000" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm"></textarea>
+    <textarea id="error-ack-bulk-notes" rows="3" maxlength="2000" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm"></textarea>
   </label>
 </ConsoleSlideOver>
 
@@ -475,17 +475,17 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
           <td class="px-3 py-2">
             <div class="flex flex-col gap-0.5">
               <span class="text-zinc-800 dark:text-zinc-200 font-medium">${esc(r.function_name)}</span>
-              <code class="inline-flex items-center self-start rounded px-1.5 py-0.5 text-[10px] font-mono ${sevCls}">${esc(r.code)}</code>
+              <code class="inline-flex items-center self-start rounded-sm px-1.5 py-0.5 text-[10px] font-mono ${sevCls}">${esc(r.code)}</code>
             </div>
           </td>
           <td class="px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">${esc(actorLabel(r.actor_id))}</td>
           <td class="px-3 py-2 text-xs max-w-[260px]">
-            <span class="text-zinc-700 dark:text-zinc-300 break-words" title="${esc(r.error_message ?? '')}">${messageShort || '—'}</span>
+            <span class="text-zinc-700 dark:text-zinc-300 wrap-break-word" title="${esc(r.error_message ?? '')}">${messageShort || '—'}</span>
           </td>
           <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300 max-w-[260px]">
             ${ctxJson
               ? `<button type="button" data-toggle-ctx="${esc(r.id)}" aria-expanded="false" class="text-emerald-700 dark:text-emerald-400 hover:underline">${esc(labelExpand)}</button>
-                 <pre id="ctx-${esc(r.id)}" class="hidden mt-1 whitespace-pre-wrap break-all rounded bg-zinc-50 dark:bg-zinc-900 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400">${esc(ctxJson)}</pre>`
+                 <pre id="ctx-${esc(r.id)}" class="hidden mt-1 whitespace-pre-wrap break-all rounded-sm bg-zinc-50 dark:bg-zinc-900 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400">${esc(ctxJson)}</pre>`
               : '—'}
           </td>
           <td class="px-3 py-2 text-xs">
@@ -496,7 +496,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
           <td class="px-3 py-2 text-right whitespace-nowrap">
             ${acked
               ? ''
-              : `<button type="button" data-ack-id="${esc(r.id)}" class="px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800">${esc(labelAck)}</button>`}
+              : `<button type="button" data-ack-id="${esc(r.id)}" class="px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800">${esc(labelAck)}</button>`}
           </td>
         </tr>
       `;

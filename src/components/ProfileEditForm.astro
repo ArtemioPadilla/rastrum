@@ -260,17 +260,17 @@ const sectionLabels = {
     <details class="mb-4 group">
       <summary class="cursor-pointer text-xs font-medium text-emerald-700 dark:text-emerald-400 select-none">{pip.show_details}</summary>
       <div class="mt-3 flex items-center justify-center gap-2 flex-wrap text-xs p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/40">
-        <div class="rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-2 py-1.5 text-center">
+        <div class="rounded-sm border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-2 py-1.5 text-center">
           <div class="font-semibold text-emerald-800 dark:text-emerald-300">{lang === 'es' ? 'Modelos especializados' : 'Specialized models'}</div>
           <div class="text-[10px] text-zinc-600 dark:text-zinc-300">PlantNet · BirdNET · EfficientNet</div>
         </div>
         <svg class="w-4 h-4 text-zinc-600 dark:text-zinc-400 flex-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-        <div class="rounded border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/20 px-2 py-1.5 text-center">
+        <div class="rounded-sm border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/20 px-2 py-1.5 text-center">
           <div class="font-semibold text-sky-800 dark:text-sky-300">{lang === 'es' ? 'Intérprete LLM' : 'LLM interpreter'}</div>
           <div class="text-[10px] text-zinc-600 dark:text-zinc-300">Claude / Phi</div>
         </div>
         <svg class="w-4 h-4 text-zinc-600 dark:text-zinc-400 flex-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-        <div class="rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1.5 text-center">
+        <div class="rounded-sm border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1.5 text-center">
           <div class="font-semibold text-amber-800 dark:text-amber-300">{lang === 'es' ? 'Resultado' : 'Result'}</div>
         </div>
       </div>
@@ -1513,7 +1513,7 @@ const sectionLabels = {
       const chips = sorted.map(p => {
         const label = (p.brand ? p.brand + ' ' : '') + p.name;
         const badge = `<small class="text-emerald-700 dark:text-emerald-500 ml-1 text-[9px] uppercase tracking-wide">${licenseBadge(p.capabilities.license)}</small>`;
-        return `<span class="inline-flex items-center gap-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400 font-medium">${label}${badge}</span>`;
+        return `<span class="inline-flex items-center gap-0.5 rounded-sm bg-emerald-50 dark:bg-emerald-900/20 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400 font-medium">${label}${badge}</span>`;
       }).join(`<span class="text-zinc-600 dark:text-zinc-400">${arrow}</span>`);
       const icon = sortKey === 'photo' ? '📷' : '🔊';
       return `<div class="flex items-center gap-1.5 flex-wrap"><span class="text-zinc-600 dark:text-zinc-300 text-[10px]">${icon}</span>${chips}</div>`;

@@ -125,7 +125,7 @@ const presetDesc = tr.privacy_presets.desc;
 -->
 <div
   id="onboarding-tour"
-  class="hidden fixed inset-0 z-[70]"
+  class="hidden fixed inset-0 z-70"
   data-seen-key="rastrum.onboarding.seen"
   data-seen-value="v1"
   data-step-label={onb.step_label}
@@ -186,7 +186,7 @@ const presetDesc = tr.privacy_presets.desc;
     role="dialog"
     aria-modal="true"
     aria-labelledby="onb-tooltip-title"
-    class="absolute w-[calc(100vw-2rem)] max-w-xs sm:max-w-sm bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-5 focus:outline-none"
+    class="absolute w-[calc(100vw-2rem)] max-w-xs sm:max-w-sm bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-5 focus:outline-hidden"
     tabindex="-1"
     style="left: 50%; top: 50%; transform: translate(-50%, -50%);"
   >
@@ -209,13 +209,13 @@ const presetDesc = tr.privacy_presets.desc;
         <button
           type="button"
           data-tour-locale="es"
-          class="px-1.5 py-1 rounded font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+          class="px-1.5 py-1 rounded-sm font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
         >ES</button>
         <span class="text-zinc-300 dark:text-zinc-700" aria-hidden="true">|</span>
         <button
           type="button"
           data-tour-locale="en"
-          class="px-1.5 py-1 rounded font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+          class="px-1.5 py-1 rounded-sm font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
         >EN</button>
         {indigenousOverlays.map(o => (
           <>
@@ -224,7 +224,7 @@ const presetDesc = tr.privacy_presets.desc;
               type="button"
               data-tour-locale={o.code}
               title={`${o.meta?.name_es ?? o.code} — ${o.meta?.review_status ?? ''}`}
-              class="px-1.5 py-1 rounded font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+              class="px-1.5 py-1 rounded-sm font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
             >{o.meta?.name_native ?? o.code.toUpperCase()}</button>
           </>
         ))}
@@ -242,7 +242,7 @@ const presetDesc = tr.privacy_presets.desc;
 
       <div
         id="onb-dots"
-        class="order-first flex w-full items-center justify-center gap-1.5 sm:order-none sm:w-auto"
+        class="order-first flex w-full items-center justify-center gap-1.5 sm:order-0 sm:w-auto"
         role="group"
         aria-label="Tour progress"
       >

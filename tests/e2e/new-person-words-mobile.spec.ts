@@ -61,6 +61,25 @@ test('after sending, the text holds whether or not the email carries a code', as
   await expect(page.locator('#sent-body')).toHaveText('Te enviamos un correo a ana@example.org. Abre el enlace en este mismo navegador o, si trae un código de 6 dígitos, escríbelo aquí. Debería llegar en unos 30 segundos; revisa tu spam si no aparece.');
 });
 
+test.describe('the email button and code field say what happens', () => {
+  for (const [path, button, field] of [
+    ['/es/ingresar/', 'Enviar correo de acceso', 'Código de 6 dígitos (si tu correo lo trae)'],
+    ['/en/sign-in/', 'Email me a sign-in link', '6-digit code (if your email has one)'],
+  ] as const) {
+    test(`${path}: labels, kept after a failed send`, async ({ page }) => {
+      await page.route(/\/auth\/v1\/otp/, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }));
+      await page.goto(path);
+      const btn = page.locator('#send-btn');
+      await expect(btn).toHaveText(button);
+      await page.locator('#email').fill('ana@example.org');
+      await btn.click();
+      await expect(page.locator('#email-err')).toBeVisible();
+      await expect(btn).toHaveText(button);
+      await expect(page.locator('label[for="code"]')).toHaveText(field);
+    });
+  }
+});
+
 test.describe('species page', () => {
   async function taxon(page: Page) {
     await page.route(/\/rest\/v1\/taxa\?/, (route) => route.fulfill({

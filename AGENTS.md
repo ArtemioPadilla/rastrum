@@ -175,6 +175,20 @@ docs/
   exceptional ignored errors only.
 - **Below-fold images use `loading="lazy"`.** The hero / first-paint image stays default-loaded for LCP; everything below the fold (doc screenshots, observation thumbnails, profile avatars in lists) gets `loading="lazy"`.
 - **Body copy minimum contrast = `text-zinc-600` / `dark:text-zinc-300` (4.5:1, WCAG AA).** `text-zinc-500` over white is ~3.2:1 and fails. So do `text-zinc-400` and any light-mode text in emerald, teal, sky, amber or yellow 500/600: use the 700 (800 on a tinted pill) with a `dark:text-*-400`. `dark:text-zinc-500` over `bg-zinc-900` is ~3.5:1 and also fails. Same applies to error states: any `text-red-(500|600|700)` must carry a `dark:text-red-400` (or `-300`) variant — `text-red-600` on `bg-zinc-900` is only 4.1:1. For brand emerald buttons with white text, use `bg-emerald-700` or darker (`bg-emerald-600` + white text is 3.76:1). Regression-guarded by `tests/unit/color-contrast-policy.test.ts` (PBI 3.1 / 3.1.2). For mechanical Tailwind class sweeps that change tokens used in JS (`classList.toggle('text-X', cond)`), see the `tailwind-sweep-classlist-trap` memory — single-token strings only.
+- **Tailwind 4, configured in CSS.** `src/styles/tailwind.css` is the whole
+  configuration (there is no JavaScript config file): sources, safelist (`@source
+  inline`), the dark variant and v3's palette. It and `postcss.config.mjs`
+  keep Tailwind 3's rendering where v4's defaults differ (hex palette, `hidden`
+  after other display utilities, `space-y-*`/`divide-*` on siblings, no
+  cascade layers, border, ring and placeholder colours);
+  `tests/unit/tailwind-v4.test.ts` guards them and fails if a Tailwind update
+  changes what a PostCSS fix matches. Each fix says when it can be removed.
+  A `leading-*` wins over every `text-*` size, also `md:text-lg`: give the
+  breakpoint its own `md:leading-*`. The `hidden` attribute wins over a
+  display class.
+  A component `<style>` that uses `@apply` starts with
+  `@reference "../styles/tailwind.css";`. Gradients take `/srgb`
+  (`bg-linear-to-b/srgb`) to blend as v3 did.
 
 ### Astro JSX gotcha — `Record<…>` is parsed as a tag
 Inline TypeScript casts like `(foo as Record<string, unknown>).bar` inside
@@ -331,10 +345,10 @@ reference links, account, and preferences.
 
 Per-section accent rail: Observe = emerald (brand), Explore = teal, Chat =
 sky, About/Docs = stone. The dynamic `railClass()` helper in `Header.astro`
-builds these class names at runtime, so they must be **SAFELISTED** in
-`tailwind.config.mjs`. Adding a new top-level section with its own accent
-colour requires extending that safelist or the classes will be purged in
-production builds.
+builds these class names at runtime, so they must be **SAFELISTED**: an
+`@source inline(...)` line in `src/styles/tailwind.css`. Adding a new
+top-level section with its own accent colour requires extending those lines
+or the classes will be missing from production builds.
 
 Full design rationale: `docs/superpowers/specs/2026-04-26-ux-revamp-design.md`.
 
@@ -411,9 +425,9 @@ Four load-bearing rules:
    as a regression.
 
 The `console` accent rail uses slate-500 (top header pill, sidebar active
-state). The classes are safelisted in `tailwind.config.mjs`; adding a
-new console-related accent class requires extending the safelist or
-production builds will purge it.
+state). The classes are safelisted (`@source inline(...)` in
+`src/styles/tailwind.css`); adding a new console-related accent class
+requires extending those lines or production builds will miss it.
 
 **Mobile chrome.** Below the `md` breakpoint the desktop sidebar is
 hidden and a hamburger button (`md:hidden`) in the header opens a

@@ -21,7 +21,7 @@ const lang = 'en';
     <div id="wrapped-cards" class="hidden snap-y snap-mandatory overflow-y-scroll h-screen">
 
       <!-- Card 1: Hero -->
-      <section class="snap-start flex flex-col items-center justify-center min-h-screen p-8 text-center bg-gradient-to-b from-emerald-950 to-zinc-950">
+      <section class="snap-start flex flex-col items-center justify-center min-h-screen p-8 text-center bg-linear-to-b/srgb from-emerald-950 to-zinc-950">
         <p class="text-emerald-400 text-sm font-semibold uppercase tracking-widest mb-2">Rastrum Wrapped</p>
         <h1 class="text-5xl font-extrabold mb-4">Your <span data-wrapped-year></span></h1>
         <p class="text-zinc-400 mb-8">A year of biodiversity, in numbers.</p>
@@ -45,7 +45,7 @@ const lang = 'en';
       </section>
 
       <!-- Card 3: Habitats -->
-      <section class="snap-start flex flex-col justify-center min-h-screen p-8 bg-gradient-to-b from-zinc-950 to-emerald-950">
+      <section class="snap-start flex flex-col justify-center min-h-screen p-8 bg-linear-to-b/srgb from-zinc-950 to-emerald-950">
         <h2 class="text-2xl font-bold mb-6">🌿 Habitats explored</h2>
         <div id="w-habitats" class="space-y-2"></div>
       </section>
@@ -73,7 +73,7 @@ const lang = 'en';
       </section>
 
       <!-- Card 6: Impact -->
-      <section class="snap-start flex flex-col justify-center min-h-screen p-8 bg-gradient-to-b from-zinc-950 to-emerald-950">
+      <section class="snap-start flex flex-col justify-center min-h-screen p-8 bg-linear-to-b/srgb from-zinc-950 to-emerald-950">
         <h2 class="text-2xl font-bold mb-6">🌍 Your impact</h2>
         <div class="space-y-4">
           <div class="rounded-xl bg-white/5 p-4">
@@ -176,7 +176,7 @@ const lang = 'en';
         li.className = 'flex items-center gap-3';
         li.innerHTML = `
           <span class="text-2xl font-bold text-emerald-400/50">${i + 1}</span>
-          ${sp.thumbnail_url ? `<img src="${escapeHtml(sp.thumbnail_url)}" class="w-10 h-10 rounded-lg object-cover flex-shrink-0" alt="" />` : '<div class="w-10 h-10 rounded-lg bg-white/10 flex-shrink-0"></div>'}
+          ${sp.thumbnail_url ? `<img src="${escapeHtml(sp.thumbnail_url)}" class="w-10 h-10 rounded-lg object-cover shrink-0" alt="" />` : '<div class="w-10 h-10 rounded-lg bg-white/10 shrink-0"></div>'}
           <div>
             <div class="font-semibold italic">${escapeHtml(sp.scientific_name ?? '')}</div>
             ${sp.common_name_en ? `<div class="text-xs text-zinc-400">${escapeHtml(sp.common_name_en)}</div>` : ''}

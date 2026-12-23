@@ -17,7 +17,7 @@ const tr = t(lang);
 >
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.features_intro}</p>
 
-  <div id="features-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="features-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -116,7 +116,7 @@ const tr = t(lang);
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2">
               <span class="font-medium text-sm text-zinc-900 dark:text-zinc-100">${escHtml(flag.name)}</span>
-              <code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 px-1.5 py-0.5">${escHtml(flag.key)}</code>
+              <code class="text-[10px] rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 px-1.5 py-0.5">${escHtml(flag.key)}</code>
             </div>
             <p class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${escHtml(flag.description ?? '')}</p>
           </div>
@@ -125,14 +125,14 @@ const tr = t(lang);
             <button
               data-flag-key="${escHtml(flag.key)}"
               data-flag-value="${flag.value}"
-              class="inline-flex items-center px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-xs text-zinc-600 dark:text-zinc-400 hover:border-zinc-500 dark:hover:border-zinc-500"
+              class="inline-flex items-center px-2.5 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-xs text-zinc-600 dark:text-zinc-400 hover:border-zinc-500 dark:hover:border-zinc-500"
             >${escHtml(flagLabels.labelToggle ?? '')}</button>
           </div>
         </div>`;
       }).join('');
       return `<div class="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
         <div class="bg-zinc-50 dark:bg-zinc-900/60 px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">
-          <h2 class="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300 capitalize">${escHtml(cat)}</h2>
+          <h2 class="text-xs font-semibold tracking-wide text-zinc-600 dark:text-zinc-300 capitalize">${escHtml(cat)}</h2>
         </div>
         <div class="divide-y divide-zinc-100 dark:divide-zinc-800">${rows}</div>
       </div>`;

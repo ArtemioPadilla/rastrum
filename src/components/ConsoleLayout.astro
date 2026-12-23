@@ -233,7 +233,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
               <ul class={ulCls} data-role={role}>
                 {tabsByRole[role].map(entry => {
                   const cls = [
-                    'flex items-center justify-between rounded px-2.5 py-1.5',
+                    'flex items-center justify-between rounded-sm px-2.5 py-1.5',
                     entry.isActive
                       ? 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium'
                       : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900',
@@ -253,7 +253,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
               </ul>
             );
           })}
-          <button type="button" data-console-more-open class="mt-4 w-full rounded px-2.5 py-1.5 text-left text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900">
+          <button type="button" data-console-more-open class="mt-4 w-full rounded-sm px-2.5 py-1.5 text-left text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900">
             {tr.console.more_pages} <span class="font-mono text-xs text-zinc-600 dark:text-zinc-300">?</span>
           </button>
         </aside>
@@ -316,7 +316,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
               <ul class={ulCls} data-role={role}>
                 {tabsByRole[role].map(entry => {
                   const cls = [
-                    'flex items-center justify-between rounded px-2.5 py-1.5',
+                    'flex items-center justify-between rounded-sm px-2.5 py-1.5',
                     entry.isActive
                       ? 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 font-medium'
                       : 'text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900',
@@ -336,7 +336,7 @@ const knownPills: Set<UserRole> | null = allRoles ?? null;
               </ul>
             );
           })}
-          <button type="button" data-console-more-open class="mt-4 w-full rounded px-2.5 py-1.5 text-left text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900">
+          <button type="button" data-console-more-open class="mt-4 w-full rounded-sm px-2.5 py-1.5 text-left text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900">
             {tr.console.more_pages} <span class="font-mono text-xs text-zinc-600 dark:text-zinc-300">?</span>
           </button>
         </nav>

@@ -74,8 +74,8 @@ the right. On mobile, a bottom bar with a center camera FAB replaces the
 header actions; a right-side drawer handles reference links and account
 settings. Each top-level section has a named accent colour (Observe = emerald,
 Explore = teal, Chat = sky, About/Docs = stone) rendered via a dynamic
-`railClass()` in `Header.astro` — those classes are safelisted in
-`tailwind.config.mjs`. New explore subroutes `/explore/{recent,watchlist,species}`
+`railClass()` in `Header.astro` — those classes are safelisted with
+`@source inline(...)` in `src/styles/tailwind.css`. New explore subroutes `/explore/{recent,watchlist,species}`
 are placeholder pages as of this sync; `/profile/watchlist` issues a 301 to
 `/explore/watchlist`.
 

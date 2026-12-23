@@ -121,11 +121,11 @@ const updated = isEs ? 'Actualizado' : 'Updated';
 
   {/* Legend */}
   <div class="not-prose flex flex-wrap gap-2 text-xs mb-6">
-    <span class="px-2 py-1 rounded border bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border-emerald-500/30">✓ {tStatus.done}</span>
-    <span class="px-2 py-1 rounded border bg-amber-500/15 text-amber-800 dark:text-amber-400 border-amber-500/30">~ {tStatus.in_progress}</span>
-    <span class="px-2 py-1 rounded border bg-zinc-200/50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-700">○ {tStatus.planned}</span>
-    <span class="px-2 py-1 rounded border bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30">! {tStatus.blocked}</span>
-    <span class="px-2 py-1 rounded border bg-stone-200/60 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700">‖ {tStatus.on_hold}</span>
+    <span class="px-2 py-1 rounded-sm border bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border-emerald-500/30">✓ {tStatus.done}</span>
+    <span class="px-2 py-1 rounded-sm border bg-amber-500/15 text-amber-800 dark:text-amber-400 border-amber-500/30">~ {tStatus.in_progress}</span>
+    <span class="px-2 py-1 rounded-sm border bg-zinc-200/50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-300 dark:border-zinc-700">○ {tStatus.planned}</span>
+    <span class="px-2 py-1 rounded-sm border bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30">! {tStatus.blocked}</span>
+    <span class="px-2 py-1 rounded-sm border bg-stone-200/60 dark:bg-stone-800 text-stone-700 dark:text-stone-300 border-stone-300 dark:border-stone-700">‖ {tStatus.on_hold}</span>
   </div>
 
   {phaseOrder.filter(p => byPhase[p]).map(phaseId => {
@@ -225,7 +225,7 @@ const updated = isEs ? 'Actualizado' : 'Updated';
   })}
 
   <p class="text-xs text-zinc-600 dark:text-zinc-300 mt-8">
-    {isEs ? 'Edita ' : 'Edit '}<code class="bg-zinc-100 dark:bg-zinc-800 px-1 rounded">docs/tasks.json</code>
+    {isEs ? 'Edita ' : 'Edit '}<code class="bg-zinc-100 dark:bg-zinc-800 px-1 rounded-sm">docs/tasks.json</code>
     {isEs ? ' para actualizar. La página se reconstruye en cada push.' : ' to update. The page rebuilds on every push.'}
   </p>
 </article>

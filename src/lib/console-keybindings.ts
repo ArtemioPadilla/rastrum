@@ -80,7 +80,7 @@ function resolveConsolePath(subPath: string): string {
 function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
   const overlay = document.createElement('div');
   overlay.id = 'console-kb-help';
-  overlay.className = 'fixed inset-0 z-[60] flex items-center justify-center bg-black/40';
+  overlay.className = 'fixed inset-0 z-60 flex items-center justify-center bg-black/40';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', labels['kb_help_title'] ?? 'Keyboard shortcuts');
@@ -107,7 +107,7 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
     row.className = 'flex items-center gap-3 text-sm';
 
     const dt = document.createElement('dt');
-    dt.className = 'font-mono text-xs bg-zinc-100 dark:bg-zinc-800 rounded px-1.5 py-0.5 text-zinc-700 dark:text-zinc-300 w-8 text-center';
+    dt.className = 'font-mono text-xs bg-zinc-100 dark:bg-zinc-800 rounded-sm px-1.5 py-0.5 text-zinc-700 dark:text-zinc-300 w-8 text-center';
     dt.textContent = `g ${b.key}`;
 
     const dd = document.createElement('dd');
@@ -139,7 +139,7 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
     const row = document.createElement('div');
     row.className = 'flex items-center gap-3 text-sm';
     const dt = document.createElement('dt');
-    dt.className = 'font-mono text-xs bg-zinc-100 dark:bg-zinc-800 rounded px-1.5 py-0.5 text-zinc-700 dark:text-zinc-300 w-8 text-center';
+    dt.className = 'font-mono text-xs bg-zinc-100 dark:bg-zinc-800 rounded-sm px-1.5 py-0.5 text-zinc-700 dark:text-zinc-300 w-8 text-center';
     dt.textContent = a.chord;
     const dd = document.createElement('dd');
     dd.className = 'text-zinc-600 dark:text-zinc-400';
@@ -153,7 +153,7 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
-  closeBtn.className = 'mt-2 w-full px-3 py-2 rounded bg-zinc-100 dark:bg-zinc-800 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700';
+  closeBtn.className = 'mt-2 w-full px-3 py-2 rounded-sm bg-zinc-100 dark:bg-zinc-800 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700';
   closeBtn.textContent = labels['kb_help_close'] ?? 'Close';
   closeBtn.addEventListener('click', closeHelp);
 

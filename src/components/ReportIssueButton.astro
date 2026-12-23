@@ -20,7 +20,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     title={tr.report.button_label}
     data-label={tr.report.button_label}
     data-label-with-errors={tr.report.button_label_with_errors}
-    class="relative w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-white text-emerald-700 ring-1 ring-emerald-600/20 hover:bg-emerald-50 hover:ring-emerald-600/40 dark:bg-zinc-900 dark:text-emerald-400 dark:ring-emerald-500/30 dark:hover:bg-zinc-800 dark:hover:ring-emerald-500/50 transition-all hover:scale-105 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+    class="relative w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-white text-emerald-700 ring-1 ring-emerald-600/20 hover:bg-emerald-50 hover:ring-emerald-600/40 dark:bg-zinc-900 dark:text-emerald-400 dark:ring-emerald-500/30 dark:hover:bg-zinc-800 dark:hover:ring-emerald-500/50 transition-all hover:scale-105 hover:shadow-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
   >
     <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <path stroke-linecap="round" stroke-linejoin="round"
@@ -63,7 +63,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         type="button"
         id="report-close-btn"
         aria-label={tr.report.cancel}
-        class="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 min-w-[44px] min-h-[44px] flex items-center justify-center"
+        class="p-1.5 rounded-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 min-w-[44px] min-h-[44px] flex items-center justify-center"
       >
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
       </button>
@@ -74,7 +74,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         <label for="report-type" class="block text-sm font-medium mb-1">{tr.report.type_label}</label>
         <select
           id="report-type"
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           <option value="bug">{tr.report.type_bug}</option>
           <option value="feature">{tr.report.type_feature}</option>
@@ -90,7 +90,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           id="report-title"
           maxlength="120"
           placeholder={tr.report.title_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         />
       </div>
       <!-- Description -->
@@ -100,7 +100,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           id="report-description"
           rows="4"
           placeholder={tr.report.description_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         ></textarea>
       </div>
       <!-- Bug-only: steps + expected (shown/hidden by JS) -->
@@ -111,7 +111,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             id="report-steps"
             rows="3"
             placeholder={tr.report.steps_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
           ></textarea>
         </div>
         <div>
@@ -120,7 +120,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             id="report-expected"
             rows="2"
             placeholder={tr.report.expected_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
           ></textarea>
         </div>
       </div>
@@ -137,7 +137,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             <p class="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wide mb-1">{tr.report.diagnostics_env}</p>
             <pre
               id="report-env-block"
-              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded p-2 whitespace-pre-wrap break-all max-h-28 overflow-auto"
+              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-sm p-2 whitespace-pre-wrap break-all max-h-28 overflow-auto"
             ></pre>
           </div>
           <!-- Console errors -->
@@ -145,7 +145,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             <p class="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wide mb-1">{tr.report.diagnostics_console}</p>
             <pre
               id="report-console-block"
-              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
+              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-sm p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
             ></pre>
           </div>
           <!-- Network errors -->
@@ -153,7 +153,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             <p class="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wide mb-1">{tr.report.diagnostics_network}</p>
             <pre
               id="report-network-block"
-              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
+              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-sm p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
             ></pre>
           </div>
         </div>
@@ -163,7 +163,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
       <button
         type="button"
         id="report-copy-btn"
-        class="min-h-[44px] px-3 py-2 rounded text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 transition-colors"
+        class="min-h-[44px] px-3 py-2 rounded-sm text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 transition-colors"
         title={tr.report.copy_diagnostics}
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -173,14 +173,14 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         <button
           type="button"
           id="report-cancel-btn"
-          class="min-h-[44px] px-4 py-2 rounded text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          class="min-h-[44px] px-4 py-2 rounded-sm text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
         >
           {tr.report.cancel}
         </button>
         <button
           type="button"
           id="report-submit-btn"
-          class="min-h-[44px] px-4 py-2 rounded text-sm font-semibold bg-emerald-700 hover:bg-emerald-800 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="min-h-[44px] px-4 py-2 rounded-sm text-sm font-semibold bg-emerald-700 hover:bg-emerald-800 text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           {tr.report.open_on_github}
         </button>

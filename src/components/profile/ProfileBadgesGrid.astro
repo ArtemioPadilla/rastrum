@@ -24,7 +24,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
   <header class="flex items-baseline justify-between mb-3">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">{heading}</h2>
     {ownerOnly && (
-      <span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded">
+      <span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-sm">
         {ownerPill}
       </span>
     )}
@@ -92,7 +92,7 @@ const ownerPill = (tr as unknown as { privacy?: { owner_only_badge?: string } })
         const name = isEs ? b.name_es : b.name_en;
         const desc = isEs ? b.description_es : b.description_en;
         return `<li class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3" title="${escAttr(desc)}">
-          <div class="text-xs uppercase tracking-wider mb-1 ${tierColor(b.tier)} inline-block px-1.5 py-0.5 rounded">${b.tier}</div>
+          <div class="text-xs uppercase tracking-wider mb-1 ${tierColor(b.tier)} inline-block px-1.5 py-0.5 rounded-sm">${b.tier}</div>
           <p class="text-sm font-medium text-zinc-900 dark:text-zinc-100">${escAttr(name)}</p>
           <p class="text-xs text-zinc-600 dark:text-zinc-300 capitalize">${escAttr(b.category)}</p>
         </li>`;

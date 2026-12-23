@@ -49,7 +49,7 @@ const scopeStateLabel     = tp.scope_state_label   ?? (lang === 'es' ? 'Estado' 
 >
   <header class="flex items-baseline justify-between mb-1">
     <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">{heading}</h2>
-    <span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded">
+    <span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-sm">
       {ownerOnly}
     </span>
   </header>
@@ -103,7 +103,7 @@ const scopeStateLabel     = tp.scope_state_label   ?? (lang === 'es' ? 'Estado' 
         >
           <div
             data-bar
-            class="h-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-700 dark:from-emerald-600 dark:to-emerald-400 transition-[width] duration-500"
+            class="h-full rounded-full bg-linear-to-r/srgb from-emerald-500 to-emerald-700 dark:from-emerald-600 dark:to-emerald-400 transition-[width] duration-500"
             style="width:0%"
           ></div>
         </div>
