@@ -39,7 +39,9 @@ their observations; everything else of theirs is removed.
    drain without asking for a fresh sign-in: it cannot delete anything more.
 7. The page signs out and clears the offline outbox and `rastrum.*` storage.
 
-The last admin is refused (`last_admin`) until someone else holds the role.
+The last admin is refused (`last_admin`) until someone else holds the role
+without an expiry date (an expiring grant stops on its own, so it does not
+count).
 Admins leaving at the same time take turns on an advisory lock
 (`lock_admin_roster`), so the second sees the first gone and is refused.
 Revoking the admin role (console, `revoke_role`) takes the same lock and

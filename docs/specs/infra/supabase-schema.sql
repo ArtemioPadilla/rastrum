@@ -7069,8 +7069,11 @@ END $$;
 REVOKE ALL ON FUNCTION public.lock_admin_roster() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.lock_admin_roster() TO service_role;
 
--- Whether an active admin other than p_user (and the former-member
--- account) exists.
+-- Whether a person other than p_user (and the former-member account) holds
+-- admin without an expiry. An expiring grant does not count: it stops on
+-- its own, so leaning on it would leave no admin when it does. The one rule
+-- for revoking the role, deleting the account and granting an expiring
+-- admin role.
 CREATE OR REPLACE FUNCTION public.other_admin_exists(p_user uuid)
 RETURNS boolean LANGUAGE plpgsql STABLE
 SET search_path = public, extensions, pg_temp
@@ -7079,13 +7082,13 @@ BEGIN
   RETURN EXISTS (
     SELECT 1 FROM public.user_roles ur
      WHERE ur.role = 'admin' AND ur.user_id <> p_user AND ur.user_id <> public.former_member_id()
-       AND ur.revoked_at IS NULL AND (ur.expires_at IS NULL OR ur.expires_at > now()));
+       AND ur.revoked_at IS NULL AND ur.expires_at IS NULL);
 END $$;
 REVOKE ALL ON FUNCTION public.other_admin_exists(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.other_admin_exists(uuid) TO service_role;
 
 -- role.revoke (admin Edge Function): revoke an active role, refusing the
--- last admin's ('last_admin'). True when a role was revoked. Service role
+-- last permanent admin's ('last_admin'). True when a role was revoked. Service role
 -- only.
 CREATE OR REPLACE FUNCTION public.revoke_role(p_user uuid, p_role text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
@@ -7121,10 +7124,7 @@ AS $$
 BEGIN
   IF p_role = 'admin' THEN
     PERFORM public.lock_admin_roster();
-    IF p_expires_at IS NOT NULL AND NOT EXISTS (
-      SELECT 1 FROM public.user_roles ur
-       WHERE ur.role = 'admin' AND ur.user_id <> p_user AND ur.user_id <> public.former_member_id()
-         AND ur.revoked_at IS NULL AND ur.expires_at IS NULL) THEN
+    IF p_expires_at IS NOT NULL AND NOT public.other_admin_exists(p_user) THEN
       RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
     END IF;
   END IF;

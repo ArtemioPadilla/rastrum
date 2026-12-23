@@ -181,3 +181,34 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- Test roster-7: with A permanent and B expiring, A is the last admin
+-- without an expiry: revoking A's role or deleting A's account is refused
+-- (when B expired there would be none); revoking B is allowed.
+BEGIN;
+SELECT pg_temp.roster_fixture();
+UPDATE public.user_roles SET expires_at = now() + interval '7 days'
+ WHERE user_id = 'a7000000-0000-4000-8000-000000000002' AND role = 'admin';
+DO $$
+DECLARE
+  a CONSTANT uuid := 'a7000000-0000-4000-8000-000000000001';
+  b CONSTANT uuid := 'a7000000-0000-4000-8000-000000000002';
+  refused boolean;
+BEGIN
+  refused := false;
+  BEGIN
+    PERFORM public.revoke_role(a, 'admin');
+  EXCEPTION WHEN raise_exception THEN refused := SQLERRM = 'last_admin';
+  END;
+  IF NOT refused THEN RAISE EXCEPTION 'FAIL [roster-7]: the last permanent admin''s role was revoked'; END IF;
+  refused := false;
+  BEGIN
+    PERFORM public.delete_account(a, 'delete');
+  EXCEPTION WHEN raise_exception THEN refused := SQLERRM = 'last_admin';
+  END;
+  IF NOT refused THEN RAISE EXCEPTION 'FAIL [roster-7]: the last permanent admin deleted their account'; END IF;
+  IF NOT public.revoke_role(b, 'admin') THEN
+    RAISE EXCEPTION 'FAIL [roster-7]: an expiring admin beside a permanent one was not revoked';
+  END IF;
+END $$;
+ROLLBACK;
