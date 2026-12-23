@@ -703,6 +703,8 @@
     "display_name": "Nombre visible",
     "display_name_placeholder": "Agrega el nombre que quieras que vean los demás",
     "display_name_hint": "Opcional. Sin él, los demás ven tu @usuario.",
+    "display_name_from_email": "Este nombre se tomó de tu correo cuando te registraste. Puedes conservarlo, cambiarlo o borrarlo.",
+    "display_name_from_email_dismiss": "Entendido",
     "bio": "Biografía",
     "bio_placeholder": "Unas palabras sobre ti (opcional)",
     "region_primary": "Región principal",

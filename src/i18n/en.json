@@ -703,6 +703,8 @@
     "display_name": "Display name",
     "display_name_placeholder": "Add the name you want others to see",
     "display_name_hint": "Optional. Without one, people see your @username.",
+    "display_name_from_email": "This name was taken from your email address when you signed up. You can keep it, change it or clear it.",
+    "display_name_from_email_dismiss": "Got it",
     "bio": "Bio",
     "bio_placeholder": "A few words about you (optional)",
     "region_primary": "Primary region",
