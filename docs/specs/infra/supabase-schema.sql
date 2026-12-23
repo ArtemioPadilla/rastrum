@@ -3381,6 +3381,8 @@ GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, s
 -- (own row included): the columns are to be revoked from client roles.
 -- At most 500 ids. The pages still apply each field's facet
 -- (can_see_facets).
+-- Some of these columns are added further down: body checks off around it.
+SET check_function_bodies = off;
 CREATE OR REPLACE FUNCTION public.member_profiles(p_ids uuid[])
 RETURNS TABLE (
   id                  uuid,
@@ -3429,6 +3431,7 @@ AS $$
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;
+RESET check_function_bodies;
 
 -- Console search by username or name, for staff only (an empty result for
 -- anyone else): the ids, which the console then reads as usual. At least 3
