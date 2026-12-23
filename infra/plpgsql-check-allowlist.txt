@@ -13,6 +13,5 @@ delete_vault_secret(uuid) | 42P01 | relation "vault.secrets" does not exist   # 
 read_vault_secret(uuid) | 42P01 | relation "vault.decrypted_secrets" does not exist   # expected: CI has no Supabase Vault
 upsert_vault_secret_by_name(text,text) | 42P01 | relation "vault.secrets" does not exist   # expected: CI has no Supabase Vault
 reconcile_webhook_deliveries() | 42P01 | relation "net._http_response" does not exist   # expected: CI has no pg_net (net schema)
-merge_user_accounts(uuid,uuid,uuid,text) | 42P01 | relation "public.comments" does not exist   # REAL: public.comments does not exist (observation_comments); schema owner
 auto_place_cell(geography) | 42883 | function h3_lat_lng_to_cell(point, integer) does not exist   # expected: CI has no h3 extension
 auto_place_geom_from_slug(text) | 42704 | type "h3index" does not exist   # expected: CI has no h3 extension
