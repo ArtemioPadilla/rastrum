@@ -4047,7 +4047,8 @@
     },
     "audit_empty": "Ninguna entrada de auditoría coincide con los filtros.",
     "more_pages": "Más páginas",
-    "kb_help_more": "Más páginas"
+    "kb_help_more": "Más páginas",
+    "expert_apps_close": "Cerrar"
   },
   "projects": {
     "title": "Proyectos",

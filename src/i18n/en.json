@@ -4047,7 +4047,8 @@
     },
     "audit_empty": "No audit entries match the current filters.",
     "more_pages": "More pages",
-    "kb_help_more": "More pages"
+    "kb_help_more": "More pages",
+    "expert_apps_close": "Close"
   },
   "projects": {
     "title": "Projects",
