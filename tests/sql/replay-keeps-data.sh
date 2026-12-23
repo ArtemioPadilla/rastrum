@@ -63,7 +63,8 @@ BEGIN
 END $$;
 
 INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
-  ('5e7a0000-0000-4000-8000-000000000001', 'Replayus testus', 'species', 'Animalia');
+  ('5e7a0000-0000-4000-8000-000000000001', 'Replayus testus', 'species', 'Animalia'),
+  ('5e7a0000-0000-4000-8000-000000000002', 'Replayus alter',  'species', 'Animalia');
 -- A named place around the points, so a deploy could attach one to them.
 INSERT INTO public.places (id, slug, name, place_type, source, geometry) VALUES
   ('5e7b0000-0000-4000-8000-000000000001', 'replay-place', 'Replay place', 'protected_area', 'conanp',
@@ -77,8 +78,16 @@ SELECT ('5e700000-0000-4000-8000-0000000001' || lpad(n::text, 2, '0'))::uuid,
        (ARRAY['none', '5km', 'full'])[n], (ARRAY['cultivated', 'captive', 'uncertain'])[n],
        'dead', 'egg', 'replay habitat', 'replay weather', 'replay notes', 'CC0', true, true, 3
   FROM generate_series(1, 3) n;
+-- Unidentified by their observer: one with a suggestion nobody has accepted,
+-- one with two.
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+  ('5e700000-0000-4000-8000-000000000104', '5e700000-0000-4000-8000-000000000001', '2026-02-03', 'SRID=4326;POINT(-99.2 19.0)', 'synced'),
+  ('5e700000-0000-4000-8000-000000000105', '5e700000-0000-4000-8000-000000000001', '2026-02-03', 'SRID=4326;POINT(-99.2 19.0)', 'synced');
 INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, source, confidence, is_primary) VALUES
-  ('5e700000-0000-4000-8000-000000000101', '5e7a0000-0000-4000-8000-000000000001', 'Replayus testus', 'human', 0.9, true);
+  ('5e700000-0000-4000-8000-000000000101', '5e7a0000-0000-4000-8000-000000000001', 'Replayus testus', 'human', 0.9, true),
+  ('5e700000-0000-4000-8000-000000000104', '5e7a0000-0000-4000-8000-000000000001', 'Replayus testus', 'human', 0.5, false),
+  ('5e700000-0000-4000-8000-000000000105', '5e7a0000-0000-4000-8000-000000000001', 'Replayus testus', 'human', 0.5, false),
+  ('5e700000-0000-4000-8000-000000000105', '5e7a0000-0000-4000-8000-000000000002', 'Replayus alter',  'human', 0.5, false);
 INSERT INTO public.media_files (observation_id, media_type, url, sort_order, is_primary, deleted_at) VALUES
   ('5e700000-0000-4000-8000-000000000101', 'photo', 'https://media.rastrum.org/observations/r/1.jpg', 2, false, NULL),
   ('5e700000-0000-4000-8000-000000000101', 'photo', 'https://media.rastrum.org/observations/r/2.jpg', 3, false, '2026-03-03');

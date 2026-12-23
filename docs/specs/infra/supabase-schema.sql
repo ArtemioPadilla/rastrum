@@ -165,6 +165,16 @@ DECLARE
   gen_username text;
   attempts int := 0;
 BEGIN
+  -- A sign-in rewrites the metadata. Whoever removed their name or photo
+  -- must not get it back: the name comes from the provider only at sign-up,
+  -- the photo only the first time a provider sends one.
+  IF TG_OP = 'UPDATE' THEN
+    picked_name := NULL;
+    IF COALESCE(OLD.raw_user_meta_data->>'avatar_url', OLD.raw_user_meta_data->>'picture') IS NOT NULL THEN
+      picked_avatar := NULL;
+    END IF;
+  END IF;
+
   -- Generate a unique <adjective>_<species>_<3digits> username
   -- Format matches users_username_check: ^[a-zA-Z0-9_]{3,30}$
   LOOP
@@ -201,9 +211,9 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- Also fire on raw_user_meta_data updates so existing users who re-auth
--- pick up an avatar they didn't have before. Same COALESCE guard so the
--- user's own custom avatar wins.
+-- Also fire on raw_user_meta_data updates so someone who links a provider
+-- later picks up the photo it sends. Their own photo wins, and one they
+-- removed stays removed (tests/sql/sign-in-keeps-profile.sql).
 DROP TRIGGER IF EXISTS on_auth_user_updated ON auth.users;
 CREATE TRIGGER on_auth_user_updated
   AFTER UPDATE OF raw_user_meta_data ON auth.users

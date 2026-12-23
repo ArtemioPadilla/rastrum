@@ -3,11 +3,9 @@
 -- M-Loc-1: Idempotent backfill — assign place_id to synced observations that
 -- have a location but no place_id yet.
 --
--- Only matches named places (place_type != 'h3_cell'). H3 fallback cells are
--- not created here; the assign_observation_place trigger handles those for
--- new/updated rows. Historical observations without a named place match will
--- remain NULL until the trigger fires on their next location UPDATE, or until
--- the protected-areas import adds a matching polygon.
+-- Uses observation_place_for(), the function behind the
+-- assign_observation_place trigger, so a row gets the place the trigger would
+-- give it, or none.
 --
 -- Safe to run multiple times (idempotent WHERE clause: place_id IS NULL).
 -- Run with: psql "$SUPABASE_DB_URL" -f scripts/backfill-place-id.sql
