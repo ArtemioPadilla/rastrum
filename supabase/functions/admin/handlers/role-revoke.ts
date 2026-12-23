@@ -31,8 +31,7 @@ export const roleRevokeHandler: ActionHandler<RoleRevokePayload> = {
     }
 
     // revoke_role takes the admin-roster lock and refuses the last admin, so
-    // a revoke and an account deletion (or the expiry job) at the same
-    // moment cannot leave none.
+    // a revoke and an account deletion at the same moment cannot leave none.
     const { error } = await admin.rpc('revoke_role', { p_user: payload.target_user_id, p_role: payload.role });
     if (error?.message === 'last_admin') {
       throw new HttpError(409, 'This is the last admin. Give another person the admin role first.');

@@ -7107,6 +7107,35 @@ END $$;
 REVOKE ALL ON FUNCTION public.revoke_role(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.revoke_role(uuid, text) TO service_role;
 
+-- role.grant (admin Edge Function): grant or extend a role in one step.
+-- An admin grant with an expiry is refused ('last_admin') unless another
+-- person holds admin with none: an expiring grant stops counting at
+-- expires_at by itself, so that is the moment the last admin would be lost.
+-- A first permanent grant, and an expiring grant while another permanent
+-- admin exists, go through. A re-grant clears revoked_at and keeps the
+-- original granted_at / granted_by. Service role only.
+CREATE OR REPLACE FUNCTION public.grant_role(p_user uuid, p_role text, p_expires_at timestamptz, p_granted_by uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF p_role = 'admin' THEN
+    PERFORM public.lock_admin_roster();
+    IF p_expires_at IS NOT NULL AND NOT EXISTS (
+      SELECT 1 FROM public.user_roles ur
+       WHERE ur.role = 'admin' AND ur.user_id <> p_user AND ur.user_id <> public.former_member_id()
+         AND ur.revoked_at IS NULL AND ur.expires_at IS NULL) THEN
+      RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by, expires_at)
+  VALUES (p_user, p_role::public.user_role, now(), p_granted_by, p_expires_at)
+  ON CONFLICT (user_id, role) DO UPDATE
+    SET expires_at = EXCLUDED.expires_at, revoked_at = NULL, auto_revoke_reason = NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.grant_role(uuid, text, timestamptz, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.grant_role(uuid, text, timestamptz, uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.auto_revoke_expired_roles()
 RETURNS int
 LANGUAGE plpgsql SECURITY DEFINER

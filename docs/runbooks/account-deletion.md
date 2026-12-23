@@ -44,8 +44,10 @@ Admins leaving at the same time take turns on an advisory lock
 (`lock_admin_roster`), so the second sees the first gone and is refused.
 Revoking the admin role (console, `revoke_role`) takes the same lock and
 refuses the last admin the same way (409, "give another person the admin
-role first"). An expiring grant needs neither: it stops counting at its
-`expires_at` by itself, and the expiry job only records that.
+role first"). An expiring grant stops counting at its `expires_at` by
+itself, and the expiry job only records that; so granting the role
+(`grant_role`, the same lock) refuses an admin grant with an expiry unless
+another person holds admin without one.
 
 **Whose objects.** A key goes to the queue only from the person's own folders,
 `avatars/<their id>/` and `observations/<their id or one of their
