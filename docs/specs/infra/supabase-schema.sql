@@ -22768,6 +22768,28 @@ $$;
 REVOKE ALL ON FUNCTION public.media_folder_kept(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.media_folder_kept(uuid) TO service_role;
 
+-- Whether anything still points at an object key (exact key, as
+-- media_url_key / media_storage_key read it): a media row's url or
+-- thumbnail_url, or an admin-set image (avatar, featured photo, institution
+-- logo, badge art). The account-deletion drain asks before deleting the old
+-- key of a moved photo. Service role only.
+CREATE OR REPLACE FUNCTION public.media_key_in_use(p_key text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT EXISTS (
+           SELECT 1 FROM public.media_files m
+            CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(u)
+            WHERE x.u IS NOT NULL
+              AND coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) = p_key)
+      OR EXISTS (SELECT 1 FROM public.users WHERE public.media_url_key(avatar_url) = p_key)
+      OR EXISTS (SELECT 1 FROM public.featured_observers WHERE public.media_url_key(custom_photo_url) = p_key)
+      OR EXISTS (SELECT 1 FROM public.institutions WHERE public.media_url_key(logo_url) = p_key)
+      OR EXISTS (SELECT 1 FROM public.badges WHERE public.media_url_key(art_url) = p_key);
+$$;
+REVOKE ALL ON FUNCTION public.media_key_in_use(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.media_key_in_use(text) TO service_role;
+
 -- Matching a deleted person in other people's records. Each pattern has
 -- whole-word boundaries for its kind, so a longer name or address that
 -- contains theirs is never taken for theirs:

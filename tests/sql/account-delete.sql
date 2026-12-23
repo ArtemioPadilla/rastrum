@@ -757,3 +757,22 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- media_key_in_use: exact keys, from media rows and admin-set images.
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+SELECT pg_temp.account_delete_fixture();
+DO $$
+DECLARE
+  a CONSTANT text := 'ad000000-0000-4000-8000-00000000000a';
+BEGIN
+  IF NOT public.media_key_in_use('observations/' || a || '/2.jpg')
+     OR public.media_key_in_use('observations/' || a || '/2.jp')
+     OR public.media_key_in_use('observations/' || a)
+     OR NOT public.media_key_in_use('avatars/' || a || '/me.jpg')
+     OR public.media_key_in_use('avatars/' || a || '/me.jpg.webp') THEN
+    RAISE EXCEPTION 'FAIL [inuse-1]: media_key_in_use must match exact keys from media rows and images';
+  END IF;
+END $$;
+ROLLBACK;
