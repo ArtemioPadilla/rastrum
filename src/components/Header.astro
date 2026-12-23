@@ -403,7 +403,11 @@ const docColumns = [
       // Without the profile the avatar falls back to the initials.
       if (profileError) console.warn('[rastrum] header profile failed to load');
       const name = names.get(userId) || profile?.username || '?';
-      const finalSrc = profile?.avatar_url || avatarImg.src || initialsAvatar(name);
+      // With the profile read, its photo or the initials of the name; the
+      // quick guess painted before it (or a cached one) is not kept.
+      const finalSrc = profile
+        ? (profile.avatar_url || initialsAvatar(name))
+        : (avatarImg.src || initialsAvatar(name));
       avatarImg.src = finalSrc;
       avatarImg.alt = name;
       // Apply KarmaFrame ring to the header avatar wrapper (size='sm' → static, no animation)
