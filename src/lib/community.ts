@@ -69,7 +69,9 @@ export async function loadCommunity(filters: CommunityFilters): Promise<{
   if (filters.experts)         q = q.eq('is_expert', true);
   if (filters.taxa.length > 0) q = q.contains('expert_taxa', filters.taxa);
 
-  q = q.order(sortColumn(filters.sort), { ascending: false, nullsFirst: false });
+  // Members with no value (no date for "Recent") come last; the id keeps
+  // pages stable among equal values.
+  q = q.order(sortColumn(filters.sort), { ascending: false, nullsFirst: false }).order('id', { ascending: true });
 
   const from = (filters.page - 1) * COMMUNITY_PAGE_SIZE;
   const to = from + COMMUNITY_PAGE_SIZE - 1;

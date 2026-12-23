@@ -1685,6 +1685,134 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- recompute_user_stats(): users.last_observation_at is the last day a
+-- signed-out visitor can see the member observed, only where their privacy
+-- settings show their observations; and a member whose last observation is
+-- gone is reset, not left with old counts and a centroid.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$ BEGIN IF current_user <> session_user THEN RAISE EXCEPTION 'ROLE GUARD: expected session user %, running as %', session_user, current_user; END IF; END $$;
+
+DO $$
+DECLARE
+  m   uuid := '77770000-0000-0000-0000-000000000001';  -- public observations
+  hid uuid := '77770000-0000-0000-0000-000000000002';  -- obs_list signed in
+  prv uuid := '77770000-0000-0000-0000-000000000003';  -- private profile
+  act uuid := '77770000-0000-0000-0000-000000000004';  -- activity feed private
+  gone uuid := '77770000-0000-0000-0000-000000000005'; -- deletes their last one
+  u   uuid;
+  r   record;
+  pt  geography := ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography;
+BEGIN
+  FOREACH u IN ARRAY ARRAY[m, hid, prv, act, gone] LOOP
+    INSERT INTO auth.users (id, email) VALUES (u, u || '@example.test') ON CONFLICT (id) DO NOTHING;
+    -- The default privacy matrix: profile and observation list public.
+    INSERT INTO public.users (id, username) VALUES (u, 'lastobs_' || right(u::text, 2)) ON CONFLICT (id) DO NOTHING;
+    -- Seen ten days ago, exact public point.
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+    VALUES (gen_random_uuid(), u, '2026-12-01 15:30:00+00', pt, 'synced', 'none');
+  END LOOP;
+  -- Later observations a visitor cannot see: hidden, and fully obscured.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level, hidden)
+  VALUES (gen_random_uuid(), m, '2026-12-10 09:00:00+00', pt, 'synced', 'none', true);
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+  VALUES (gen_random_uuid(), m, '2026-12-11 09:00:00+00', pt, 'synced', 'full');
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"obs_list":"signed_in"}' WHERE id = hid;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"profile":"private"}' WHERE id = prv;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"activity_feed":"private"}' WHERE id = act;
+
+  PERFORM public.recompute_user_stats();
+
+  SELECT last_observation_at INTO r FROM public.users WHERE id = m;
+  IF r.last_observation_at IS DISTINCT FROM '2026-12-01 00:00:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'FAIL [last-observation]: % is not the day of the last observation a visitor can see (hidden and fully obscured rows ignored)', r.last_observation_at;
+  END IF;
+  FOREACH u IN ARRAY ARRAY[hid, prv, act] LOOP
+    IF (SELECT last_observation_at FROM public.users WHERE id = u) IS NOT NULL THEN
+      RAISE EXCEPTION 'FAIL [last-observation privacy]: member % whose settings hide their observations or activity shows a date', u;
+    END IF;
+  END LOOP;
+  -- Nor through the views and the member card.
+  IF (SELECT last_observation_at FROM public.member_profiles(ARRAY[hid, prv, act]) WHERE last_observation_at IS NOT NULL LIMIT 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [last-observation privacy]: member_profiles shows a hidden date';
+  END IF;
+
+  -- Tightening a setting clears the date at once, not at the next nightly run.
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"obs_list":"private"}' WHERE id = m;
+  IF (SELECT last_observation_at FROM public.users WHERE id = m) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [last-observation privacy]: the date stayed after the observation list went private';
+  END IF;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"obs_list":"public"}' WHERE id = m;
+  PERFORM public.recompute_user_stats();
+  IF (SELECT last_observation_at FROM public.users WHERE id = m) IS NULL THEN
+    RAISE EXCEPTION 'FAIL [last-observation]: the date did not come back with the next run';
+  END IF;
+
+  -- The last observation deleted: counts, centroid and date reset.
+  SELECT observation_count, centroid_geog, last_observation_at INTO r FROM public.users WHERE id = gone;
+  IF r.observation_count <> 1 OR r.centroid_geog IS NULL OR r.last_observation_at IS NULL THEN
+    RAISE EXCEPTION 'FAIL [stats reset]: the fixture did not get its stats first (% / % / %)', r.observation_count, r.centroid_geog IS NULL, r.last_observation_at;
+  END IF;
+  DELETE FROM public.observations WHERE observer_id = gone;
+  PERFORM public.recompute_user_stats();
+  SELECT observation_count, species_count, obs_count_7d, obs_count_30d, centroid_geog, last_observation_at
+    INTO r FROM public.users WHERE id = gone;
+  IF r.observation_count <> 0 OR r.species_count <> 0 OR r.obs_count_7d <> 0 OR r.obs_count_30d <> 0
+     OR r.centroid_geog IS NOT NULL OR r.last_observation_at IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [stats reset]: a member with no observations kept counts %/%/%/%, a centroid or a date',
+      r.observation_count, r.species_count, r.obs_count_7d, r.obs_count_30d;
+  END IF;
+
+  -- A run with nothing to change writes no row.
+  IF public.recompute_user_stats() <> 0 THEN
+    RAISE EXCEPTION 'FAIL [stats]: a second run with nothing new rewrote members';
+  END IF;
+  RAISE NOTICE 'last-observation: visible day, privacy, reset and no-op run passed';
+END $$;
+
+-- The latest observation stops being visible: its day leaves the public date
+-- at once, not at the next nightly run. Hidden by a moderator, then the
+-- member deletes their own last one.
+DO $$
+DECLARE
+  w uuid := '77770000-0000-0000-0000-000000000006';
+  latest uuid := '77770000-0000-0000-0001-000000000006';
+  pt geography := ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (w, w || '@example.test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES (w, 'lastobs_06') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+  VALUES (gen_random_uuid(), w, '2026-12-01 15:30:00+00', pt, 'synced', 'none'),
+         (latest, w, '2026-12-20 15:30:00+00', pt, 'synced', 'none');
+  PERFORM public.recompute_user_stats();
+  IF (SELECT last_observation_at FROM public.users WHERE id = w) IS DISTINCT FROM '2026-12-20 00:00:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'FAIL [last-observation refresh]: fixture date wrong';
+  END IF;
+  UPDATE public.observations SET hidden = true WHERE id = latest;
+  IF (SELECT last_observation_at FROM public.users WHERE id = w) IS DISTINCT FROM '2026-12-01 00:00:00+00'::timestamptz THEN
+    RAISE EXCEPTION 'FAIL [last-observation refresh]: a hidden observation''s day stayed public (%)', (SELECT last_observation_at FROM public.users WHERE id = w);
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '77770000-0000-0000-0000-000000000006';
+DO $$
+BEGIN
+  DELETE FROM public.observations WHERE observer_id = '77770000-0000-0000-0000-000000000006';
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT last_observation_at FROM public.users WHERE id = '77770000-0000-0000-0000-000000000006') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [last-observation refresh]: the member deleted their observations and the date stayed';
+  END IF;
+  RAISE NOTICE 'last-observation: hidden and deleted observations leave the date at once';
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- ai_accuracy view + ai_accuracy_weekly snapshot (autonomy plan 2.7)
 -- service_role only: RLS on the table with NO policy, and both objects
 -- REVOKEd from anon/authenticated. There is deliberately no policy to cover.
