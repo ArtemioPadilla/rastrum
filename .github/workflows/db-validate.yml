@@ -663,10 +663,17 @@ jobs:
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/account-delete.sql
 
+      - name: Run admin-roster suite
+        # revoke_role refuses the last admin and takes the roster lock;
+        # expired grants stop counting by themselves. Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/admin-roster.sql
+
       - name: Account deletion, two admins at once
-        # Two connections: two admins deleting their accounts together leave
-        # one admin (the second is refused). Commits a fixture to this
-        # ephemeral database and removes it after.
+        # Two connections: an admin deleting their account while the other
+        # deletes theirs, or while the other's role is revoked, leaves one
+        # admin (the second is refused). Commits a fixture to this ephemeral
+        # database and removes it after.
         run: bash tests/sql/account-delete-admins.sh "$DATABASE_URL"
 
       - name: Run consensus regression suite
