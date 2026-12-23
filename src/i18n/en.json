@@ -1570,7 +1570,11 @@
     "gbif_include_multimedia": "Include multimedia extension (image URLs)",
     "gbif_download": "Download DwC-A ZIP",
     "gbif_empty": "No observation can go in this archive: it holds only what the site shows the public, so nothing from a private profile, nothing hidden and no fully withheld location. The CSV above has all of yours.",
-    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI."
+    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI.",
+    "error_sign_in": "Your session has ended. Sign in again, then download.",
+    "error_bad_filter": "Check the dates and the bounding box (west,south,east,north), then try again.",
+    "error_offline": "No connection. Check your internet and try again.",
+    "error_other": "We couldn't make the file. Try again in a moment."
   },
   "vision": {
     "title": "Our Vision",

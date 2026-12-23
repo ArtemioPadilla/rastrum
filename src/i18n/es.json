@@ -1570,7 +1570,11 @@
     "gbif_include_multimedia": "Incluir extensión multimedia (URLs de imágenes)",
     "gbif_download": "Descargar ZIP DwC-A",
     "gbif_empty": "Ninguna observación puede ir en este archivo: solo contiene lo que el sitio muestra al público, así que nada de un perfil privado, nada oculto y ninguna ubicación retenida por completo. El CSV de arriba tiene todas las tuyas.",
-    "gbif_footer": "El archivo contiene lo que el sitio muestra al público: especies protegidas en su punto generalizado y personas por su nombre de usuario. Sube el ZIP a tu instancia GBIF IPT para asignar un DOI."
+    "gbif_footer": "El archivo contiene lo que el sitio muestra al público: especies protegidas en su punto generalizado y personas por su nombre de usuario. Sube el ZIP a tu instancia GBIF IPT para asignar un DOI.",
+    "error_sign_in": "Tu sesión terminó. Vuelve a iniciar sesión y descarga de nuevo.",
+    "error_bad_filter": "Revisa las fechas y el recuadro (oeste,sur,este,norte) y vuelve a intentarlo.",
+    "error_offline": "Sin conexión. Revisa tu internet y vuelve a intentarlo.",
+    "error_other": "No pudimos generar el archivo. Inténtalo de nuevo en un momento."
   },
   "vision": {
     "title": "Nuestra Visión",

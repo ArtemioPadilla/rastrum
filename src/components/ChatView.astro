@@ -89,7 +89,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         {tr.chat.consent_open_settings}
       </a>
     </div>
-    <p id="chat-dl-progress" class="hidden mt-3 text-xs text-zinc-700 dark:text-zinc-300 font-mono"></p>
+    <p id="chat-dl-progress" class="hidden mt-3 text-xs text-zinc-700 dark:text-zinc-300 font-mono" data-failure-text={JSON.stringify({ cancelled: tr.common.download_cancelled, no_webgpu: tr.common.download_no_webgpu, no_storage: tr.common.download_no_storage, unavailable: tr.common.download_unavailable, other: tr.common.action_error })}></p>
   </div>
 
   <!-- Scrollable message list -->
@@ -100,6 +100,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 </div>
 <script>
   import { errorMessage } from '../lib/error-message';
+  import { downloadFailureText, type DownloadFailureText } from '../lib/load-error';
   import {
     detectLocaleFromDoc,
     CHAT_SYSTEM_PROMPT,
@@ -211,6 +212,11 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   const downloadBtn     = document.getElementById('chat-download-btn') as HTMLButtonElement | null;
   const downloadLabel   = downloadBtn?.querySelector('[data-cdl]') as HTMLElement | null;
   const dlProgress      = document.getElementById('chat-dl-progress');
+  function dlFailed(err: unknown): string {
+    let text: DownloadFailureText = {};
+    try { text = JSON.parse(dlProgress?.dataset.failureText ?? '{}'); } catch { /* keep empty */ }
+    return downloadFailureText('chat model download', err, text);
+  }
   const historyEl       = document.getElementById('chat-history');
   const emptyState      = document.getElementById('chat-empty');
   const formEl          = document.getElementById('chat-form') as HTMLFormElement | null;
@@ -831,7 +837,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = errorMessage(err);
+      if (dlProgress) dlProgress.textContent = dlFailed(err);
     } finally {
       downloadBtn.disabled = false;
       downloadLabel.textContent = DL_DEFAULT;
@@ -857,7 +863,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = errorMessage(err);
+      if (dlProgress) dlProgress.textContent = dlFailed(err);
     } finally {
       gemmaDownloadBtn.disabled = false;
     }
