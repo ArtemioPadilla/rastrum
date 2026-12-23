@@ -51,7 +51,9 @@ jobs:
               echo "## $heading"
               echo ""
               echo '```'
-              psql "$SUPABASE_DB_URL" -At -c "$sql" 2>&1 || echo "QUERY FAILED"
+              # The summary is public: on an error psql prints the SQLSTATE
+              # only, never a message, detail or the statement.
+              psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -At -c "$sql" 2>&1 || echo "QUERY FAILED"
               echo '```'
               echo ""
             } >> "$REPORT"
@@ -83,7 +85,7 @@ jobs:
 
           # Failure detection: anything that should have a row but doesn't,
           # or webhook deliveries stuck pending.
-          STUCK=$(psql "$SUPABASE_DB_URL" -At -c "SELECT count(*) FROM public.admin_webhook_deliveries WHERE status_code IS NULL AND attempted_at < now() - interval '5 minutes';")
+          STUCK=$(psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -At -c "SELECT count(*) FROM public.admin_webhook_deliveries WHERE status_code IS NULL AND attempted_at < now() - interval '5 minutes';")
           if [ "$STUCK" -gt 0 ]; then
             echo "" >> "$REPORT"
             echo "## ⚠️ Failure detected" >> "$REPORT"

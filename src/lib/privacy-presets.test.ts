@@ -6,8 +6,12 @@ import {
   FACET_KEYS,
   normalizeMatrix,
   nuclearPrivateMatrix,
+  classifySavedPrivacy,
+  tourSelectedPreset,
+  tourSaveOnNext,
   PRESETS,
   type PrivacyMatrix,
+  bannerOffersDefaults,
 } from './privacy-presets';
 
 describe('privacy presets', () => {
@@ -61,13 +65,19 @@ describe('privacy presets', () => {
     expect(m.goals).toBe('private');
   });
 
-  it('applyPreset(private_observer) is signed_in profile with everything else private', () => {
+  it('applyPreset(private_observer) makes the profile private (approved followers only) and every facet private', () => {
     const m = applyPreset('private_observer');
-    expect(m.profile).toBe('signed_in');
-    for (const key of FACET_KEYS) {
-      if (key === 'profile') continue;
-      expect(m[key]).toBe('private');
-    }
+    expect(m.profile).toBe('private');
+    for (const key of FACET_KEYS) expect(m[key]).toBe('private');
+  });
+
+  it('a matrix saved under the old private preset (profile signed_in) now reads as custom, not as a preset nobody chose', () => {
+    const old = { ...applyPreset('private_observer'), profile: 'signed_in' as const };
+    expect(detectPreset(old)).toBe('custom');
+  });
+
+  it('the default stays Researcher', () => {
+    expect(detectPreset(DEFAULT_MATRIX)).toBe('researcher');
   });
 
   it('applyPreset returns a fresh object each call (no aliasing)', () => {
@@ -146,12 +156,74 @@ describe('normalizeMatrix', () => {
 });
 
 describe('nuclearPrivateMatrix', () => {
-  it('mirrors private_observer (profile signed_in, rest private)', () => {
+  it('mirrors private_observer: everything private, the profile included', () => {
     const m: PrivacyMatrix = nuclearPrivateMatrix();
-    expect(m.profile).toBe('signed_in');
-    for (const key of FACET_KEYS) {
-      if (key === 'profile') continue;
-      expect(m[key]).toBe('private');
-    }
+    expect(m).toEqual(applyPreset('private_observer'));
+    for (const key of FACET_KEYS) expect(m[key]).toBe('private');
+  });
+});
+
+describe('one source for the preset matrices', () => {
+  it('no other file in src/ spells out a preset matrix', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const files: string[] = [];
+    const walk = (d: string) => {
+      for (const f of readdirSync(d)) {
+        const p = join(d, f);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.(ts|astro|mjs|js)$/.test(f) && !/\.test\.ts$/.test(f)) files.push(p);
+      }
+    };
+    walk('src');
+    // A matrix literal: a facet key with a level, for keys no other object uses.
+    const matrixLiteral = /\bpokedex\s*:\s*['"](public|signed_in|private)['"]/;
+    const offenders = files.filter((f) => !f.endsWith('privacy-presets.ts') && matrixLiteral.test(readFileSync(f, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('what the welcome tour reads and writes', () => {
+  it('classifies what an account has saved', () => {
+    expect(classifySavedPrivacy(null)).toEqual({ state: 'default' });
+    expect(classifySavedPrivacy(DEFAULT_MATRIX)).toEqual({ state: 'default' });
+    expect(classifySavedPrivacy(applyPreset('private_observer'))).toEqual({ state: 'preset', preset: 'private_observer' });
+    expect(classifySavedPrivacy(applyPreset('open_scientist'))).toEqual({ state: 'preset', preset: 'open_scientist' });
+    expect(classifySavedPrivacy({ ...DEFAULT_MATRIX, bio: 'private' })).toEqual({ state: 'custom' });
+  });
+
+  it('selects the pick, else what the account has, else nothing', () => {
+    expect(tourSelectedPreset({ state: 'default' }, null)).toBe('researcher');
+    expect(tourSelectedPreset({ state: 'preset', preset: 'private_observer' }, null)).toBe('private_observer');
+    expect(tourSelectedPreset({ state: 'custom' }, null)).toBeNull();
+    expect(tourSelectedPreset({ state: 'unreadable' }, null)).toBeNull();
+    expect(tourSelectedPreset(null, null)).toBeNull();
+    expect(tourSelectedPreset({ state: 'custom' }, 'open_scientist')).toBe('open_scientist');
+  });
+
+  it('Next never writes over a matrix the person set, nor one it could not read', () => {
+    expect(tourSaveOnNext({ state: 'preset', preset: 'private_observer' }, null)).toBeNull();
+    expect(tourSaveOnNext({ state: 'custom' }, null)).toBeNull();
+    expect(tourSaveOnNext({ state: 'unreadable' }, null)).toBeNull();
+    expect(tourSaveOnNext(null, null)).toBeNull();
+  });
+
+  it('Next gives a new account the recommendation, and adds nothing to a pick already saved', () => {
+    expect(tourSaveOnNext({ state: 'default' }, null)).toBe('researcher');
+    expect(tourSaveOnNext({ state: 'default' }, 'private_observer')).toBeNull();
+  });
+});
+
+describe('the intro banner\'s one-tap defaults', () => {
+  it('is offered only to an account still on the untouched default', () => {
+    expect(bannerOffersDefaults({ profile_privacy: null, profile_public: true })).toBe(true);
+    expect(bannerOffersDefaults({ profile_privacy: { ...DEFAULT_MATRIX }, profile_public: true })).toBe(true);
+  });
+
+  it('is not offered to someone who chose, or whose settings could not be read', () => {
+    expect(bannerOffersDefaults({ profile_privacy: { ...PRESETS.private_observer }, profile_public: false })).toBe(false);
+    expect(bannerOffersDefaults({ profile_privacy: { ...DEFAULT_MATRIX, profile: 'signed_in' }, profile_public: true })).toBe(false);
+    expect(bannerOffersDefaults({ profile_privacy: null, profile_public: false })).toBe(false);
+    expect(bannerOffersDefaults(null)).toBe(false);
   });
 });

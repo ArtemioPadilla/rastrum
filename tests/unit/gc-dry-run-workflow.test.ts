@@ -45,7 +45,9 @@ describe('gc-orphan-media dry run workflow', () => {
   });
 
   it('labels every phase the function can abort, so no abort prints blank', () => {
-    const src = readFileSync(join(__dirname, '../../supabase/functions/gc-orphan-media/index.ts'), 'utf8');
+    // The prefixes live in the function and in the R2 helpers it shares.
+    const src = ['gc-orphan-media/index.ts', '_shared/r2-objects.ts']
+      .map((f) => readFileSync(join(__dirname, '../../supabase/functions', f), 'utf8')).join('\n');
     const prefixes = [...src.matchAll(/export const (?:PREFIXES|TRASH_PREFIX) = ([^;]+);/g)]
       .flatMap((m) => [...m[1].matchAll(/'([a-z]+\/)'/g)].map((x) => x[1]));
     expect(prefixes.sort()).toEqual(['avatars/', 'observations/', 'trash/']);

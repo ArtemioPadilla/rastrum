@@ -200,19 +200,32 @@ CREATE POLICY "Self update" ON public.users FOR UPDATE USING (auth.uid() = id);
 
 Google and GitHub OAuth pre-populate `auth.users.raw_user_meta_data`
 with the user's profile picture and name. The `handle_new_user()`
-trigger lifts those into `public.users` on every insert and on every
-update of `raw_user_meta_data`, so signed-in users see their picture
-in the header without uploading anything:
+trigger lifts those into `public.users` when the account is created, and
+looks at them again on every update of `raw_user_meta_data` (what a
+sign-in does), so signed-in users see their picture in the header
+without uploading anything:
 
 | OAuth provider | `raw_user_meta_data` keys read |
 |---|---|
 | Google      | `picture` (preferred), `avatar_url`, `full_name`, `name` |
 | GitHub      | `avatar_url`, `name`, `user_name`, `full_name` |
-| Magic link / OTP | none — falls through to email-prefix as `display_name`, NULL avatar (UI shows initials) |
+| Magic link / OTP | none: `display_name` and `avatar_url` stay NULL; the UI shows the random `@username` and initials |
 
-Two important guards in the trigger:
-- `ON CONFLICT (id) DO UPDATE … COALESCE(public.users.avatar_url, EXCLUDED.avatar_url)` so a user who later uploads their own avatar is not overwritten on next OAuth re-link.
-- A one-shot backfill `UPDATE` runs at schema apply time so existing users (signed up before the trigger landed) get their picture pulled in retroactively without re-auth.
+The name is never taken from the email. Usernames are random so that
+other members see no part of anyone's email; the profile edit form
+invites the person to add a name instead, with nothing filled in.
+
+What the trigger writes:
+- **At sign-up**, the provider's photo and name, if it sends them.
+- **On a metadata update**, never a name, and a photo only the first time
+  a provider sends one (someone who links Google later gets its picture).
+  `ON CONFLICT (id) DO UPDATE … COALESCE(public.users.avatar_url, EXCLUDED.avatar_url)`
+  keeps a photo the person uploaded. A name or photo they removed stays
+  removed (`tests/sql/sign-in-keeps-profile.sql`).
+
+Nothing copies these values at schema apply time: the file runs again on
+every deploy, and a deploy must not undo what a person chose
+(`tests/sql/replay-keeps-data.sh`).
 
 See `docs/specs/infra/supabase-schema.sql` for the trigger body.
 

@@ -7,6 +7,7 @@ const { lang } = Astro.props;
 const isEs = lang === 'es';
 const nom059 = (t(lang).nom059_lists as Record<string, { long: string }>)[nom059ListInForce().id];
 const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
+const deleteHref = getLocalizedPath(lang, routes.profileSettingsData[lang] + '/') + '#delete-account';
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-3xl">
@@ -186,11 +187,6 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
         <td>{isEs ? 'Tu IP y el modelo' : 'Your IP and the model'}</td>
       </tr>
       <tr>
-        <td>goQR.me (api.qrserver.com)</td>
-        <td>{isEs ? 'Al generar el código QR de un punto de observación (PIT)' : 'When making the QR code of an observation point (PIT)'}</td>
-        <td>{isEs ? 'Tu IP y el enlace del punto' : 'Your IP and the point\'s link'}</td>
-      </tr>
-      <tr>
         <td>Google, GitHub</td>
         <td>{isEs ? 'Solo si eliges iniciar sesión con ellos' : 'Only if you choose to sign in with them'}</td>
         <td>{isEs ? 'Que inicias sesión en Rastrum' : 'That you are signing in to Rastrum'}</td>
@@ -245,9 +241,11 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
 
   <h2 id="delete">{isEs ? 'Eliminar tus datos' : 'Deleting your data'}</h2>
   <p>{isEs ? 'Puedes eliminar tú mismo cualquier observación o foto tuya: abre la observación y ve a "Gestiona tu observación".' : 'You can delete any observation or photo of yours: open the observation and go to "Manage your observation".'}</p>
-  <p>{isEs ? 'Todavía no hay un botón para eliminar la cuenta completa; se hace a mano, a petición tuya:' : 'There is no button to delete a whole account yet; it is done by hand, when you ask:'}</p>
+  <p>{isEs ? 'Para eliminar tu cuenta completa, ve a ' : 'To delete your whole account, go to '}<a href={deleteHref}>{isEs ? 'Ajustes → Datos → Eliminar mi cuenta' : 'Settings → Data → Delete my account'}</a>{isEs ? '. Eliges si tus observaciones se eliminan o se quedan sin tu nombre, y escribes tu nombre de usuario para confirmar. No se puede deshacer.' : '. You choose whether your observations are deleted or kept without your name, and type your username to confirm. It cannot be undone.'}</p>
+  <p>{isEs ? 'Lo que se queda: las observaciones que decidas conservar, como “exmiembro”; y los registros de moderación y administración (por ejemplo, un reporte o una decisión sobre una observación), sin tu nombre.' : 'What stays: the observations you choose to keep, under “former member”; and moderation and admin records (a report, or a decision about an observation, for example), without your name.'}</p>
+  <p>{isEs ? 'Si ya no puedes iniciar sesión, se hace a mano, a petición tuya:' : 'If you can no longer sign in, it is done by hand, when you ask:'}</p>
   <ol>
-    <li>{isEs ? 'Si quieres conservar tus datos, descárgalos primero en ' : 'If you want to keep your data, download it first at '}<a href={exportHref}>{isEs ? 'Exportar' : 'Export'}</a>{isEs ? ' (Darwin Core, en CSV o ZIP). Las fotos no van incluidas.' : ' (Darwin Core, as CSV or ZIP). Photos are not included.'}</li>
+    <li>{isEs ? 'Si quieres conservar tus datos y aún tienes acceso, descárgalos primero en ' : 'If you want to keep your data and still have access, download it first at '}<a href={exportHref}>{isEs ? 'Exportar' : 'Export'}</a>{isEs ? ' (Darwin Core, en CSV o ZIP). Las fotos no van incluidas.' : ' (Darwin Core, as CSV or ZIP). Photos are not included.'}</li>
     <li><a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'Abre un issue en GitHub' : 'Open an issue on GitHub'}</a>{isEs ? ' con tu nombre de usuario de Rastrum y nada más: los issues son públicos, así que no escribas tu correo ni otros datos personales.' : ' with your Rastrum username and nothing else: issues are public, so do not write your email or other personal details.'}</li>
     <li>{isEs ? 'Di si quieres que tus observaciones se eliminen o que se queden sin tu nombre. Antes de borrar comprobamos que la cuenta es tuya.' : 'Say whether you want your observations deleted or kept without your name. Before deleting we check that the account is yours.'}</li>
   </ol>

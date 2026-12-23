@@ -51,7 +51,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           set -euo pipefail
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -At > "$RUNNER_TEMP/history.json" <<'SQL'
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 -X -At > "$RUNNER_TEMP/history.json" <<'SQL'
           SELECT coalesce(json_agg(json_build_object(
                    'status', status, 'sample_hash', sample_hash, 'n', n, 'top1_species', top1_species)), '[]')
             FROM public.plantnet_benchmark_runs
@@ -80,7 +80,7 @@ jobs:
             echo "::error::the benchmark wrote no row; nothing to store"
             exit 1
           fi
-          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -X -q -v doc="$(cat "$RUNNER_TEMP/row.json")" <<'SQL'
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 -X -q -v doc="$(cat "$RUNNER_TEMP/row.json")" <<'SQL'
           INSERT INTO public.plantnet_benchmark_runs (
             status, reason, chunk, sample_hash, quota_remaining, n, unavailable, errors,
             top1_species, top1_genus, top5_species, no_answer, median_conf_right, median_conf_wrong,

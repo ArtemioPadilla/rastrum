@@ -75,7 +75,6 @@
 | `docsSurprises` | /en/docs/surprises | /es/docs/sorpresas | anon | R | — | never |  |
 | `explore` | /en/explore | /es/explorar | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `exploreMap` | /en/explore/map | /es/explorar/mapa | anon | R | — | 2026-05-16 | #1113 |
-| `explorePits` | /en/explore/pits | /es/explorar/pits | anon | R | — | 2026-05-17 |  |
 | `explorePlaces` | /en/explore/places | /es/explorar/lugares | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |
 | `explorePlacesCompare` | /en/explore/places/compare | /es/explorar/lugares/comparar | anon | R | — | never |  |
 | `exploreRecent` | /en/explore/recent | /es/explorar/recientes | anon | R | journey-guest-browse.spec.ts | 2026-05-16 |  |

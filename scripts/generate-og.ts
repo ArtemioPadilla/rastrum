@@ -109,8 +109,8 @@ const PAGES: PageSpec[] = [
   {
     slug: 'docs-contribute',
     cards: {
-      en: { kind: 'static', title: 'Contribute',                    subtitle: 'Open source under AGPL-3.0. Join the team.',                             accent: 'stone' },
-      es: { kind: 'static', title: 'Contribuye',                    subtitle: 'Código abierto bajo AGPL-3.0. Únete al equipo.',                         accent: 'stone' },
+      en: { kind: 'static', title: 'Contribute',                    subtitle: 'Open source under MIT. Join the team.',                             accent: 'stone' },
+      es: { kind: 'static', title: 'Contribuye',                    subtitle: 'Código abierto con licencia MIT. Únete al equipo.',                         accent: 'stone' },
     },
   },
   {

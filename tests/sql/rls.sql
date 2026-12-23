@@ -6301,3 +6301,48 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- The former-member account (account deletion, anonymous mode) is public
+-- with every other facet closed, so the private-profile rule never hides the
+-- observations kept under it, and it stays out of lists.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+BEGIN
+  IF (SELECT profile_privacy ->> 'profile' FROM public.users WHERE id = public.former_member_id()) IS DISTINCT FROM 'public' THEN
+    RAISE EXCEPTION 'FAIL [former-member]: the former-member profile is not public';
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a9000000-0000-0000-0000-0000000000d1', public.former_member_id(), now(), 'SRID=4326;POINT(-99.1 19.1)', 'synced', 'none');
+END $$;
+
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a9000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [former-member]: signed out cannot read an observation kept under the former member';
+  END IF;
+  IF public.former_member_id() IN (SELECT public.profiles_closed_to(NULL)) THEN
+    RAISE EXCEPTION 'FAIL [former-member]: the former member is closed by the private-profile rule';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = public.former_member_id()) THEN
+    RAISE EXCEPTION 'FAIL [former-member]: the former member is listed in community_observers';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a9000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [former-member]: a signed-in reader cannot read an observation kept under the former member';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;

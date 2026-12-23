@@ -19,7 +19,6 @@
  *
  * Future work — see docs/specs/modules/09-camera-trap.md:
  *   - bbox-aware species ID (crop to detection then run cascade on crop)
- *   - distilled SpeciesNet for on-device animal classification
  *   - server-side fallback via PUBLIC_MEGADETECTOR_ENDPOINT (already
  *     wired in v1.0.x; keep as a switchable path).
  */

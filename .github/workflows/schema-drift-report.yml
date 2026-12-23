@@ -92,7 +92,7 @@ jobs:
             echo "::error::SUPABASE_DB_URL secret is not set; production cannot be compared."
             exit 1
           fi
-          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-default-acl.sql \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-default-acl.sql \
             > "$RUNNER_TEMP/default-acl.sql"
           bash scripts/schema-drift-default-acl.sh "$RUNNER_TEMP/default-acl.sql"
 
@@ -131,7 +131,7 @@ jobs:
             echo "::error::SUPABASE_DB_URL secret is not set; production cannot be compared."
             exit 1
           fi
-          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql \
             > "$RUNNER_TEMP/fp-prod.txt"
           echo "objects: $(wc -l < "$RUNNER_TEMP/fp-prod.txt")"
 
@@ -150,7 +150,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           set -euo pipefail
-          psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -v targets="$(cat "$RUNNER_TEMP/targets.json")" \
+          psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -X -At -v ON_ERROR_STOP=1 -v targets="$(cat "$RUNNER_TEMP/targets.json")" \
             -f scripts/sql/schema-drift-explain.sql > "$RUNNER_TEMP/explain.partial"
           mv "$RUNNER_TEMP/explain.partial" "$RUNNER_TEMP/explain.txt"
           echo "facts: $(wc -l < "$RUNNER_TEMP/explain.txt")"
@@ -171,7 +171,7 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
           set -euo pipefail
-          open=$(psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-usage-check.sql)
+          open=$(psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-usage-check.sql)
           if [ -n "$open" ]; then
             echo "::error::schemas open to anon/authenticated that should be private:"
             printf '%s\n' "$open" | sed 's/^/::error::  /'

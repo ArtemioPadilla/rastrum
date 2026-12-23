@@ -55,7 +55,7 @@ describe('every seed reaches production', () => {
     const body = stepBody(apply, 'Apply seeds');
     expect(body).toContain("if: steps.changes.outputs.seed == 'true'");
     expect(body).toContain('for s in $(bash scripts/check-seed.sh --names); do');
-    expect(body).toMatch(/psql "\$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -q -f "\$\(bash scripts\/check-seed\.sh "\$s" --file\)"/);
+    expect(body).toMatch(/psql "\$SUPABASE_DB_URL" -v VERBOSITY=terse -v ON_ERROR_STOP=1 -q -f "\$\(bash scripts\/check-seed\.sh "\$s" --file\)"/);
     expect(body).toContain('set -euo pipefail');
     const check = stepBody(apply, 'Every seed row is in the database');
     expect(check).toContain('bash scripts/check-seed.sh "$s" "$SUPABASE_DB_URL"');

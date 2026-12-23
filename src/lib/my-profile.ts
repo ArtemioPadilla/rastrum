@@ -107,7 +107,7 @@ async function load(uid: string): Promise<MyProfile | null> {
   // only path (the schema applies the column grants only after checking it
   // works in that database).
   // No row yet (a new account) is null too: callers fall back to the
-  // session's email or the username. A failed name read leaves the rest.
+  // username. A failed name read leaves the rest.
   if (pub.error || !pub.data || priv.error || !priv.data) return null;
   const privRow = priv.data as Record<string, unknown>;
   return {
