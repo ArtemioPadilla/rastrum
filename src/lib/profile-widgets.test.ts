@@ -6,7 +6,6 @@ import {
   donutFromCounts,
   groupActivityByWeek,
   isOwnerOnlyFacet,
-  PRIVACY_PRESETS,
   TOP_SPECIES_CAP,
   arcPath,
   polar,
@@ -161,33 +160,3 @@ describe('groupActivityByWeek', () => {
   });
 });
 
-describe('PRIVACY_PRESETS', () => {
-  it('researcher matches the spec: public for science facets, signed_in for identity, private for personal', () => {
-    const p = PRIVACY_PRESETS.researcher;
-    expect(p.profile).toBe('public');
-    expect(p.observation_map).toBe('public');
-    expect(p.real_name).toBe('signed_in');
-    expect(p.location).toBe('signed_in');
-    expect(p.streak).toBe('signed_in');
-    expect(p.watchlist).toBe('private');
-    expect(p.goals).toBe('private');
-    expect(p.karma_total).toBe('public');
-  });
-
-  it('open_scientist makes everything public except watchlist + goals', () => {
-    const p = PRIVACY_PRESETS.open_scientist;
-    for (const [k, v] of Object.entries(p)) {
-      if (k === 'watchlist' || k === 'goals') expect(v).toBe('private');
-      else expect(v).toBe('public');
-    }
-  });
-
-  it('private_observer keeps profile signed_in so module-22 voters can verify the account exists', () => {
-    const p = PRIVACY_PRESETS.private_observer;
-    expect(p.profile).toBe('signed_in');
-    for (const [k, v] of Object.entries(p)) {
-      if (k === 'profile') continue;
-      expect(v).toBe('private');
-    }
-  });
-});

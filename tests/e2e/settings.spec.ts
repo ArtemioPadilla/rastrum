@@ -62,6 +62,15 @@ test.describe('Settings shell — EN', () => {
     expect(rowMatches.length).toBe(19);
   });
 
+  test('privacy tab says who sees what under each preset, before choosing (EN and ES, same names as the tour)', async ({ request }) => {
+    const en = (await fetchHtml(request, '/en/profile/settings/privacy/')).html;
+    for (const key of ['open_scientist', 'researcher', 'private_observer']) expect(en).toContain(`data-preset-desc="${key}"`);
+    expect(en).toContain('Only followers you approve');
+    const es = (await fetchHtml(request, '/es/perfil/ajustes/privacy/')).html;
+    expect(es).toContain('Científico abierto');
+    expect(es).toContain('Solo los seguidores que apruebes');
+  });
+
   test('/profile/settings/ (no tab) redirects to profile tab', async ({ request }) => {
     const { response, html } = await fetchHtml(request, '/en/profile/settings/');
     // Astro emits a meta-refresh redirect stub for the index path.
