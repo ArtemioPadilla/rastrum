@@ -6,6 +6,7 @@
 import { promoteDraftsWithGps, syncOutbox } from './sync';
 import { SYNC_EVENTS, type SyncRowDetail } from './sync-events';
 import { t } from '../i18n/utils';
+import { addPlaceHref } from './draft-place';
 
 /**
  * Sync without blocking the success UI. If another tab holds the sync lock,
@@ -34,6 +35,16 @@ export async function syncSoon(): Promise<void> {
   } catch { /* non-fatal — the outbox row is persisted */ }
 }
 
+/** The way to the draft's place step (the local observation page). */
+function addPlaceLink(obsId: string, isEs: boolean, label: string): HTMLAnchorElement {
+  const a = document.createElement('a');
+  a.href = addPlaceHref(obsId, isEs ? 'es' : 'en');
+  a.dataset.addPlace = '';
+  a.className = 'inline-flex min-h-[44px] items-center font-semibold text-emerald-800 dark:text-emerald-300 underline';
+  a.textContent = label;
+  return a;
+}
+
 export function showSaved(opts: { obsId: string | undefined; savedAsDraft: boolean; isGuest: boolean }): void {
   const isEs = document.documentElement.lang === 'es';
   const tr = t(isEs ? 'es' : 'en');
@@ -47,6 +58,7 @@ export function showSaved(opts: { obsId: string | undefined; savedAsDraft: boole
     msg.textContent = savedAsDraft
       ? `${tr.observe.draft_saved_offline} ${tr.observe.guest_saved_local}`
       : tr.observe.guest_saved_local;
+    if (savedAsDraft && obsId) msg.append(' ', addPlaceLink(obsId, isEs, tr.observe.draft_place_add));
     const cta = document.createElement('a');
     const next = isEs ? '/es/perfil/observaciones/' : '/en/profile/observations/';
     cta.href = `${isEs ? '/es/ingresar/' : '/en/sign-in/'}?next=${encodeURIComponent(next)}`;
@@ -59,6 +71,7 @@ export function showSaved(opts: { obsId: string | undefined; savedAsDraft: boole
     const draftMsg = document.createElement('span');
     draftMsg.className = 'text-zinc-600 dark:text-zinc-400 text-sm';
     draftMsg.textContent = tr.observe.draft_saved_offline;
+    if (obsId) draftMsg.append(' ', addPlaceLink(obsId, isEs, tr.observe.draft_place_add));
     linkEl.replaceChildren(draftMsg);
   } else if (linkEl && obsId) {
     // The /share/obs/?id= page reads from Supabase, so it 404s until the
