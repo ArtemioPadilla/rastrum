@@ -1106,7 +1106,24 @@
     "obs_hidden_by_mod_no_reason": "No reason provided.",
     "obs_hidden_by_mod_appeal_link": "View reason / Appeal",
     "exposure_label": "Exposure",
-    "exposure_aria": "Adjust exposure"
+    "exposure_aria": "Adjust exposure",
+    "audio_no_mic": "The microphone could not be used here. You can add a recording you already have.",
+    "audio_pick_file": "Choose an audio file",
+    "outlier": {
+      "title": "~{km} km from the known range",
+      "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
+      "confirm": "It is right, save it",
+      "review": "Review"
+    },
+    "dedupe": {
+      "similar": "You saved a similar photo on {date}.",
+      "keep": "Keep it",
+      "remove": "Remove this photo",
+      "confirm_title": "Remove this photo?",
+      "confirm_message": "The notes and name you entered for this observation are cleared too.",
+      "confirm_yes": "Remove it",
+      "confirm_no": "Go back"
+    }
   },
   "obs_detail": {
     "tabs": {
@@ -1123,7 +1140,7 @@
       "establishment": "Origin",
       "observer": "Observed by",
       "sensitive": "This observation is of a sensitive species. Precise coordinates are obscured to protect it.",
-      "approximate": "The location is shown about 1 km from where it was observed.",
+      "approximate_note": "The location is shown about 1 km from where it was observed.",
       "report_btn": "Report observation",
       "reactions_help": "Tap the heart to favorite this observation.",
       "community_ids": "Community suggestions",
@@ -1737,6 +1754,7 @@
       "kind_follow_accepted": "{{actor}} accepted your follow request",
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
+      "kind_project_owner": "You are now the owner of a project: its owner left Rastrum",
       "kind_ops_watch_stale": "GitHub has not run the ops heartbeat for over a day, so Rastrum's scheduled checks may have stopped. Open GitHub Actions to look.",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
       "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
@@ -1784,7 +1802,7 @@
     },
     "cards": {
       "more_actions": "More actions",
-      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. You can undo this in Settings → Privacy.",
+      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. Any follow between you ends, and unblocking does not restore it. You can unblock in Settings → Privacy.",
       "block_user_confirm_title": "Block this user?",
       "block_user_success": "User blocked.",
       "block_user_error": "Could not block. Try again.",
@@ -2743,7 +2761,29 @@
       "import_camera_trap_link": "Open camera-trap importer",
       "export_title": "Export",
       "export_subtitle": "Download your observations as Darwin Core CSV or DwC-A ZIP for GBIF.",
-      "export_link": "Open exporter"
+      "export_link": "Open exporter",
+      "delete_title": "Delete my account",
+      "delete_intro": "This removes your account and your personal data: profile, sign-in, API tokens, saved keys, sponsorships, follows, comments, reactions and notifications. If you want a copy, download your data first.",
+      "delete_export_link": "Download my data",
+      "delete_choice_label": "Your observations",
+      "delete_choice_delete": "Delete them, with their photos and the identifications and comments other people left on them.",
+      "delete_choice_anonymous": "Keep them without my name. They stay public under “former member”, at their public location, without notes or device details.",
+      "delete_ids_note": "Either way, identifications you made on other people's observations are deleted and no longer count toward their community ID.",
+      "delete_final": "This can't be undone. Backup copies, where any are kept, age out within 90 days.",
+      "delete_username_label": "Type your username to confirm",
+      "delete_button": "Delete my account",
+      "delete_working": "Deleting…",
+      "delete_reauth": "For your safety, sign in again and come back here within 10 minutes.",
+      "delete_reauth_link": "Sign in again",
+      "delete_mismatch": "That isn't your username.",
+      "delete_no_username": "Choose a username in your profile first, then come back.",
+      "delete_last_admin": "You are the only permanent admin. Give someone else the admin role with no expiry date (Console → Roles), then try again.",
+      "delete_rate_limited": "Too many tries. Wait a few minutes and try again.",
+      "delete_failed": "Your account could not be deleted, and nothing was changed. Try again later.",
+      "delete_unknown": "We could not confirm the deletion. Try again in a few minutes: if it went through, trying again finishes it.",
+      "delete_probably_done": "We could not confirm it, and your session is no longer accepted: your account was most likely deleted. If you can still sign in, try again.",
+      "delete_choose": "Choose what happens to your observations.",
+      "delete_done": "Your account has been deleted."
     },
     "developer": {
       "tokens_title": "API Tokens",
@@ -2783,7 +2823,7 @@
     "nuclear_confirm_confirm": "Yes, hide everything",
     "nuclear_confirm_cancel": "Cancel",
     "private_profile_empty_title": "This profile is private",
-    "private_profile_empty_body": "The owner has not made any public information available. Try a different observer, or browse public observations.",
+    "private_profile_empty_body": "Only followers this person approves can see it. You can ask to follow.",
     "not_found_title": "Profile not found",
     "not_found_body": "We couldn't find an observer with that username. Check the spelling, or browse public observations to discover others.",
     "not_found_cta": "Browse recent observations →",
@@ -2792,6 +2832,13 @@
     "saved_toast": "Privacy saved",
     "save_failed_toast": "Could not save — try again",
     "owner_only_badge": "Only you see this",
+    "profile_private_lines": [
+      "Only your followers see your observations, stats and connections. The moderation team can too.",
+      "You leave leaderboards and search. The monthly ranking can take up to 6 hours to update.",
+      "People who follow you now stay; block someone to remove them. New followers need your approval.",
+      "Your observations leave other people's validation queue, so only your followers can identify them.",
+      "Identifications you give others still show your username."
+    ],
     "facet": {
       "profile": {
         "label": "Public profile",

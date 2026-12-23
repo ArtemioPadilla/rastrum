@@ -78,6 +78,15 @@ const weathers = WEATHERS;
   <!-- Drop Zone — promoted above capability/AI selector/chips so the primary
        action wins the first fold (#942 PR5 redo, Fogg ability lever). -->
   <DropZone lang={lang} />
+  <!-- Near-repeat of a photo saved on this device in the last 7 days
+       (signed-in only). One line; never blocks saving. -->
+  <div id="obs2-dup" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-similar={tr.observe.dedupe.similar}
+    data-confirm-title={tr.observe.dedupe.confirm_title} data-confirm-message={tr.observe.dedupe.confirm_message}
+    data-confirm-yes={tr.observe.dedupe.confirm_yes} data-confirm-no={tr.observe.dedupe.confirm_no}>
+    <span data-dup-text></span>
+    <button type="button" data-dup-keep class="ml-2 min-h-[44px] underline">{tr.observe.dedupe.keep}</button>
+    <button type="button" data-dup-remove class="ml-2 min-h-[44px] underline">{tr.observe.dedupe.remove}</button>
+  </div>
 
   <!-- Quick taxon hint chips — below drop zone, above capability caption.
        Single-select; tapping the same chip deselects. Primes the cascade
@@ -157,6 +166,8 @@ const weathers = WEATHERS;
     <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
       {isEs ? "Últimos detalles" : "Almost done"}
     </h2>
+    <!-- One technical, EXIF-only compliment for the first photo (#733). -->
+    <p id="obs2-photo-praise" role="status" class="hidden text-sm text-emerald-800 dark:text-emerald-300"></p>
 
     <!-- Identification result card -->
     <div id="obs2-id-card" class="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-4">
@@ -373,7 +384,6 @@ import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
 import { asPrecision, readPrecision, setPrecision } from '../lib/location-precision';
 import { identifyFailedMessage, saveFailedMessage } from '../lib/sync-notices';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
-import { SYNC_EVENTS, type SyncRowDetail } from '../lib/sync-events';
 import { getObservationDefaults, setObservationDefaults } from '../lib/observation-defaults';
 import { selfHealChunk } from '../lib/chunk-reload';
 import { resolveRunnerSet, type RunnerAvailability } from '../lib/observe-runner-set';
@@ -845,6 +855,7 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
     file: ev.detail.edited,
     blobUrl: URL.createObjectURL(ev.detail.edited),
   };
+  photoPraise(pipelineState.files);
   // If pipeline already ran, re-run with the edited photo
   if (pipelineState.status === 'done' || pipelineState.status === 'failed') {
     pipelineState.status = 'processing';
@@ -861,10 +872,24 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
   }
 });
 
+// ── Range check + photo praise (#742, #733), loaded when they run ─────────
+const extras = () => import('../lib/observe-extras');
+/** Praise and the repeat check for `files`; with no argument, clears both. */
+const photoPraise = (files?: PipelineFile[]) => void extras().then((m) => m.onPhotos(files)).catch(() => {});
+const resetSaveBtn = () => { if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; } };
+
+// Sync, the "where is it" message and the save toast live in a module that
+// starts loading when a file arrives or the form shows (a resumed pipeline),
+// while the device is likely still online, so a save made offline later
+// still says where the observation is.
+let afterSaveMod: Promise<typeof import('../lib/observe-after-save')> | null = null;
+const afterSave = () => (afterSaveMod ??= import('../lib/observe-after-save').catch((err) => { afterSaveMod = null; throw err; }));
+
 document.addEventListener('rastrum:files-dropped', async (e: Event) => {
   const ev = e as CustomEvent<{ files: File[] }>;
   const files: File[] = ev.detail.files;
   if (!files.length) return;
+  void afterSave().catch(() => {});
 
   const pipelineFiles: PipelineFile[] = files.map(f => ({
     id: crypto.randomUUID(),
@@ -872,6 +897,7 @@ document.addEventListener('rastrum:files-dropped', async (e: Event) => {
     kind: triageFile(f),
     blobUrl: URL.createObjectURL(f),
   }));
+  photoPraise(pipelineFiles);
 
   // Detect available runners
   const runners = await detectRunners();
@@ -1304,6 +1330,7 @@ window.addEventListener('rastrum:mappicker-save', (ev) => {
 function showPostForm() {
   // Hide the escape hatch once we get to the post-form.
   pipelineEscape?.classList.add('hidden');
+  void afterSave().catch(() => {});
   // #1122 — additive: expose the progressive-card view model. No DOM
   // change yet (consumers wire in #1123). Never blocks the form.
   redispatchCardVm();
@@ -1416,6 +1443,15 @@ postForm?.addEventListener('submit', async (e) => {
     // until a location is added) instead of syncing a (0,0) null-island
     // record that ExploreMap filters out. Mirrors QuickObserveSheet.
     const savedAsDraft = !location;
+
+    // Far outside the species' known range (#742): ask once, never block.
+    // "Review" keeps the form as it is.
+    const range = await extras()
+      .then((m) => m.checkRangeBeforeSave(identifiedSpecies, location))
+      .catch(() => 'save');
+    if (range === 'review') return resetSaveBtn();
+    const isRangeExtension = range === 'extension';
+
     const obs = await saveObservationToOutbox({
       observerRef,
       media: mediaInputs,
@@ -1435,38 +1471,14 @@ postForm?.addEventListener('submit', async (e) => {
       lifeStage: (lifeStageVal || null) as import('../lib/observe').ObservationDraft['lifeStage'],
       vitalStatus: (vitalStatusVal || null) as import('../lib/observe').ObservationDraft['vitalStatus'],
       reviewRequested,
+      isRangeExtension,
       locationPrecision: readPrecision('obs2-precision'),
     });
+    // Funnel count only: no location, species or ids. PostHog exists only
+    // after analytics consent.
+    window.posthog?.capture('observation_saved', { draft: savedAsDraft });
 
-    // Fire sync without blocking success UX. Try immediately; if the
-    // exclusive sync lock is held by a concurrent tab, retry once after
-    // 3 s instead of abandoning silently (ifAvailable:true was causing
-    // the pending pill to appear on every save when gotrue held a lock).
-    void (async () => {
-      try {
-        const { syncOutbox: syncFn } = await import('../lib/sync');
-        const locks = (typeof navigator !== 'undefined'
-          ? (navigator as Navigator & { locks?: LockManager }).locks
-          : undefined);
-        if (locks?.request) {
-          // First attempt: grab immediately if free
-          let ran = false;
-          await locks.request('rastrum-sync-outbox', { ifAvailable: true }, async (lock: Lock | null) => {
-            if (!lock) return; // lock held — fall through to retry
-            ran = true;
-            return syncFn();
-          });
-          if (!ran) {
-            // Lock was busy (e.g. another tab syncing). Wait 3 s then
-            // acquire the lock properly — so two tabs can't double-sync.
-            await new Promise<void>(r => setTimeout(r, 3000));
-            await locks.request('rastrum-sync-outbox', async () => syncFn());
-          }
-        } else {
-          await syncFn();
-        }
-      } catch { /* non-fatal — outbox row is persisted, sync retries on next visit */ }
-    })();
+    void afterSave().then((m) => m.syncSoon()).catch(() => {});
 
     // Update pipeline
     const saveNode = pipelineState.nodes.find(n => n.kind === 'save');
@@ -1484,98 +1496,25 @@ postForm?.addEventListener('submit', async (e) => {
     // Show success — hide form, reveal card, toast
     postForm?.classList.add('hidden');
     successEl?.classList.remove('hidden');
-    const linkEl = document.getElementById('obs2-success-link');
-    const isGuest = observerRef.kind !== 'user';
-    if (linkEl && isGuest) {
-      // Guest rows never sync: no "Syncing…", which would wait forever.
-      const msg = document.createElement('p');
-      msg.className = 'text-zinc-600 dark:text-zinc-300 text-sm';
-      // Without a location it is also a draft: signing in alone won't publish it.
-      msg.textContent = savedAsDraft
-        ? `${tr.observe.draft_saved_offline} ${tr.observe.guest_saved_local}`
-        : tr.observe.guest_saved_local;
-      const cta = document.createElement('a');
-      const next = isEs ? '/es/perfil/observaciones/' : '/en/profile/observations/';
-      cta.href = `${isEs ? '/es/ingresar/' : '/en/sign-in/'}?next=${encodeURIComponent(next)}`;
-      cta.className = 'mt-3 inline-flex min-h-[44px] items-center rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 text-sm font-semibold text-white';
-      cta.textContent = tr.observe.guest_saved_cta;
-      linkEl.replaceChildren(msg, cta);
-    } else if (linkEl && savedAsDraft) {
-      // Drafts never sync, so the "View observation" link (and its
-      // "Syncing…" gate) would dead-end. Tell the truth instead.
-      const draftMsg = document.createElement('span');
-      draftMsg.className = 'text-zinc-600 dark:text-zinc-400 text-sm';
-      draftMsg.textContent = tr.observe.draft_saved_offline;
-      linkEl.replaceChildren(draftMsg);
-    } else if (linkEl && obs.id) {
-      // The /share/obs/?id= page reads from Supabase, so it 404s
-      // ("Observation not found") until the outbox row reaches the
-      // server. Gate the CTA on the existing sync-row-done event
-      // (the same signal the SyncPill uses) instead of dead-linking.
-      const obsId = obs.id;
-      const href = `/share/obs/?id=${obsId}`;
-      const viewLabel = isEs ? 'Ver observaci\u00f3n' : 'View observation';
-      const syncingLabel = isEs ? 'Sincronizando\u2026' : 'Syncing\u2026';
-
-      const showLink = () => {
-        linkEl.innerHTML = `<a href="${href}" class="text-emerald-700 dark:text-emerald-400 underline text-sm">${viewLabel}</a>`;
-      };
-      const showSyncing = () => {
-        linkEl.innerHTML = `<span class="text-zinc-600 dark:text-zinc-400 text-sm" aria-live="polite">${syncingLabel}</span>`;
-      };
-
-      let resolved = false;
-      const resolveOnce = () => {
-        if (resolved) return;
-        resolved = true;
-        window.removeEventListener(SYNC_EVENTS.rowDone, onRowDone as EventListener);
-        showLink();
-      };
-      const onRowDone = (ev: Event) => {
-        const detail = (ev as CustomEvent<SyncRowDetail>).detail;
-        if (detail?.observation_id === obsId) resolveOnce();
-      };
-
-      showSyncing();
-      window.addEventListener(SYNC_EVENTS.rowDone, onRowDone as EventListener);
-
-      // The row may have synced before this listener was attached (fast
-      // online sync). Check Dexie directly; if already synced, resolve now.
-      void (async () => {
-        try {
-          const { getDB } = await import('../lib/db');
-          const rec = await getDB().observations.get(obsId);
-          if (!rec || rec.sync_status === 'synced') resolveOnce();
-        } catch { /* leave the event listener as the fallback */ }
-      })();
-    }
-    // Toast confirmation
-    const toastEl = document.createElement('div');
-    toastEl.setAttribute('role', 'status');
-    toastEl.setAttribute('aria-live', 'polite');
-    // In the global toast container, so it stacks with a karma toast fired by the same save.
-    const toastHost = document.getElementById('rastrum-toast-container');
-    toastEl.className = toastHost
-      ? 'rounded-xl bg-emerald-700 text-white px-5 py-3 text-sm shadow-lg max-w-[340px] text-center pointer-events-none transition-opacity duration-300'
-      : 'fixed toast-offset left-1/2 -translate-x-1/2 z-50 rounded-xl bg-emerald-700 text-white px-5 py-3 text-sm shadow-lg text-center pointer-events-none transition-opacity duration-300';
-    toastEl.textContent = savedAsDraft
-      ? tr.observe.draft_saved_offline
-      : (isEs ? '¡Observación guardada!' : 'Observation saved!');
-    (toastHost ?? document.body).appendChild(toastEl);
-    setTimeout(() => { toastEl.style.opacity = '0'; setTimeout(() => toastEl.remove(), 300); }, 3000);
+    void afterSave().then((m) => m.showSaved({ obsId: obs.id, savedAsDraft, isGuest: observerRef.kind !== 'user' })).catch(() => {
+      // The module could not load (offline before it was cached): still confirm.
+      const l = document.getElementById('obs2-success-link');
+      if (l) l.textContent = savedAsDraft ? tr.observe.draft_saved_offline : (isEs ? '¡Observación guardada!' : 'Observation saved!');
+    });
   } catch (err) {
     if (errorEl) {
       // The form keeps everything entered; the sentence says why when it can.
       errorEl.textContent = saveFailedMessage(err);
       errorEl.classList.remove('hidden');
     }
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
+    resetSaveBtn();
   }
 });
 
 // ── New observation ────────────────────────────────────────────────────────
 document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   location = null;
+  photoPraise();
   // Clear the picker's stale pin from the previous observation.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
     detail: { id: 'obs2-map', coords: null },

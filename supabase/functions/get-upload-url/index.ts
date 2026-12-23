@@ -159,6 +159,12 @@ export async function handler(req: Request): Promise<Response> {
   } else if (cls.kind === 'observation') {
     const segment = cls.segment;
     if (segment !== user.id) {
+      // A deleted account's kept folder is nobody's to write, whatever the
+      // segment now names (kept photos stay under its old id, which an
+      // observation id can be made to equal).
+      const { data: kept, error: keptErr } = await svc().rpc('media_folder_kept', { p_folder: segment });
+      if (keptErr || typeof kept !== 'boolean') return textResponse('Ownership check failed', 500);
+      if (kept) return textResponse('Forbidden key prefix', 403);
       const { data: obsRow, error: obsErr } = await svc()
         .from('observations')
         .select('observer_id')

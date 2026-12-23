@@ -1106,7 +1106,24 @@
     "obs_hidden_by_mod_no_reason": "Sin razón especificada.",
     "obs_hidden_by_mod_appeal_link": "Ver razón / Apelar",
     "exposure_label": "Exposición",
-    "exposure_aria": "Ajustar exposición"
+    "exposure_aria": "Ajustar exposición",
+    "audio_no_mic": "No se pudo usar el micrófono aquí. Puedes agregar una grabación que ya tengas.",
+    "audio_pick_file": "Elegir un archivo de audio",
+    "outlier": {
+      "title": "A ~{km} km del rango conocido",
+      "message": "Este registro está a ~{km} km del rango conocido en GBIF y Rastrum. ¿Es correcto? Puede ser un descubrimiento (una extensión de rango), un ejemplar escapado o cultivado, o una identificación equivocada.",
+      "confirm": "Es correcto, guardar",
+      "review": "Revisar"
+    },
+    "dedupe": {
+      "similar": "Guardaste una foto parecida el {date}.",
+      "keep": "Conservarla",
+      "remove": "Quitar esta foto",
+      "confirm_title": "¿Quitar esta foto?",
+      "confirm_message": "También se borran las notas y el nombre que escribiste para esta observación.",
+      "confirm_yes": "Quitarla",
+      "confirm_no": "Volver"
+    }
   },
   "obs_detail": {
     "tabs": {
@@ -1123,7 +1140,7 @@
       "establishment": "Origen",
       "observer": "Observado por",
       "sensitive": "Esta observación es de una especie sensible. Las coordenadas precisas se ocultan para protegerla.",
-      "approximate": "La ubicación se muestra a cerca de 1 km de donde se observó.",
+      "approximate_note": "La ubicación se muestra a cerca de 1 km de donde se observó.",
       "report_btn": "Reportar observación",
       "reactions_help": "Toca el corazón para marcar como favorita.",
       "community_ids": "Sugerencias de la comunidad",
@@ -1737,6 +1754,7 @@
       "kind_follow_accepted": "{{actor}} aceptó tu solicitud de seguidor",
       "kind_reaction": "{{actor}} reaccionó a tu observación",
       "kind_vertex_token_expiring": "Tu access token de Vertex AI expira en pocos minutos — abre Patrocinios para rotarlo",
+      "kind_project_owner": "Ahora administras un proyecto: la persona que lo administraba dejó Rastrum",
       "kind_ops_watch_stale": "GitHub lleva más de un día sin ejecutar el latido de operaciones; las revisiones programadas de Rastrum podrían haberse detenido. Abre GitHub Actions para revisarlo.",
       "kind_validator_thanks": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana saliste entre {{n}}. No tienes que hacer nada.",
       "kind_validator_thanks_no_count": "Gracias por tus validaciones. Cada semana sorteamos a una persona al azar entre quienes tuvieron 3 o más identificaciones aceptadas en los últimos 7 días; esta semana te tocó a ti. No tienes que hacer nada.",
@@ -1784,7 +1802,7 @@
     },
     "cards": {
       "more_actions": "Más acciones",
-      "block_user_confirm": "¿Bloquear a @{{handle}}? Desaparecerá de tus feeds y no verán sus reacciones mutuas. Puedes deshacerlo en Ajustes → Privacidad.",
+      "block_user_confirm": "¿Bloquear a @{{handle}}? Desaparecerá de tus feeds y no verán sus reacciones mutuas. Cualquier seguimiento entre ustedes termina, y desbloquear no lo restaura. Puedes desbloquear en Ajustes → Privacidad.",
       "block_user_confirm_title": "¿Bloquear a este usuario?",
       "block_user_success": "Usuario bloqueado.",
       "block_user_error": "No se pudo bloquear. Intenta de nuevo.",
@@ -2743,7 +2761,29 @@
       "import_camera_trap_link": "Abrir importador de cámara trampa",
       "export_title": "Exportar",
       "export_subtitle": "Descarga tus observaciones como CSV Darwin Core o ZIP DwC-A para GBIF.",
-      "export_link": "Abrir exportador"
+      "export_link": "Abrir exportador",
+      "delete_title": "Eliminar mi cuenta",
+      "delete_intro": "Esto elimina tu cuenta y tus datos personales: perfil, acceso, tokens de API, claves guardadas, patrocinios, seguimientos, comentarios, reacciones y notificaciones. Si quieres una copia, descarga tus datos primero.",
+      "delete_export_link": "Descargar mis datos",
+      "delete_choice_label": "Tus observaciones",
+      "delete_choice_delete": "Eliminarlas, con sus fotos y las identificaciones y comentarios que otras personas dejaron en ellas.",
+      "delete_choice_anonymous": "Conservarlas sin mi nombre. Siguen públicas como “exmiembro”, en su ubicación pública, sin notas ni datos del dispositivo.",
+      "delete_ids_note": "En ambos casos, las identificaciones que hiciste en observaciones de otras personas se eliminan y dejan de contar para su identificación de la comunidad.",
+      "delete_final": "Esto no se puede deshacer. Las copias de respaldo, si se guardan, caducan en un máximo de 90 días.",
+      "delete_username_label": "Escribe tu nombre de usuario para confirmar",
+      "delete_button": "Eliminar mi cuenta",
+      "delete_working": "Eliminando…",
+      "delete_reauth": "Por tu seguridad, vuelve a iniciar sesión y regresa aquí en menos de 10 minutos.",
+      "delete_reauth_link": "Volver a iniciar sesión",
+      "delete_mismatch": "Ese no es tu nombre de usuario.",
+      "delete_no_username": "Primero elige un nombre de usuario en tu perfil y vuelve aquí.",
+      "delete_last_admin": "Eres la única persona con el rol de administración permanente. Da ese rol, sin fecha de vencimiento, a alguien más (Consola → Roles) y vuelve a intentarlo.",
+      "delete_rate_limited": "Demasiados intentos. Espera unos minutos y vuelve a intentarlo.",
+      "delete_failed": "No se pudo eliminar tu cuenta y no se cambió nada. Inténtalo más tarde.",
+      "delete_unknown": "No pudimos confirmar la eliminación. Vuelve a intentarlo en unos minutos: si se hizo, intentarlo de nuevo la termina.",
+      "delete_probably_done": "No pudimos confirmarlo y tu sesión ya no se acepta: lo más probable es que tu cuenta se haya eliminado. Si todavía puedes iniciar sesión, vuelve a intentarlo.",
+      "delete_choose": "Elige qué pasa con tus observaciones.",
+      "delete_done": "Tu cuenta se eliminó."
     },
     "developer": {
       "tokens_title": "Tokens API",
@@ -2783,7 +2823,7 @@
     "nuclear_confirm_confirm": "Sí, ocultar todo",
     "nuclear_confirm_cancel": "Cancelar",
     "private_profile_empty_title": "Este perfil es privado",
-    "private_profile_empty_body": "El propietario no ha publicado información. Prueba con otro observador o explora observaciones públicas.",
+    "private_profile_empty_body": "Solo pueden verlo los seguidores que aprueba esta persona. Puedes pedir seguirla.",
     "not_found_title": "Perfil no encontrado",
     "not_found_body": "No encontramos un observador con ese nombre de usuario. Revisa la ortografía o explora observaciones públicas para descubrir a otros.",
     "not_found_cta": "Explorar observaciones recientes →",
@@ -2792,6 +2832,13 @@
     "saved_toast": "Privacidad guardada",
     "save_failed_toast": "No se pudo guardar — intenta de nuevo",
     "owner_only_badge": "Solo lo ves tú",
+    "profile_private_lines": [
+      "Solo quienes te siguen ven tus observaciones, estadísticas y conexiones. El equipo de moderación también.",
+      "Sales de las tablas de líderes y de la búsqueda. La clasificación mensual puede tardar hasta 6 horas en actualizarse.",
+      "Quienes ya te siguen se quedan; bloquea a alguien para quitarlo. Las personas nuevas necesitan tu aprobación.",
+      "Tus observaciones salen de la cola de validación de las demás personas, así que solo quienes te siguen pueden identificarlas.",
+      "Las identificaciones que das a otras personas siguen mostrando tu nombre de usuario."
+    ],
     "facet": {
       "profile": {
         "label": "Perfil público",
