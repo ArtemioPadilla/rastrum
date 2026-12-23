@@ -64,6 +64,12 @@ redeploys those (`db-apply.yml` does the same for the SQL files). The workflow's
 "all functions" list is derived from `ls supabase/functions/` at
 runtime so it can't drift from disk.
 
+**Retiring a function** = delete its folder and add its name, with a
+reason, to [`infra/retired-functions.txt`](infra/retired-functions.txt):
+the next deploy deletes it from the project and checks it answers 404. To
+bring it back, remove the name and deploy it. A function missing from disk
+is never deleted unless it is listed there.
+
 Manual dispatch is still available for surgical rollback / redeploy /
 secrets resync:
 
