@@ -78,6 +78,8 @@ const weathers = WEATHERS;
   <!-- Drop Zone — promoted above capability/AI selector/chips so the primary
        action wins the first fold (#942 PR5 redo, Fogg ability lever). -->
   <DropZone lang={lang} />
+  <!-- Files shared from another app that Observe cannot take, in words. -->
+  <p id="obs2-handoff-unusable" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-template={tr.observe2.handoff_unusable}></p>
   <!-- Near-repeat of a photo saved on this device in the last 7 days
        (signed-in only). One line; never blocks saving. -->
   <div id="obs2-dup" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-similar={tr.observe.dedupe.similar}
@@ -806,6 +808,9 @@ if (demoMode) {
   setTimeout(() => { void loadDemoImage(); }, 50);
 }
 
+// Photos shared from another app, or saved from chat, wait in Cache Storage.
+if (!demoMode) setTimeout(() => { void import('../lib/observe-handoff').then((m) => m.deliverHandoff()).catch(() => {}); }, 50);
+
 async function loadDemoImage(): Promise<void> {
   try {
     const url = '/demo/dahlia-coccinea.jpg';
@@ -1474,6 +1479,7 @@ postForm?.addEventListener('submit', async (e) => {
       isRangeExtension,
       locationPrecision: readPrecision('obs2-precision'),
     });
+    document.dispatchEvent(new Event('rastrum:obs-saved'));
     // Funnel count only: no location, species or ids. PostHog exists only
     // after analytics consent.
     window.posthog?.capture('observation_saved', { draft: savedAsDraft });

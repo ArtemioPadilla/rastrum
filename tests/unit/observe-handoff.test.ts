@@ -1,0 +1,136 @@
+/**
+ * Photos shared from another app (or saved from chat) reach Observe: the
+ * service worker keeps every shared file, Observe takes them in through the
+ * picked-file path, and the stash is cleared only once the observation is
+ * saved. Runs the shipped public/sw.js and src/lib/observe-handoff.ts against
+ * the same fake Cache Storage, so the layout they share cannot drift.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { loadServiceWorker, type SwHarness } from '../helpers/sw-harness';
+import {
+  HANDOFF_CACHE, MAX_AGE_MS, STASH, deliverHandoff, isUsable, parseMeta, readHandoff, stashHandoff,
+} from '../../src/lib/observe-handoff';
+
+let sw: SwHarness;
+const realCaches = (globalThis as { caches?: unknown }).caches;
+
+beforeEach(() => {
+  sw = loadServiceWorker();
+  (globalThis as { caches?: unknown }).caches = sw.caches;
+  document.body.innerHTML = '<p id="obs2-handoff-unusable" class="hidden" data-template="Cannot use {files}."></p>';
+});
+afterEach(() => {
+  (globalThis as { caches?: unknown }).caches = realCaches;
+  vi.useRealTimers();
+});
+
+const jpeg = (name: string) => new File([new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3])], name, { type: 'image/jpeg' });
+
+async function share(fields: Array<[string, File | string]>, lang = 'en-US,en;q=0.9'): Promise<Response> {
+  const form = new FormData();
+  for (const [k, v] of fields) form.append(k, v);
+  const res = await sw.fetch(new Request('https://rastrum.org/share-target', {
+    method: 'POST', body: form, headers: { 'accept-language': lang },
+  }));
+  if (!res) throw new Error('the service worker did not answer the share');
+  return res;
+}
+
+const stashKeys = async () => (await (await sw.caches.open(HANDOFF_CACHE)).keys()).map((r) => new URL(r.url).pathname).sort();
+
+describe('the service worker keeps what is shared', () => {
+  it('keeps every shared file and opens Observe in the sharer\'s language', async () => {
+    const res = await share([['image', jpeg('a.jpg')], ['image', jpeg('b.jpg')], ['audio', new File(['x'], 'c.m4a', { type: 'audio/mp4' })], ['title', 'From the gallery']]);
+    expect(res.status).toBe(303);
+    expect(new URL(res.headers.get('location')!).pathname).toBe('/en/observe/');
+    expect(await stashKeys()).toEqual([`${STASH}/0`, `${STASH}/1`, `${STASH}/2`, `${STASH}/meta`]);
+
+    const es = await share([['image', jpeg('d.jpg')]], 'es-MX,es;q=0.9');
+    expect(new URL(es.headers.get('location')!).pathname).toBe('/es/observar/');
+    // A new share replaces what was waiting.
+    expect(await stashKeys()).toEqual([`${STASH}/0`, `${STASH}/meta`]);
+  });
+
+  it('a share with no file still opens Observe and leaves nothing behind', async () => {
+    const res = await share([['text', 'just words']]);
+    expect(new URL(res.headers.get('location')!).pathname).toBe('/en/observe/');
+    expect(await stashKeys()).toEqual([]);
+  });
+});
+
+describe('Observe reads what the service worker kept', () => {
+  it('gets back the files with their names and types', async () => {
+    await share([['image', jpeg('flor.jpg')], ['video', new File(['v'], 'clip.mp4', { type: 'video/mp4' })]]);
+    const h = await readHandoff();
+    expect(h?.files.map((f) => [f.name, f.type])).toEqual([['flor.jpg', 'image/jpeg'], ['clip.mp4', 'video/mp4']]);
+    expect(h?.unusable).toEqual([]);
+  });
+
+  it('names a file it cannot use instead of dropping it silently', async () => {
+    await share([['image', jpeg('ok.jpg')], ['image', new File(['%PDF'], 'notes.pdf', { type: 'application/pdf' })]]);
+    const h = await readHandoff();
+    expect(h?.files.map((f) => f.name)).toEqual(['ok.jpg']);
+    expect(h?.unusable).toEqual(['notes.pdf']);
+  });
+
+  it('a stash older than a day is dropped unread, and cleared', async () => {
+    await stashHandoff([jpeg('old.jpg')], Date.now() - MAX_AGE_MS - 1000);
+    expect(await readHandoff()).toBeNull();
+    expect(await stashKeys()).toEqual([]);
+  });
+
+  it('nothing waiting is nothing to do', async () => {
+    expect(await readHandoff()).toBeNull();
+  });
+});
+
+describe('Observe takes them in and clears the stash only once saved', () => {
+  it('puts the files in the form through the picked-file event, and keeps the stash until the save', async () => {
+    await share([['image', jpeg('a.jpg')], ['image', jpeg('b.jpg')]]);
+    const dropped: File[][] = [];
+    document.addEventListener('rastrum:files-dropped', (e) => dropped.push((e as CustomEvent<{ files: File[] }>).detail.files));
+
+    await deliverHandoff();
+    expect(dropped.map((fs) => fs.map((f) => f.name))).toEqual([['a.jpg', 'b.jpg']]);
+    // A reload before saving brings them back.
+    expect(await stashKeys()).toHaveLength(3);
+    expect((await readHandoff())?.files).toHaveLength(2);
+
+    document.dispatchEvent(new Event('rastrum:obs-saved'));
+    await vi.waitFor(async () => expect(await stashKeys()).toEqual([]));
+  });
+
+  it('only unusable files: says so in words, puts nothing in the form, clears', async () => {
+    await share([['image', new File(['zip'], 'photos.zip', { type: 'application/zip' })]]);
+    const dropped = vi.fn();
+    document.addEventListener('rastrum:files-dropped', dropped);
+    await deliverHandoff();
+    const note = document.getElementById('obs2-handoff-unusable')!;
+    expect(note.classList.contains('hidden')).toBe(false);
+    expect(note.textContent).toBe('Cannot use photos.zip.');
+    expect(dropped).not.toHaveBeenCalled();
+    expect(await stashKeys()).toEqual([]);
+  });
+});
+
+describe('pure rules', () => {
+  it('isUsable takes photos, sounds and videos, by type or by name when the type is missing', () => {
+    expect(isUsable({ type: 'image/heic', name: 'x' })).toBe(true);
+    expect(isUsable({ type: 'audio/webm', name: 'x' })).toBe(true);
+    expect(isUsable({ type: 'video/quicktime', name: 'x' })).toBe(true);
+    expect(isUsable({ type: '', name: 'IMG_0001.HEIC' })).toBe(true);
+    expect(isUsable({ type: 'application/octet-stream', name: 'song.m4a' })).toBe(true);
+    expect(isUsable({ type: 'application/pdf', name: 'trick.jpg' })).toBe(false);
+    expect(isUsable({ type: '', name: 'notes.txt' })).toBe(false);
+  });
+
+  it('parseMeta accepts today\'s stash only', () => {
+    const now = 1_800_000_000_000;
+    expect(parseMeta({ v: 1, at: now - 1000, n: 2 }, now)).toMatchObject({ n: 2 });
+    expect(parseMeta({ v: 1, at: now - MAX_AGE_MS - 1, n: 1 }, now)).toBe('stale');
+    expect(parseMeta({ v: 1, at: now + 3_600_000, n: 1 }, now)).toBe('stale');
+    expect(parseMeta({ v: 2, at: now, n: 1 }, now)).toBeNull();
+    expect(parseMeta({ v: 1, at: now, n: 0 }, now)).toBeNull();
+    expect(parseMeta('junk', now)).toBeNull();
+  });
+});

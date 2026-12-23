@@ -4136,7 +4136,8 @@
     "quick_camera": "Open camera",
     "quick_confirm": "Confirm & save",
     "quick_edit": "Edit in full form",
-    "quick_discard": "Discard"
+    "quick_discard": "Discard",
+    "handoff_unusable": "Rastrum can't use {files}: it takes photos, sounds and videos."
   },
   "quick_observe": {
     "heading": "Quick capture",
