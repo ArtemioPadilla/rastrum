@@ -208,6 +208,8 @@ const tabs = [
     <LoadError id="mo-load-error" lang={lang} class="mb-4" />
     <div id="mo-empty" class="hidden rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700 p-8 text-center">
       <p class="text-sm text-zinc-600 dark:text-zinc-400">{tr.profile.my_observations_empty}</p>
+      <!-- Saved signed out elsewhere: those stay in that browser until it signs in. -->
+      <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{tr.profile.my_observations_elsewhere}</p>
       <a
         href={observePath}
         class="mt-4 inline-flex min-h-[44px] items-center rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white"

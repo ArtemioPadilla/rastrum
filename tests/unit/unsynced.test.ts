@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { fileExtension, filesOnlyHere, isOrphanToPrune, isOtherAccount, ORPHAN_BLOB_AGE_MS } from '../../src/lib/unsynced';
+import { fileExtension, filesOnlyHere, isGuestNotUploaded, isOrphanToPrune, isOtherAccount, ORPHAN_BLOB_AGE_MS } from '../../src/lib/unsynced';
 
 const ME = 'u-me';
 const row = (kind: 'user' | 'guest', id?: string) =>
@@ -14,6 +14,18 @@ describe('isOtherAccount', () => {
     ['a user row without an id', row('user'), false],
   ])('%s', (_n, r, expected) => {
     expect(isOtherAccount(r, ME)).toBe(expected);
+  });
+});
+
+describe('isGuestNotUploaded', () => {
+  it.each([
+    ['a guest draft', { observer_kind: 'guest', sync_status: 'draft' }, true],
+    ['a guest row waiting to upload', { observer_kind: 'guest', sync_status: 'pending' }, true],
+    ['a guest row that failed', { observer_kind: 'guest', sync_status: 'error' }, true],
+    ['an uploaded guest row', { observer_kind: 'guest', sync_status: 'synced' }, false],
+    ['an account\'s row', { observer_kind: 'user', sync_status: 'pending' }, false],
+  ])('%s', (_n, r, expected) => {
+    expect(isGuestNotUploaded(r as never)).toBe(expected);
   });
 });
 

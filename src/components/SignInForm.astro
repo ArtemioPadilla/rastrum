@@ -14,6 +14,13 @@ const tr = t(lang);
     {tr.auth.sign_in_subtitle}
   </p>
 
+  <!-- Observations saved signed out live in this browser only: sign in here. -->
+  <div id="signin-guest-waiting" role="status" class="hidden mt-4 rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-100"
+    data-one={tr.auth.guest_waiting_one} data-many={tr.auth.guest_waiting_many}>
+    <p data-guest-count class="font-semibold"></p>
+    <p class="mt-1">{tr.auth.guest_waiting_how}</p>
+  </div>
+
   <!-- OAuth buttons -->
   <div class="mt-6 space-y-2">
     <button id="google-btn" type="button" class="w-full flex items-center justify-center gap-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-2.5 text-sm font-medium text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
@@ -69,8 +76,7 @@ const tr = t(lang);
     <div
       id="rastrum-signin-confirmation"
       class="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-900/20 p-4"
-      data-template-en="📩 Code sent to <strong>{email}</strong>. Should arrive in ~30s. Check spam if not."
-      data-template-es="📩 Código enviado a <strong>{email}</strong>. Debería llegar en ~30s. Revisa tu spam si no aparece."
+      data-sent={`${tr.auth.code_sent_body} ${tr.auth.code_sent_spam}`}
     >
       <h2 class="text-sm font-semibold text-emerald-900 dark:text-emerald-200">{tr.auth.code_sent_title}</h2>
       <p id="sent-body" class="mt-1 text-sm text-emerald-800 dark:text-emerald-300" aria-live="polite"></p>
@@ -115,6 +121,15 @@ const tr = t(lang);
   import { safeReturnPath } from '../lib/safe-return-path';
   import { signInFailure, type SignInFailure } from '../lib/sign-in-error';
   import { errorCode } from '../lib/load-error';
+
+  // How many observations saved signed out wait in this browser.
+  void import('../lib/unsynced').then((m) => m.countGuestNotUploaded()).then((n) => {
+    const box = document.getElementById('signin-guest-waiting');
+    if (!box || !n) return;
+    const line = box.querySelector('[data-guest-count]');
+    if (line) line.textContent = n === 1 ? (box.dataset.one ?? '') : (box.dataset.many ?? '').replace('{n}', String(n));
+    box.classList.remove('hidden');
+  }).catch(() => { /* no local store here: nothing to say */ });
 
   // ?next= (e.g. from chat's "Sign in to attach…" link): where to land after
   // signing in. Validated here and again by /auth/callback/; anything else
@@ -185,11 +200,12 @@ const tr = t(lang);
     }
   }
 
+  // True whether or not the email carries a code (the template is the
+  // Supabase dashboard's, not this repo's). Text, not HTML: it holds what
+  // the person typed.
   function renderConfirmation(email: string) {
     if (!confirmBox || !sentBody) return;
-    const tplAttr = isEs ? 'data-template-es' : 'data-template-en';
-    const tpl = confirmBox.getAttribute(tplAttr) ?? '';
-    sentBody.innerHTML = tpl.replace('{email}', email);
+    sentBody.textContent = (confirmBox.dataset.sent ?? '').replace('{email}', () => email);
   }
 
   function startResendCooldown() {

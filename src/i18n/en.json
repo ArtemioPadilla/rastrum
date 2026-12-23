@@ -475,7 +475,7 @@
     "or_with_email": "or with email",
     "send_code": "Send code",
     "code_sent_title": "Check your inbox",
-    "code_sent_body": "We sent a 6-digit code to {email}. Paste it below — or click the magic link in the email.",
+    "code_sent_body": "We sent an email to {email}. Open its link in this same browser or, if it has a 6-digit code, type it here.",
     "verification_code": "Verification code",
     "code_placeholder": "123456",
     "verify": "Verify",
@@ -558,7 +558,11 @@
       "no_passkey": "This account has no passkey yet. Sign in with your email, then add one in Settings.",
       "cancelled": "Sign-in was cancelled. Try again when you're ready.",
       "other": "We couldn't sign you in. Try again in a moment, or use another way to sign in."
-    }
+    },
+    "guest_waiting_one": "You have 1 observation saved in this browser that is not uploaded yet.",
+    "guest_waiting_many": "You have {n} observations saved in this browser that are not uploaded yet.",
+    "guest_waiting_how": "To keep them, sign in right here, in this browser: with Google, GitHub or a passkey, or by typing on this page the code from the email if it has one. The link in the email also works if it opens in this same browser; in another browser or app, they are not there.",
+    "code_sent_spam": "It should arrive in about 30 seconds; check spam if not."
   },
   "signin": {
     "confirm": {
@@ -840,7 +844,8 @@
       "unit_habitats": "types",
       "unit_validations": "IDs",
       "unit_spread": "km²"
-    }
+    },
+    "my_observations_elsewhere": "If you saved observations before signing in, in another browser or app, they are still there: open Rastrum in that browser and sign in."
   },
   "observe": {
     "local_fallback_sponsored": "No on-device photo model — using sponsored.",
@@ -1060,7 +1065,7 @@
     "share_copied": "Link copied to clipboard.",
     "share_failed": "Could not share — try copying the URL.",
     "draft_save_button": "Save draft",
-    "guest_saved_local": "It is saved on this phone only. Sign in to publish it and get help from the community.",
+    "guest_saved_local": "It is saved in this browser only. Sign in here to publish it and get help from the community.",
     "guest_saved_cta": "Create account or sign in",
     "draft_saved_offline": "Saved as draft. Add a location later to sync.",
     "draft_no_media": "Add at least one photo, audio, or video before saving a draft.",

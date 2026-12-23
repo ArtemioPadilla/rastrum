@@ -67,6 +67,17 @@ export async function countWaitingToUpload(uid: string | null | undefined): Prom
   return rows.filter((r) => !isOtherAccount(r, uid)).length;
 }
 
+/** Saved here signed out and not uploaded yet: it reaches an account only from this browser. */
+export function isGuestNotUploaded(rec: Pick<ObservationRecord, 'observer_kind' | 'sync_status'>): boolean {
+  return rec.observer_kind === 'guest' && (NOT_UPLOADED as readonly string[]).includes(rec.sync_status);
+}
+
+/** How many observations saved signed out wait in this browser (the sign-in page says so). */
+export async function countGuestNotUploaded(): Promise<number> {
+  const rows = await (await db()).observations.where('sync_status').anyOf([...NOT_UPLOADED]).toArray();
+  return rows.filter(isGuestNotUploaded).length;
+}
+
 /** Observations waiting here for another account than `uid`. */
 export async function countOtherAccount(uid: string): Promise<number> {
   // Pending or failed only: a sync uploads those when that account signs in,
