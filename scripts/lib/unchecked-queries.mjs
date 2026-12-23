@@ -231,6 +231,7 @@ function classifyChain(root) {
     while (k(p) === SyntaxKind.ConditionalExpression && p.condition !== n) ({ node: n, parent: p } = unwrapUp(p));
     if (k(p) === SyntaxKind.VariableDeclaration && p.initializer === n) return classifyStoredQuery(p);
     if (k(p) === SyntaxKind.AwaitExpression) return classifySettled(p);
+    if (k(p) === SyntaxKind.ArrayLiteralExpression) return classifyAllElement(p, p.elements.indexOf(n));
   }
   return 'unjudged';
 }
@@ -263,8 +264,17 @@ function walk(dir) {
 
 /** Every query under src/, with file and line. */
 export function scanSrc(root) {
+  return scanDir(root, 'src');
+}
+
+/** Every query under supabase/functions/ (not the vendored packages), with file and line. */
+export function scanFunctions(root) {
+  return scanDir(root, 'supabase/functions').filter((q) => !q.file.startsWith('supabase/functions/_vendor/'));
+}
+
+function scanDir(root, dir) {
   const out = [];
-  for (const abs of walk(join(root, 'src'))) {
+  for (const abs of walk(join(root, dir))) {
     const file = relative(root, abs).split('\\').join('/');
     const text = readFileSync(abs, 'utf8');
     const sources = abs.endsWith('.astro') ? astroSources(text) : [{ code: text, line: 1 }];

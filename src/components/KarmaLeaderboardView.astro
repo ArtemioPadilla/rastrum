@@ -16,6 +16,7 @@
  * observers checking their standing.
  */
 import { t, getLocalizedPath, routes, type Locale } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -243,6 +244,8 @@ const stringsJson = JSON.stringify({
     {cm.loading}
   </div>
 
+  <LoadError id="leaderboard-load-error" lang={lang} class="mt-8" />
+
   <div id="leaderboard-empty" class="hidden mt-8 text-center text-sm text-zinc-600 dark:text-zinc-300">
     {cm.leaderboard_empty}
   </div>
@@ -264,10 +267,10 @@ const stringsJson = JSON.stringify({
 </section>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
+  import { memberNames } from '../lib/member-name';
   import { tierForKarma } from '../lib/karma-frame';
   import {
     viewFromSearch,
@@ -356,6 +359,16 @@ const stringsJson = JSON.stringify({
   const STRINGS: LeaderboardStrings = JSON.parse(root.dataset.strings ?? '{}');
 
   const loadingEl = document.getElementById('leaderboard-loading');
+  const loadErrEl = document.getElementById('leaderboard-load-error');
+
+  /** A failed ranking read: said plainly (no database text), "Try again" re-runs it. */
+  function showFailed(what: string, err: unknown, retry: () => Promise<void>) {
+    if (err) logLoadFailure(what, err);
+    loadingEl!.classList.add('hidden');
+    emptyEl!.classList.add('hidden');
+    tableWrap!.classList.add('hidden');
+    showLoadError(loadErrEl, retry);
+  }
   const emptyEl = document.getElementById('leaderboard-empty');
   const tableWrap = document.getElementById('leaderboard-table-wrap');
   const tbody = document.getElementById('leaderboard-body');
@@ -435,7 +448,7 @@ const stringsJson = JSON.stringify({
 
   let countriesLoaded = false;
 
-  async function loadCountries(preselectCountry: string): Promise<void> {
+  async function loadCountries(preselectCountry: string): Promise<boolean> {
     if (countriesLoaded) {
       // Already populated; just update selection.
       if (preselectCountry && [...countrySel!.options].some((o) => o.value === preselectCountry)) {
@@ -443,7 +456,7 @@ const stringsJson = JSON.stringify({
       } else if (!preselectCountry && countrySel!.options.length > 0) {
         // keep current
       }
-      return;
+      return true;
     }
     countriesLoaded = true;
     try {
@@ -452,20 +465,23 @@ const stringsJson = JSON.stringify({
       let userCountry = '';
       const userId = (await getCachedUser())?.id ?? null;
       if (userId) {
-        const { data: userData } = await supabase
+        const { data: userData, error: userErr } = await supabase
           .from('community_observers')
           .select('country_code')
           .eq('id', userId)
-          .single();
+          .maybeSingle();
+        // Only the preselection is lost; the list still loads.
+        if (userErr) logLoadFailure('your country', userErr);
         userCountry = ((userData as { country_code: string | null } | null)?.country_code ?? '').toUpperCase();
         if (!/^[A-Z]{2}$/.test(userCountry)) userCountry = '';
       }
 
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('community_observers')
         .select('country_code')
         .not('country_code', 'is', null)
         .limit(2000);
+      if (error) throw error;
 
       const counts = new Map<string, number>();
       for (const row of (data ?? []) as Array<{ country_code: string | null }>) {
@@ -506,9 +522,13 @@ const stringsJson = JSON.stringify({
       } else if (countrySel!.options.length > 0) {
         countrySel!.value = countrySel!.options[0].value;
       }
-    } catch {
+    } catch (err) {
+      // The picker stays as it was; the next open tries again.
+      logLoadFailure('country list', err);
       countriesLoaded = false;
+      return false;
     }
+    return true;
   }
 
   function readCountryFromStorage(): string {
@@ -646,8 +666,8 @@ const stringsJson = JSON.stringify({
   }
 
   function showLoading() {
-    loadingEl!.classList.remove('hidden', 'text-red-600', 'dark:text-red-400');
-    loadingEl!.classList.add('text-zinc-600', 'dark:text-zinc-300');
+    hideLoadError(loadErrEl);
+    loadingEl!.classList.remove('hidden');
     loadingEl!.textContent = STRINGS.loading;
     emptyEl!.classList.add('hidden');
     tableWrap!.classList.add('hidden');
@@ -666,11 +686,12 @@ const stringsJson = JSON.stringify({
     regionsLoaded = true;
     try {
       const supabase = getSupabase();
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('community_observers')
         .select('country_code')
         .not('country_code', 'is', null)
         .limit(2000);
+      if (error) throw error;
       const counts = new Map<string, number>();
       for (const row of (data ?? []) as Array<{ country_code: string | null }>) {
         const cc = (row.country_code ?? '').toUpperCase();
@@ -696,7 +717,8 @@ const stringsJson = JSON.stringify({
         regionSel!.appendChild(opt);
         regionSel!.value = current;
       }
-    } catch {
+    } catch (err) {
+      logLoadFailure('region list', err);
       regionsLoaded = false;
     }
   }
@@ -708,16 +730,18 @@ const stringsJson = JSON.stringify({
     common_name_es: string | null;
   }
 
-  async function loadTaxa(): Promise<void> {
-    if (taxaLoaded) return;
+  async function loadTaxa(): Promise<boolean> {
+    if (taxaLoaded) return true;
     taxaLoaded = true;
     try {
       const supabase = getSupabase();
-      const { data: ueData } = await supabase
+      const { data: ueData, error: ueErr } = await supabase
         .from('user_expertise')
         .select('taxon_id, score')
         .order('score', { ascending: false })
         .limit(500);
+      // Not "no experts yet": the picker could not be filled.
+      if (ueErr) throw ueErr;
       const seen = new Map<string, number>();
       for (const row of (ueData ?? []) as Array<{ taxon_id: string; score: number | null }>) {
         if (!row.taxon_id) continue;
@@ -727,18 +751,21 @@ const stringsJson = JSON.stringify({
 
       let taxa: TaxonRow[] = [];
       if (topIds.length > 0) {
-        const { data: tData } = await supabase
+        const { data: tData, error: tErr } = await supabase
           .from('taxa')
           .select('id, scientific_name, common_name_en, common_name_es')
           .in('id', topIds);
+        if (tErr) throw tErr;
         taxa = (tData ?? []) as TaxonRow[];
       }
 
-      const { data: aves } = await supabase
+      const { data: aves, error: avesErr } = await supabase
         .from('taxa')
         .select('id, scientific_name, common_name_en, common_name_es')
         .eq('scientific_name', 'Aves')
         .limit(1);
+      // Only the default choice is lost.
+      if (avesErr) logLoadFailure('default taxon', avesErr);
       const avesRow = (aves ?? [])[0] as TaxonRow | undefined;
       if (avesRow && !taxa.some((t) => t.id === avesRow.id)) {
         taxa.unshift(avesRow);
@@ -759,7 +786,7 @@ const stringsJson = JSON.stringify({
         taxonSel!.appendChild(opt);
         taxonSel!.disabled = true;
         lastTaxon = '';
-        return;
+        return true;
       }
 
       taxaEmpty = false;
@@ -783,9 +810,12 @@ const stringsJson = JSON.stringify({
         taxonSel!.value = taxa[0].id;
       }
       lastTaxon = taxonSel!.value;
-    } catch {
+    } catch (err) {
+      logLoadFailure('taxon list', err);
       taxaLoaded = false;
+      return false;
     }
+    return true;
   }
 
   function windowToIntervalMs(win: LeaderboardWindow): number {
@@ -813,14 +843,20 @@ const stringsJson = JSON.stringify({
       .select('followee_id')
       .eq('follower_id', myId)
       .eq('status', 'accepted');
-    if (error) throw new Error(error.message);
+    if (error) throw error;
     const ids = ((data ?? []) as Array<{ followee_id: string | null }>)
       .map((r) => r.followee_id)
       .filter((v): v is string => typeof v === 'string' && v.length > 0);
     return ids;
   }
 
+  // Only the latest load paints: an older request that ends late (filters
+  // changed meanwhile) must not replace what the newer one showed.
+  let loadSeq = 0;
+
   async function loadKarma(win: LeaderboardWindow, region: string, scope: LeaderboardScope, country: string): Promise<void> {
+    const seq = ++loadSeq;
+    const stale = () => seq !== loadSeq;
     showLoading();
     try {
       let restrictIds: string[] | null = null;
@@ -857,7 +893,7 @@ const stringsJson = JSON.stringify({
         const { data, error } = await q
           .order('karma_total', { ascending: false, nullsFirst: false })
           .limit(20);
-        if (error) throw new Error(error.message);
+        if (error) throw error;
         rows = (data ?? []).map((r: {
           id: string;
           username: string | null;
@@ -874,27 +910,26 @@ const stringsJson = JSON.stringify({
           species_count: r.species_count,
         }));
       } else if (win === 'month') {
-        const nameCol = await nameColumn();
         let q = supabase
           .from('karma_leaderboard_30d')
-          .select(`user_id, username${nameCol}, avatar_url, country_code, karma_30d, species_count`);
+          .select('user_id, username, avatar_url, country_code, karma_30d, species_count');
         if (restrictIds) q = q.in('user_id', restrictIds);
         else if (countryFilter) q = q.eq('country_code', countryFilter);
         const { data, error } = await q
           .order('karma_30d', { ascending: false, nullsFirst: false })
           .limit(20);
-        if (error) throw new Error(error.message);
+        if (error) throw error;
+        const monthNames = await memberNames((data ?? []).map((r: { user_id: string }) => r.user_id));
         rows = (data ?? []).map((r: {
           user_id: string;
           username: string | null;
-          display_name?: string | null;
           avatar_url: string | null;
           karma_30d: number | null;
           species_count: number | null;
         }) => ({
           id: r.user_id,
           username: r.username,
-          display_name: r.display_name ?? null,
+          display_name: monthNames.get(r.user_id) ?? null,
           avatar_url: r.avatar_url,
           karma: Number(r.karma_30d ?? 0),
           species_count: r.species_count,
@@ -915,6 +950,7 @@ const stringsJson = JSON.stringify({
         const topIds = topPairs.map(([id]) => id);
 
         if (topIds.length === 0) {
+          if (stale()) return;
           loadingEl!.classList.add('hidden');
           showEmpty(restrictIds ? STRINGS.scopeFriendsEmpty
             : (countryFilter ? STRINGS.regionEmpty.replace('{region}', regionLabel(countryFilter)) : undefined));
@@ -960,6 +996,7 @@ const stringsJson = JSON.stringify({
         }
       }
 
+      if (stale()) return;
       loadingEl!.classList.add('hidden');
       if (rows.length === 0) {
         if (restrictIds) {
@@ -976,14 +1013,14 @@ const stringsJson = JSON.stringify({
       }
       tableWrap!.classList.remove('hidden');
     } catch (err) {
-      loadingEl!.classList.remove('hidden');
-      loadingEl!.textContent = errorMessage(err);
-      loadingEl!.classList.add('text-red-600', 'dark:text-red-400');
-      loadingEl!.classList.remove('text-zinc-600', 'dark:text-zinc-300');
+      if (stale()) return;
+      showFailed('leaderboard', err, () => loadKarma(win, region, scope, country));
     }
   }
 
   async function loadExperts(taxonId: string): Promise<void> {
+    const seq = ++loadSeq;
+    const stale = () => seq !== loadSeq;
     showLoading();
     try {
       if (!taxonId) {
@@ -997,7 +1034,7 @@ const stringsJson = JSON.stringify({
         .eq('taxon_id', taxonId)
         .order('score', { ascending: false })
         .limit(20);
-      if (error) throw new Error(error.message);
+      if (error) throw error;
 
       const expertise = (data ?? []) as Array<{ user_id: string; score: number | null }>;
       if (expertise.length === 0) {
@@ -1006,10 +1043,11 @@ const stringsJson = JSON.stringify({
       }
 
       const userIds = expertise.map((e) => e.user_id);
-      const { data: usersData } = await supabase
+      const { data: usersData, error: usersErr } = await supabase
         .from('community_observers')
         .select('id, username, display_name, avatar_url, species_count')
         .in('id', userIds);
+      if (usersErr) throw usersErr;
       const userMap = new Map<string, {
         id: string;
         username: string | null;
@@ -1042,6 +1080,7 @@ const stringsJson = JSON.stringify({
         });
       }
 
+      if (stale()) return;
       loadingEl!.classList.add('hidden');
       if (rows.length === 0) {
         showEmpty(STRINGS.expertsEmpty);
@@ -1052,10 +1091,8 @@ const stringsJson = JSON.stringify({
       }
       tableWrap!.classList.remove('hidden');
     } catch (err) {
-      loadingEl!.classList.remove('hidden');
-      loadingEl!.textContent = errorMessage(err);
-      loadingEl!.classList.add('text-red-600', 'dark:text-red-400');
-      loadingEl!.classList.remove('text-zinc-600', 'dark:text-zinc-300');
+      if (stale()) return;
+      showFailed('experts', err, () => loadExperts(taxonId));
     }
   }
 
@@ -1089,7 +1126,8 @@ const stringsJson = JSON.stringify({
     if (mode === 'experts') {
       paintTabs('experts');
       paintFilters('experts', DEFAULT_SCOPE);
-      await loadTaxa();
+      // Without the picker there is no ranking to show: not "no experts".
+      if (!(await loadTaxa())) { showFailed('taxon list', null, () => applyState('experts', false)); return; }
       const taxonId = taxonSel!.value;
       lastTaxon = taxonId;
       if (push) {
@@ -1124,7 +1162,8 @@ const stringsJson = JSON.stringify({
       const urlCountry = countryFromSearch(window.location.search);
       const storedCountry = readCountryFromStorage();
       const preselectCountry = urlCountry || storedCountry;
-      await loadCountries(preselectCountry);
+      // Without the country list, a ranking here would be the global one.
+      if (!(await loadCountries(preselectCountry))) { showFailed('country list', null, () => applyState('window', false)); return; }
       const country = countrySel!.value;
       // Save to localStorage
       if (country) writeCountryToStorage(country);

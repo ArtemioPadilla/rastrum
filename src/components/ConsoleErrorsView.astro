@@ -19,10 +19,12 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+const noSuchUser = (tr.console as unknown as Record<string, string>).no_such_user;
 
 const c = tr.console as unknown as Record<string, string>;
 const errorsNs = (tr.console as unknown as Record<string, Record<string, unknown>>).errorsView as
@@ -53,6 +55,11 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
   data-label-single-title={eSlide.title ?? 'Acknowledge error'}
   data-label-bulk-done-tmpl={eBulk.doneCount ?? 'Acknowledged {count} rows.'}
   data-label-bulk-cap-hit={eBulk.capHit ?? 'Hit the 1000-row cap.'}
+  data-label-load-error={tr.common.load_error}
+  data-label-action-error={tr.common.action_error}
+  data-label-no-such-user={noSuchUser}
+  data-label-bulk-scope={eBulk.scope}
+  data-label-bulk-scope-all={eBulk.scopeAll}
   data-label-state-pending="pending"
   data-label-filter-by-code={eFilterByCode}
 >
@@ -70,6 +77,8 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
   <div id="errors-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
+
+  <LoadError id="errors-load-error" lang={lang} />
 
   <div id="errors-shell" class="hidden space-y-4">
     <!-- Filters -->
@@ -96,7 +105,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{eFilters.actor ?? 'Actor'}</span>
-        <input id="errors-actor" type="text" placeholder="uuid or username" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="errors-actor" type="text" placeholder={tr.console.placeholder_user} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <div class="flex flex-col gap-1 text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300">{eFilters.state ?? 'State'}</span>
@@ -106,7 +115,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
         </div>
       </div>
       <div class="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-        <button id="errors-clear" type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">Clear filters</button>
+        <button id="errors-clear" type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.console.entityBrowser.clearFilters}</button>
         <button id="errors-bulk-ack" type="button" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed" disabled>
           {eActions.acknowledgeAll ?? 'Acknowledge all matching'}
         </button>
@@ -185,11 +194,14 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { memberNames } from '../lib/member-name';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError, type ErrorAcknowledgeBulkFilters } from '../lib/admin-client';
   import { errorSeverity, severityColorClass } from '../lib/error-severity';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
+  import { logLoadFailure, showLoadError, hideLoadError } from '../lib/load-error';
 
   type ErrorRow = {
     id: string;
@@ -214,6 +226,9 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
   const bulkCapHit = sectionEl.dataset.labelBulkCapHit ?? 'Hit the 1000-row cap.';
   const labelStatePending = sectionEl.dataset.labelStatePending ?? 'pending';
   const labelFilterByCode = sectionEl.dataset.labelFilterByCode ?? 'Filter by code';
+  const labelLoadError = sectionEl.dataset.labelLoadError ?? '';
+  const labelActionError = sectionEl.dataset.labelActionError ?? '';
+  const labelNoSuchUser = sectionEl.dataset.labelNoSuchUser ?? '';
 
   let jwt: string | null = null;
   let allRows: ErrorRow[] = [];
@@ -265,11 +280,14 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
     const supabase = getSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('id')
       .eq('username', trimmed)
       .maybeSingle();
+    // A failed lookup is not "no such user": that would drop the filter and
+    // act on every row instead of this person's.
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
@@ -332,12 +350,14 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     const supabase = getSupabase();
     // last 30 days for the dropdowns — keeps the option list manageable
     const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('function_errors')
       .select('function_name, code')
       .gte('created_at', since)
       .order('created_at', { ascending: false })
       .limit(2000);
+    // The dropdowns can be empty; the table still loads.
+    if (error) logLoadFailure('error filters', error);
     const fns = new Set<string>();
     const codes = new Set<string>();
     for (const r of (data ?? []) as Array<{ function_name: string; code: string }>) {
@@ -385,12 +405,15 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     const ids = [...new Set(rows.map(r => r.actor_id).filter((x): x is string => Boolean(x) && !actors[x!]))];
     if (ids.length === 0) return;
     const supabase = getSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
-      .select('id, username, display_name')
+      .select('id, username')
       .in('id', ids);
-    for (const u of (data ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
-      actors[u.id] = { username: u.username, display_name: u.display_name };
+    // Without names the rows show the actor id.
+    if (error) logLoadFailure('error actors', error);
+    const names = await memberNames(ids);
+    for (const u of (data ?? []) as Array<{ id: string; username: string | null }>) {
+      actors[u.id] = { username: u.username, display_name: names.get(u.id) ?? null };
     }
   }
 
@@ -521,7 +544,14 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       renderRows();
     } catch (err) {
       hide('errors-skeleton');
-      showToast((err as Error).message, false);
+      // Rows from the last load would now sit under filters they don't
+      // match, next to acknowledge buttons: take them away.
+      allRows = [];
+      hide('errors-rows');
+      const bulkBtn = document.getElementById('errors-bulk-ack') as HTMLButtonElement | null;
+      if (bulkBtn) bulkBtn.disabled = true;
+      logLoadFailure('function errors', err);
+      showToast(labelLoadError, false);
     }
   }
 
@@ -594,7 +624,20 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       // (loadRows → resolveActorId). Both the summary and the payload
       // use this resolved id so the slide-over scope matches what the
       // server-side bulk handler will actually narrow by.
-      const actorId = f.actor ? await resolveActorId(f.actor) : undefined;
+      let actorId: string | undefined;
+      try {
+        actorId = f.actor ? await resolveActorId(f.actor) : undefined;
+      } catch (err) {
+        // Never offer the bulk action without the actor it is scoped to.
+        logLoadFailure('bulk acknowledge actor', err);
+        showToast(labelActionError, false);
+        return;
+      }
+      // A name typed that matches nobody acknowledges nothing (not every row).
+      if (f.actor && !actorId) {
+        showToast(labelNoSuchUser, false);
+        return;
+      }
       const pieces: string[] = [];
       if (f.fn) pieces.push(`fn=${f.fn}`);
       if (f.code) pieces.push(`code=${f.code}`);
@@ -605,13 +648,17 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
       // here accurately reflects the real bulk scope (#1137). When the
       // free-text input can't be resolved to a uuid the payload carries
       // no actor scope, so we say so rather than misrepresent it.
-      if (f.actor) pieces.push(actorId ? `actor=${actorId}` : `actor=${f.actor} (unresolved — NOT scoped)`);
+      if (actorId) pieces.push(`actor=${actorId}`);
       pieces.push(`state=${stateUnackOnly ? 'unack' : 'all'}`);
-      if (summary) summary.textContent = pieces.length ? `Filters: ${pieces.join(' · ')}` : 'No filters set — will scope to ALL unacknowledged rows.';
+      if (summary) {
+        summary.textContent = pieces.length
+          ? (sectionEl.dataset.labelBulkScope ?? '').replace('{filters}', pieces.join(' · '))
+          : (sectionEl.dataset.labelBulkScopeAll ?? '');
+      }
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-error-ack-bulk',
-          title: 'Acknowledge all matching errors',
+          title: sectionEl.dataset.labelBulkTitle ?? '',
           action: 'error.acknowledge_bulk',
           payload: { filters: { functionName: f.fn, code: f.code, from: f.from, to: f.to, actorId } },
         },
@@ -624,7 +671,7 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     const detail = (ev as CustomEvent<{ id: string; action: string; payload: { errorId?: string; filters?: ErrorAcknowledgeBulkFilters }; reason: string }>).detail;
     if (detail.id !== 'console-slideover-error-ack' && detail.id !== 'console-slideover-error-ack-bulk') return;
     if (!jwt) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: detail.id, ok: false, error: 'Not signed in' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: detail.id, ok: false, error: consoleText('notSignedIn') } }));
       return;
     }
 
@@ -672,5 +719,16 @@ const eFilterByCode = (errorsNs?.filterByCode as string) ?? 'Filter by code';
     }
   });
 
-  init().catch(() => { hide('errors-skeleton'); show('errors-not-auth'); });
+  // A failure here is not "not authorized". It happens before anything is
+  // wired (session, roles), so "Try again" can run init again.
+  function start() {
+    const errEl = document.getElementById('errors-load-error');
+    hideLoadError(errEl);
+    init().catch((err) => {
+      hide('errors-skeleton');
+      logLoadFailure('function errors page', err);
+      showLoadError(errEl, () => { show('errors-skeleton'); start(); });
+    });
+  }
+  start();
 </script>

@@ -1,6 +1,7 @@
 -- Stubs for the Supabase-managed objects the schema references (auth,
 -- storage, vault, pg_net, ...), so the schema applies to a plain
--- Postgres + PostGIS. Used by both db-validate jobs.
+-- Postgres + PostGIS. The one copy, used by db-validate and by
+-- schema-drift-report: a second copy went stale when a column was added here.
 
 CREATE SCHEMA IF NOT EXISTS auth;
 
@@ -34,26 +35,8 @@ DO $$ BEGIN CREATE ROLE service_role  NOLOGIN; EXCEPTION WHEN duplicate_object T
 
 GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 
--- Deliberately MORE permissive than production for functions.
--- Production's default privileges do not give anon EXECUTE on new
--- functions (replaying its pg_default_acl shows no such grant).
--- Here every function the schema creates starts with an explicit
--- EXECUTE for anon that `REVOKE ... FROM PUBLIC` does not remove,
--- so "anon cannot ..." assertions and lint check 4 are
--- conservative: a function only passes if the schema revokes anon
--- itself. The flip side: a test that anon CAN execute a function
--- proves nothing about production unless the schema has an
--- explicit GRANT EXECUTE ... TO anon for it
--- (tests/unit/sql-anon-calls-granted.test.ts checks that).
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
--- Tables and sequences too, as on a real project: every table the
--- schema creates starts with ALL granted to anon, which the
--- schema's revokes must then remove in a single apply.
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT ALL ON TABLES TO anon, authenticated, service_role;
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+-- No default privileges here: db-validate applies ci-default-privileges.sql
+-- after this file, and schema-drift-report replays production's own.
 
 -- Storage stubs (Supabase manages these on real projects).
 CREATE SCHEMA IF NOT EXISTS storage;

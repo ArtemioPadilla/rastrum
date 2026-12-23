@@ -1,9 +1,11 @@
 ---
+import { nom059ListInForce } from '../lib/nom059-list';
 import AnalyticsConsentSettings from './AnalyticsConsentSettings.astro';
-import { getLocalizedPath, routes } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const isEs = lang === 'es';
+const nom059 = (t(lang).nom059_lists as Record<string, { long: string }>)[nom059ListInForce().id];
 const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
 ---
 
@@ -33,6 +35,7 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
   <ul>
     <li><strong>{isEs ? 'Correo electrónico' : 'Email address'}</strong>{isEs ? ' — solo si inicias sesión. El modo invitado no requiere cuenta.' : ' — only if you sign in. Guest mode requires no account.'}</li>
     <li><strong>{isEs ? 'Fotos y clips de audio cortos' : 'Photos and short audio clips'}</strong>{isEs ? ' que adjuntas a tus observaciones.' : ' you attach to observations.'}</li>
+    <li><strong>{isEs ? 'Nombre visible' : 'Display name'}</strong>{isEs ? ' — opcional. Quién lo ve lo decides tú en Perfil → Privacidad: cualquiera, quien tiene cuenta o solo tú; los demás ven tu nombre de usuario. El equipo de moderación (administradores y moderadores) siempre puede verlo, para atender reportes y problemas de cuentas.' : ' — optional. Who sees it is your choice in Profile → Privacy: anyone, people with an account, or only you; everyone else sees your username. The moderation team (admins and moderators) can always see it, to handle reports and account problems.'}</li>
     <li><strong>{isEs ? 'Coordenadas GPS' : 'GPS coordinates'}</strong>{isEs ? ' cuando das permiso de ubicación (o las extraemos del EXIF de la foto).' : ' when you grant location access (or extract them from a photo\'s EXIF metadata).'}</li>
     <li><strong>{isEs ? 'Metadatos de observación' : 'Observation metadata'}</strong>{isEs ? ' — la fecha, hábitat, clima, tipo de evidencia, notas de texto libre que escribas.' : ' — the timestamp, habitat, weather, evidence type, any free-text notes you write.'}</li>
     <li><strong>{isEs ? 'Marcas de sincronización' : 'Sync timestamps'}</strong>{isEs ? ' — cuándo se creó cada observación y cuándo se sincronizó por última vez.' : ' — when each observation was created and last synced.'}</li>
@@ -173,6 +176,11 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
         <td>{isEs ? 'Tu IP y lo que escribes' : 'Your IP and what you type'}</td>
       </tr>
       <tr>
+        <td>iNaturalist (Amazon S3)</td>
+        <td>{isEs ? 'Al ver la foto de una página de especie' : 'When you see the photo on a species page'}</td>
+        <td>{isEs ? 'Tu IP y la foto' : 'Your IP and the photo'}</td>
+      </tr>
+      <tr>
         <td>Hugging Face</td>
         <td>{isEs ? 'Al descargar algunos modelos de IA para tu dispositivo' : 'When you download some AI models to your device'}</td>
         <td>{isEs ? 'Tu IP y el modelo' : 'Your IP and the model'}</td>
@@ -207,11 +215,14 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
   </div>
   <p>{isEs ? 'Las fotos y videos que publicas se guardan sin la ubicación que la cámara escribe dentro del archivo.' : 'Photos and videos you publish are stored without the location the camera writes inside the file.'}</p>
 
+  <h2>{isEs ? 'Dónde ven los demás tus observaciones' : 'Where others see your observations'}</h2>
+  <p>{isEs ? 'Por defecto, los demás ven cada observación tuya en un punto aproximado, a menos de 1 km de donde estabas; tú siempre ves el exacto. Puedes elegir "Exacta" en cada observación, o cambiar el valor por defecto en tu perfil, y las especies en riesgo se aproximan más elijas lo que elijas.' : 'By default, others see each of your observations at an approximate point, within about 1 km of where you were; you always see the exact one. You can choose "Exact" on each observation, or change the default in your profile, and species at risk are coarsened more whatever you choose.'}</p>
+
   <h2>{isEs ? 'Especies sensibles y oscurecimiento de coordenadas' : 'Sensitive species and coordinate obscuration'}</h2>
   <p>
     {isEs
-      ? 'Rastrum aproxima automáticamente la ubicación pública de las especies en riesgo. El nivel se fija por especie a partir de la lista oficial de especies en riesgo de México (Anexo Normativo III de la NOM-059-SEMARNAT-2010, modificado en el DOF el 14 de noviembre de 2019), el Apéndice I de CITES y las categorías CR, EN y VU de la Lista Roja de la UICN (tal como las publica GBIF). Todos los cactus y orquídeas se aproximan, estén listados o no. Si varias reglas aplican, se usa la más estricta:'
-      : 'Rastrum coarsens the public location of species at risk automatically. The level is set per species from Mexico\'s official list of species at risk (Annex III of NOM-059-SEMARNAT-2010, as modified in the DOF on 14 November 2019), CITES Appendix I and the IUCN Red List categories CR, EN and VU (as published by GBIF). Every cactus and orchid is coarsened, listed or not. When several rules apply, the strictest one is used:'}
+      ? `Rastrum aproxima automáticamente la ubicación pública de las especies en riesgo. El nivel se fija por especie a partir de la lista oficial de especies en riesgo de México (${nom059.long}), el Apéndice I de CITES y las categorías CR, EN y VU de la Lista Roja de la UICN (tal como las publica GBIF). Todos los cactus y orquídeas se aproximan, estén listados o no. Si varias reglas aplican, se usa la más estricta:`
+      : `Rastrum coarsens the public location of species at risk automatically. The level is set per species from Mexico's official list of species at risk (${nom059.long}), CITES Appendix I and the IUCN Red List categories CR, EN and VU (as published by GBIF). Every cactus and orchid is coarsened, listed or not. When several rules apply, the strictest one is used:`}
   </p>
   <ul>
     <li>{isEs ? 'Probablemente extinta en el medio silvestre (NOM-059 E): la observación no se muestra públicamente.' : 'Probably extinct in the wild (NOM-059 E): the observation is not shown publicly at all.'}</li>
@@ -221,7 +232,7 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
     <li>{isEs ? 'La base de datos calcula el punto público cada vez que cambia la observación o su especie, así que una consulta pública nunca recibe el exacto. Los niveles automáticos solo suben: nunca se relajan solos.' : 'The database computes the public point whenever the observation or its species changes, so a public query never receives the exact one. Automatic levels only go up: they are never relaxed on their own.'}</li>
     <li>{isEs ? 'El nivel depende de la especie identificada: se aplica a especies que Rastrum ya tiene en su catálogo (con su familia, para cactus y orquídeas). Una especie de la lista oficial entra al catálogo en cuanto alguien la identifica; mientras una observación no tenga especie, su punto no se aproxima automáticamente.' : 'The level follows the identified species: it applies to species already in Rastrum\'s catalogue (with their family, for cacti and orchids). A species on the official list enters the catalogue as soon as someone identifies it; while an observation has no species, its point is not coarsened automatically.'}</li>
   </ul>
-  <p>{isEs ? 'También puedes aproximar cualquier observación tuya, sensible o no: en la página de la observación, en "Gestiona tu observación", pestaña Detalles, elige un nivel en "Privacidad de ubicación" (~5 km, ~10 km, ~20 km u ocultarla). La opción está en ese panel de edición, no en el formulario de observación. Tu elección se conserva, y para una especie sensible se aplica la más estricta entre la tuya y la de la especie.' : 'You can also coarsen any observation of your own, sensitive or not: on the observation\'s page, under "Manage your observation", Details tab, pick a level in "Location privacy" (~5 km, ~10 km, ~20 km or hidden). The option is in that edit panel, not in the observation form. Your choice is kept, and for a sensitive species the stricter of yours and the species\' level applies.'}</p>
+  <p>{isEs ? 'También puedes aproximar cualquier observación tuya, sensible o no: en la página de la observación, en "Gestiona tu observación", pestaña Detalles, elige un nivel en "Privacidad de ubicación" (exacta, ~1 km, ~5 km, ~10 km, ~20 km u ocultarla). Al crear la observación eliges entre aproximada y exacta. Tu elección se conserva, y para una especie sensible se aplica la más estricta entre la tuya y la de la especie.' : 'You can also coarsen any observation of your own, sensitive or not: on the observation\'s page, under "Manage your observation", Details tab, pick a level in "Location privacy" (exact, ~1 km, ~5 km, ~10 km, ~20 km or hidden). When you create the observation you choose between approximate and exact. Your choice is kept, and for a sensitive species the stricter of yours and the species\' level applies.'}</p>
 
   <h2>{isEs ? 'Datos indígenas y CARE / FPIC' : 'Indigenous data and CARE / FPIC'}</h2>
   <p>{isEs ? 'Para observaciones realizadas en territorio indígena o que documentan especies culturalmente significativas, Rastrum se compromete a:' : 'For observations made on Indigenous territory, or that document culturally-significant species, Rastrum is committed to:'}</p>

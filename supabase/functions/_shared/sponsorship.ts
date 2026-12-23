@@ -16,6 +16,20 @@ export type CredentialKind =
   | 'gemini_api_key'
   | 'vertex_ai';
 
+/** The name `viewer` may see for `target` (their real_name setting, as
+ *  can_see_facet() reads it), or null: the email then gives the username.
+ *  This client is the service role, which no setting stops. */
+export async function nameSeenBy(
+  supabase: SupabaseClient,
+  target: string,
+  viewer: string,
+  name: string | null | undefined,
+): Promise<string | null> {
+  if (!name) return null;
+  const { data, error } = await supabase.rpc('can_see_facet', { target, facet: 'real_name', viewer });
+  return !error && data === true ? name : null;
+}
+
 function escHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
           .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -143,16 +157,18 @@ export async function maybeNotifyThreshold(
     throw new Error(`notification idempotency insert failed: ${insErr.message}`);
   }
 
-  const { data: ctx } = await supabase
+  const { data: ctx, error: ctxErr } = await supabase
     .from('sponsorships')
     .select('sponsor_id, beneficiary_id, monthly_call_cap')
     .eq('id', sponsorshipId)
     .single();
+  if (ctxErr) throw new Error(`threshold email: sponsorship read failed (${ctxErr.code ?? 'no code'})`);
   if (!ctx) return;
   const sCtx = ctx as { sponsor_id: string; beneficiary_id: string; monthly_call_cap: number };
 
-  const { data: sponsor }     = await supabase.from('users').select('id,email,display_name,username').eq('id', sCtx.sponsor_id).single();
-  const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', sCtx.beneficiary_id).single();
+  const { data: sponsor, error: sponsorErr }         = await supabase.from('users').select('id,email,display_name,username').eq('id', sCtx.sponsor_id).single();
+  const { data: beneficiary, error: beneficiaryErr } = await supabase.from('users').select('username,display_name').eq('id', sCtx.beneficiary_id).single();
+  if (sponsorErr || beneficiaryErr) throw new Error(`threshold email: user read failed (${(sponsorErr ?? beneficiaryErr)?.code ?? 'no code'})`);
   if (!sponsor || !beneficiary) return;
 
   const sponsorEmail = (sponsor as { email?: string | null }).email;
@@ -161,8 +177,8 @@ export async function maybeNotifyThreshold(
   const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name
                           ?? (sponsor as { username: string }).username;
   const beneficiaryHandle  = (beneficiary as { username: string }).username;
-  const beneficiaryDisplay = (beneficiary as { display_name?: string | null; username: string }).display_name
-                          ?? beneficiaryHandle;
+  const beneficiaryDisplay = await nameSeenBy(supabase, sCtx.beneficiary_id, sCtx.sponsor_id,
+                          (beneficiary as { display_name?: string | null }).display_name) ?? beneficiaryHandle;
 
   const subject = threshold === 100
     ? `Rastrum: @${beneficiaryHandle} reached 100% of their AI quota this month`
@@ -215,14 +231,15 @@ export async function autoPauseSponsorship(
   reason: string,
   beneficiaryId: string,
 ): Promise<void> {
-  await supabase.from('sponsorships').update({
+  const { error: pauseErr } = await supabase.from('sponsorships').update({
     status:        'paused',
     paused_reason: reason,
     paused_at:     new Date().toISOString(),
     updated_at:    new Date().toISOString(),
   }).eq('id', sponsorshipId);
+  if (pauseErr) throw new Error(`auto-pause failed (${pauseErr.code ?? 'no code'})`);
 
-  await supabase.from('admin_audit').insert({
+  const { error: auditErr } = await supabase.from('admin_audit').insert({
     actor_id:    beneficiaryId,
     op:          'ai_sponsorship_pause',
     target_type: 'sponsorship',
@@ -230,20 +247,25 @@ export async function autoPauseSponsorship(
     reason,
     after:       { status: 'paused', source: 'edge_function:identify' },
   });
+  // The pause is done; the three-strike count reads these rows, so a missing one is logged.
+  if (auditErr) console.warn(`[sponsorship] auto-pause audit insert failed (${auditErr.code ?? 'no code'})`);
 
   try {
-    const { data: spons } = await supabase
+    const { data: spons, error: sponsErr } = await supabase
       .from('sponsorships').select('sponsor_id, beneficiary_id').eq('id', sponsorshipId).single();
+    if (sponsErr) throw new Error(`auto-pause email: sponsorship read failed (${sponsErr.code ?? 'no code'})`);
     if (!spons) return;
     const s = spons as { sponsor_id: string; beneficiary_id: string };
-    const { data: sponsor }     = await supabase.from('users').select('email,display_name,username').eq('id', s.sponsor_id).single();
-    const { data: beneficiary } = await supabase.from('users').select('username,display_name').eq('id', s.beneficiary_id).single();
+    const { data: sponsor, error: sponsorErr }         = await supabase.from('users').select('email,display_name,username').eq('id', s.sponsor_id).single();
+    const { data: beneficiary, error: beneficiaryErr } = await supabase.from('users').select('username,display_name').eq('id', s.beneficiary_id).single();
+    if (sponsorErr || beneficiaryErr) throw new Error(`auto-pause email: user read failed (${(sponsorErr ?? beneficiaryErr)?.code ?? 'no code'})`);
     if (!sponsor || !beneficiary) return;
     const sponsorEmail = (sponsor as { email?: string | null }).email;
     if (!sponsorEmail) return;
     const sponsorDisplay     = (sponsor as { display_name?: string | null; username: string }).display_name ?? (sponsor as { username: string }).username;
     const beneficiaryHandle  = (beneficiary as { username: string }).username;
-    const beneficiaryDisplay = (beneficiary as { display_name?: string | null; username: string }).display_name ?? beneficiaryHandle;
+    const beneficiaryDisplay = await nameSeenBy(supabase, s.beneficiary_id, s.sponsor_id,
+                          (beneficiary as { display_name?: string | null }).display_name) ?? beneficiaryHandle;
 
     const subject = `Rastrum: auto-paused @${beneficiaryHandle} for "${reason}"`;
     const html = `<!doctype html>
@@ -257,5 +279,8 @@ export async function autoPauseSponsorship(
 </body></html>`;
     const text = `${sponsorDisplay},\n\nWe auto-paused your sponsorship of @${beneficiaryHandle} because of: ${reason}\n\nReactivate or revoke at https://rastrum.org/en/profile/sponsoring/`;
     await sendCountedEmail(supabase, 'identify', { to: sponsorEmail, subject, html, text });
-  } catch { /* best-effort */ }
+  } catch (e) {
+    // Best effort: the pause is done; the email is not sent.
+    console.warn(`[sponsorship] auto-pause email not sent: ${e instanceof Error ? e.message : 'unknown'}`);
+  }
 }

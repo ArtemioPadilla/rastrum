@@ -57,6 +57,7 @@ const isEs = lang === 'es';
 </section>
 
 <script>
+  import { memberNames } from '../lib/member-name';
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { escapeHtml } from '../lib/escape';
@@ -102,7 +103,7 @@ const isEs = lang === 'es';
       const supabase = getSupabase();
       let query = supabase
         .from('reports')
-        .select('*, users!reporter_id(display_name, username)', { count: 'exact' })
+        .select('*, users!reporter_id(username)', { count: 'exact' })
         .order('created_at', { ascending: false })
         .range(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE - 1);
 
@@ -124,9 +125,10 @@ const isEs = lang === 'es';
         return;
       }
 
+      const reporterNames = await memberNames(data.map((f) => f.reporter_id as string | null));
       for (const flag of data) {
         const reporter = Array.isArray(flag.users) ? flag.users[0] : flag.users;
-        const reporterName = reporter?.display_name || reporter?.username || 'Anonymous';
+        const reporterName = reporterNames.get(flag.reporter_id as string) || reporter?.username || 'Anonymous';
         const date = new Date(flag.created_at as string).toLocaleDateString(
           isEs ? 'es' : 'en',
           { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' },

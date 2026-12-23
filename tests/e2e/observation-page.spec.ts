@@ -144,6 +144,55 @@ test.describe('a visitor without an account', () => {
     expect(reads[0].searchParams.get('select')).not.toContain('display_name');
   });
 
+  test.describe('main photo', () => {
+    const FULL = 'https://media.rastrum.org/observations/e2e/coyote.jpg';
+    const SMALL = 'https://media.rastrum.org/cdn-cgi/image/width=640,format=avif,fit=cover,quality=80/observations/e2e/coyote.jpg';
+    const stored = { ...coyote, media_files: [{ ...coyote.media_files[0], url: FULL }] };
+
+    async function photoServer(page: Page, smallStatus = 200) {
+      const asked: string[] = [];
+      await page.route((url) => url.hostname === 'media.rastrum.org', (r) => {
+        const url = r.request().url();
+        asked.push(url);
+        const status = url.includes('/cdn-cgi/') ? smallStatus : 200;
+        return r.fulfill({ status, contentType: 'image/png', body: status === 200 ? PNG : '' });
+      });
+      await backend(page, () => ({ rows: [stored] }));
+      return asked;
+    }
+
+    test('a phone downloads the small copy, and the viewer opens the original', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const asked = await photoServer(page);
+      await open(page);
+      const hero = page.locator('[data-photo-hero] img');
+      await expect(hero).toHaveAttribute('src', SMALL);
+      await expect(hero).toHaveAttribute('alt', 'Coyote'); // the gallery took over
+      await expect(hero).toHaveAttribute('src', SMALL);
+      expect(asked).not.toContain(FULL);
+      await page.locator('[data-photo-hero]').click();
+      await expect(page.locator('[data-photo-lightbox-img]')).toHaveAttribute('src', FULL);
+    });
+
+    test('shows the original when the small copy cannot be made', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await photoServer(page, 503);
+      await open(page);
+      const hero = page.locator('[data-photo-hero] img');
+      await expect(hero).toHaveAttribute('alt', 'Coyote');
+      await expect(hero).toHaveAttribute('src', FULL);
+      await expect.poll(() => hero.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+    });
+
+    test('a wide screen shows the original', async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const asked = await photoServer(page);
+      await open(page);
+      await expect(page.locator('[data-photo-hero] img')).toHaveAttribute('src', FULL);
+      expect(asked).not.toContain(SMALL);
+    });
+  });
+
   test('a deleted observation says so and offers somewhere to go', async ({ page }) => {
     await backend(page, () => ({ rows: [] }));
     await open(page);
@@ -191,5 +240,49 @@ test.describe('someone with an account', () => {
     await expect(page.locator('#obs-invite-suggest')).toBeHidden();
     await expect(page.locator('#follow-mount')).toBeHidden();
     await expect(page.locator('#obs-report-btn')).toBeHidden();
+  });
+});
+
+// Names follow each person's setting: a signed-in reader gets them from
+// member_names() after the first paint; a visitor's page never asks.
+test.describe('names', () => {
+  test.use({ locale: 'es-MX' });
+
+  test('a visitor makes no extra request and sees the username', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const asked: string[] = [];
+    page.on('request', (r) => { if (r.url().includes('/rpc/member_names')) asked.push(r.url()); });
+    await backend(page);
+    await open(page);
+    await expect(page.locator('#observer')).toHaveText('@ana');
+    await expect(page.locator('#observer-name')).toBeHidden();
+    await page.waitForLoadState('networkidle');
+    expect(asked).toEqual([]);
+  });
+
+  test('a signed-in reader sees the name arrive without anything moving (390 px)', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const VIEWER = '22222222-2222-4222-8222-222222222222';
+    await backend(page, undefined, VIEWER);
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    await page.route('**/rest/v1/rpc/member_names*', async (r) => {
+      await answered;
+      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: OWNER, display_name: 'Ana Pérez Hernández de la Fuente' }]) });
+    });
+    await open(page);
+    await expect(page.locator('#observer')).toHaveText('@ana');
+    await expect(page.locator('#observer-name')).toBeVisible();
+    // The species link appears on its own schedule; wait for it, then measure.
+    await expect(page.locator('#obs-species-link')).toBeVisible();
+    const boxes = async () => Promise.all(['#observer', '#meta', '#obs-species-link', '#species', '#follow-mount'].map(async (s) => {
+      const b = await page.locator(s).boundingBox();
+      return b ? [s, Math.round(b.x), Math.round(b.y)] : [s, null];
+    }));
+    const before = await boxes();
+    answer();
+    await expect(page.locator('#observer-name')).toHaveText('Ana Pérez Hernández de la Fuente');
+    await expect(page.locator('#observer')).toHaveText('@ana');
+    expect(await boxes()).toEqual(before);
   });
 });

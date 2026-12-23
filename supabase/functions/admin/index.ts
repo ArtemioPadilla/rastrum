@@ -20,6 +20,7 @@ import {
   checkIrreversibleEnforcement,
   stripViaProposal,
 } from './_shared/irreversible-enforcement.ts';
+import { isIrreversibleOp } from './_shared/irreversible.ts';
 import { HANDLERS } from './handlers/index.ts';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 
@@ -116,22 +117,30 @@ export async function handler(req: Request): Promise<Response> {
     // PR14: irreversible-op enforcement gate. Off by default; flip via
     // the enforce_two_person_irreversible feature flag once operators
     // trust the proposals queue is being used.
-    const { data: flagRow } = await admin
+    const { data: flagRow, error: flagErr } = await admin
       .from('app_feature_flags')
       .select('value')
       .eq('key', 'enforce_two_person_irreversible')
       .maybeSingle();
+    // An unknown flag is not an off flag: the gate fails closed, for the
+    // actions it covers; the others do not depend on it.
+    if (flagErr && isIrreversibleOp(action)) {
+      return json({ error: 'could not read enforce_two_person_irreversible' }, 503, req);
+    }
     const flagEnabled = Boolean((flagRow as { value?: boolean } | null)?.value);
-    const enforcement = checkIrreversibleEnforcement(action, payload, flagEnabled);
+    // A request from the console is never the second leg of a proposal
+    // (proposal.approve runs the inner handler itself), so a client-sent
+    // _via_proposal is dropped before the gate reads it.
+    const cleanPayload = stripViaProposal(payload);
+    const enforcement = checkIrreversibleEnforcement(action, cleanPayload, flagEnabled);
     if (!enforcement.allowed) {
       return json({ error: enforcement.reason, code: enforcement.code }, 403, req);
     }
 
     // Strip the internal-only marker before validating against the
     // handler's Zod schema — the schema may reject unknown keys.
-    const cleanPayload = stripViaProposal(payload);
     const parsed = handler.payloadSchema.safeParse(cleanPayload);
-    if (!parsed.success) return json({ error: 'invalid payload', issues: parsed.error.issues }, 400);
+    if (!parsed.success) return json({ error: 'invalid payload', issues: parsed.error.issues }, 400, req);
 
     const result = await handler.execute(admin, parsed.data, actor, reason);
 

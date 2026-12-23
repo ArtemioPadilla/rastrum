@@ -4,6 +4,8 @@
  * Shows the signed-in user's species lists with create/edit/delete.
  * Issue #875.
  */
+import LoadError from './LoadError.astro';
+
 interface Props {
   lang: 'en' | 'es';
 }
@@ -56,6 +58,8 @@ const labels = {
   </div>
 
   <!-- Main content -->
+  <LoadError id="sl-load-error" lang={lang} class="my-8" />
+
   <div id="sl-content" class="hidden">
     <div class="flex items-center justify-between mb-6">
       <h2 class="text-xl font-bold text-zinc-900 dark:text-zinc-100">{labels.heading}</h2>
@@ -150,6 +154,7 @@ const labels = {
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import { showToast } from '../lib/toast';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const root = document.getElementById('species-lists-view') as HTMLDivElement | null;
   if (!root) throw new Error('species-lists-view root not found');
@@ -217,7 +222,8 @@ const labels = {
       const name = escAttr(listName(l));
       const desc = escAttr(listDesc(l));
       const href = escAttr(buildListDetailPath(username, l.slug));
-      const count = l.item_count ?? 0;
+      // A count that could not be read shows "—", not 0.
+      const count = l.item_count ?? '—';
       const isPrivate = l.visibility === 'private';
       return `
         <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-4 flex flex-col gap-2">
@@ -286,13 +292,17 @@ const labels = {
     const { error } = await supabase.from('species_lists').delete().eq('id', id).eq('user_id', userId);
     if (error) { showToast({ message: labels.error_delete, variant: 'error' }); return; }
     lists = lists.filter(l => l.id !== id);
-    const username = await fetchUsername();
     renderGrid(username);
   }
 
+  // Read once per load: every list link carries it.
+  let username = '';
+
   async function fetchUsername(): Promise<string> {
     const supabase = getSupabase();
-    const { data } = await supabase.from('users').select('username').eq('id', userId).maybeSingle();
+    const { data, error } = await supabase.from('users').select('username').eq('id', userId).maybeSingle();
+    // Without it every list link would point nowhere.
+    if (error) throw error;
     return (data as { username?: string | null } | null)?.username ?? '';
   }
 
@@ -302,10 +312,11 @@ const labels = {
     // Count items per list via individual queries (RLS-safe approach)
     const counts = new Map<string, number>();
     await Promise.all(ids.map(async (id) => {
-      const { count } = await supabase
+      const { count, error } = await supabase
         .from('species_list_items')
         .select('*', { count: 'exact', head: true })
         .eq('list_id', id);
+      if (error) { logLoadFailure('list size', error); return; }
       counts.set(id, count ?? 0);
     }));
     return counts;
@@ -356,10 +367,9 @@ const labels = {
           .select('*')
           .single();
         if (error) throw error;
-        lists.unshift(data as SpeciesList);
+        lists.unshift({ ...(data as SpeciesList), item_count: 0 });
       }
       closeForm();
-      const username = await fetchUsername();
       renderGrid(username);
     } catch {
       formError.textContent = labels.error_save;
@@ -386,11 +396,9 @@ const labels = {
       .eq('user_id', userId)
       .order('created_at', { ascending: false });
 
-    loading.classList.add('hidden');
-
     if (error) {
-      content.classList.remove('hidden');
-      emptyEl.classList.remove('hidden');
+      // Not "you haven't created any lists": they could not be read.
+      failed('your lists', error);
       return;
     }
 
@@ -398,12 +406,25 @@ const labels = {
 
     // Fetch item counts
     const countMap = await fetchItemCounts(lists.map(l => l.id));
-    lists = lists.map(l => ({ ...l, item_count: countMap.get(l.id) ?? 0 }));
+    lists = lists.map(l => ({ ...l, item_count: countMap.get(l.id) }));
 
-    const username = await fetchUsername();
+    username = await fetchUsername();
+    loading.classList.add('hidden');
+    hideLoadError(loadErrEl);
     content.classList.remove('hidden');
     renderGrid(username);
   }
 
-  run().catch(console.error);
+  const loadErrEl = document.getElementById('sl-load-error');
+  function failed(what: string, err: unknown) {
+    logLoadFailure(what, err);
+    loading.classList.add('hidden');
+    content.classList.add('hidden');
+    showLoadError(loadErrEl, () => {
+      loading.classList.remove('hidden');
+      return run().catch((e) => failed(what, e));
+    });
+  }
+
+  run().catch((err) => failed('your lists', err));
 </script>

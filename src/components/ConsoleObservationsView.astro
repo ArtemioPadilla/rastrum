@@ -6,13 +6,24 @@
  */
 import { t } from '../i18n/utils';
 import ConsoleSlideOver from './ConsoleSlideOver.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-6xl">
+<section
+  class="max-w-6xl"
+  data-obs-labels
+  data-title-hide={tr.console.obs_action_hide}
+  data-title-unhide={tr.console.obs_action_unhide}
+  data-title-obscure={tr.console.obs_action_obscure}
+  data-title-license={tr.console.obs_action_license}
+  data-label-hidden-chip={tr.console.obs_hidden_chip}
+  data-label-hidden-by-admin={tr.console.obs_hidden_by_admin}
+  data-label-visible-public={tr.console.obs_visible_public}
+>
   <div id="obs-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
@@ -33,6 +44,7 @@ const tr = t(lang);
         <option value="none">{tr.console.obs_obscure_none}</option>
         <option value="0.1deg">{tr.console.obs_obscure_01deg}</option>
         <option value="0.2deg">{tr.console.obs_obscure_02deg}</option>
+        <option value="1km">{tr.console.obs_obscure_1km}</option>
         <option value="5km">{tr.console.obs_obscure_5km}</option>
         <option value="full">{tr.console.obs_obscure_full}</option>
       </select>
@@ -56,6 +68,7 @@ const tr = t(lang);
         placeholder={tr.console.obs_filter_owner}
         class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
       />
+      <p id="obs-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-[320px_1fr] gap-4 h-[calc(100vh-220px)]">
@@ -119,7 +132,7 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="obs-error" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+  <p id="obs-error" data-load-error={tr.common.load_error} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
 </section>
 
 <ConsoleSlideOver
@@ -142,6 +155,7 @@ const tr = t(lang);
         <option value="none">{tr.console.obs_obscure_none}</option>
         <option value="0.1deg">{tr.console.obs_obscure_01deg}</option>
         <option value="0.2deg">{tr.console.obs_obscure_02deg}</option>
+        <option value="1km">{tr.console.obs_obscure_1km}</option>
         <option value="5km">{tr.console.obs_obscure_5km}</option>
         <option value="full">{tr.console.obs_obscure_full}</option>
       </select>
@@ -162,7 +176,10 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
+  import { findMemberIds, memberNames, MIN_SEARCH } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
   import { readFilterState, writeFilterState, applyFilterStateToForm } from '../lib/console-filter-state';
@@ -190,6 +207,8 @@ const tr = t(lang);
   function effectiveLicense(o: ObsRow): string {
     return o.license ?? o.users?.observer_license ?? 'CC BY 4.0';
   }
+
+  const obsLabels = document.querySelector<HTMLElement>('section[data-obs-labels]')?.dataset ?? {};
 
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
@@ -232,7 +251,17 @@ const tr = t(lang);
     return { status, obscure, license, hiddenVal, owner };
   }
 
+  /** "Couldn't load" in plain words; the cause goes to the log. */
+  function showObsError(what: string, err: unknown) {
+    logLoadFailure(what, err);
+    const e = document.getElementById('obs-error')!;
+    e.textContent = e.dataset.loadError ?? '';
+    show('obs-error');
+  }
+
   async function loadObs() {
+    hide('obs-error');
+    hide('obs-search-hint');
     hide('obs-list-empty');
     hide('obs-list');
     show('obs-list-loading');
@@ -241,7 +270,7 @@ const tr = t(lang);
 
     let query = supabase
       .from('observations')
-      .select('id, observer_id, observed_at, primary_taxon_id, obscure_level, location_obscured, hidden, hidden_reason, hidden_at, hidden_by, sync_status, created_at, license, taxa!primary_taxon_id(scientific_name), users!observer_id(username, display_name, observer_license)')
+      .select('id, observer_id, observed_at, primary_taxon_id, obscure_level, location_obscured, hidden, hidden_reason, hidden_at, hidden_by, sync_status, created_at, license, taxa!primary_taxon_id(scientific_name), users!observer_id(username, observer_license)')
       .order('created_at', { ascending: false })
       .limit(50);
 
@@ -253,32 +282,38 @@ const tr = t(lang);
     if (hiddenVal === 'true') query = query.eq('hidden', true);
     if (hiddenVal === 'false') query = query.eq('hidden', false);
     if (owner) {
-      // Filter via users subquery — approximate with a join search
-      const { data: matchedUsers } = await supabase
-        .from('users')
-        .select('id')
-        .or(`username.ilike.%${owner}%,display_name.ilike.%${owner}%`)
-        .limit(20);
-      const ids = (matchedUsers ?? []).map((u: { id: string }) => u.id);
-      if (ids.length === 0) {
+      // By username or name (find_members(): names follow each person's
+      // setting; console staff see them all). Too short a text does not
+      // filter: the hint says so.
+      let ids: string[] | null = null;
+      if (owner.trim().length >= MIN_SEARCH) {
+        try { ids = await findMemberIds(owner.trim(), 20); } catch (e) {
+          hide('obs-list-loading');
+          showObsError('observations owner search', e);
+          return;
+        }
+      } else {
+        show('obs-search-hint');
+      }
+      if (ids && ids.length === 0) {
         hide('obs-list-loading');
         show('obs-list-empty');
         return;
       }
-      query = query.in('observer_id', ids);
+      if (ids) query = query.in('observer_id', ids);
     }
 
     const { data, error } = await query;
     hide('obs-list-loading');
 
     if (error) {
-      const e = document.getElementById('obs-error')!;
-      e.textContent = error.message;
-      show('obs-error');
+      showObsError('console observations', error);
       return;
     }
 
     allObs = (data ?? []) as unknown as ObsRow[];
+    const observerNames = await memberNames(allObs.map((o) => o.observer_id));
+    for (const o of allObs) if (o.users) o.users.display_name = observerNames.get(o.observer_id) ?? null;
     if (license) allObs = allObs.filter((o) => effectiveLicense(o) === license);
     if (allObs.length === 0) { show('obs-list-empty'); return; }
     renderList();
@@ -292,7 +327,7 @@ const tr = t(lang);
       const uname = o.users?.username ? `@${o.users.username}` : (o.users?.display_name ?? '');
       const isSelected = o.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const hiddenChip = o.hidden
-        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">hidden</span>`
+        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(obsLabels.labelHiddenChip ?? '')}</span>`
         : '';
       const obscureChip = o.obscure_level !== 'none'
         ? `<span class="inline-block text-[9px] rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(o.obscure_level)}</span>`
@@ -336,7 +371,7 @@ const tr = t(lang);
     licenseEl.textContent = effectiveLicense(o);
 
     if (o.hidden) {
-      hiddenEl.textContent = 'Hidden by admin';
+      hiddenEl.textContent = obsLabels.labelHiddenByAdmin ?? '';
       hiddenEl.className = 'font-medium text-red-600 dark:text-red-400';
       hideBtn.classList.add('hidden');
       unhideBtn.classList.remove('hidden');
@@ -347,7 +382,7 @@ const tr = t(lang);
         hiddenReasonRow.classList.add('hidden');
       }
     } else {
-      hiddenEl.textContent = 'Visible to public';
+      hiddenEl.textContent = obsLabels.labelVisiblePublic ?? '';
       hiddenEl.className = 'font-medium text-emerald-700 dark:text-emerald-400';
       hideBtn.classList.remove('hidden');
       unhideBtn.classList.add('hidden');
@@ -371,7 +406,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Hide observation',
+          title: obsLabels.titleHide ?? '',
           action: 'observation.hide',
           payload: { observation_id: selectedId },
         },
@@ -386,7 +421,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Unhide observation',
+          title: obsLabels.titleUnhide ?? '',
           action: 'observation.unhide',
           payload: { observation_id: selectedId },
         },
@@ -404,7 +439,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Change privacy level',
+          title: obsLabels.titleObscure ?? '',
           action: 'observation.obscure',
           payload: { observation_id: selectedId, obscure_level: current },
         },
@@ -423,7 +458,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Override license',
+          title: obsLabels.titleLicense ?? '',
           action: 'observation.license_override',
           payload: { observation_id: selectedId, license: current },
         },
@@ -440,7 +475,7 @@ const tr = t(lang);
 
     const session = await getCachedSession();
     if (!session?.access_token) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
 
@@ -451,7 +486,7 @@ const tr = t(lang);
         await adminClient.observation.unhide({ observation_id: payload.observation_id }, reason, session.access_token);
       } else if (action === 'observation.obscure') {
         const sel = document.getElementById('slideover-obs-obscure-select') as HTMLSelectElement | null;
-        const level = (sel?.value ?? payload.obscure_level) as 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+        const level = (sel?.value ?? payload.obscure_level) as 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
         await adminClient.observation.obscure({ observation_id: payload.observation_id, obscure_level: level }, reason, session.access_token);
       } else if (action === 'observation.license_override') {
         const sel = document.getElementById('slideover-obs-license-select') as HTMLSelectElement | null;
@@ -475,13 +510,13 @@ const tr = t(lang);
       const obscureEl = document.getElementById('obs-filter-obscure') as HTMLSelectElement | null;
       const licenseEl = document.getElementById('obs-filter-license') as HTMLSelectElement | null;
       const hiddenEl = document.getElementById('obs-filter-hidden') as HTMLSelectElement | null;
-      const ownerEl = document.getElementById('obs-filter-owner') as HTMLInputElement | null;
       writeFilterState({
         status: statusEl?.value ?? '',
         obscure: obscureEl?.value ?? '',
         license: licenseEl?.value ?? '',
         hidden: hiddenEl?.value ?? '',
-        q: ownerEl?.value ?? '',
+        // Not the owner search: it can be someone's name, and the address
+        // bar ends up in the browser's history.
       });
       loadObs();
     }, 300);
@@ -492,9 +527,5 @@ const tr = t(lang);
   });
   document.getElementById('obs-filter-owner')?.addEventListener('input', onFilterChange);
 
-  init().catch(err => {
-    const e = document.getElementById('obs-error')!;
-    e.textContent = (err as Error).message;
-    show('obs-error');
-  });
+  init().catch((err) => showObsError('console observations page', err));
 </script>

@@ -15,6 +15,7 @@
  */
 import { t } from '../i18n/utils';
 import PlaceDetailView from './PlaceDetailView.astro';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -38,6 +39,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
   data-label-filter-custom={page.filter_custom}
   data-label-filter-community={page.filter_community}
   data-label-empty={page.empty}
+  data-label-empty-zones={page.empty_zones}
   data-label-loading={page.loading}
   data-label-obs-count={page.obs_count}
   data-label-species-count={page.species_count}
@@ -101,6 +103,8 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     </div>
 
     <!-- Empty state -->
+    <LoadError id="places-load-error" lang={lang} class="my-16" />
+
     <div id="places-empty" class="hidden py-16 text-center text-zinc-600 dark:text-zinc-400 text-sm">{page.empty}</div>
 
     <!-- Grid -->
@@ -118,6 +122,8 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
         class="px-4 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
       >{page.next}</button>
     </div>
+
+    <p class="mt-6 text-xs text-zinc-600 dark:text-zinc-300">{page.credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{page.credit.source}</a></p>
   </div>
 
   <!-- DETAIL MODE (shown when ?slug= is present) -->
@@ -129,7 +135,10 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
 
 <script>
   import { getSupabase } from '../lib/supabase';
+  import { placeSocialLayer } from '../lib/place-card';
+  import { placeLabel, placePattern } from '../lib/place-label';
   import { escapeHtml } from '../lib/escape';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const PAGE_SIZE = 20;
 
@@ -139,13 +148,13 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     throw new Error('explore-places-root not found');
   }
 
-  console.log('[places-index] script started, root found');
 
   // Labels from data attrs
   const labels = {
     obsCount:        root.dataset.labelObsCount!,
     speciesCount:    root.dataset.labelSpeciesCount!,
     empty:           root.dataset.labelEmpty!,
+    emptyZones:      root.dataset.labelEmptyZones!,
     prev:            root.dataset.labelPrev!,
     next:            root.dataset.labelNext!,
     pageOf:          root.dataset.labelPageOf!,
@@ -166,6 +175,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
   const detailEl     = document.getElementById('places-detail')!;
   const loadingEl    = document.getElementById('places-loading')!;
   const emptyEl      = document.getElementById('places-empty')!;
+  const loadErrEl    = document.getElementById('places-load-error');
   const gridEl       = document.getElementById('places-grid')!;
   const paginationEl = document.getElementById('places-pagination')!;
   const searchEl     = document.getElementById('places-search') as HTMLInputElement;
@@ -222,17 +232,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     const sppLabel   = formatLabel(labels.speciesCount, { count: (place.species_count ?? 0).toLocaleString() });
     const href       = `${placesBase}?slug=${encodeURIComponent(place.slug)}`;
 
-    // Social layer: observer count + last activity (#711)
-    const obsCountVal = place.observer_count ?? 0;
-    const observersStr = obsCountVal > 0
-      ? `👥 ${obsCountVal.toLocaleString()}`
-      : '';
-    const lastActivityStr = place.last_obs_at
-      ? `🕒 ${new Date(place.last_obs_at).toLocaleDateString(
-          lang === 'es' ? 'es-MX' : 'en-US',
-          { year: 'numeric', month: 'short' }
-        )}`
-      : '';
+    const { observersStr, lastActivityStr } = placeSocialLayer(place, lang);
 
     return `<a
       href="${href}"
@@ -240,7 +240,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     >
       <div class="flex items-start justify-between gap-2 mb-2">
         <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors line-clamp-2">
-          ${escHtml(place.name)}
+          ${escHtml(placeLabel(place, lang === 'es'))}
         </h2>
         <span class="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${badgeClass}">${escHtml(typeName)}</span>
       </div>
@@ -253,7 +253,13 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     </a>`;
   }
 
+  // Only the latest search paints: typing fires overlapping reads, and an
+  // older one that fails late must not hide the newer results.
+  let fetchSeq = 0;
+
   async function fetchPage() {
+    const seq = ++fetchSeq;
+    hideLoadError(loadErrEl);
     loadingEl.classList.remove('hidden');
     gridEl.classList.add('hidden');
     emptyEl.classList.add('hidden');
@@ -268,23 +274,29 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       .from('places')
       .select('id,slug,name,place_type,obs_count,species_count,observer_count,last_obs_at', { count: 'exact' })
       .order('obs_count', { ascending: false })
+      // Most areas have no observations yet: a stable order for the pages.
+      .order('name')
+      .order('id')
       .range(offset, offset + PAGE_SIZE - 1);
 
     if (typeFilter)   query = query.eq('place_type', typeFilter);
-    if (searchQuery)  query = query.ilike('name', `%${searchQuery}%`);
+    if (searchQuery)  query = query.filter('name', 'imatch', placePattern(searchQuery));
 
     const { data, count, error } = await query;
+    if (seq !== fetchSeq) return;
 
     loadingEl.classList.add('hidden');
 
     if (error) {
-      console.error('[places-index] fetch error', error);
-      emptyEl.textContent = `Error: ${error.message ?? 'unknown'}`;
-      emptyEl.classList.remove('hidden');
+      // Not "no places": the list could not be read. No database text on screen.
+      logLoadFailure('places', error);
+      showLoadError(loadErrEl, fetchPage);
       return;
     }
+    hideLoadError(loadErrEl);
     if (!data || data.length === 0) {
-      emptyEl.textContent = labels.empty;
+      // Zones come only from observations shared exact: say why there are few.
+      emptyEl.textContent = typeFilter === 'h3_cell' && !searchQuery ? labels.emptyZones : labels.empty;
       emptyEl.classList.remove('hidden');
       return;
     }
@@ -302,10 +314,10 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       paginationEl.classList.remove('hidden');
     }
     } catch (err) {
-      console.error('[places-index] unexpected error', err);
+      if (seq !== fetchSeq) return;
+      logLoadFailure('places', err);
       loadingEl.classList.add('hidden');
-      emptyEl.textContent = `Error loading places: ${(err as Error)?.message ?? err}`;
-      emptyEl.classList.remove('hidden');
+      showLoadError(loadErrEl, fetchPage);
     }
   }
 
@@ -323,7 +335,6 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       detailEl.classList.remove('hidden');
     } else {
       // Index mode
-      console.log('[places-index] index mode, calling fetchPage');
       indexEl.classList.remove('hidden');
       detailEl.classList.add('hidden');
       fetchPage();
@@ -346,7 +357,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     const placeBase = isEs ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     const typeLabelFn = (t: string) => ({
       protected_area: isEs ? 'Área Protegida' : 'Protected Area',
-      h3_cell: isEs ? 'Zona H3' : 'H3 Zone',
+      h3_cell: isEs ? 'Zona del mapa' : 'Map zone',
       custom: isEs ? 'Custom' : 'Custom',
       community: isEs ? 'Comunitario' : 'Community',
     }[t] ?? t);
@@ -355,7 +366,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       `<li role="option" data-slug="${escapeHtml(p.slug)}" data-idx="${i}"
         class="flex items-center justify-between px-4 py-2.5 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-900/20 border-b border-zinc-100 dark:border-zinc-800 last:border-0 text-sm">
         <span>
-          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
+          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(placeLabel(p, isEs))}</span>
           <span class="ml-2 text-xs text-zinc-600 dark:text-zinc-400">${escapeHtml(typeLabelFn(p.place_type))}</span>
         </span>
         <span class="text-xs text-zinc-600 dark:text-zinc-400 shrink-0">${p.obs_count} obs</span>
@@ -386,12 +397,14 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     acTimer = setTimeout(async () => {
       if (val.length < 2) return;
       const supabase = getSupabase();
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('places')
         .select('slug, name, place_type, obs_count')
-        .ilike('name', `${val}%`)
+        .filter('name', 'imatch', placePattern(val))
         .order('obs_count', { ascending: false })
         .limit(6);
+      // Suggestions only: the search itself still runs and reports its own failure.
+      if (error) { logLoadFailure('place suggestions', error); hideAC(); return; }
       showAC(data ?? []);
     }, 200);
     debounceTimer = setTimeout(() => {

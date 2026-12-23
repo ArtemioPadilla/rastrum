@@ -58,6 +58,21 @@ function one<T>(v: T | T[] | null | undefined): T | null {
   return Array.isArray(v) ? v[0] ?? null : v ?? null;
 }
 
+/** The people whose names the page shows: the observer and the validators. */
+export function peopleIds(row: ObservationRow): string[] {
+  const ids = [row.observer_id, ...(row.identifications ?? []).map((i) => i.validated_by)];
+  return [...new Set(ids.filter((id): id is string => !!id))];
+}
+
+/** Puts in the names the reader may see (member_names(), by id); the others
+ *  keep their usernames. The request itself asks for usernames only. */
+export function withNames(row: ObservationRow, names: Map<string, string>): ObservationRow {
+  const set = (u: UserRef | null, id: string | null) => { if (u) u.display_name = id ? names.get(id) ?? null : null; };
+  set(one(row.users), row.observer_id);
+  for (const i of row.identifications ?? []) set(one(i.validator), i.validated_by);
+  return row;
+}
+
 const newestFirst = (a: IdentificationRow, b: IdentificationRow) => b.created_at.localeCompare(a.created_at);
 
 export function primaryIdentification(row: ObservationRow): IdentificationRow | null {
@@ -111,6 +126,15 @@ function personName(u: UserRef | null, viewerSignedIn: boolean): string | null {
 
 export interface Person { name: string | null; username: string | null }
 
+/** How the observer line reads: the handle, which keeps its place, and the
+ *  real name on a line of its own that is reserved for a signed-in reader
+ *  from the first paint (the name arrives after it), so nothing moves. */
+export function observerLine(who: Person, signedIn: boolean): { handle: string | null; realName: string; reserveName: boolean } {
+  const handle = who.username ? `@${who.username}` : null;
+  const realName = who.name && who.name !== handle ? who.name : '';
+  return { handle, realName, reserveName: signedIn && !!handle };
+}
+
 /** A private profile is anonymous to everyone but its owner. */
 export function observer(row: ObservationRow, viewer: { signedIn: boolean; isOwner: boolean }): Person {
   const u = one(row.users);
@@ -158,6 +182,16 @@ export function namedPlace(row: ObservationRow): { slug: string; name: string } 
 }
 
 export const isObscured = (row: ObservationRow) => !!row.obscure_level && row.obscure_level !== 'none';
+
+/**
+ * The note under the map: approximate (about 1 km, the default for every
+ * observation) or coarser (a sensitive species, or the observer's choice);
+ * none for an exact point.
+ */
+export function locationNote(row: ObservationRow): 'approximate' | 'coarser' | null {
+  if (!isObscured(row)) return null;
+  return row.obscure_level === '1km' ? 'approximate' : 'coarser';
+}
 
 export function coordinatesText(lat: number, lng: number, obscured: boolean): string {
   const digits = obscured ? 2 : 4;

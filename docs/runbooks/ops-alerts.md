@@ -18,7 +18,7 @@ admin override. Full context: [`../autonomy-audit-2026-12-19.md`](../autonomy-au
 |---|---|
 | `.github/workflows/keepalive.yml` | 1st and 15th of each month: calls `PUT /actions/workflows/{id}/enable` on every workflow not disabled *manually*. Resets the 60-day timer and revives anything already disabled for inactivity. Revivals show as `::warning::` lines in the run. |
 | `.github/workflows/ops-alert.yml` + `scripts/ops-alert.sh` | `workflow_run` listener for every unattended workflow (schedules + deploys on `main`). Failure → opens **one** issue per workflow titled `ops-alert: <workflow name>`, labelled `ops-alert`; repeat failures add a comment with a running count; the next green run comments and closes it. Read-only, flake-prone workflows (`RERUN_SAFE` in the script: Nightly Smoke Test, CodeQL, Scheduled scans, db-advisor-smoke, Keepalive (re-enable scheduled workflows), Schema drift report, Ops heartbeat) first get **one** `rerun-failed-jobs`, and only while no alert is open for them. A second job **reconciles every 6 hours** from the latest run of each watched workflow, so a missed event still opens or closes the issue. GitHub's own notifications (email / mobile) deliver the alert. |
-| `.github/workflows/ops-heartbeat.yml` | Every 6 hours. Job 1 (needs `SUPABASE_DB_URL`): failed pg_cron runs, non-2xx `net._http_response` rows (cron → Edge Function calls), `function_errors`: any unacknowledged row in the last 24 h with `context.severity = 'error'` or a monitored code (`plantnet_quota_low`, `plantnet_usage_failed`, `plantnet_usage_unparsed`, `resend_daily_budget_exceeded`, `operator_email_failed`, `digest_send_failed`; list in `scripts/sql/heartbeat-fn-errors-single.sql`), and bursts of ≥ 5 of anything else; daily cron jobs that stopped. Acknowledging a row in Console → Errors stops it alerting. Job 2 (no secret): rastrum.org must serve a `build-sha` that is `main`, or at most 8 days behind it. Job 3 (no secret): every function directory under `supabase/functions/` must answer an `OPTIONS` preflight with something other than 404/5xx (`scripts/check-ef-serving.sh`; a 404 means Supabase stopped serving it, see `ef-serving-layer-recovery.md`), and rastrum.org must not expire within 60 days per RDAP (`scripts/check-domain-expiry.sh`; renew or confirm auto-renew). A failure opens an `ops-alert` issue like any other. |
+| `.github/workflows/ops-heartbeat.yml` | Every 6 hours. Job 1 (needs `SUPABASE_DB_URL`): failed pg_cron runs, non-2xx `net._http_response` rows (cron → Edge Function calls), `function_errors`: any unacknowledged row in the last 24 h with `context.severity = 'error'` or a monitored code (`plantnet_quota_low`, `plantnet_usage_failed`, `plantnet_usage_unparsed`, `resend_daily_budget_exceeded`, `operator_email_failed`, `digest_send_failed`; list in `scripts/sql/heartbeat-fn-errors-single.sql`), and bursts of ≥ 5 of anything else; daily cron jobs with no run in 26 h (a job that has never run counts only 26 h after the commit that added it to `cron-schedules.sql` or `supabase-schema.sql`, `scripts/heartbeat-new-jobs.sh`; before that the run shows a notice. A job whose db-apply failed and landed with a later push may be reported early: rerun the heartbeat after its first due time). Acknowledging a row in Console → Errors stops it alerting. Job 2 (no secret): rastrum.org must serve a `build-sha` that is `main`, or at most 8 days behind it. Job 3 (no secret): every function directory under `supabase/functions/` must answer an `OPTIONS` preflight with something other than 404/5xx (`scripts/check-ef-serving.sh`; a 404 means Supabase stopped serving it, see `ef-serving-layer-recovery.md`), and rastrum.org must not expire within 60 days per RDAP (`scripts/check-domain-expiry.sh`; renew or confirm auto-renew). A failure opens an `ops-alert` issue like any other. |
 | `.github/dependabot.yml` | Weekly grouped minor+patch PR for the PWA, monthly for `cli/` and GitHub Actions. Majors come as separate PRs. |
 | `.github/workflows/dependabot-automerge.yml` | Arms GitHub auto-merge on non-major Dependabot PRs. The merge happens only when every required check on `main` is green. |
 
@@ -82,10 +82,36 @@ workflows through the API.
   timer (the approach `keepalive-workflow` uses in API mode). Even if
   GitHub changed that, the job also re-enables anything already disabled,
   so the worst case is a gap of up to 15 days, not a permanent stop.
-- Everything rides on GitHub's own scheduler. If GitHub drops scheduled
-  runs (it throttles them under load), the reconcile and the heartbeat
-  run late too. An external clock (a Cloudflare Worker cron that
-  dispatches an allowlist, as Watchboard does) is the next step; see the
-  audit, section 8.
+- **Each side watches the other.** GitHub's scheduler and Supabase's
+  pg_cron are independent clocks, and each checks a row the other writes
+  in `job_heartbeats` (service role only; no HTTP, no third clock).
+  - GitHub watches Supabase: `ops-heartbeat.yml` reports a
+    `job_heartbeats` row older than 26 h, for `enrich-environment-nightly`
+    and for the pg_cron watcher itself (`github-scheduler-watch`), through
+    `scripts/sql/heartbeat-stale-artefacts.sql`. That is besides its checks
+    on cron runs and pg_net responses.
+  - Supabase watches GitHub: `ops-heartbeat.yml` writes its own row
+    (`ops-heartbeat`) at the end of every run that completed its checks,
+    whatever they found. The row means "GitHub's scheduler ran", not
+    "all is well". The daily pg_cron job `github-scheduler-watch-daily`
+    (plain SQL, `check_github_scheduler_heartbeat()`) alerts when that row
+    is older than 24 h.
+  - How the alert arrives: every current admin gets one in-app
+    notification, the header bell, which shows on every page while signed
+    in. It comes once per outage, not daily. When the row is fresh again,
+    those notifications are marked read. If there is no admin to tell, the
+    cron run fails. Tested in `tests/sql/job-heartbeats.sql`.
+  - Why the bell: e-mail would add a provider and a budget, push needs an
+    Edge Function (plain SQL can't sign one), and the console's anomalies
+    are only seen by someone who opens the console.
+- **Still not covered:**
+  - **Supabase and GitHub both down at once.** Neither side can tell
+    anyone. An external clock (a Cloudflare Worker cron, see the audit,
+    section 8) would be the third watcher.
+  - **An admin who doesn't open the app.** The bell only shows while
+    signed in; nothing reaches e-mail or a phone.
+  - **Late, not stopped.** If GitHub runs the heartbeat late but within
+    24 h, nothing alerts. The reconcile and the heartbeat just run late
+    too.
 - `pg_net` keeps responses for about 6 hours, so the heartbeat's 6-hour
   cadence is the most it can be stretched to without missing rows.

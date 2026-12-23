@@ -14,6 +14,7 @@
  * See module 26 (social graph) plan, Task 20.
  */
 import BaseLayout from '../layouts/BaseLayout.astro';
+import LoadError from './LoadError.astro';
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 
 interface Props {
@@ -44,10 +45,12 @@ const subtitleCopy = lang === 'es'
     data-label-kind-follow-accepted={inboxTr.kind_follow_accepted}
     data-label-kind-reaction={inboxTr.kind_reaction}
     data-label-kind-vertex-token-expiring={inboxTr.kind_vertex_token_expiring}
+    data-label-kind-ops-watch-stale={inboxTr.kind_ops_watch_stale}
     data-label-kind-validator-thanks={inboxTr.kind_validator_thanks}
     data-label-kind-validator-thanks-no-count={inboxTr.kind_validator_thanks_no_count}
     data-label-why={lang === 'es' ? '¿Por qué veo esto?' : 'Why am I seeing this?'}
     data-label-empty={inboxTr.empty}
+    data-label-action-error={tr.common.action_error}
     data-label-mark-read={lang === 'es' ? 'Marcar leído' : 'Mark read'}
     data-label-just-now={lang === 'es' ? 'ahora' : 'just now'}
     data-label-mins={lang === 'es' ? 'min' : 'm'}
@@ -107,10 +110,13 @@ const subtitleCopy = lang === 'es'
         {inboxTr.requests_title}
       </h2>
       <ul id="inbox-requests-list" class="space-y-2"></ul>
+      <LoadError id="inbox-requests-load-error" lang={lang} />
       <p id="inbox-requests-status" class="sr-only" role="status" aria-live="polite"></p>
     </section>
 
     <ul id="inbox-list" class="hidden space-y-2" aria-label={inboxTr.title}></ul>
+
+    <LoadError id="inbox-load-error" lang={lang} />
 
     <div
       id="inbox-empty"
@@ -136,9 +142,11 @@ const subtitleCopy = lang === 'es'
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { acceptFollow, rejectFollow } from '../lib/social';
-  import { nameColumn } from '../lib/member-name';
+  import { withMemberNames } from '../lib/member-name';
   import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveFlags, SensitiveViewer } from '../lib/sensitive-media';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+  import { showToast } from '../lib/toast';
 
   // #1221: thumbnail URL → flags of the observation it belongs to.
   const sensitiveByThumb = new Map<string, SensitiveFlags>();
@@ -202,6 +210,9 @@ const subtitleCopy = lang === 'es'
    *  rows already written). Recognition only: the text says how the draw
    *  works and among how many, and promises nothing. */
   const VALIDATOR_THANKS = 'expert_id_lottery_win';
+  // Admins only: GitHub's scheduler stopped running ops-heartbeat
+  // (check_github_scheduler_heartbeat, docs/runbooks/ops-alerts.md).
+  const OPS_WATCH_STALE = 'ops_watch_stale';
 
   function validatorThanksText(n: NotificationRow): string {
     const pool = (n.payload ?? {}).pool;
@@ -218,6 +229,7 @@ const subtitleCopy = lang === 'es'
     if (kind === 'follow_accepted') return root.dataset.labelKindFollowAccepted ?? '';
     if (kind === 'reaction') return root.dataset.labelKindReaction ?? '';
     if (kind === 'vertex_token_expiring') return root.dataset.labelKindVertexTokenExpiring ?? '';
+    if (kind === OPS_WATCH_STALE) return root.dataset.labelKindOpsWatchStale ?? '';
     return '';
   }
 
@@ -250,7 +262,7 @@ const subtitleCopy = lang === 'es'
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
       </span>`;
     }
-    if (kind === 'vertex_token_expiring') {
+    if (kind === 'vertex_token_expiring' || kind === OPS_WATCH_STALE) {
       return `<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 ring-1 ring-rose-200 dark:ring-rose-900/60">
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </span>`;
@@ -290,6 +302,9 @@ const subtitleCopy = lang === 'es'
     if (n.kind === VALIDATOR_THANKS) {
       return `/${lang === 'es' ? 'es/perfil' : 'en/profile'}/`;
     }
+    if (n.kind === OPS_WATCH_STALE) {
+      return 'https://github.com/ArtemioPadilla/rastrum/actions/workflows/ops-heartbeat.yml';
+    }
     if (n.kind === 'vertex_token_expiring') {
       // Land the sponsor on their credentials page so they can rotate.
       return `/${lang === 'es' ? 'es/perfil/patrocinios' : 'en/profile/sponsoring'}/`;
@@ -303,9 +318,9 @@ const subtitleCopy = lang === 'es'
       if (actor.username) return '@' + actor.username;
     }
     const p = (n.payload ?? {}) as Record<string, unknown>;
+    // Not p.actor_display_name: a copy taken when the row was written, which
+    // would not follow the actor's setting.
     const handle = typeof p.actor_handle === 'string' ? (p.actor_handle as string) : '';
-    const display = typeof p.actor_display_name === 'string' ? (p.actor_display_name as string) : '';
-    if (display) return display;
     if (handle) return '@' + handle;
     return lang === 'es' ? 'Alguien' : 'Someone';
   }
@@ -495,7 +510,17 @@ const subtitleCopy = lang === 'es'
     }
   }
 
+  let requestsBound = false;
+
   async function loadRequests(supabase: ReturnType<typeof getSupabase>, userId: string) {
+    const errEl = document.getElementById('inbox-requests-load-error');
+    const section = document.getElementById('inbox-requests');
+    const fail = (what: string, err: unknown) => {
+      // Pending requests that could not be read are not "no requests".
+      logLoadFailure(what, err);
+      section?.classList.remove('hidden');
+      showLoadError(errEl, () => loadRequests(supabase, userId));
+    };
     const { data, error } = await supabase
       .from('follows')
       .select('follower_id, tier, requested_at')
@@ -503,27 +528,34 @@ const subtitleCopy = lang === 'es'
       .eq('status', 'pending')
       .order('requested_at', { ascending: false })
       .limit(50);
-    if (error || !data || data.length === 0) return;
-    // Someone the user blocked stays out of view, request included.
-    const { data: blocked } = await supabase
+    if (error) { fail('follow requests', error); return; }
+    hideLoadError(errEl);
+    if (!data || data.length === 0) { section?.classList.add('hidden'); return; }
+    // Someone the user blocked stays out of view, request included: without
+    // the block list no request is shown.
+    const { data: blocked, error: blockedErr } = await supabase
       .from('blocks')
       .select('blocked_id')
       .eq('blocker_id', userId);
+    if (blockedErr) { fail('blocked accounts', blockedErr); return; }
     const blockedIds = new Set(((blocked ?? []) as { blocked_id: string }[]).map((b) => b.blocked_id));
     const requests = (data as PendingRequest[]).filter((r) => !blockedIds.has(r.follower_id));
-    if (requests.length === 0) return;
-    const nameCol = await nameColumn();
-    const { data: users } = await supabase
+    if (requests.length === 0) { section?.classList.add('hidden'); return; }
+    const { data: users, error: usersErr } = await supabase
       .from('users')
-      .select(`id, username${nameCol}, avatar_url`)
+      .select('id, username, avatar_url')
       .in('id', requests.map((r) => r.follower_id));
+    // Requests still show, with "Someone" for a name that could not be read.
+    if (usersErr) logLoadFailure('requester names', usersErr);
     const byId = new Map<string, ActorInfo>();
-    for (const u of (users ?? []) as unknown as ActorInfo[]) byId.set(u.id, u);
+    const requesters = await withMemberNames((users ?? []) as unknown as ActorInfo[], (u) => u.id, (u, n) => { u.display_name = n; });
+    for (const u of requesters) byId.set(u.id, u);
     const list = document.getElementById('inbox-requests-list');
-    const section = document.getElementById('inbox-requests');
     if (!list || !section) return;
     list.innerHTML = requests.map((r) => renderRequest(r, byId.get(r.follower_id))).join('');
     section.classList.remove('hidden');
+    if (requestsBound) return;
+    requestsBound = true;
     list.addEventListener('click', (ev) => {
       const btn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-request-action]');
       const li = btn?.closest<HTMLElement>('li[data-request-follower]');
@@ -545,17 +577,28 @@ const subtitleCopy = lang === 'es'
       showSignIn();
       return;
     }
-    void loadRequests(supabase, user.id);
+    void loadRequests(supabase, user.id).catch((err) => logLoadFailure('follow requests', err));
+    bindMarkAll();
+    await loadNotifications(supabase, user.id);
+  }
+
+  async function loadNotifications(supabase: ReturnType<typeof getSupabase>, userId: string) {
+    const errEl = document.getElementById('inbox-load-error');
     const { data, error } = await supabase
       .from('notifications')
       .select('id, kind, payload, read_at, created_at')
-      .eq('user_id', user.id)
+      .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .limit(50);
     if (error) {
-      showEmpty();
+      // Not "you're all caught up": the inbox could not be read.
+      logLoadFailure('notifications', error);
+      document.getElementById('inbox-loading')?.classList.add('hidden');
+      document.getElementById('inbox-empty')?.classList.add('hidden');
+      showLoadError(errEl, () => loadNotifications(supabase, userId));
       return;
     }
+    hideLoadError(errEl);
     const rows = (data ?? []) as NotificationRow[];
     if (rows.length === 0) {
       showEmpty();
@@ -576,21 +619,25 @@ const subtitleCopy = lang === 'es'
 
     const actorById = new Map<string, ActorInfo>();
     if (actorIds.size > 0) {
-      const { data: users } = await supabase
+      const { data: users, error: usersErr } = await supabase
         .from('users')
-        .select('id, username, display_name, avatar_url')
+        .select('id, username, avatar_url')
         .in('id', Array.from(actorIds));
-      for (const u of (users ?? []) as ActorInfo[]) actorById.set(u.id, u);
+      // Rows still show, without the names that could not be read.
+      if (usersErr) logLoadFailure('notification names', usersErr);
+      const actors = await withMemberNames((users ?? []) as ActorInfo[], (u) => u.id, (u, n) => { u.display_name = n; });
+      for (const u of actors) actorById.set(u.id, u);
     }
 
     const thumbByObsId = new Map<string, string>();
     if (obsIds.size > 0) {
-      const { data: media } = await supabase
+      const { data: media, error: mediaErr } = await supabase
         .from('media_files')
         .select('observation_id, url, is_primary, created_at')
         .in('observation_id', Array.from(obsIds))
         .order('is_primary', { ascending: false })
         .order('created_at', { ascending: true });
+      if (mediaErr) logLoadFailure('notification thumbnails', mediaErr);
       for (const m of (media ?? []) as (MediaThumb & { is_primary?: boolean })[]) {
         if (!thumbByObsId.has(m.observation_id) && m.url) {
           thumbByObsId.set(m.observation_id, m.url);
@@ -633,6 +680,9 @@ const subtitleCopy = lang === 'es'
       });
     });
 
+  }
+
+  function bindMarkAll() {
     const markAll = document.getElementById('inbox-mark-all-read') as HTMLButtonElement | null;
     markAll?.addEventListener('click', async () => {
       markAll.disabled = true;
@@ -640,17 +690,30 @@ const subtitleCopy = lang === 'es'
         const sb = getSupabase();
         const me = await getCachedUser();
         if (!me) return;
-        await sb
+        const { error } = await sb
           .from('notifications')
           .update({ read_at: new Date().toISOString() })
           .eq('user_id', me.id)
           .is('read_at', null);
+        if (error) {
+          logLoadFailure('mark all read', error);
+          showToast({ message: root?.dataset.labelActionError ?? 'That did not go through. Try again.', variant: 'error' });
+          return;
+        }
         location.reload();
+      } catch (err) {
+        logLoadFailure('mark all read', err);
+        showToast({ message: root?.dataset.labelActionError ?? 'That did not go through. Try again.', variant: 'error' });
       } finally {
         markAll.disabled = false;
       }
     });
   }
 
-  init().catch(() => { showSignIn(); });
+  init().catch((err) => {
+    // Not "sign in": something in the load threw.
+    logLoadFailure('inbox', err);
+    document.getElementById('inbox-loading')?.classList.add('hidden');
+    showLoadError(document.getElementById('inbox-load-error'), () => location.reload());
+  });
 </script>

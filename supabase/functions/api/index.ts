@@ -9,12 +9,14 @@
  *
  * See docs/specs/modules/14-user-api-tokens.md
  */
-import { createClient } from '@supabase/supabase-js';
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { r2Client } from '../_shared/r2-client.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
+import { requestedLevelFor } from '../_shared/location-precision.ts';
 import { allowedContentType, checkSize } from '../_shared/upload-rules.ts';
 
 const corsHeaders = {
@@ -28,10 +30,18 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The user_api_tokens columns verifyToken reads. */
+interface TokenRow {
+  id: string;
+  user_id: string;
+  scopes: string[] | null;
+  expires_at: string | null;
+}
+
 async function verifyToken(
   token: string,
   requiredScope: string,
-  supabase: ReturnType<typeof createClient>
+  supabase: SupabaseClient
 ): Promise<{ user_id: string; scopes: string[] } | null> {
   const hash = await sha256(token);
 
@@ -40,7 +50,7 @@ async function verifyToken(
     .select('id, user_id, scopes, expires_at')
     .eq('token_hash', hash)
     .is('revoked_at', null)
-    .maybeSingle();
+    .maybeSingle<TokenRow>();
 
   if (error || !data) return null;
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
@@ -80,6 +90,9 @@ export async function handler(req: Request): Promise<Response> {
     const { lat, lng, observed_at, notes, photo_url, habitat, evidence_type = 'direct_sighting',
             camera_station_id, project_slug } = body;
     if (lat == null || lng == null) return json({ error: 'lat and lng are required' }, 400);
+    // Public precision: 'approx' (about 1 km) or 'exact'; unset = the observer's profile default.
+    const precision = requestedLevelFor(body.location_precision);
+    if (precision.error) return json({ error: precision.error }, 400);
 
     // M31 v1.1 (#156): resolve a camera station explicitly by UUID,
     // or by (project_slug, station_key) — the second form is what the
@@ -88,20 +101,24 @@ export async function handler(req: Request): Promise<Response> {
     // station, we silently drop the assignment instead of leaking the
     // existence of a private station.
     let resolvedStationId: string | null = null;
-    if (typeof camera_station_id === 'string' && camera_station_id.length > 0) {
-      const { data: stationRow } = await supabase
+    // A station id that is not a uuid matches no station (as before).
+    if (typeof camera_station_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(camera_station_id)) {
+      const { data: stationRow, error: stationErr } = await supabase
         .from('camera_stations')
         .select('id')
         .eq('id', camera_station_id)
         .maybeSingle();
+      // A failed lookup is not "no such station": the observation would lose it.
+      if (stationErr) return json({ error: 'station_lookup_failed' }, 500);
       resolvedStationId = (stationRow as { id?: string } | null)?.id ?? null;
     } else if (typeof project_slug === 'string' && typeof body.station_key === 'string') {
-      const { data: stationRow } = await supabase
+      const { data: stationRow, error: stationErr } = await supabase
         .from('camera_stations')
         .select('id, project_id, projects!inner(slug)')
         .eq('station_key', body.station_key)
         .eq('projects.slug', project_slug)
         .maybeSingle();
+      if (stationErr) return json({ error: 'station_lookup_failed' }, 500);
       resolvedStationId = (stationRow as { id?: string } | null)?.id ?? null;
     }
 
@@ -128,6 +145,7 @@ export async function handler(req: Request): Promise<Response> {
         camera_station_id: resolvedStationId,
         app_version: 'api/v1',
         sync_status: 'synced',
+        ...(precision.level ? { obscure_level_requested: precision.level } : {}),
         ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
       })
       .select('id, observed_at, created_at, camera_station_id')
@@ -249,11 +267,7 @@ export async function handler(req: Request): Promise<Response> {
     // get-upload-url uses, so RLS / cleanup tooling sees one shape.
     const blobId = crypto.randomUUID();
     const key = `observations/${auth.user_id}/${blobId}.${ext}`;
-    const s3 = new S3Client({
-      region: 'auto',
-      endpoint: `https://${accountId}.r2.cloudflarestorage.com`,
-      credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
-    });
+    const s3 = r2Client(`https://${accountId}.r2.cloudflarestorage.com`, { accessKeyId: accessKey, secretAccessKey: secretKey });
     const command = new PutObjectCommand({
       Bucket: bucket, Key: key, ContentType: contentType,
       ...(sized.size !== null ? { ContentLength: sized.size } : {}),

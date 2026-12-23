@@ -77,7 +77,7 @@ export async function fetchImageBytes(
   raw: string,
   policy: ImageHostPolicy,
   opts: { fetchFn?: typeof fetch; maxBytes?: number; timeoutMs?: number } = {},
-): Promise<Uint8Array> {
+): Promise<Uint8Array<ArrayBuffer>> {
   const doFetch = opts.fetchFn ?? fetch;
   const maxBytes = opts.maxBytes ?? MAX_IMAGE_BYTES;
   const ac = new AbortController();

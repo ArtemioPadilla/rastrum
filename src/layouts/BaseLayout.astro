@@ -11,6 +11,7 @@ import GlobalShareFab from '../components/GlobalShareFab.astro';
 import SwUpdateToast from '../components/SwUpdateToast.astro';
 import OfflineBanner from '../components/OfflineBanner.astro';
 import ReportDialog from '../components/ReportDialog.astro';
+import FirstObservationCelebration from '../components/FirstObservationCelebration.astro';
 import SensitiveMediaDialog from '../components/SensitiveMediaDialog.astro';
 import ConfirmDialog from '../components/ConfirmDialog.astro';
 import Toast from '../components/Toast.astro';
@@ -413,6 +414,7 @@ const resolvedOgImage = ogImage ?? `${SITE_URL}/og/${ogLang}/${ogSlugForPath(cur
     <JourneyGuideLoader lang={installLang} currentPath={currentPath} />
     <SwUpdateToast lang={lang} />
     <ReportDialog lang={installLang} />
+    <FirstObservationCelebration lang={installLang} />
     <SensitiveMediaDialog lang={installLang} />
     <ConfirmDialog lang={installLang} />
     <Toast lang={installLang} />

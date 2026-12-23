@@ -13,7 +13,12 @@
 # This list only shrinks: check 4 also fails on an entry that no longer
 # exists or is no longer executable by anon/authenticated. Remove it then.
 public.chat_find_location(text,integer)  # grandfathered 2026-12-20, review
+public.may_interact_with(text,uuid)  # answers only for the caller whether they may comment or react on an observation, photo, identification or comment; used by the write policies, and a refused write tells them as much
+public.blocked_with_me(uuid)  # read policies of comments and reactions; answers only whether the caller and the one member named have blocked each other, which the missing rows already tell
+public.has_blocks_with_me()  # read policies of comments and reactions ask it once per query; answers only whether any block involves the caller
 public.member_name(uuid)  # returns a name only if its owner's real_name setting lets the caller see it (community_observers, place_top_observers)
+public.member_names(uuid[])  # member_name() for a list: a name only where its owner's real_name setting lets the caller see it, or for console staff
+public.find_members(text,integer)  # console search; returns ids only, and only to admins and moderators (has_role), none to anyone else
 public.claude_eligibility()  # grandfathered 2026-12-20, review
 public.compute_moderator_trust_score(uuid)  # grandfathered 2026-12-20, review
 public.compute_user_impact(uuid)  # grandfathered 2026-12-20, review

@@ -67,6 +67,12 @@ const labels = {
   <!-- Empty state -->
   <p data-pn-state="empty" class="hidden text-xs text-zinc-600 dark:text-zinc-400 py-4">{labels.empty}</p>
 
+  <!-- A failed read: not "no places" -->
+  <div data-pn-state="error" class="hidden rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 p-3 text-xs" role="alert">
+    <p class="text-red-800 dark:text-red-300">{tr.common.load_error}</p>
+    <button type="button" data-pn-retry class="mt-2 underline font-medium text-red-800 dark:text-red-300">{tr.common.retry}</button>
+  </div>
+
   <!-- Place list (populated by script) -->
   <ul data-pn-list class="hidden space-y-1.5"></ul>
 </section>
@@ -74,6 +80,7 @@ const labels = {
 <script>
   import { getSupabase } from '../lib/supabase';
   import { escapeHtml } from '../lib/escape';
+  import { logLoadFailure } from '../lib/load-error';
 
   interface NearbyPlace {
     id: string;
@@ -85,7 +92,7 @@ const labels = {
     observer_count: number;
   }
 
-  function setVisible(root: HTMLElement, state: 'loading' | 'empty' | 'list') {
+  function setVisible(root: HTMLElement, state: 'loading' | 'empty' | 'list' | 'error') {
     root.querySelectorAll<HTMLElement>('[data-pn-state]').forEach(el => {
       el.classList.toggle('hidden', el.dataset.pnState !== state);
     });
@@ -149,21 +156,30 @@ const labels = {
     if (geo) {
       // Attempt distance-sorted query via rpc (if place_nearby RPC exists)
       try {
-        const { data } = await supabase.rpc('places_near_point', {
+        const { data, error } = await supabase.rpc('places_near_point', {
           p_lat: geo.lat, p_lng: geo.lng, p_limit: limit,
         });
-        if (data && data.length > 0) places = data;
+        // A failed nearby read falls through to the most active places.
+        if (error) logLoadFailure('places near point', error);
+        else if (data && data.length > 0) places = data;
       } catch { /* RPC may not exist yet; fall through to obs_count sort */ }
     }
 
     if (!places) {
       // Fallback: most active places globally
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('places')
         .select('id,slug,name,place_type,obs_count,last_obs_at,observer_count')
         .not('obs_count', 'eq', 0)
         .order('obs_count', { ascending: false })
         .limit(limit);
+      if (error) {
+        logLoadFailure('active places', error);
+        setVisible(root, 'error');
+        const retry = root.querySelector<HTMLButtonElement>('[data-pn-retry]');
+        if (retry) retry.onclick = () => { setVisible(root, 'loading'); void hydrate(root); };
+        return;
+      }
       places = data as NearbyPlace[] | null;
       if (headingEl) headingEl.textContent = root.dataset.labelFallback ?? (lang === 'es' ? 'Lugares activos' : 'Active places');
     } else {

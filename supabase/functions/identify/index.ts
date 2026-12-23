@@ -139,6 +139,7 @@ type CascadeAttempt = {
 };
 
 import { isPlantLikeHint } from './_helpers.ts';
+import { buildCredentialChain, tryCredentialChain, type CredSupplier } from './credential-chain.ts';
 import { CASCADE_ONLY, decideIdentificationWrite, timingSafeEqual, type ObserverLookup } from './write-auth.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -146,6 +147,8 @@ import { withErrorReporting } from '../_shared/error-reporter.ts';
 
 const CONFIDENCE_THRESHOLD = 0.7;
 const RACE_TIMEOUT_MS = 30_000;
+/** Abort reason when the race runs out of time (another runner winning aborts with none). */
+export const RACE_TIMED_OUT = 'race_timeout';
 
 interface PersonalCredential {
   secret: string;
@@ -174,6 +177,8 @@ async function resolvePersonalCredential(
     .eq('user_id', userId)
     .eq('use_personally', true)
     .eq('provider', 'anthropic')
+    // Claude subscription tokens are kept but no longer used.
+    .neq('kind', 'oauth_token')
     .is('revoked_at', null)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -204,13 +209,40 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 // ─────────────── runner: PlantNet ───────────────
 
+/**
+ * Set by a runner that returns null because its provider could not be used,
+ * not because it found nothing. Only an HTTP status or a fixed word: never
+ * provider text, which can echo a key or the request.
+ */
+type ProviderFailure = { error?: string };
+
+/**
+ * What a provider call that threw means: nothing when another runner won
+ * (the race aborted it), 'timeout' when the race ran out of time.
+ */
+export function failureWordForThrow(signal?: AbortSignal): string | null {
+  if (!signal?.aborted) return 'request_failed';
+  return signal.reason === RACE_TIMED_OUT ? 'timeout' : null;
+}
+
+/** Thrown by a runner to record a ProviderFailure word as its attempt's error. */
+export class RunnerFailure extends Error {
+  constructor(word: string) {
+    super(word);
+    this.name = 'RunnerFailure';
+  }
+}
+
 async function callPlantNet(
-  imageBytes: Uint8Array,
+  imageBytes: Uint8Array<ArrayBuffer>,
   clientKey?: string,
   signal?: AbortSignal,
+  failure?: ProviderFailure,
 ): Promise<IDResult | null> {
   const key = clientKey || Deno.env.get('PLANTNET_API_KEY');
   if (!key) {
+    // retry-unidentified reads this exact text as "not configured" (PROVIDER_NO_KEY).
+    if (failure) failure.error = 'no key';
     // Why: a missing key returns null silently, which presents to the user
     // as "no plant suggestion" indistinguishable from "PlantNet found nothing".
     // Surface the misconfig so an operator grepping function logs sees it.
@@ -227,6 +259,11 @@ async function callPlantNet(
     { method: 'POST', body: form, signal },
   );
   if (!res.ok) {
+    // Auth, quota and server errors mean PlantNet could not answer at all; other
+    // 4xx (404 "species not found", a photo it rejects) are about this photo.
+    if (failure && (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500)) {
+      failure.error = `HTTP ${res.status}`;
+    }
     // Why: PlantNet failures (401 revoked key, 403 IP allowlist, 429 quota
     // exhausted, 5xx upstream) previously returned null silently. Log status
     // + body snippet so operators can distinguish the cases. Key itself is
@@ -262,6 +299,16 @@ async function callPlantNet(
   };
 }
 
+/** PlantNet as a race runner: a PlantNet that could not answer is an errored attempt. */
+function plantnetRunner(imageBytes: Uint8Array<ArrayBuffer>, clientKey?: string): ServerRunner {
+  return async (signal) => {
+    const failure: ProviderFailure = {};
+    const r = await callPlantNet(imageBytes, clientKey, signal, failure);
+    if (failure.error) throw new RunnerFailure(failure.error);
+    return r;
+  };
+}
+
 // ─────────────── runner: Claude Haiku vision ───────────────
 
 interface ClaudeContext {
@@ -281,6 +328,13 @@ interface ClaudeContext {
   signal?: AbortSignal;
   /** MegaDetector bounding box forwarded to the vision provider. */
   crop_bbox?: [number, number, number, number];
+  /** Filled when the provider could not answer (see ProviderFailure). */
+  failure?: ProviderFailure;
+}
+
+/** Auth, quota and server errors: the provider could not answer at all. */
+function isServiceFailureStatus(status: number): boolean {
+  return status === 401 || status === 403 || status === 429 || status >= 500;
 }
 
 async function callClaudeHaiku(
@@ -326,7 +380,7 @@ async function reportModelUnavailable(info: ModelUnavailableInfo): Promise<void>
   });
 }
 
-async function callViaProvider(
+export async function callViaProvider(
   imageBytes: Uint8Array,
   mimeType: string,
   context: ClaudeContext,
@@ -340,11 +394,13 @@ async function callViaProvider(
       ? `Approximate location: ${context.place.lat}, ${context.place.lng}. Identify this species.`
       : 'Identify this species.';
 
+  const failure = context.failure;
   let provider;
   try {
     provider = buildProvider(cred);
   } catch (err) {
     console.warn(`[identify] buildProvider failed for kind=${cred.kind}: ${err instanceof Error ? err.message : String(err)}`);
+    if (failure) failure.error = 'provider_config';
     return null;
   }
   let visionResult: VisionResult | null;
@@ -356,12 +412,26 @@ async function callViaProvider(
       userText,
       signal: context.signal,
       crop_bbox: context.crop_bbox,
-      onModelUnavailable: reportModelUnavailable,
+      onModelUnavailable: async (info) => {
+        if (failure) failure.error = 'model_unavailable';
+        await reportModelUnavailable(info);
+      },
+      onConfigError: () => {
+        if (failure) failure.error = 'provider_config';
+      },
+      onHttpError: (status, reason) => {
+        if (!failure || failure.error) return;
+        if (reason) failure.error = reason;
+        else if (isServiceFailureStatus(status)) failure.error = `HTTP ${status}`;
+      },
     });
   } catch (err) {
     // Re-throw 401s so the cascade can fall through to the next credential.
     if (err instanceof CredentialUnauthorizedError) throw err;
-    console.warn(`[identify] provider.identify failed kind=${cred.kind}: ${err instanceof Error ? err.message : String(err)}`);
+    // The name only: a fetch error's message can carry the request URL (and a key in it).
+    console.warn(`[identify] provider.identify failed kind=${cred.kind}: ${err instanceof Error ? err.name : 'unknown'}`);
+    const word = failureWordForThrow(context.signal);
+    if (failure && word) failure.error = word;
     return null;
   }
   if (!visionResult) return null;
@@ -411,7 +481,7 @@ interface RunCascadeResult {
  * Pure orchestration — kept here so the runner functions stay testable in
  * isolation when we eventually build a Deno test harness.
  */
-async function runServerCascade(
+export async function runServerCascade(
   runners: Record<string, ServerRunner>,
   threshold = CONFIDENCE_THRESHOLD,
   timeoutMs = RACE_TIMEOUT_MS,
@@ -420,7 +490,7 @@ async function runServerCascade(
   if (entries.length === 0) return { result: null, errors: { _: 'no runners' }, attempts: [] };
 
   const ctrl = new AbortController();
-  const timeoutId = setTimeout(() => ctrl.abort(), timeoutMs);
+  const timeoutId = setTimeout(() => ctrl.abort(RACE_TIMED_OUT), timeoutMs);
 
   const collected: Array<{ id: string; result: IDResult }> = [];
   const errors: Record<string, string> = {};
@@ -442,10 +512,15 @@ async function runServerCascade(
         }
       })
       .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes('aborted')) {
-          errors[id] = msg;
-          attempts.push({ provider: id, confidence: null, error: msg });
+        // Only a fixed word or status goes in an attempt: a raw message can
+        // carry the request URL, and a key in it.
+        if (err instanceof RunnerFailure) {
+          errors[id] = err.message;
+          attempts.push({ provider: id, confidence: null, error: err.message });
+        } else if (!ctrl.signal.aborted) {
+          console.warn(`[identify] runner ${id} failed: ${err instanceof Error ? err.name : 'unknown'}`);
+          errors[id] = 'request_failed';
+          attempts.push({ provider: id, confidence: null, error: 'request_failed' });
         }
       }),
   );
@@ -567,7 +642,10 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   const byoPlantnet = body.client_keys?.plantnet;
-  const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
+  const byoAnthropicRaw = body.client_keys?.anthropic ?? body.client_anthropic_key;
+  // A Claude subscription token is not an API key: ignored as if absent.
+  const byoAnthropic = typeof byoAnthropicRaw === 'string' && byoAnthropicRaw.trim().startsWith('sk-ant-oat')
+    ? undefined : byoAnthropicRaw;
 
   // Write gate: decide up front whether a result may be written onto
   // body.observation_id, so a caller who may not write is refused before
@@ -604,7 +682,7 @@ export async function handler(req: Request): Promise<Response> {
   // image_url. Both paths can throw (malformed base64, non-OK fetch); a
   // bad image is a client/input problem, not a server fault — return a
   // clean 422 JSON instead of an opaque 500 so the caller can show why.
-  let imageBytes: Uint8Array;
+  let imageBytes: Uint8Array<ArrayBuffer>;
   try {
     if (body.image_data) {
       const base64 = body.image_data.replace(/^data:[^;]+;base64,/, '');
@@ -703,7 +781,8 @@ export async function handler(req: Request): Promise<Response> {
         return null;
       }
       const ctx = await resolveSponsorship(db(), beneficiaryId, 'anthropic');
-      if (!ctx) return null;
+      // resolve_sponsorship skips subscription tokens; never use one either way.
+      if (!ctx || ctx.kind === 'oauth_token') return null;
       const secret = await decryptCredential(db(), ctx.vaultSecretId);
       return {
         cred: {
@@ -746,8 +825,10 @@ export async function handler(req: Request): Promise<Response> {
         return null;
       }
       if (!credRow) return null;
-      const secret = await decryptCredential(db(), (credRow as { vault_secret_id: string }).vault_secret_id);
       const kind = (credRow as { kind: CredentialKind }).kind;
+      // consume_pool_slot skips subscription-token pools; never use one either way.
+      if (kind === 'oauth_token') return null;
+      const secret = await decryptCredential(db(), (credRow as { vault_secret_id: string }).vault_secret_id);
       return {
         cred: {
           kind:     kind as ResolvedCredential['kind'],
@@ -765,69 +846,47 @@ export async function handler(req: Request): Promise<Response> {
     }
   };
 
-  // Build the ordered chain. Personal cred is already resolved; BYO is
-  // trivial; sponsorship and pool are async lazy suppliers.
-  // We use a discriminated union so TypeScript can distinguish sync vs async.
-  type CredSupplier =
-    | { kind: 'resolved'; value: CredentialWithMeta | null }
-    | { kind: 'sync';     fn: () => CredentialWithMeta | null }
-    | { kind: 'async';    fn: () => Promise<CredentialWithMeta | null> };
+  const credChain = buildCredentialChain<CredentialWithMeta>({
+    personal: personalCred,
+    byo: byoSupplier,
+    sponsorship: sponsorshipSupplier,
+    pool: poolSupplier,
+  });
 
-  const credChain: CredSupplier[] = [
-    { kind: 'resolved', value: personalCred },
-    { kind: 'sync',     fn: byoSupplier },
-    { kind: 'async',    fn: sponsorshipSupplier },
-    { kind: 'async',    fn: poolSupplier },
-  ];
-
-  /**
-   * Try each credential supplier in order. On 401, log a structured
-   * warning (no secret) and continue to the next. Returns the first
-   * successful result plus which credential won.
-   */
-  async function callClaudeWithFallback(
+  function callClaudeWithFallback(
     imgBytes: Uint8Array,
     mime: string,
     context: Omit<ClaudeContext, 'credential' | 'resolvedCredential'>,
-    chain: CredSupplier[],
+    chain: CredSupplier<CredentialWithMeta>[],
   ): Promise<{ result: IDResult | null; winner: CredentialWithMeta | null }> {
-    for (const supplier of chain) {
-      let meta: CredentialWithMeta | null;
-      if (supplier.kind === 'resolved') {
-        meta = supplier.value;
-      } else if (supplier.kind === 'sync') {
-        meta = supplier.fn();
-      } else {
-        meta = await supplier.fn();
-      }
-      if (!meta) continue;
-
-      try {
-        const r = await callClaudeHaiku(imgBytes, mime, {
-          ...context,
-          credential: { secret: meta.cred.secret, kind: meta.cred.kind as CredentialKind },
-          resolvedCredential: meta.cred,
-        });
-        return { result: r, winner: meta };
-      } catch (err) {
-        if (err instanceof CredentialUnauthorizedError) {
-          console.warn(`[identify] credential 401 on label=${meta.label} kind=${meta.cred.kind} — falling through to next (user_id=${beneficiaryId ?? 'anon'})`);
-          // Best-effort structured log — never blocks.
-          if (serviceRole && supabaseUrl) {
-            reportFunctionError(
-              db(),
-              'identify',
-              'byo_401_fallthrough',
-              beneficiaryId,
-              { credential_label: meta.label, credential_kind: meta.cred.kind },
-            ).catch(() => {/* swallow — reporter is best-effort */});
-          }
-          continue;
+    let refused = false;
+    return tryCredentialChain(
+      chain,
+      (meta) => callClaudeHaiku(imgBytes, mime, {
+        ...context,
+        credential: { secret: meta.cred.secret, kind: meta.cred.kind as CredentialKind },
+        resolvedCredential: meta.cred,
+      }),
+      (err) => err instanceof CredentialUnauthorizedError,
+      (meta) => {
+        refused = true;
+        console.warn(`[identify] credential 401 on label=${meta.label} kind=${meta.cred.kind} — falling through to next (user_id=${beneficiaryId ?? 'anon'})`);
+        // Best-effort structured log — never blocks.
+        if (serviceRole && supabaseUrl) {
+          reportFunctionError(
+            db(),
+            'identify',
+            'byo_401_fallthrough',
+            beneficiaryId,
+            { credential_label: meta.label, credential_kind: meta.cred.kind },
+          ).catch(() => {/* swallow — reporter is best-effort */});
         }
-        throw err;
-      }
-    }
-    return { result: null, winner: null };
+      },
+    ).then((out) => {
+      // Every credential tried was refused: Claude could not answer at all.
+      if (!out.winner && refused && context.failure && !context.failure.error) context.failure.error = 'unauthorized';
+      return out;
+    });
   }
 
   // Snapshot the resolved state after identification so usage recording
@@ -850,12 +909,16 @@ export async function handler(req: Request): Promise<Response> {
   };
 
   if (body.force_provider === 'plantnet') {
-    result = await callPlantNet(imageBytes, byoPlantnet);
+    const failure: ProviderFailure = {};
+    result = await callPlantNet(imageBytes, byoPlantnet, undefined, failure);
+    if (failure.error) cascadeAttempts = [{ provider: 'plantnet', confidence: null, error: failure.error }];
   } else if (body.force_provider === 'claude_haiku') {
+    const failure: ProviderFailure = {};
     const { result: r, winner } = await callClaudeWithFallback(
-      imageBytes, mimeType, claudeContext, credChain,
+      imageBytes, mimeType, { ...claudeContext, failure }, credChain,
     );
     result = r;
+    if (!r && failure.error) cascadeAttempts = [{ provider: 'claude_haiku', confidence: null, error: failure.error }];
     if (winner) {
       sponsorshipCtx = winner.sponsorCtx;
       poolUsed = winner.poolInfo;
@@ -868,19 +931,23 @@ export async function handler(req: Request): Promise<Response> {
     const allRunners: Record<string, ServerRunner> = {};
     const isPlantLike = isPlantLikeHint(body.user_hint);
     if (isPlantLike) {
-      allRunners.plantnet = (signal) => callPlantNet(imageBytes, byoPlantnet, signal);
+      // A PlantNet that could not answer is an errored attempt, not "nothing found".
+      allRunners.plantnet = plantnetRunner(imageBytes, byoPlantnet);
     }
     // Claude runner uses the fallback chain — the signal is forwarded for
     // abort on cascade timeout, but credential fallback is still sequential.
     allRunners.claude_haiku = async (signal) => {
+      const failure: ProviderFailure = {};
       const { result: r, winner } = await callClaudeWithFallback(
-        imageBytes, mimeType, { ...claudeContext, signal }, credChain,
+        imageBytes, mimeType, { ...claudeContext, signal, failure }, credChain,
       );
       if (winner) {
         sponsorshipCtx = winner.sponsorCtx;
         poolUsed = winner.poolInfo;
         providerUsed = winner.label;
       }
+      // A Claude that could not answer is an errored attempt, not "nothing found".
+      if (!r && failure.error) throw new RunnerFailure(failure.error);
       return r;
     };
     allRunners.onnx_base = (signal) => callOnnxBase(imageBytes, signal);
@@ -918,23 +985,28 @@ export async function handler(req: Request): Promise<Response> {
     const runners: Record<string, ServerRunner> = {};
     const isPlantLike = isPlantLikeHint(body.user_hint);
     if (isPlantLike) {
-      runners.plantnet = (signal) => callPlantNet(imageBytes, byoPlantnet, signal);
+      runners.plantnet = plantnetRunner(imageBytes, byoPlantnet);
     }
     runners.claude_haiku = async (signal) => {
+      const failure: ProviderFailure = {};
       const { result: r, winner } = await callClaudeWithFallback(
-        imageBytes, mimeType, { ...claudeContext, signal }, credChain,
+        imageBytes, mimeType, { ...claudeContext, signal, failure }, credChain,
       );
       if (winner) {
         sponsorshipCtx = winner.sponsorCtx;
         poolUsed = winner.poolInfo;
         providerUsed = winner.label;
       }
+      // A Claude that could not answer is an errored attempt, not "nothing found".
+      if (!r && failure.error) throw new RunnerFailure(failure.error);
       return r;
     };
     runners.onnx_base = (signal) => callOnnxBase(imageBytes, signal);
 
     const cascaded = await runServerCascade(runners);
     result = cascaded.result;
+    // On success the single-attempt stub below stays (aborted runners would read as failed).
+    if (!result) cascadeAttempts = cascaded.attempts;
   }
 
   // If a sponsorship paid for the winning ID, record usage + threshold notify.
@@ -977,11 +1049,12 @@ export async function handler(req: Request): Promise<Response> {
         console.warn(`[identify] pool sponsor lookup failed: ${poolLookupErr.message}`);
       } else if (poolRow) {
         const sponsorId = (poolRow as { sponsor_id: string }).sponsor_id;
-        await db().rpc('add_karma_simple', {
+        const { error: dripErr } = await db().rpc('add_karma_simple', {
           p_user_id: sponsorId,
           p_delta: 0.5,
           p_reason: 'pool_call_sponsor_drip',
         });
+        if (dripErr) console.warn(`[identify] pool sponsor karma drip failed (${dripErr.code ?? 'no code'})`);
       }
     } catch (err) {
       console.warn(`[identify] pool sponsor karma drip failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -1016,7 +1089,10 @@ export async function handler(req: Request): Promise<Response> {
     });
   }
 
+  // Whether the identification row was actually written: the answer says so.
+  let persistFailure: string | null = null;
   if (writeDecision.kind === 'persist') {
+    if (!serviceRole || !supabaseUrl) persistFailure = 'not_configured';
     if (serviceRole && supabaseUrl) {
       // Upsert the taxon so observations.primary_taxon_id can be resolved.
       // The identify cascade returns enough metadata (scientific_name, kingdom,
@@ -1052,7 +1128,7 @@ export async function handler(req: Request): Promise<Response> {
       }
 
       // #589: UNIQUE-safe insert via upsert RPC.
-      await db().rpc('upsert_primary_identification', {
+      const { error: writeErr } = await db().rpc('upsert_primary_identification', {
         p_observation_id: body.observation_id,
         p_scientific_name: result.scientific_name,
         p_taxon_id: taxonId,
@@ -1060,6 +1136,10 @@ export async function handler(req: Request): Promise<Response> {
         p_source: result.source,
         p_raw_response: result.raw as object,
       });
+      if (writeErr) {
+        persistFailure = 'write_failed';
+        await recordFunctionError('identify', 'identification_write_failed', { severity: 'error', context: { pg_code: writeErr.code ?? null } });
+      }
 
       // Fire-and-forget GBIF lineage enrichment for the upserted taxon.
       // The identify cascade only writes kingdom + family at insert; this
@@ -1085,7 +1165,7 @@ export async function handler(req: Request): Promise<Response> {
   const responsePayload: Record<string, unknown> = { ...result };
   // #591: always include cascade_attempts for trace replay. Stub a single-
   // attempt array when the runner didn't go through the cascade path
-  // (force_provider, default-race that didn't track attempts).
+  // (force_provider, or a default race that found a result).
   responsePayload.cascade_attempts = cascadeAttempts
     ?? [{ provider: result.source, confidence: result.confidence }];
   // #693: surface which credential tier ultimately succeeded so the UI can
@@ -1094,7 +1174,10 @@ export async function handler(req: Request): Promise<Response> {
   // Callers that named a real observation learn whether the result was
   // saved (it is not when the row does not exist yet or the owner lookup
   // failed). cascade-only responses are unchanged.
-  if (writeDecision.kind === 'persist') {
+  if (writeDecision.kind === 'persist' && persistFailure) {
+    responsePayload.persisted = false;
+    responsePayload.persist_skipped_reason = persistFailure;
+  } else if (writeDecision.kind === 'persist') {
     responsePayload.persisted = true;
   } else if (writeDecision.kind === 'skip') {
     responsePayload.persisted = false;

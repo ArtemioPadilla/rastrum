@@ -194,9 +194,11 @@ export async function handler(
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
+  // 503, not 200: a run that cannot send anything must show up in the ops
+  // heartbeat (it alerts on non-2xx) instead of looking like "0 to send".
   if (!vapidPub || !vapidPriv) {
     return new Response(JSON.stringify({ error: 'vapid_unconfigured', sent: 0 }), {
-      status: 200,
+      status: 503,
       headers: { 'content-type': 'application/json' },
     });
   }
@@ -237,11 +239,18 @@ export async function handler(
   const consentRow = new Map<string, ConsentRow>((users ?? []).map(u => [u.id, u]));
   const consent = newConsentCounts();
 
-  const { data: streaks } = await db
+  const { data: streaks, error: streaksErr } = await db
     .from('user_streaks')
     .select('user_id, last_qualifying_day, current_days')
     .in('user_id', userIds)
     .returns<{ user_id: string; last_qualifying_day: string | null; current_days: number }[]>();
+  if (streaksErr) {
+    // Without streaks nobody is one day from breaking one: not "sent 0".
+    await recordFunctionError('streak-push', 'streaks_read_failed', { severity: 'error' });
+    return new Response(JSON.stringify({ error: 'streaks_read_failed', sent: 0 }), {
+      status: 500, headers: { 'content-type': 'application/json' },
+    });
+  }
   const streakByUser = new Map<string, { last: string | null; days: number }>();
   (streaks ?? []).forEach(s => streakByUser.set(s.user_id, { last: s.last_qualifying_day, days: s.current_days }));
 
@@ -250,6 +259,7 @@ export async function handler(
   let sent = 0;
   let candidates = 0;
   let errored = 0;
+  let cleanupErrors = 0;
 
   for (const sub of subs) {
     if (hourly && localHour(resolveTz(sub.tz), now) !== STREAK_LOCAL_HOUR) continue;
@@ -270,7 +280,8 @@ export async function handler(
       if (r.ok) sent++;
       else if (r.status === 404 || r.status === 410) {
         // Subscription is gone — clean it up so we don't keep retrying.
-        await db.from('push_subscriptions').delete().eq('id', sub.id);
+        const { error: goneErr } = await db.from('push_subscriptions').delete().eq('id', sub.id);
+        if (goneErr) cleanupErrors++;
       } else {
         errored++;
       }
@@ -281,6 +292,9 @@ export async function handler(
 
   if (consent.pref_unknown > 0) {
     await recordFunctionError('streak-push', 'pref_unknown', { severity: 'warn', context: { count: consent.pref_unknown } });
+  }
+  if (cleanupErrors > 0) {
+    await recordFunctionError('streak-push', 'stale_push_delete_failed', { severity: 'warn', context: { count: cleanupErrors } });
   }
 
   return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, ...consent }), {

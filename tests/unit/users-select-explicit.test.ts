@@ -35,7 +35,11 @@ function usersReads(src: string, viewer: 'member' | 'visitor' = 'member'): Array
   for (const m of src.matchAll(/\.from\(\s*['"]users['"]\s*\)([\s\S]{0,200}?)\.(select|update|insert|upsert|delete)\(\s*(?:(['"`])([^'"`]*)\3|([A-Z_]+)\b)?/g)) {
     if (m[2] !== 'select') continue;
     // A named list: only the my-profile lists are known; anything else is unreadable here.
-    const named: Record<string, string> = { MY_PUBLIC_COLUMNS, MY_PRIVATE_COLUMNS };
+    const named: Record<string, string> = {
+      MY_PUBLIC_COLUMNS, MY_PRIVATE_COLUMNS,
+      // getMyProfile()'s table read: the name comes from member_name().
+      MY_TABLE_COLUMNS: MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name').join(', '),
+    };
     const list = m[4] ?? (m[5] && named[m[5]] ? named[m[5]] : '*');
     out.push({ cols: list.split(',').map((c) => c.trim()).filter(Boolean), raw: m[0].slice(0, 80) });
   }

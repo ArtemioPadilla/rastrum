@@ -9,9 +9,10 @@ import { labelFor } from '../observation-enums';
 import { shouldBlur } from '../sensitive-media';
 import { getSensitiveViewer } from '../sensitive-media-client';
 import { logLoadFailure } from '../load-error';
+import { memberNames } from '../member-name';
 import {
-  audio, coordinatesText, invite, isObscured, namedPlace, names, ownerLocation, photos, primaryIdentification, sharePath,
-  signInPath, speciesPath, status, suggestions, type MediaRow, type ObservationRow, type Point,
+  audio, coordinatesText, invite, isObscured, locationNote, namedPlace, names, ownerLocation, peopleIds, photos, primaryIdentification, sharePath,
+  signInPath, speciesPath, status, suggestions, withNames, type MediaRow, type ObservationRow, type Point,
 } from './model';
 import { observationSelect } from './query';
 import { earlyRead, el, pageLang, pageText, paintIdentity, reveal, setText, show } from './render';
@@ -22,6 +23,15 @@ const STALE_MS = 30_000;
 
 function hasStoredSession(): boolean {
   try { return !!localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY); } catch { return false; }
+}
+
+/** The request asks for usernames; the names this reader may see come from
+ *  member_names(). Every row the page paints goes through here. */
+async function addNames(row: ObservationRow, viewer: { signedIn: boolean }): Promise<boolean> {
+  if (!viewer.signedIn) return false;
+  const names = await memberNames(peopleIds(row));
+  withNames(row, names);
+  return names.size > 0;
 }
 
 async function readRow(id: string, signedIn: boolean): Promise<ObservationRow | null> {
@@ -77,10 +87,21 @@ export async function initShareObsPage(): Promise<void> {
 
   const user = await getCachedUser().catch(() => null);
   const viewer: Viewer = { id: user?.id ?? null, signedIn: !!user, isOwner: !!user && user.id === row.observer_id };
+  // Names arrive in parallel with the rest. The observer's has a reserved
+  // line; a signed-in reader's suggestions are painted once, with them. A
+  // read that finishes after a newer one has painted does not paint.
+  let latest = 0;
+  let painted = 0;
+  // If the names cannot be read, the suggestions still show, with usernames.
+  void addNames(row, viewer).catch(() => false).then((changed) => {
+    if (painted !== 0) return;
+    if (changed) paintIdentity(row, viewer);
+    if (viewer.signedIn) paintSuggestions(row, viewer);
+  });
   paintIdentity(row, viewer);
   reveal();
   paintDetails(row);
-  paintSuggestions(row, viewer);
+  if (!viewer.signedIn) paintSuggestions(row, viewer);
   wireInvite(row, viewer);
   wireSocial(row, viewer);
   wireSharePreview(row);
@@ -90,9 +111,13 @@ export async function initShareObsPage(): Promise<void> {
   let lastRead = Date.now();
   const refresh = async () => {
     lastRead = Date.now();
+    const mine = ++latest;
     try {
       const fresh = await readRow(id, viewer.signedIn);
       if (!fresh) return;
+      await addNames(fresh, viewer).catch(() => false);
+      if (mine !== latest) return;
+      painted = mine;
       paintIdentity(fresh, viewer);
       paintDetails(fresh);
       paintSuggestions(fresh, viewer);
@@ -133,7 +158,8 @@ function paintDetails(row: ObservationRow): void {
     show(`detail-${key}`, !!value);
   }
   show('obs-details', Object.values(values).some(Boolean));
-  show('sensitive', isObscured(row));
+  show('sensitive', locationNote(row) === 'coarser');
+  show('approximate', locationNote(row) === 'approximate');
   document.querySelector('[data-range-extension-pill]')?.classList.toggle('hidden', row.is_range_extension !== true);
 }
 
@@ -143,8 +169,10 @@ async function paintMedia(row: ObservationRow): Promise<void> {
   const blur = shouldBlur(row, await getSensitiveViewer());
   const reason = row.content_sensitive ? 'graphic' : 'dead';
   const alt = names(row, pageLang())?.title ?? '';
+  const early = earlyRead();
   const list = photos(row).map((m) => ({
     id: m.id, url: m.url, thumbnail_url: m.thumbnail_url, caption: alt || null,
+    ...(early?.heroSrc && early.hero?.id === m.id ? { hero_url: early.heroSrc } : {}),
     ...(blur ? { sensitive: reason } : {}),
   }));
   window.dispatchEvent(new CustomEvent('rastrum:photos-ready', { detail: { photos: list, galleryId: 'obs-detail' } }));
@@ -400,7 +428,7 @@ function wireAskAi(row: ObservationRow): void {
     btn.textContent = text.ask_ai_running;
     show('ci-ai-result', false);
     try {
-      const blob = await (await fetch(hero.src)).blob();
+      const blob = await (await fetch(hero.dataset.fullSrc || hero.src)).blob();
       const [{ bootstrapIdentifiers, runCascade }, { listConfiguredPluginIds, getAllKeysForPlugin }, { buildCascadeOptions }] = await Promise.all([
         import('../identifiers'), import('../byo-keys'), import('../identify-options'),
       ]);

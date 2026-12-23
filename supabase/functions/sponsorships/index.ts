@@ -1,9 +1,10 @@
 import { serve } from '@std/http/server';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { detectKind, detectAnyKind, validateAnthropicCredential } from '../_shared/anthropic-validate.ts';
 import { decryptCredential } from '../_shared/sponsorship.ts';
 import { assertValidModel, isAllowedEndpoint, type CredentialKind } from '../_shared/vision-provider.ts';
-import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
+import { isNoRow } from '../_shared/no-row.ts';
 import { defaultClaudeModel } from '../_shared/model-config.ts';
 
 const SUPABASE_URL            = Deno.env.get('SUPABASE_URL')!;
@@ -16,6 +17,21 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info, x-rastrum-build, x-http-method-override',
   'Access-Control-Max-Age': '86400',
 };
+
+/**
+ * Claude subscription tokens (sk-ant-oat…) are not accepted: a sponsorship
+ * needs an Anthropic API key. Stored ones are kept but no longer used.
+ */
+export function isSubscriptionToken(kind: string | null | undefined, secret?: string): boolean {
+  return kind === 'oauth_token' || (typeof secret === 'string' && secret.trim().startsWith('sk-ant-oat'));
+}
+
+function subscriptionTokenRefused(): Response {
+  return jsonResponse(400, {
+    error: 'subscription_token_not_accepted',
+    hint: 'Claude subscription tokens cannot be used for sponsoring. Add an Anthropic API key (sk-ant-api03-…).',
+  });
+}
 
 function jsonResponse(status: number, body: unknown): Response {
   // Per Fetch spec, statuses 101/103/204/205/304 are "null body status" —
@@ -48,6 +64,35 @@ function withCronToken(req: Request): boolean {
 
 const UUID_RE = /^[0-9a-f-]{36}$/;
 
+type DbError = { message: string; code?: string; details?: string | null } | null;
+
+/**
+ * .single() reports "no row" as an error, and Postgres rejects an id that is
+ * not a uuid (22P02): both are a 404. Anything else, more than one row
+ * included, is a failure.
+ */
+function readFailed(error: DbError): boolean {
+  return !!error && !isNoRow(error) && error.code !== '22P02';
+}
+
+/** The answer depends on this read or write: say it failed (codes only in the log). */
+function dbFailed(code: string, error: DbError): Response {
+  console.error(`[sponsorships] ${code} (${error?.code ?? 'no code'})`);
+  return jsonResponse(500, { error: code });
+}
+
+/** A write the answer does not depend on: kept visible in function_errors. */
+async function noteFailedWrite(code: string, error: DbError, actorId: string | null): Promise<void> {
+  if (!error) return;
+  console.warn(`[sponsorships] ${code} (${error.code ?? 'no code'})`);
+  await recordFunctionError('sponsorships', code, { severity: 'warn', actorId, context: { pg_code: error.code ?? null } });
+}
+
+async function writeAudit(supabase: SupabaseClient, row: Record<string, unknown> & { actor_id: string | null }): Promise<void> {
+  const { error } = await supabase.from('admin_audit').insert(row);
+  await noteFailedWrite('audit_insert_failed', error, row.actor_id);
+}
+
 // Map a CredentialKind to the matching ai_provider enum. Server keeps
 // the two consistent so downstream resolvers (resolve_sponsorship) can
 // dispatch by either column.
@@ -69,7 +114,7 @@ const KIND_TO_PROVIDER: Record<string, string> = {
 async function probeCredential(kind: string, secret: string, model: string): Promise<{ ok: boolean; latency_ms: number; error: string | null }> {
   const t0 = Date.now();
   try {
-    if (kind === 'api_key' || kind === 'oauth_token') {
+    if (kind === 'api_key') {
       const { pickAuthHeader } = await import('../_shared/sponsorship.ts');
       const headers = { ...pickAuthHeader(kind, secret), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' } as Record<string,string>;
       const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -116,38 +161,46 @@ export async function handler(req: Request): Promise<Response> {
     if (!withCronToken(req)) return jsonResponse(401, { error: 'no_cron_token' });
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE);
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString();
-    const { data: stale } = await supabase
+    const { data: stale, error: staleErr } = await supabase
       .from('sponsor_credentials')
       .select('id, vault_secret_id, user_id, label, kind')
       .is('revoked_at', null)
       .or(`validated_at.is.null,validated_at.lt.${sevenDaysAgo}`)
-      .in('kind', ['api_key', 'oauth_token'])
+      .eq('kind', 'api_key')
       .limit(50);
+    if (staleErr) return dbFailed('heartbeat_read_failed', staleErr);
 
     const results: Array<{ id: string; ok: boolean; error?: string }> = [];
-    for (const cred of (stale ?? []) as Array<{ id: string; vault_secret_id: string; kind: 'api_key' | 'oauth_token' }>) {
+    let writeFailures = 0;
+    for (const cred of (stale ?? []) as Array<{ id: string; vault_secret_id: string; kind: 'api_key' }>) {
       try {
         const secret = await decryptCredential(supabase, cred.vault_secret_id);
         const result = await validateAnthropicCredential(secret, cred.kind);
         if (result.valid) {
-          await supabase.from('sponsor_credentials')
+          const { error: markErr } = await supabase.from('sponsor_credentials')
             .update({ validated_at: new Date().toISOString() })
             .eq('id', cred.id);
-          results.push({ id: cred.id, ok: true });
+          await noteFailedWrite('mark_validated_failed', markErr, null);
+          if (markErr) writeFailures++;
+          results.push(markErr ? { id: cred.id, ok: false, error: 'mark_validated_failed' } : { id: cred.id, ok: true });
         } else {
-          await supabase.from('sponsor_credentials')
-            .update({ revoked_at: new Date().toISOString() })
-            .eq('id', cred.id);
-          await supabase.from('sponsorships').update({
+          // Pause first: a revoked credential is not picked up again, so it is
+          // revoked only once its sponsorships are paused.
+          const { error: pauseErr } = await supabase.from('sponsorships').update({
             status: 'paused', paused_reason: 'cred:invalid', paused_at: new Date().toISOString(),
           }).eq('credential_id', cred.id);
-          results.push({ id: cred.id, ok: false, error: result.error });
+          const { error: revokeErr } = pauseErr ? { error: null } : await supabase.from('sponsor_credentials')
+            .update({ revoked_at: new Date().toISOString() })
+            .eq('id', cred.id);
+          await noteFailedWrite('heartbeat_revoke_failed', pauseErr ?? revokeErr, null);
+          if (pauseErr || revokeErr) writeFailures++;
+          results.push({ id: cred.id, ok: false, error: pauseErr || revokeErr ? 'revoke_failed' : result.error });
         }
       } catch (e) {
         results.push({ id: cred.id, ok: false, error: (e as Error).message });
       }
     }
-    return jsonResponse(200, { processed: results.length, results });
+    return jsonResponse(writeFailures > 0 ? 500 : 200, { processed: results.length, results, write_failures: writeFailures });
   }
 
   // ───────────── User-gated endpoints ─────────────
@@ -174,6 +227,7 @@ export async function handler(req: Request): Promise<Response> {
     // Trust the client's explicit kind for ambiguous prefixes (Bedrock /
     // Azure / Vertex JSON envelopes) but fall back to prefix sniffing.
     const kind = (kindHint && kindHint in KIND_TO_PROVIDER) ? kindHint : detectAnyKind(secret);
+    if (isSubscriptionToken(kind, secret)) return subscriptionTokenRefused();
     if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
     const provider = KIND_TO_PROVIDER[kind];
 
@@ -194,10 +248,10 @@ export async function handler(req: Request): Promise<Response> {
       return jsonResponse(400, { error: 'invalid_endpoint' });
     }
 
-    // Only validate Anthropic credentials (api_key / oauth_token) at creation time.
+    // Only validate Anthropic API keys at creation time.
     // Other providers (OpenAI, Gemini, Bedrock, Azure, Vertex) are stored as-is —
     // they'll fail at identify-time if invalid, which gives a clearer error.
-    if (kind === 'api_key' || kind === 'oauth_token') {
+    if (kind === 'api_key') {
       // Pass kind explicitly — older / non-`sk-ant-api03-` Anthropic
       // prefixes get rejected by the validator's own detect otherwise.
       const validation = await validateAnthropicCredential(secret, kind);
@@ -228,7 +282,8 @@ export async function handler(req: Request): Promise<Response> {
       .select('id, label, provider, kind, preferred_model, endpoint, validated_at, created_at')
       .single();
     if (insErr) {
-      await supabase.rpc('delete_vault_secret', { p_secret_id: vaultRow });
+      const { error: cleanupErr } = await supabase.rpc('delete_vault_secret', { p_secret_id: vaultRow });
+      await noteFailedWrite('vault_cleanup_failed', cleanupErr, ctx.userId);
       // Postgres unique violation (sponsor_credentials_user_id_label_key)
       // — surface a friendly 409 so the client can prompt for a rename
       // instead of dumping the raw "duplicate key value" message.
@@ -238,7 +293,7 @@ export async function handler(req: Request): Promise<Response> {
       return jsonResponse(500, { error: 'credential_insert_failed', detail: insErr.message });
     }
 
-    await supabase.from('admin_audit').insert({
+    await writeAudit(supabase, {
       actor_id:    ctx.userId,
       op:          'ai_credential_create',
       target_type: 'sponsor_credential',
@@ -258,6 +313,7 @@ export async function handler(req: Request): Promise<Response> {
     };
     if (!secret) return jsonResponse(400, { error: 'secret_required' });
     const kind = (kindHint && kindHint in KIND_TO_PROVIDER) ? kindHint : detectAnyKind(secret);
+    if (isSubscriptionToken(kind, secret)) return subscriptionTokenRefused();
     if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
     const model = (preferredModel && preferredModel.length > 0) ? preferredModel : defaultClaudeModel();
     const result = await probeCredential(kind, secret, model);
@@ -283,10 +339,11 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/credentials\/([0-9a-f-]{36})\/test$/);
     if (m && method === 'POST') {
       const credId = m[1];
-      const { data: cred } = await supabase
+      const { data: cred, error: credErr } = await supabase
         .from('sponsor_credentials')
         .select('user_id, vault_secret_id, kind, provider, preferred_model')
         .eq('id', credId).single();
+      if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
       if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) {
         return jsonResponse(404, { error: 'not_found' });
       }
@@ -294,6 +351,7 @@ export async function handler(req: Request): Promise<Response> {
       try {
         const secret = await decryptCredential(supabase, (cred as { vault_secret_id: string }).vault_secret_id);
         const kind = (cred as { kind: string }).kind as import('../_shared/anthropic-validate.ts').AnyCredentialKind;
+        if (isSubscriptionToken(kind)) return subscriptionTokenRefused();
         const provider = (cred as { provider: string }).provider;
         const model = (cred as { preferred_model: string }).preferred_model ?? defaultClaudeModel();
 
@@ -301,7 +359,7 @@ export async function handler(req: Request): Promise<Response> {
         let testOk = false;
         let testError: string | undefined;
 
-        if (provider === 'anthropic' || kind === 'api_key' || kind === 'oauth_token') {
+        if (provider === 'anthropic' || kind === 'api_key') {
           const { pickAuthHeader } = await import('../_shared/sponsorship.ts');
           const headers = { ...pickAuthHeader(kind, secret), 'anthropic-version': '2023-06-01', 'content-type': 'application/json' } as Record<string,string>;
           const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -328,7 +386,8 @@ export async function handler(req: Request): Promise<Response> {
 
         const latency_ms = Date.now() - t0;
         if (testOk) {
-          await supabase.from('sponsor_credentials').update({ validated_at: new Date().toISOString() }).eq('id', credId);
+          const { error: markErr } = await supabase.from('sponsor_credentials').update({ validated_at: new Date().toISOString() }).eq('id', credId);
+          await noteFailedWrite('mark_validated_failed', markErr, ctx.userId);
         }
         return jsonResponse(200, { ok: testOk, latency_ms, error: testError ?? null });
       } catch (e) {
@@ -342,9 +401,10 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/credentials\/([0-9a-f-]{36})\/rotate$/);
     if (m && method === 'POST') {
       const credId = m[1];
-      const { data: cred } = await supabase
+      const { data: cred, error: credErr } = await supabase
         .from('sponsor_credentials').select('user_id, vault_secret_id, label, endpoint')
         .eq('id', credId).single();
+      if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
       if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) {
         return jsonResponse(404, { error: 'not_found' });
       }
@@ -352,6 +412,7 @@ export async function handler(req: Request): Promise<Response> {
       const { secret } = body as { secret?: string };
       if (!secret) return jsonResponse(400, { error: 'secret_required' });
       const kind = detectAnyKind(secret);
+      if (isSubscriptionToken(kind, secret)) return subscriptionTokenRefused();
       if (!kind) return jsonResponse(400, { error: 'unrecognized_secret_prefix' });
       // The stored endpoint has to suit the new secret's kind; refuse before
       // anything is written to Vault.
@@ -359,7 +420,7 @@ export async function handler(req: Request): Promise<Response> {
         return jsonResponse(400, { error: 'invalid_endpoint' });
       }
       // Validate only Anthropic keys at rotate time
-      if (kind === 'api_key' || kind === 'oauth_token') {
+      if (kind === 'api_key') {
         const validation = await validateAnthropicCredential(secret);
         if (!validation.valid) return jsonResponse(400, { error: 'validation_failed', detail: validation.error });
       }
@@ -376,16 +437,22 @@ export async function handler(req: Request): Promise<Response> {
         .eq('id', credId);
       if (updErr) return jsonResponse(500, { error: 'rotate_failed', detail: updErr.message });
 
-      await supabase.rpc('delete_vault_secret', { p_secret_id: (cred as { vault_secret_id: string }).vault_secret_id });
+      // The new secret is in place; the old one is unreferenced. If its
+      // deletion fails it is recorded, so it can be removed later.
+      const { error: oldSecretErr } = await supabase.rpc('delete_vault_secret', { p_secret_id: (cred as { vault_secret_id: string }).vault_secret_id });
+      await noteFailedWrite('old_vault_secret_delete_failed', oldSecretErr, ctx.userId);
 
-      await supabase
+      // The rotation is done; sponsorships paused for the old key stay
+      // paused if this fails, and the sponsor can unpause them.
+      const { error: resumeErr } = await supabase
         .from('sponsorships')
         .update({ status: 'active', paused_reason: null, paused_at: null, updated_at: new Date().toISOString() })
         .eq('credential_id', credId)
         .eq('status', 'paused')
         .eq('paused_reason', 'cred:invalid');
+      await noteFailedWrite('resume_sponsorships_failed', resumeErr, ctx.userId);
 
-      await supabase.from('admin_audit').insert({
+      await writeAudit(supabase, {
         actor_id:    ctx.userId,
         op:          'ai_credential_rotate',
         target_type: 'sponsor_credential',
@@ -401,20 +468,26 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/credentials\/([0-9a-f-]{36})$/);
     if (m && method === 'DELETE') {
       const credId = m[1];
-      const { data: cred } = await supabase
+      const { data: cred, error: credErr } = await supabase
         .from('sponsor_credentials').select('user_id, vault_secret_id')
         .eq('id', credId).single();
+      if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
       if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) {
         return jsonResponse(404, { error: 'not_found' });
       }
-      await supabase.from('sponsorships').update({
+      // Each step must happen before the next, and before the answer says
+      // the credential is gone; a retry repeats them all safely.
+      const { error: pauseErr } = await supabase.from('sponsorships').update({
         status: 'paused', paused_reason: 'credential_revoked', paused_at: new Date().toISOString(),
       }).eq('credential_id', credId);
-      await supabase.from('sponsor_credentials')
+      if (pauseErr) return dbFailed('pause_sponsorships_failed', pauseErr);
+      const { error: revokeErr } = await supabase.from('sponsor_credentials')
         .update({ revoked_at: new Date().toISOString() })
         .eq('id', credId);
-      await supabase.rpc('delete_vault_secret', { p_secret_id: (cred as { vault_secret_id: string }).vault_secret_id });
-      await supabase.from('admin_audit').insert({
+      if (revokeErr) return dbFailed('revoke_failed', revokeErr);
+      const { error: secretErr } = await supabase.rpc('delete_vault_secret', { p_secret_id: (cred as { vault_secret_id: string }).vault_secret_id });
+      if (secretErr) return dbFailed('vault_secret_delete_failed', secretErr);
+      await writeAudit(supabase, {
         actor_id:    ctx.userId,
         op:          'ai_credential_revoke',
         target_type: 'sponsor_credential',
@@ -441,15 +514,18 @@ export async function handler(req: Request): Promise<Response> {
     if (monthly_call_cap < 1 || monthly_call_cap > 10000) return jsonResponse(400, { error: 'cap_out_of_range' });
     if (!UUID_RE.test(credential_id)) return jsonResponse(400, { error: 'invalid_credential_id' });
 
-    const { data: beneficiary } = await supabase
+    const { data: beneficiary, error: benErr } = await supabase
       .from('users').select('id').eq('username', beneficiary_username).single();
+    if (readFailed(benErr)) return dbFailed('beneficiary_read_failed', benErr);
     if (!beneficiary) return jsonResponse(404, { error: 'beneficiary_not_found' });
 
-    const { data: cred } = await supabase
-      .from('sponsor_credentials').select('user_id, provider, revoked_at')
+    const { data: cred, error: credErr } = await supabase
+      .from('sponsor_credentials').select('user_id, provider, kind, revoked_at')
       .eq('id', credential_id).single();
+    if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
     if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) return jsonResponse(404, { error: 'credential_not_found' });
     if ((cred as { revoked_at: string | null }).revoked_at) return jsonResponse(400, { error: 'credential_revoked' });
+    if (isSubscriptionToken((cred as { kind: string }).kind)) return subscriptionTokenRefused();
     if ((cred as { provider: string }).provider !== provider) return jsonResponse(400, { error: 'provider_mismatch' });
 
     const { data: sponsorship, error: insErr } = await supabase
@@ -470,7 +546,7 @@ export async function handler(req: Request): Promise<Response> {
       return jsonResponse(500, { error: 'insert_failed', detail: insErr.message });
     }
 
-    await supabase.from('admin_audit').insert({
+    await writeAudit(supabase, {
       actor_id:    ctx.userId,
       op:          'ai_sponsorship_create',
       target_type: 'sponsorship',
@@ -503,27 +579,38 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/sponsorships\/([0-9a-f-]{36})\/unpause$/);
     if (m && method === 'POST') {
       const id = m[1];
-      const { data: spons } = await supabase
-        .from('sponsorships').select('sponsor_id, beneficiary_id, status').eq('id', id).single();
+      const { data: spons, error: sponsErr } = await supabase
+        .from('sponsorships').select('sponsor_id, beneficiary_id, status, credential_id').eq('id', id).single();
+      if (readFailed(sponsErr)) return dbFailed('sponsorship_read_failed', sponsErr);
       if (!spons) return jsonResponse(404, { error: 'not_found' });
       if ((spons as { sponsor_id: string }).sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'sponsor_only' });
       if ((spons as { status: string }).status !== 'paused') return jsonResponse(400, { error: 'not_paused' });
 
+      // A sponsorship on a subscription token would never serve: not resumed.
+      const { data: cred, error: credErr } = await supabase
+        .from('sponsor_credentials').select('kind')
+        .eq('id', (spons as { credential_id: string }).credential_id).single();
+      if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
+      if (isSubscriptionToken((cred as { kind?: string } | null)?.kind)) return subscriptionTokenRefused();
+
       const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60_000).toISOString();
-      const { data: pauseRows } = await supabase
+      const { data: pauseRows, error: pausesErr } = await supabase
         .from('admin_audit')
         .select('id')
         .eq('op', 'ai_sponsorship_pause')
         .eq('target_id', id)
         .gte('created_at', sevenDaysAgo);
+      // Unknown pause history is not zero pauses.
+      if (pausesErr) return dbFailed('pause_history_read_failed', pausesErr);
       if ((pauseRows?.length ?? 0) >= 3) {
         return jsonResponse(409, { error: 'three_strike', advice: 'revoke_and_recreate' });
       }
 
-      await supabase.from('sponsorships').update({
+      const { error: unpauseErr } = await supabase.from('sponsorships').update({
         status: 'active', paused_reason: null, paused_at: null, updated_at: new Date().toISOString(),
       }).eq('id', id);
-      await supabase.from('admin_audit').insert({
+      if (unpauseErr) return dbFailed('unpause_failed', unpauseErr);
+      await writeAudit(supabase, {
         actor_id:    ctx.userId,
         op:          'ai_sponsorship_unpause',
         target_type: 'sponsorship',
@@ -539,8 +626,9 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/sponsorships\/([0-9a-f-]{36})\/usage$/);
     if (m && method === 'GET') {
       const id = m[1];
-      const { data: spons } = await supabase
+      const { data: spons, error: sponsErr } = await supabase
         .from('sponsorships').select('sponsor_id, beneficiary_id, monthly_call_cap').eq('id', id).single();
+      if (readFailed(sponsErr)) return dbFailed('sponsorship_read_failed', sponsErr);
       if (!spons) return jsonResponse(404, { error: 'not_found' });
       const isParty =
         (spons as { sponsor_id: string }).sponsor_id === ctx.userId ||
@@ -556,12 +644,14 @@ export async function handler(req: Request): Promise<Response> {
 
       const now = new Date();
       const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
-      const { data: currentMonth } = await supabase
+      const { data: currentMonth, error: monthErr } = await supabase
         .from('ai_usage')
         .select('occurred_at, tokens_in, tokens_out')
         .eq('sponsorship_id', id)
         .gte('occurred_at', monthStart)
         .order('occurred_at', { ascending: true });
+      if (past.error) return dbFailed('usage_read_failed', past.error);
+      if (monthErr) return dbFailed('usage_read_failed', monthErr);
 
       const byDay: Record<string, { calls: number; tokens_in: number; tokens_out: number }> = {};
       for (const row of (currentMonth ?? []) as Array<{ occurred_at: string; tokens_in?: number; tokens_out?: number }>) {
@@ -588,8 +678,9 @@ export async function handler(req: Request): Promise<Response> {
     if (m && method === 'PATCH') {
       const id = m[1];
       const body = await req.json().catch(() => ({}));
-      const { data: spons } = await supabase
+      const { data: spons, error: sponsErr } = await supabase
         .from('sponsorships').select('sponsor_id, beneficiary_id').eq('id', id).single();
+      if (readFailed(sponsErr)) return dbFailed('sponsorship_read_failed', sponsErr);
       if (!spons) return jsonResponse(404, { error: 'not_found' });
       const isSponsor     = (spons as { sponsor_id: string }).sponsor_id === ctx.userId;
       const isBeneficiary = (spons as { beneficiary_id: string }).beneficiary_id === ctx.userId;
@@ -619,17 +710,19 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/sponsorships\/([0-9a-f-]{36})$/);
     if (m && method === 'DELETE') {
       const id = m[1];
-      const { data: spons } = await supabase
+      const { data: spons, error: sponsErr } = await supabase
         .from('sponsorships').select('sponsor_id, beneficiary_id').eq('id', id).single();
+      if (readFailed(sponsErr)) return dbFailed('sponsorship_read_failed', sponsErr);
       if (!spons) return jsonResponse(404, { error: 'not_found' });
       const isParty =
         (spons as { sponsor_id: string }).sponsor_id === ctx.userId ||
         (spons as { beneficiary_id: string }).beneficiary_id === ctx.userId;
       if (!isParty) return jsonResponse(403, { error: 'forbidden' });
-      await supabase.from('sponsorships').update({
+      const { error: revokeErr } = await supabase.from('sponsorships').update({
         status: 'revoked', updated_at: new Date().toISOString(),
       }).eq('id', id);
-      await supabase.from('admin_audit').insert({
+      if (revokeErr) return dbFailed('revoke_failed', revokeErr);
+      await writeAudit(supabase, {
         actor_id:    ctx.userId,
         op:          'ai_sponsorship_revoke',
         target_type: 'sponsorship',
@@ -649,11 +742,12 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/pools\/([0-9a-f-]{36})$/);
     if (m && method === 'PATCH') {
       const poolId = m[1];
-      const { data: pool } = await supabase
+      const { data: pool, error: poolErr } = await supabase
         .from('sponsor_pools')
         .select('sponsor_id, used, deleted_at, credential_id, status')
         .eq('id', poolId)
         .single();
+      if (readFailed(poolErr)) return dbFailed('pool_read_failed', poolErr);
       if (!pool) return jsonResponse(404, { error: 'not_found' });
       if ((pool as { sponsor_id: string }).sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'forbidden' });
       if ((pool as { deleted_at: string | null }).deleted_at) return jsonResponse(404, { error: 'not_found' });
@@ -679,11 +773,13 @@ export async function handler(req: Request): Promise<Response> {
         if (body.preferred_model.length < 1 || body.preferred_model.length > 64) return jsonResponse(400, { error: 'model_length_1_64' });
         // #669: validate the model id against the credential's kind so a
         // typo is caught here instead of silently failing at consume_pool_slot.
-        const { data: cred } = await supabase
+        const { data: cred, error: credErr } = await supabase
           .from('sponsor_credentials')
           .select('kind')
           .eq('id', (pool as { credential_id: string }).credential_id)
           .single();
+        // Without the kind the model cannot be checked: do not skip the check.
+        if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
         const credKind = (cred as { kind?: string } | null)?.kind;
         if (credKind) {
           try {
@@ -706,7 +802,7 @@ export async function handler(req: Request): Promise<Response> {
       patch.updated_at = new Date().toISOString();
       const { error } = await supabase.from('sponsor_pools').update(patch).eq('id', poolId);
       if (error) return jsonResponse(500, { error: 'update_failed', detail: error.message });
-      await supabase.from('admin_audit').insert({
+      await writeAudit(supabase, {
         actor_id:    ctx.userId,
         op:          'ai_pool_update',
         target_type: 'sponsor_pool',
@@ -725,11 +821,12 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/pools\/([0-9a-f-]{36})$/);
     if (m && method === 'DELETE') {
       const poolId = m[1];
-      const { data: pool } = await supabase
+      const { data: pool, error: poolErr } = await supabase
         .from('sponsor_pools')
         .select('sponsor_id, deleted_at')
         .eq('id', poolId)
         .single();
+      if (readFailed(poolErr)) return dbFailed('pool_read_failed', poolErr);
       if (!pool) return jsonResponse(404, { error: 'not_found' });
       if ((pool as { sponsor_id: string }).sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'forbidden' });
       if ((pool as { deleted_at: string | null }).deleted_at) return jsonResponse(204, null);
@@ -738,7 +835,7 @@ export async function handler(req: Request): Promise<Response> {
         .update({ deleted_at: new Date().toISOString(), status: 'paused', updated_at: new Date().toISOString() })
         .eq('id', poolId);
       if (error) return jsonResponse(500, { error: 'delete_failed', detail: error.message });
-      await supabase.from('admin_audit').insert({
+      await writeAudit(supabase, {
         actor_id:    ctx.userId,
         op:          'ai_pool_delete',
         target_type: 'sponsor_pool',
@@ -756,11 +853,12 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/pools\/([0-9a-f-]{36})\/beneficiaries$/);
     if (m && method === 'GET') {
       const poolId = m[1];
-      const { data: pool } = await supabase
+      const { data: pool, error: poolErr } = await supabase
         .from('sponsor_pools')
         .select('sponsor_id, deleted_at')
         .eq('id', poolId)
         .single();
+      if (readFailed(poolErr)) return dbFailed('pool_read_failed', poolErr);
       if (!pool) return jsonResponse(404, { error: 'not_found' });
       if ((pool as { sponsor_id: string }).sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'forbidden' });
       const page = Math.max(0, Number(url.searchParams.get('page') ?? '0'));
@@ -788,7 +886,8 @@ export async function handler(req: Request): Promise<Response> {
     if (!sponsor_username) return jsonResponse(400, { error: 'sponsor_username_required' });
     if (message && message.length > 280) return jsonResponse(400, { error: 'message_too_long' });
 
-    const { data: target } = await supabase.from('users').select('id').eq('username', sponsor_username).single();
+    const { data: target, error: targetErr } = await supabase.from('users').select('id').eq('username', sponsor_username).single();
+    if (readFailed(targetErr)) return dbFailed('sponsor_read_failed', targetErr);
     if (!target) return jsonResponse(404, { error: 'sponsor_not_found' });
     const targetId = (target as { id: string }).id;
     if (targetId === ctx.userId) return jsonResponse(400, { error: 'cannot_request_self' });
@@ -802,7 +901,7 @@ export async function handler(req: Request): Promise<Response> {
       if ((insErr as { code?: string }).code === '23505') return jsonResponse(409, { error: 'request_exists' });
       return jsonResponse(500, { error: 'insert_failed', detail: insErr.message });
     }
-    await supabase.from('admin_audit').insert({
+    await writeAudit(supabase, {
       actor_id: ctx.userId, op: 'sponsorship_request_create',
       target_type: 'sponsorship_request', target_id: request?.id ?? null,
       reason: 'user_requested_sponsorship', after: { sponsor: sponsor_username, message },
@@ -835,17 +934,20 @@ export async function handler(req: Request): Promise<Response> {
       if (!credential_id) return jsonResponse(400, { error: 'credential_id_required' });
       if (monthly_call_cap < 1 || monthly_call_cap > 10000) return jsonResponse(400, { error: 'cap_out_of_range' });
 
-      const { data: request } = await supabase
+      const { data: request, error: requestErr } = await supabase
         .from('sponsorship_requests').select('requester_id, target_sponsor_id, status').eq('id', id).single();
+      if (readFailed(requestErr)) return dbFailed('request_read_failed', requestErr);
       if (!request) return jsonResponse(404, { error: 'not_found' });
       const r = request as { requester_id: string; target_sponsor_id: string; status: string };
       if (r.target_sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'sponsor_only' });
       if (r.status !== 'pending') return jsonResponse(400, { error: 'not_pending' });
 
-      const { data: cred } = await supabase
-        .from('sponsor_credentials').select('user_id, provider, revoked_at').eq('id', credential_id).single();
+      const { data: cred, error: credErr } = await supabase
+        .from('sponsor_credentials').select('user_id, provider, kind, revoked_at').eq('id', credential_id).single();
+      if (readFailed(credErr)) return dbFailed('credential_read_failed', credErr);
       if (!cred || (cred as { user_id: string }).user_id !== ctx.userId) return jsonResponse(404, { error: 'credential_not_found' });
       if ((cred as { revoked_at: string | null }).revoked_at) return jsonResponse(400, { error: 'credential_revoked' });
+      if (isSubscriptionToken((cred as { kind: string }).kind)) return subscriptionTokenRefused();
 
       // Create sponsorship
       const { data: sponsorship, error: insErr } = await supabase
@@ -860,21 +962,23 @@ export async function handler(req: Request): Promise<Response> {
       let resolvedSponsorship = sponsorship;
       if (insErr && (insErr as { code?: string }).code === '23505') {
         // Sponsorship already exists between this sponsor + beneficiary; fetch it.
-        const { data: existing } = await supabase
+        const { data: existing, error: existingErr } = await supabase
           .from('sponsorships')
           .select('*')
           .eq('sponsor_id', ctx.userId)
           .eq('beneficiary_id', r.requester_id)
           .single();
+        if (existingErr) return dbFailed('sponsorship_read_failed', existingErr);
         resolvedSponsorship = existing;
       } else if (insErr) {
         return jsonResponse(500, { error: 'sponsorship_insert_failed', detail: insErr.message });
       }
       // Update request status
-      await supabase.from('sponsorship_requests')
+      const { error: respondErr } = await supabase.from('sponsorship_requests')
         .update({ status: 'approved', responded_at: new Date().toISOString() })
         .eq('id', id);
-      await supabase.from('admin_audit').insert({
+      if (respondErr) return dbFailed('request_update_failed', respondErr);
+      await writeAudit(supabase, {
         actor_id: ctx.userId, op: 'sponsorship_request_approve',
         target_type: 'sponsorship_request', target_id: id,
         reason: 'sponsor_approved', after: { sponsorship_id: resolvedSponsorship?.id ?? null, monthly_call_cap, priority },
@@ -888,16 +992,18 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/requests\/([0-9a-f-]{36})\/reject$/);
     if (m && method === 'POST') {
       const id = m[1];
-      const { data: request } = await supabase
+      const { data: request, error: requestErr } = await supabase
         .from('sponsorship_requests').select('target_sponsor_id, status').eq('id', id).single();
+      if (readFailed(requestErr)) return dbFailed('request_read_failed', requestErr);
       if (!request) return jsonResponse(404, { error: 'not_found' });
       const r = request as { target_sponsor_id: string; status: string };
       if (r.target_sponsor_id !== ctx.userId) return jsonResponse(403, { error: 'sponsor_only' });
       if (r.status !== 'pending') return jsonResponse(400, { error: 'not_pending' });
-      await supabase.from('sponsorship_requests')
+      const { error: respondErr } = await supabase.from('sponsorship_requests')
         .update({ status: 'rejected', responded_at: new Date().toISOString() })
         .eq('id', id);
-      await supabase.from('admin_audit').insert({
+      if (respondErr) return dbFailed('request_update_failed', respondErr);
+      await writeAudit(supabase, {
         actor_id: ctx.userId, op: 'sponsorship_request_reject',
         target_type: 'sponsorship_request', target_id: id, reason: 'sponsor_rejected',
       });
@@ -910,16 +1016,18 @@ export async function handler(req: Request): Promise<Response> {
     const m = path.match(/^\/requests\/([0-9a-f-]{36})$/);
     if (m && method === 'DELETE') {
       const id = m[1];
-      const { data: request } = await supabase
+      const { data: request, error: requestErr } = await supabase
         .from('sponsorship_requests').select('requester_id, status').eq('id', id).single();
+      if (readFailed(requestErr)) return dbFailed('request_read_failed', requestErr);
       if (!request) return jsonResponse(404, { error: 'not_found' });
       const r = request as { requester_id: string; status: string };
       if (r.requester_id !== ctx.userId) return jsonResponse(403, { error: 'requester_only' });
       if (r.status !== 'pending') return jsonResponse(400, { error: 'not_pending' });
-      await supabase.from('sponsorship_requests')
+      const { error: respondErr } = await supabase.from('sponsorship_requests')
         .update({ status: 'withdrawn', responded_at: new Date().toISOString() })
         .eq('id', id);
-      await supabase.from('admin_audit').insert({
+      if (respondErr) return dbFailed('request_update_failed', respondErr);
+      await writeAudit(supabase, {
         actor_id: ctx.userId, op: 'sponsorship_request_withdraw',
         target_type: 'sponsorship_request', target_id: id, reason: 'requester_withdrew',
       });

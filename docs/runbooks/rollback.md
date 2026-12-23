@@ -137,7 +137,7 @@ file, so reverting the file restores only what the file re-creates:
 | A function whose return columns or argument defaults changed | **No:** `CREATE OR REPLACE` refuses ("cannot change return type", "cannot remove parameter defaults") and the apply stops | Drop it before the old definition, *only when the stored one is the new shape*, and keep drop, create and revoke in one transaction: see below. Check its callers (views, other functions, cron) first. |
 | New column, table, index or enum value | **No:** `IF NOT EXISTS` leaves it in place | Add `ALTER TABLE … DROP COLUMN IF EXISTS …` (or `DROP TABLE / INDEX IF EXISTS`) to the file, if nothing needs its data |
 | A CHECK that now rejects rows the app writes | Only if the file drops and re-adds the constraint | Add `DROP CONSTRAINT IF EXISTS` plus the old definition |
-| Changed or deleted data (a backfill, an UPDATE) | No | Restore from a backup; see below |
+| Changed or deleted data (a backfill, an UPDATE) | No | Restore from a backup; see [`backups.md`](backups.md) |
 
 **Never apply an older copy of the whole schema file.** Reverting one
 commit is fine. Replaying the file from an older commit runs everything
@@ -208,9 +208,10 @@ branch's whole file to production.
 `psql "$SUPABASE_DB_URL" -c "SELECT cron.unschedule('<job-name>');"`. Then
 remove or fix it in the file, which is re-applied on merge.
 
-**Data:** this runbook does not restore data. Backups and point-in-time
-recovery depend on the Supabase plan: check Dashboard → Database →
-Backups before you need them.
+**Data:** this runbook does not restore data. The weekly copy and how to
+restore it are in [`backups.md`](backups.md); it stores nothing until its
+settings exist. Supabase's own backups and point-in-time recovery depend on
+the plan: check Dashboard → Database → Backups before you need them.
 
 ## 5. After any rollback
 

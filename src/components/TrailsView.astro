@@ -12,6 +12,7 @@
  * Data model: public.trails (see docs/specs/infra/supabase-schema.sql)
  * Waypoints: [{lat, lng, name, obs_count}]
  */
+import LoadError from './LoadError.astro';
 interface Props {
   lang: 'en' | 'es';
 }
@@ -89,6 +90,7 @@ const copy = {
       </div>
       <!-- Content rendered by client script -->
     </div>
+    <LoadError id="my-trails-load-error" lang={lang} />
   </section>
 
   <!-- Nearby Trails section -->
@@ -109,6 +111,7 @@ const copy = {
         <p class="text-sm text-zinc-600 dark:text-zinc-300">{copy.loading}</p>
       </div>
     </div>
+    <LoadError id="nearby-trails-load-error" lang={lang} />
   </section>
 
 </div>
@@ -167,6 +170,8 @@ const copy = {
 
 <script>
   import {getCachedUser, getSupabase} from '../lib/supabase';
+  import { pageParam } from '../lib/page-params';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   const lang = document.getElementById('trails-view-root')?.dataset.lang ?? 'en';
   const isEs = lang === 'es';
@@ -233,12 +238,23 @@ const copy = {
     const myList = document.getElementById('my-trails-list')!;
     const nearbyList = document.getElementById('nearby-trails-list')!;
 
+    const myErr = document.getElementById('my-trails-load-error');
+    const nearbyErr = document.getElementById('nearby-trails-load-error');
+    hideLoadError(myErr);
+    hideLoadError(nearbyErr);
+    // A failed read is not "no trails yet": the list says so, with "Try again".
+    const failed = (el: HTMLElement | null, list: HTMLElement, err: unknown) => {
+      logLoadFailure('trails', err);
+      list.innerHTML = '';
+      showLoadError(el, loadTrails);
+    };
+
     try {
       const user = await getCachedUser();
 
       // My trails
       if (user) {
-        const { data: myTrails } = await sb
+        const { data: myTrails, error: myError } = await sb
           .from('trails')
           .select('id,name,total_species,total_observations,waypoints,distance_km')
           .eq('creator_id', user.id)
@@ -246,7 +262,9 @@ const copy = {
           .limit(20);
 
         document.getElementById('my-trails-loading')?.remove();
-        if (!myTrails || myTrails.length === 0) {
+        if (myError) {
+          failed(myErr, myList, myError);
+        } else if (!myTrails || myTrails.length === 0) {
           myList.innerHTML = `<p class="col-span-full text-sm text-zinc-600 dark:text-zinc-300">${tr.emptyMy}</p>`;
         } else {
           myList.innerHTML = myTrails.map(makeTrailCard).join('');
@@ -257,7 +275,7 @@ const copy = {
       }
 
       // Nearby trails (public, last 50)
-      const { data: nearbyTrails } = await sb
+      const { data: nearbyTrails, error: nearbyError } = await sb
         .from('trails')
         .select('id,name,total_species,total_observations,waypoints,distance_km')
         .eq('visibility', 'public')
@@ -265,15 +283,18 @@ const copy = {
         .limit(50);
 
       document.getElementById('nearby-trails-loading')?.remove();
-      if (!nearbyTrails || nearbyTrails.length === 0) {
+      if (nearbyError) {
+        failed(nearbyErr, nearbyList, nearbyError);
+      } else if (!nearbyTrails || nearbyTrails.length === 0) {
         nearbyList.innerHTML = `<p class="col-span-full text-sm text-zinc-600 dark:text-zinc-300">${tr.emptyNearby}</p>`;
       } else {
         nearbyList.innerHTML = nearbyTrails.map(makeTrailCard).join('');
       }
     } catch (err) {
-      console.error('[TrailsView] load error', err);
       document.getElementById('my-trails-loading')?.remove();
       document.getElementById('nearby-trails-loading')?.remove();
+      failed(myErr, myList, err);
+      failed(nearbyErr, nearbyList, err);
     }
   }
 
@@ -349,5 +370,6 @@ const copy = {
   });
 
   // Kick off data load
-  loadTrails();
+  // With ?slug= the page shows one trail (TrailDetailView); the list is hidden.
+  if (!pageParam('slug')) loadTrails();
 </script>

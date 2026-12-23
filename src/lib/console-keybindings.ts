@@ -86,7 +86,7 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
   overlay.setAttribute('aria-label', labels['kb_help_title'] ?? 'Keyboard shortcuts');
 
   const panel = document.createElement('div');
-  panel.className = 'bg-white dark:bg-zinc-950 rounded-lg shadow-2xl border border-zinc-200 dark:border-zinc-800 p-6 w-full max-w-sm';
+  panel.className = 'bg-white dark:bg-zinc-950 rounded-lg shadow-2xl border border-zinc-200 dark:border-zinc-800 p-6 w-full max-w-sm max-h-[90vh] overflow-y-auto';
 
   const heading = document.createElement('h2');
   heading.className = 'text-base font-semibold text-zinc-900 dark:text-zinc-100 mb-4';
@@ -159,6 +159,8 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
 
   panel.appendChild(heading);
   panel.appendChild(navSection);
+  const more = buildMoreSection(labels);
+  if (more) panel.appendChild(more);
   panel.appendChild(actionsSection);
   panel.appendChild(closeBtn);
   overlay.appendChild(panel);
@@ -168,6 +170,60 @@ function buildHelpOverlay(labels: Record<string, string>): HTMLElement {
   });
 
   return overlay;
+}
+
+/**
+ * "More pages": the active role's tabs that are off the sidebar
+ * (console-tabs.ts `hidden` / hidden features), from the list ConsoleLayout
+ * renders into [data-console-more] and keeps on the active role.
+ */
+function buildMoreSection(labels: Record<string, string>): HTMLElement | null {
+  if (!document.querySelector('[data-console-more]')) return null;
+  const section = document.createElement('nav');
+  section.className = 'mb-4 hidden';
+  section.setAttribute('aria-label', labels['kb_help_more'] ?? '');
+  const heading = document.createElement('p');
+  heading.className = 'text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300 mb-2';
+  heading.textContent = labels['kb_help_more'] ?? '';
+  section.appendChild(heading);
+  const list = document.createElement('ul');
+  list.className = 'grid grid-cols-2 gap-x-3 gap-y-1 text-sm';
+  section.appendChild(list);
+  // Before the console knows the person's roles no list is on yet: fill
+  // the section when ConsoleLayout says they are known.
+  if (!fillMoreList(list)) {
+    document.addEventListener(CONSOLE_ROLES_READY, () => {
+      if (fillMoreList(list)) section.classList.remove('hidden');
+    }, { once: true });
+  } else {
+    section.classList.remove('hidden');
+  }
+  return section;
+}
+
+/** ConsoleLayout fires this on document once the active role's lists are shown. */
+export const CONSOLE_ROLES_READY = 'rastrum:console-roles-ready';
+
+/** Copies the active role's "More pages" links into `list`; false when none is on yet. */
+function fillMoreList(list: HTMLUListElement): boolean {
+  const links = document.querySelectorAll<HTMLAnchorElement>('[data-console-more] ul[data-role]:not(.hidden) a');
+  if (links.length === 0) return false;
+  list.replaceChildren();
+  links.forEach((a) => {
+    const li = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = a.getAttribute('href') ?? '';
+    link.textContent = a.textContent;
+    link.className = 'text-emerald-700 dark:text-emerald-400 hover:underline';
+    li.appendChild(link);
+    list.appendChild(li);
+  });
+  return true;
+}
+
+/** Opens the ? overlay (the sidebar's "More pages" button does this). */
+export function openConsoleHelp(labels: Record<string, string>): void {
+  if (!document.getElementById('console-kb-help')) document.body.appendChild(buildHelpOverlay(labels));
 }
 
 function closeHelp() {

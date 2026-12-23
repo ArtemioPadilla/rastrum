@@ -4,6 +4,7 @@
 -- (tests/unit/edge-function-rpcs-exist.test.ts):
 --   badge_eligible_country_diversity  (award-badges, Globetrotter #867)
 --   refresh_materialized_view_safely  (recompute-user-stats, #713)
+--   badge_eligible_birthday_observation (award-badges, Birthday Naturalist #869)
 -- and for observations.country_code (#867, adopted): country_code_at() and
 -- the fill_observation_country_code trigger.
 --
@@ -70,20 +71,21 @@ BEGIN
   INSERT INTO public.places (slug, name, place_type, geometry, source, country_code, created_by) VALUES
     ('efr-forged', 'Forged GT', 'protected_area', ST_GeogFromText('POLYGON((-100.002 20.998,-99.998 20.998,-99.998 21.002,-100.002 21.002,-100.002 20.998))'), 'wdpa', 'GT', u_forger);
 
-  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
-    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced'),
-    (u_local,     now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_local,     now(), ST_SetSRID(ST_MakePoint(-101.0, 21.0), 4326), 'synced'),
-    (u_nowhere,   now(), ST_SetSRID(ST_MakePoint(-80.0, 10.0), 4326), 'synced'),
-    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'pending'),
-    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'pending'),
-    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326), 'synced'),
-    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced'),
-    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326), 'synced'),
-    (u_forger,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced'),
-    (u_border,    now(), ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326), 'synced');
+  -- Exact by choice: these fixtures are about which place a point falls in.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_traveller, now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced', 'none'),
+    (u_local,     now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_local,     now(), ST_SetSRID(ST_MakePoint(-101.0, 21.0), 4326), 'synced', 'none'),
+    (u_nowhere,   now(), ST_SetSRID(ST_MakePoint(-80.0, 10.0), 4326), 'synced', 'none'),
+    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'pending', 'none'),
+    (u_pending,   now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'pending', 'none'),
+    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-103.0, 20.0), 4326), 'synced', 'none'),
+    (u_nested,    now(), ST_SetSRID(ST_MakePoint(-91.0, 15.0), 4326), 'synced', 'none'),
+    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_h3only,    now(), ST_SetSRID(ST_MakePoint(-60.0, -30.0), 4326), 'synced', 'none'),
+    (u_forger,    now(), ST_SetSRID(ST_MakePoint(-100.0, 21.0), 4326), 'synced', 'none'),
+    (u_border,    now(), ST_SetSRID(ST_MakePoint(-92.0, 17.0), 4326), 'synced', 'none');
 
   ASSERT (SELECT p.slug FROM public.observations o JOIN public.places p ON p.id = o.place_id
            WHERE o.observer_id = u_nested AND p.slug LIKE 'efr-n%') = 'efr-nested',
@@ -561,6 +563,351 @@ DO $$
 BEGIN
   ASSERT (SELECT value FROM public.app_feature_flags WHERE key = 'weeklyDigest') = false,
     'weeklyDigest flag must be seeded off';
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Badge predicates for the rest of the seeded catalogue (award-badges).
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u_obs   CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000001';
+  u_val   CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000002';
+  u_tz    CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000003';
+  u_utc   CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000004';
+  u_badtz CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000005';
+  u_live  CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000006';
+  u_sol_night CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000007';
+  u_noloc     CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000008';
+  u_mid_tz    CONSTANT uuid := 'bd9e0001-0000-0000-0000-000000000009';
+  u_mid_sol   CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000a';
+  u_mid_noon  CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000b';
+  u_mid_badtz CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000c';
+  u_mid_noloc CONSTANT uuid := 'bd9e0001-0000-0000-0000-00000000000d';
+  day0 timestamptz := date_trunc('day', now()) - interval '3 days';
+  mx geography := ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326);
+  t_nom   uuid; t_end uuid; t_plain uuid;
+  o_a uuid := 'bd9e0002-0000-0000-0000-000000000001';
+  o_b uuid := 'bd9e0002-0000-0000-0000-000000000002';
+  o_c uuid := 'bd9e0002-0000-0000-0000-000000000003';
+  o_ev1 uuid := 'bd9e0002-0000-0000-0000-000000000004';
+  o_ev2 uuid := 'bd9e0002-0000-0000-0000-000000000005';
+  o_ev3 uuid := 'bd9e0002-0000-0000-0000-000000000006';
+  o_live uuid := 'bd9e0002-0000-0000-0000-000000000007';
+  i int;
+  night timestamptz := date_trunc('day', now()) - interval '2 days' + interval '23 hours';
+  inside geography := ST_SetSRID(ST_MakePoint(-50.0, -50.0), 4326);
+  in_mine CONSTANT text := 'bd9e0001-%';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (u_obs, 'bdg-obs@test.rastrum'), (u_val, 'bdg-val@test.rastrum'), (u_tz, 'bdg-tz@test.rastrum'),
+    (u_utc, 'bdg-utc@test.rastrum'), (u_badtz, 'bdg-badtz@test.rastrum'), (u_live, 'bdg-live@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET timezone = 'America/Mexico_City' WHERE id = u_tz;
+  UPDATE public.users SET timezone = NULL WHERE id = u_utc;
+  UPDATE public.users SET timezone = 'Nowhere/Not_A_Zone' WHERE id = u_badtz;
+
+  INSERT INTO public.taxa (scientific_name, kingdom, nom059_status) VALUES ('Bdgtest nomus', 'Animalia', 'P') RETURNING id INTO t_nom;
+  INSERT INTO public.taxa (scientific_name, kingdom, is_endemic_mexico) VALUES ('Bdgtest endemicus', 'Plantae', true) RETURNING id INTO t_end;
+  INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Bdgtest plainus', 'Plantae') RETURNING id INTO t_plain;
+
+  -- u_obs: five cloud-forest observations, one scat, a pending nest, a
+  -- NOM-059 taxon and a Mexican endemic.
+  FOR i IN 1..5 LOOP
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status, habitat)
+    VALUES (u_obs, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced', 'cloud_forest');
+  END LOOP;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, evidence_type)
+  VALUES (o_a, u_obs, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced', 'scat'),
+         (o_b, u_obs, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced', 'direct_sighting');
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, evidence_type)
+  VALUES (u_obs, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'pending', 'nest');
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary)
+  VALUES (o_a, t_nom, 'Bdgtest nomus', 0.9, 'human', true),
+         (o_b, t_end, 'Bdgtest endemicus', 0.9, 'human', true);
+
+  -- u_val suggests on two of u_obs's observations (its own is refused by a trigger).
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES (o_c, u_val, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced');
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by)
+  VALUES (o_a, t_plain, 'Bdgtest plainus', 0.5, 'human', false, u_val),
+         (o_b, t_plain, 'Bdgtest plainus', 0.5, 'human', false, u_val);
+
+  -- Followers of u_obs: one accepted, one pending.
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES (u_val, u_obs, 'accepted'), (u_tz, u_obs, 'pending');
+
+  INSERT INTO auth.users (id, email) VALUES
+    (u_sol_night, 'bdg-solnight@test.rastrum'), (u_noloc, 'bdg-noloc@test.rastrum'),
+    (u_mid_tz, 'bdg-midtz@test.rastrum'), (u_mid_sol, 'bdg-midsol@test.rastrum'),
+    (u_mid_noon, 'bdg-midnoon@test.rastrum'), (u_mid_badtz, 'bdg-midbadtz@test.rastrum'),
+    (u_mid_noloc, 'bdg-midnoloc@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET timezone = NULL WHERE id IN (u_sol_night, u_noloc, u_mid_sol, u_mid_noon, u_mid_noloc);
+  UPDATE public.users SET timezone = 'America/Mexico_City' WHERE id = u_mid_tz;
+  UPDATE public.users SET timezone = 'Nowhere/Not_A_Zone' WHERE id = u_mid_badtz;
+  FOR i IN 1..2 LOOP
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+      (u_sol_night, day0 + interval '3 hours', mx, 'synced'),     -- 20:24 solar: night
+      (u_utc,       day0 + interval '20 hours', mx, 'synced'),    -- 13:24 solar: day
+      (u_noloc,     day0 + interval '3 hours', NULL, 'synced');   -- no zone, no location
+  END LOOP;
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_mid_tz,    day0 + interval '7 hours', mx, 'synced'),       -- 01:00 Mexico City
+    (u_mid_sol,   day0 + interval '8 hours', mx, 'synced'),       -- 01:24 solar
+    (u_mid_noon,  day0 + interval '2 hours', mx, 'synced'),       -- 19:24 solar (00-04 UTC)
+    (u_mid_badtz, day0 + interval '8 hours', mx, 'synced'),       -- unknown zone: 01:24 solar
+    (u_mid_noloc, day0 + interval '2 hours', NULL, 'synced');     -- no zone, no location
+
+  -- Two observations at 23:00 UTC each: 17:00 in Mexico City, 16:24 solar at -99.
+  FOR i IN 1..2 LOOP
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+      (u_tz,    night, ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced'),
+      (u_utc,   night, ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced'),
+      (u_badtz, night, ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced');
+  END LOOP;
+
+  -- A BioBlitz that ended yesterday around (-50,-50): u_obs two research-grade
+  -- observations in it, u_val one plain one, u_tz one outside its window.
+  -- A running BioBlitz elsewhere with u_live in it.
+  INSERT INTO public.events (slug, name, starts_at, ends_at, region_geojson, kind) VALUES
+    ('bdg-ended', 'Ended', now() - interval '3 days', now() - interval '1 day',
+     ST_GeogFromText('POLYGON((-50.1 -50.1,-49.9 -50.1,-49.9 -49.9,-50.1 -49.9,-50.1 -50.1))'), 'bioblitz'),
+    ('bdg-live', 'Live', now() - interval '1 day', now() + interval '1 day',
+     ST_GeogFromText('POLYGON((-40.1 -40.1,-39.9 -40.1,-39.9 -39.9,-40.1 -39.9,-40.1 -40.1))'), 'bioblitz');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    (o_ev1, u_obs, now() - interval '2 days', inside, 'synced'),
+    (o_ev2, u_obs, now() - interval '2 days', inside, 'synced'),
+    (o_ev3, u_val, now() - interval '2 days', inside, 'synced');
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_tz,   now() - interval '10 days', inside, 'synced');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    (o_live, u_live, now() - interval '1 hour', ST_SetSRID(ST_MakePoint(-40.0, -40.0), 4326), 'synced');
+  -- Eight more participants in the ended event, one research-grade
+  -- observation each: ten in all, so the top 10 % is one person (u_obs).
+  FOR i IN 1..8 LOOP
+    INSERT INTO auth.users (id, email) VALUES
+      (('bd9e0003-0000-0000-0000-00000000000' || i)::uuid, 'bdg-crowd' || i || '@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+      (('bd9e0004-0000-0000-0000-00000000000' || i)::uuid, ('bd9e0003-0000-0000-0000-00000000000' || i)::uuid,
+       now() - interval '2 days', inside, 'synced');
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+    VALUES (('bd9e0004-0000-0000-0000-00000000000' || i)::uuid, t_plain, 'Bdgtest plainus', 0.9, 'human', true, true);
+  END LOOP;
+  -- A BioBlitz that ended 10 days ago, with an observation uploaded now and
+  -- dated inside it (backdated after the 7-day upload grace): not a participant.
+  INSERT INTO public.events (slug, name, starts_at, ends_at, region_geojson, kind) VALUES
+    ('bdg-old', 'Old', now() - interval '12 days', now() - interval '10 days',
+     ST_GeogFromText('POLYGON((-20.1 -20.1,-19.9 -20.1,-19.9 -19.9,-20.1 -19.9,-20.1 -20.1))'), 'bioblitz');
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_badtz, now() - interval '11 days', ST_SetSRID(ST_MakePoint(-20.0, -20.0), 4326), 'synced');
+  -- A hidden burrow observation (moderated): earns nothing.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status, evidence_type, hidden) VALUES
+    (u_utc, now() - interval '30 days', ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326), 'synced', 'burrow', true);
+  -- An ended BioBlitz whose only participant has no research-grade observation.
+  INSERT INTO public.events (slug, name, starts_at, ends_at, region_geojson, kind) VALUES
+    ('bdg-zero', 'Zero', now() - interval '3 days', now() - interval '1 day',
+     ST_GeogFromText('POLYGON((-30.1 -30.1,-29.9 -30.1,-29.9 -29.9,-30.1 -29.9,-30.1 -30.1))'), 'bioblitz');
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_utc, now() - interval '2 days', ST_SetSRID(ST_MakePoint(-30.0, -30.0), 4326), 'synced');
+
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+  VALUES (o_ev1, t_plain, 'Bdgtest plainus', 0.9, 'human', true, true),
+         (o_ev2, t_plain, 'Bdgtest plainus', 0.9, 'human', true, true),
+         (o_ev3, t_plain, 'Bdgtest plainus', 0.9, 'human', true, false),
+         (o_live, t_plain, 'Bdgtest plainus', 0.9, 'human', true, true);
+
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_nom059_any() u WHERE u::text LIKE in_mine) = ARRAY[u_obs],
+    'nom059_any: the observer of a NOM-059 taxon';
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_endemic_mx() u WHERE u::text LIKE in_mine) = ARRAY[u_obs],
+    'endemic_mx: the observer of a Mexican endemic';
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_habitat_count('cloud_forest', 5) u WHERE u::text LIKE in_mine) = ARRAY[u_obs],
+    'habitat_count: five cloud-forest observations reach 5';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_habitat_count('cloud_forest', 6) u WHERE u::text LIKE in_mine),
+    'habitat_count: five do not reach 6';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_habitat_count('desert', 1) u WHERE u::text LIKE in_mine),
+    'habitat_count: another habitat does not count';
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_evidence_first('scat') u WHERE u::text LIKE in_mine) = ARRAY[u_obs],
+    'evidence_first: a synced scat observation';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_evidence_first('nest') u WHERE u::text LIKE in_mine),
+    'evidence_first: an unsynced observation does not count';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_evidence_first('burrow') u WHERE u::text LIKE in_mine),
+    'evidence_first: a hidden observation does not count';
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_validation_given(2) u WHERE u::text LIKE in_mine) = ARRAY[u_val],
+    'validation_given: two other people''s observations reach 2';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_validation_given(3) u WHERE u::text LIKE in_mine),
+    'validation_given: two do not reach 3';
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_follower_count(1) u WHERE u::text LIKE in_mine) = ARRAY[u_obs],
+    'follower_count: one accepted follower';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_follower_count(2) u WHERE u::text LIKE in_mine),
+    'follower_count: a pending follow does not count';
+  -- Night and midnight are local: the user's zone when Postgres knows it,
+  -- else solar time at the observation's longitude (-99: UTC - 6 h 36 min).
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_night_count(2) u
+           WHERE u IN (u_tz, u_utc, u_badtz, u_sol_night, u_noloc))
+       = ARRAY[u_sol_night],
+    'night_count: 03:00 UTC at Mexico''s longitude is night (20:24 solar); 20:00 or 23:00 UTC there is not, nor in the Mexico City zone; no zone and no location does not count';
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_midnight_observation(NULL) u
+           WHERE u IN (u_mid_tz, u_mid_sol, u_mid_noon, u_mid_badtz, u_mid_noloc))
+       = ARRAY[u_mid_tz, u_mid_sol, u_mid_badtz],
+    'midnight: 01:00 in the Mexico City zone, 01:24 solar (no zone or an unknown one) count; 02:00 UTC (19:24 solar) and no location do not';
+  ASSERT (SELECT array_agg(u ORDER BY u) FROM public.badge_eligible_event_participation() u WHERE u::text LIKE in_mine)
+       = ARRAY[u_obs, u_val, u_utc, u_live],
+    'event_participation: in the area during the event; not outside its window, not backdated into an old one';
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_event_top_decile() u WHERE u::text LIKE 'bd9e000%') = ARRAY[u_obs],
+    'event_top_decile: top 10 % (rounded up) of an ended event, with research-grade observations; not a running one';
+  ASSERT (SELECT count(*) FROM public.badge_eligible_event_participation() u WHERE u::text LIKE 'bd9e0003-%') = 8,
+    'fixture: eight more participants';
+END $$;
+
+DO $$
+DECLARE
+  fn text;
+  r  text;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY[
+    'public.badge_eligible_nom059_any()', 'public.badge_eligible_endemic_mx()',
+    'public.badge_eligible_habitat_count(text,integer)', 'public.badge_eligible_evidence_first(text)',
+    'public.badge_eligible_validation_given(integer)', 'public.badge_eligible_follower_count(integer)',
+    'public.badge_eligible_night_count(integer)', 'public.badge_eligible_event_participation()',
+    'public.badge_eligible_event_top_decile()'
+  ] LOOP
+    FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+      ASSERT NOT has_function_privilege(r, fn, 'EXECUTE'), format('%s must not be executable by %s', fn, r);
+    END LOOP;
+    ASSERT has_function_privilege('service_role', fn, 'EXECUTE'), format('%s must be executable by service_role', fn);
+  END LOOP;
+END $$;
+
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- kairos_last_points (kairos-fire): one latest located observation per user,
+-- service_role only.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  a CONSTANT uuid := 'ed9e0003-0000-0000-0000-000000000001';
+  b CONSTANT uuid := 'ed9e0003-0000-0000-0000-000000000002';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'klp-a@test.rastrum'), (b, 'klp-b@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (a, 'efr_klp_a', 'A'), (b, 'efr_klp_b', 'B') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (a, '2026-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    (a, '2026-02-01', ST_SetSRID(ST_MakePoint(-103, 20), 4326), 'synced'),
+    (a, '2026-03-01', NULL, 'synced'),
+    (b, '2026-01-01', NULL, 'synced');
+  ASSERT (SELECT count(*) FROM public.kairos_last_points(ARRAY[a, b])) = 1, 'one row per user with a location';
+  ASSERT (SELECT ST_X(location::geometry) FROM public.kairos_last_points(ARRAY[a, b])) = -103, 'the latest located observation';
+  ASSERT NOT has_function_privilege('anon', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.kairos_last_points(uuid[])', 'EXECUTE');
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- environment_backfill_queue (enrich-environment nightly batch): missing moon
+-- or weather, synced only, least-tried then oldest, out after 5 attempts,
+-- service_role only.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u CONSTANT uuid := 'ed9e0002-0000-0000-0000-000000000001';
+  got uuid[];
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u, 'envq@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (u, 'efr_envq', 'Env queue') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('ed9e0002-0000-0000-0000-0000000000a1', u, '1901-01-03', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a2', u, '1901-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a3', u, '1900-06-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a4', u, '1900-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced'),
+    ('ed9e0002-0000-0000-0000-0000000000a5', u, '1900-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'pending'),
+    ('ed9e0002-0000-0000-0000-0000000000a6', u, '1900-01-01', ST_SetSRID(ST_MakePoint(-99, 19), 4326), 'synced');
+  UPDATE public.observations SET moon_phase = 'full', precipitation_24h_mm = 1
+   WHERE id = 'ed9e0002-0000-0000-0000-0000000000a6';
+  -- Earlier fixtures are complete for this check (rolled back at the end).
+  UPDATE public.observations SET moon_phase = 'new', temp_celsius = 1 WHERE observer_id <> u;
+  INSERT INTO public.environment_enrichment_attempts (observation_id, attempts, last_outcome) VALUES
+    ('ed9e0002-0000-0000-0000-0000000000a3', 1, 'no_weather'),
+    ('ed9e0002-0000-0000-0000-0000000000a4', 5, 'weather_failed');
+
+  SELECT array_agg(q.id ORDER BY ord) INTO got
+    FROM (SELECT id, row_number() OVER () AS ord FROM public.environment_backfill_queue(50)) q
+   WHERE q.id::text LIKE 'ed9e0002-%';
+  ASSERT (SELECT count(*) FROM public.environment_backfill_queue(50)) = 3, 'queue holds rows it should not';
+  ASSERT got = ARRAY['ed9e0002-0000-0000-0000-0000000000a2', 'ed9e0002-0000-0000-0000-0000000000a1',
+                     'ed9e0002-0000-0000-0000-0000000000a3']::uuid[],
+    format('queue order/exclusions wrong: %s', got);
+  ASSERT (SELECT count(*) FROM public.environment_backfill_queue(500)) <= 50, 'queue returns more than 50';
+  -- A material edit after the last attempt starts the count again.
+  UPDATE public.observations SET last_material_edit_at = now() + interval '1 minute'
+   WHERE id = 'ed9e0002-0000-0000-0000-0000000000a4';
+  ASSERT (SELECT attempts FROM public.environment_backfill_queue(50)
+           WHERE id = 'ed9e0002-0000-0000-0000-0000000000a4') = 0, 'an edited row is not retried';
+  ASSERT NOT has_function_privilege('anon', 'public.environment_backfill_queue(integer)', 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', 'public.environment_backfill_queue(integer)', 'EXECUTE');
+  ASSERT has_function_privilege('service_role', 'public.environment_backfill_queue(integer)', 'EXECUTE');
+  ASSERT NOT has_table_privilege('authenticated', 'public.environment_enrichment_attempts', 'SELECT');
+  ASSERT NOT has_table_privilege('anon', 'public.environment_enrichment_attempts', 'SELECT');
+END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- 5. badge_eligible_birthday_observation (award-badges, Birthday Naturalist
+--    #869): birthday month and day equal today in the user's timezone, and a
+--    synced observation dated today in that timezone. Kiritimati (UTC+14) and
+--    Pago Pago (UTC-11) are 25 h apart, so their dates never match: a
+--    birthday set to Kiritimati's date is today only for the Kiritimati user.
+--    Birthdays use 2000, a leap year, so 29 February can be built.
+-- ────────────────────────────────────────────────────────────────────────────
+DO $$
+DECLARE
+  u_kiri    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000001';
+  u_pago    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000002';
+  u_pending CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000003';
+  u_noday   CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000004';
+  u_late    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000005';
+  u_none    CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000006';
+  u_month   CONSTANT uuid := 'ed9e0005-0000-0000-0000-000000000007';
+  kiri_today CONSTANT date := (now() AT TIME ZONE 'Pacific/Kiritimati')::date;
+  got uuid[];
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (u_kiri, 'bd-kiri@test.rastrum'), (u_pago, 'bd-pago@test.rastrum'),
+    (u_pending, 'bd-pending@test.rastrum'), (u_noday, 'bd-noday@test.rastrum'),
+    (u_late, 'bd-late@test.rastrum'), (u_none, 'bd-none@test.rastrum'),
+    (u_month, 'bd-month@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, birthday, timezone) VALUES
+    (u_kiri,    'bd_kiri',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    (u_pago,    'bd_pago',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Pago_Pago'),
+    (u_pending, 'bd_pending', make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    (u_noday,   'bd_noday',   NULL,                                                                                  'Pacific/Kiritimati'),
+    (u_late,    'bd_late',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    (u_none,    'bd_none',    make_date(2000, extract(month FROM kiri_today)::int, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati'),
+    -- Same day, another month (January or March: both have 31 days).
+    (u_month,   'bd_month',   make_date(2000, CASE WHEN extract(month FROM kiri_today) = 1 THEN 3 ELSE 1 END, extract(day FROM kiri_today)::int), 'Pacific/Kiritimati')
+  ON CONFLICT (id) DO UPDATE SET birthday = EXCLUDED.birthday, timezone = EXCLUDED.timezone;
+
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (u_kiri,    now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced'),
+    (u_pago,    now(), ST_SetSRID(ST_MakePoint(-170.7, -14.3), 4326), 'synced'),
+    (u_pending, now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'pending'),
+    (u_noday,   now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced'),
+    (u_late,    now() - interval '2 days', ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced'),
+    (u_month,   now(), ST_SetSRID(ST_MakePoint(-157.4, 1.9), 4326), 'synced');
+
+  SELECT array_agg(u ORDER BY u) INTO got
+    FROM public.badge_eligible_birthday_observation() u
+   WHERE u::text LIKE 'ed9e0005-%';
+  ASSERT got = ARRAY[u_kiri],
+    format('birthday_observation: only the user whose birthday is today in their own timezone, with a synced sighting today there; got %s', got);
+
+  ASSERT (SELECT array_agg(u) FROM public.badge_eligible_birthday_observation(u_kiri) u) = ARRAY[u_kiri],
+    'birthday_observation(p_user_id): the user asked about, when eligible';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.badge_eligible_birthday_observation(u_pago)),
+    'birthday_observation(p_user_id): nobody, when that user is not eligible';
+
+  ASSERT NOT has_function_privilege('anon', 'public.badge_eligible_birthday_observation(uuid)', 'EXECUTE')
+     AND NOT has_function_privilege('authenticated', 'public.badge_eligible_birthday_observation(uuid)', 'EXECUTE'),
+    'birthday_observation: not callable by clients (it reads private birthdays)';
 END $$;
 
 ROLLBACK;

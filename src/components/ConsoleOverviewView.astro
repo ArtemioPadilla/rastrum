@@ -4,11 +4,14 @@
  * 8 KPI tiles (4×2), conditional "Needs your attention" section,
  * and a recent admin activity feed. No right rail — grid is full-width.
  */
-import { t } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
+type ConsoleRoute = 'consoleModFlagQueue' | 'consoleExperts' | 'consoleSync' | 'consoleApi';
+const consoleHref = (key: ConsoleRoute) => getLocalizedPath(lang, routes[key][lang] + '/');
 ---
 
 <section
@@ -21,13 +24,17 @@ const tr = t(lang);
   data-alert-quota={tr.console.admin_overview_alert_quota}
   data-alert-view={tr.console.admin_overview_alert_view}
   data-recent-empty={tr.console.admin_overview_recent_empty}
-  data-load-failed={tr.console.admin_overview_load_failed}
+  data-href-flag-queue={consoleHref('consoleModFlagQueue')}
+  data-href-experts={consoleHref('consoleExperts')}
+  data-href-sync={consoleHref('consoleSync')}
+  data-href-api={consoleHref('consoleApi')}
 >
   <div id="admin-overview-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="admin-overview-shell" class="hidden space-y-6">
+    <LoadError id="admin-overview-load-error" lang={lang} message={tr.console.admin_overview_load_failed} />
     <!-- KPI grid: 4 tiles per row on md+ -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
       <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
@@ -87,18 +94,18 @@ const tr = t(lang);
     </div>
   </div>
 
-  <p id="admin-overview-error" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+  <LoadError id="admin-overview-init-error" lang={lang} message={tr.console.admin_overview_load_failed} />
 </section>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
+  import { escapeHtml as escHtml } from '../lib/escape';
+  import { logLoadFailure } from '../lib/load-error';
+  import { countOrNull, dash, runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
 
-  function escHtml(s: string): string {
-    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
 
   const section = document.getElementById('admin-overview-section')!;
   const lang = (section.dataset.lang ?? 'en') as string;
@@ -149,16 +156,20 @@ const tr = t(lang);
     }
     show('admin-overview-shell');
 
-    const [kpiErr, actErr] = await Promise.all([
-      loadKpis().then(() => null).catch(e => e as Error),
-      loadRecentActivity().then(() => null).catch(e => e as Error),
-    ]);
+    await loadAll();
+  }
 
-    if (kpiErr || actErr) {
-      const errEl = document.getElementById('admin-overview-error')!;
-      errEl.textContent = section.dataset.loadFailed ?? 'Could not load platform state.';
-      errEl.classList.remove('hidden');
-    }
+  const loadErrEl = document.getElementById('admin-overview-load-error');
+  const alertsEl = document.getElementById('admin-overview-alerts')!;
+  const noAlertsHtml = alertsEl.innerHTML;
+
+  /** Every part loads on its own; one failed part shows the load error, the rest still show. */
+  function loadAll() {
+    return runWithRetry(loadErrEl, 'console overview', async () => {
+      const results = await Promise.allSettled([loadKpis(), loadRecentActivity()]);
+      const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    });
   }
 
   async function loadKpis() {
@@ -190,40 +201,46 @@ const tr = t(lang);
       supabase.from('api_usage').select('used, quota').eq('provider', 'plantnet').eq('date', todayDate).order('date', { ascending: false }).limit(1).maybeSingle(),
     ]);
 
-    const totalUsersCount = totalUsers.count ?? 0;
-    const newUsersCount = newUsers.count ?? 0;
-    const totalObsCount = totalObs.count ?? 0;
-    const rgCount = rgObs.count ?? 0;
-    const syncFailCount = syncFails.count ?? 0;
-    const activeBansCount = activeBans.count ?? 0;
-    const openReportsCount = openReports.count ?? 0;
-    const pendingExpertsCount = pendingExperts.count ?? 0;
+    // A count that failed to load is unknown ("—"), never 0, and raises no alert.
+    let firstError: unknown = null;
+    const known = (r: { count: number | null; error: unknown }) => countOrNull(r, (e) => { firstError ??= e; });
+    const totalUsersCount = known(totalUsers);
+    const newUsersCount = known(newUsers);
+    const totalObsCount = known(totalObs);
+    const rgCount = known(rgObs);
+    const syncFailCount = known(syncFails);
+    const activeBansCount = known(activeBans);
+    const openReportsCount = known(openReports);
+    const pendingExpertsCount = known(pendingExperts);
+    if (quotaRow.error) firstError ??= quotaRow.error;
 
     // Approximation: rgCount counts research-grade primary identifications,
     // not observations. An obs can have zero identifications, so the strict
     // denominator would be `count(obs WHERE EXISTS (id WHERE primary))`. For
     // a dashboard signal the simpler ratio is fine and stays cheap; don't
     // "correct" this without changing the semantics intentionally.
-    const rgPct = totalObsCount > 0 ? Math.round((rgCount / totalObsCount) * 100) : 0;
+    const rgPct = totalObsCount === null || rgCount === null ? null
+      : totalObsCount > 0 ? Math.round((rgCount / totalObsCount) * 100) : 0;
 
-    setText('admin-kpi-total-users', String(totalUsersCount));
-    setText('admin-kpi-new-users', String(newUsersCount));
-    setText('admin-kpi-total-obs', String(totalObsCount));
-    setText('admin-kpi-sync-fail', String(syncFailCount));
-    setText('admin-kpi-active-bans', String(activeBansCount));
-    setText('admin-kpi-open-reports', String(openReportsCount));
-    setText('admin-kpi-pending-experts', String(pendingExpertsCount));
-    setText('admin-kpi-rg-pct', `${rgPct}%`);
+    setText('admin-kpi-total-users', dash(totalUsersCount));
+    setText('admin-kpi-new-users', dash(newUsersCount));
+    setText('admin-kpi-total-obs', dash(totalObsCount));
+    setText('admin-kpi-sync-fail', dash(syncFailCount));
+    setText('admin-kpi-active-bans', dash(activeBansCount));
+    setText('admin-kpi-open-reports', dash(openReportsCount));
+    setText('admin-kpi-pending-experts', dash(pendingExpertsCount));
+    setText('admin-kpi-rg-pct', rgPct === null ? '—' : `${rgPct}%`);
 
     const numBase = 'text-2xl font-semibold';
+    const neutral = 'text-zinc-900 dark:text-zinc-100';
     setClass('admin-kpi-total-users', `${numBase} text-zinc-900 dark:text-zinc-100`);
     setClass('admin-kpi-new-users', `${numBase} text-zinc-900 dark:text-zinc-100`);
     setClass('admin-kpi-total-obs', `${numBase} text-zinc-900 dark:text-zinc-100`);
     setClass('admin-kpi-active-bans', `${numBase} text-zinc-900 dark:text-zinc-100`);
-    setClass('admin-kpi-sync-fail', `${numBase} ${syncFailCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-900 dark:text-zinc-100'}`);
-    setClass('admin-kpi-open-reports', `${numBase} ${openReportsCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
-    setClass('admin-kpi-pending-experts', `${numBase} ${pendingExpertsCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
-    setClass('admin-kpi-rg-pct', `${numBase} ${rgPct >= 60 ? 'text-emerald-700 dark:text-emerald-400' : rgPct >= 40 ? 'text-amber-700 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`);
+    setClass('admin-kpi-sync-fail', `${numBase} ${syncFailCount === null ? neutral : syncFailCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-900 dark:text-zinc-100'}`);
+    setClass('admin-kpi-open-reports', `${numBase} ${openReportsCount === null ? neutral : openReportsCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
+    setClass('admin-kpi-pending-experts', `${numBase} ${pendingExpertsCount === null ? neutral : pendingExpertsCount > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-zinc-900 dark:text-zinc-100'}`);
+    setClass('admin-kpi-rg-pct', `${numBase} ${rgPct === null ? neutral : rgPct >= 60 ? 'text-emerald-700 dark:text-emerald-400' : rgPct >= 40 ? 'text-amber-700 dark:text-amber-400' : 'text-red-600 dark:text-red-400'}`);
 
     // Build "Needs your attention" alerts
     const alertReportsTpl = section.dataset.alertReports ?? '{n} open report(s) need attention';
@@ -232,28 +249,32 @@ const tr = t(lang);
     const alertQuotaTpl = section.dataset.alertQuota ?? 'PlantNet quota at {pct}% — investigate';
     const alertView = section.dataset.alertView ?? 'View →';
 
-    const quota = quotaRow.data;
+    const quota = quotaRow.error ? null : quotaRow.data;
     const quotaPct = quota && quota.quota > 0 ? Math.round((quota.used / quota.quota) * 100) : 0;
 
     type AlertEntry = { text: string; href: string; color: 'amber' | 'red' };
     const alerts: AlertEntry[] = [];
 
-    if (openReportsCount > 0) {
-      alerts.push({ text: alertReportsTpl.replace('{n}', String(openReportsCount)), href: lang === 'es' ? '/es/consola/cola-banderas/' : '/en/console/flag-queue/', color: 'amber' });
+    if (openReportsCount !== null && openReportsCount > 0) {
+      alerts.push({ text: alertReportsTpl.replace('{n}', String(openReportsCount)), href: section.dataset.hrefFlagQueue ?? '', color: 'amber' });
     }
-    if (pendingExpertsCount > 0) {
-      alerts.push({ text: alertExpertsTpl.replace('{n}', String(pendingExpertsCount)), href: '../experts/', color: 'amber' });
+    if (pendingExpertsCount !== null && pendingExpertsCount > 0) {
+      alerts.push({ text: alertExpertsTpl.replace('{n}', String(pendingExpertsCount)), href: section.dataset.hrefExperts ?? '', color: 'amber' });
     }
-    if (syncFailCount > 0) {
-      alerts.push({ text: alertSyncTpl.replace('{n}', String(syncFailCount)), href: '../sync/', color: 'red' });
+    if (syncFailCount !== null && syncFailCount > 0) {
+      alerts.push({ text: alertSyncTpl.replace('{n}', String(syncFailCount)), href: section.dataset.hrefSync ?? '', color: 'red' });
     }
     if (quotaPct >= 80) {
-      alerts.push({ text: alertQuotaTpl.replace('{pct}', String(quotaPct)), href: '../api/', color: 'amber' });
+      alerts.push({ text: alertQuotaTpl.replace('{pct}', String(quotaPct)), href: section.dataset.hrefApi ?? '', color: 'amber' });
     }
 
-    if (alerts.length === 0) return; // keep the default "nothing on fire" placeholder
+    // "Nothing on fire" only when every count loaded.
+    if (alerts.length === 0) {
+      alertsEl.innerHTML = firstError ? '' : noAlertsHtml;
+      if (firstError) throw firstError;
+      return;
+    }
 
-    const alertsEl = document.getElementById('admin-overview-alerts')!;
     alertsEl.innerHTML = alerts.map(a => {
       const borderCls = a.color === 'red'
         ? 'border-red-200 dark:border-red-700/40 bg-red-50 dark:bg-red-900/10'
@@ -269,6 +290,7 @@ const tr = t(lang);
         <a href="${escHtml(a.href)}" class="${linkCls}">${escHtml(alertView)}</a>
       </div>`;
     }).join('');
+    if (firstError) throw firstError;
   }
 
   async function loadRecentActivity() {
@@ -281,7 +303,12 @@ const tr = t(lang);
     const activityEl = document.getElementById('admin-overview-activity')!;
     const emptyText = section.dataset.recentEmpty ?? 'No admin actions logged yet.';
 
-    if (auditError || !auditRows || auditRows.length === 0) {
+    // A failed read is not "no admin actions yet".
+    if (auditError) {
+      activityEl.innerHTML = '';
+      throw auditError;
+    }
+    if (!auditRows || auditRows.length === 0) {
       activityEl.innerHTML = `<p class="text-sm text-zinc-600 dark:text-zinc-300">${escHtml(emptyText)}</p>`;
       return;
     }
@@ -290,7 +317,9 @@ const tr = t(lang);
     const actorIds = [...new Set(auditRows.map(r => r.actor_id).filter(Boolean))] as string[];
     const usernameMap = new Map<string, string>();
     if (actorIds.length > 0) {
-      const { data: usersData } = await supabase.from('users').select('id, username').in('id', actorIds);
+      const { data: usersData, error: usersError } = await supabase.from('users').select('id, username').in('id', actorIds);
+      // Without usernames the short ids below still say who acted.
+      if (usersError) logLoadFailure('console overview usernames', usersError);
       for (const u of usersData ?? []) {
         usernameMap.set(u.id, u.username ?? u.id.slice(0, 8));
       }
@@ -316,9 +345,5 @@ const tr = t(lang);
     }).join('');
   }
 
-  init().catch(() => {
-    const errEl = document.getElementById('admin-overview-error')!;
-    errEl.textContent = section.dataset.loadFailed ?? 'Could not load platform state.';
-    errEl.classList.remove('hidden');
-  });
+  void runWithRetry(document.getElementById('admin-overview-init-error'), 'console overview', init);
 </script>

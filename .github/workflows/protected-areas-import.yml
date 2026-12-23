@@ -1,0 +1,55 @@
+name: Protected Areas Import
+
+# Loads Mexico's federal protected areas (data/conanp/, from CONANP's open
+# data) into public.places when that data changes, and every three months to
+# confirm nothing drifted and that the edition is not too old. CONANP's
+# server does not answer GitHub's runners, so new editions are brought with
+# scripts/fetch-conanp.ts. docs/runbooks/protected-areas.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'data/conanp/**'
+      - 'scripts/sql/import-conanp.sql'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Do everything, print the counts and roll back'
+        type: boolean
+        required: false
+        default: true
+  schedule:
+    - cron: '17 9 2 1,4,7,10 *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protected-areas-import
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    # Measured locally: under 10 s for the whole load (232 areas).
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Import
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=()
+          if [ "$DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          npx --yes tsx@4.23.16 scripts/import-conanp.ts "${ARGS[@]}"

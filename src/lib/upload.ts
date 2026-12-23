@@ -17,8 +17,29 @@ const R2_PUBLIC_URL = import.meta.env.PUBLIC_R2_MEDIA_URL;
 /** The server refused this file for good (a type it never stores, or too
  *  large): retrying cannot help. */
 export class UploadRejectedError extends Error {
-  constructor(public readonly reason: 'unsupported_type' | 'too_large') {
+  /** `location`: the file claims a position that cannot be removed (never sent). */
+  constructor(public readonly reason: 'unsupported_type' | 'too_large' | 'location') {
     super(`upload rejected: ${reason}`);
+  }
+}
+
+/**
+ * A PUT is given up when no progress has been reported for this long,
+ * never for its total length: the largest file allowed (1 GB of video)
+ * takes about 14 h at 20 kB/s. Progress counts bytes handed to the
+ * network stack, so a slow link with a deep send buffer can go quiet
+ * while that buffer drains (a few MB at 20 kB/s is minutes), and the wait
+ * for R2's answer after the last byte counts too. A limit that is too
+ * long only delays a retry; one that is too short can never finish, so
+ * it is generous. The page being hidden (a frozen tab gets no events)
+ * never counts against it.
+ */
+export const R2_PUT_STALL_MS = 300_000;
+
+/** The PUT made no progress for R2_PUT_STALL_MS and was aborted. */
+export class R2PutStalledError extends Error {
+  constructor() {
+    super(`R2 upload stalled: no progress for ${R2_PUT_STALL_MS / 1000} s`);
   }
 }
 
@@ -181,11 +202,28 @@ function xhrPut(
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url, true);
     xhr.setRequestHeader('Content-Type', contentType);
-    if (onProgress) {
-      xhr.upload.addEventListener('progress', (ev) => {
-        if (ev.lengthComputable) onProgress(ev.loaded, ev.total);
-      });
-    }
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const watch = () => {
+      clearTimeout(stall);
+      stall = setTimeout(() => {
+        if (pageHidden()) { watch(); return; }
+        reject(new R2PutStalledError());
+        xhr.abort();
+      }, R2_PUT_STALL_MS);
+    };
+    // Coming back from the background starts a fresh window: progress that
+    // the frozen page could not see may still be queued.
+    const onVisible = () => { if (!pageHidden()) watch(); };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+    xhr.upload.addEventListener('progress', (ev) => {
+      watch();
+      if (onProgress && ev.lengthComputable) onProgress(ev.loaded, ev.total);
+    });
+    xhr.addEventListener('loadend', () => {
+      clearTimeout(stall);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible);
+    });
     xhr.addEventListener('load', () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         if (onProgress) onProgress(blob.size, blob.size);
@@ -209,6 +247,7 @@ function xhrPut(
     });
     xhr.addEventListener('abort', () => reject(new Error('R2 upload aborted')));
     xhr.send(blob);
+    watch();
   });
 }
 

@@ -1106,8 +1106,10 @@ RESET ROLE;
 -- sensitive obs (…0003, obscure_level=5km) with precise + obscured points.
 DO $$
 BEGIN
+  -- Its observer chose exact for it (the default is approximate).
   UPDATE public.observations
-     SET location = ST_SetSRID(ST_MakePoint(-99.1332, 19.4326), 4326)::geography
+     SET location = ST_SetSRID(ST_MakePoint(-99.1332, 19.4326), 4326)::geography,
+         obscure_level_requested = 'none'
    WHERE id = 'aaaaaaaa-0000-0000-0000-000000000001';
 
   INSERT INTO public.observations
@@ -2127,6 +2129,131 @@ BEGIN
   IF got IS NOT NULL THEN
     RAISE EXCEPTION 'FAIL [pools2-5]: consume_pool_slot handed out a pool whose credential is revoked';
   END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Claude subscription tokens (kind oauth_token) are kept but no longer used:
+-- resolve_sponsorship() and consume_pool_slot() skip them as if absent and
+-- fall through to an API-key credential when there is one.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  sub_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000001';
+  key_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000002';
+  member      CONSTANT uuid := 'cf000000-0000-0000-0000-000000000003';
+  lone        CONSTANT uuid := 'cf000000-0000-0000-0000-000000000004';
+  c_sub CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c1';
+  c_key CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c2';
+  got_cred uuid;
+  got_pool uuid;
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (sub_sponsor, 'oat-sub@test.rastrum'), (key_sponsor, 'oat-key@test.rastrum'),
+    (member, 'oat-member@test.rastrum'), (lone, 'oat-lone@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (sub_sponsor, 'rls_oat_sub', 'Sub'), (key_sponsor, 'rls_oat_key', 'Key'),
+    (member, 'rls_oat_member', 'Member'), (lone, 'rls_oat_lone', 'Lone')
+    ON CONFLICT (id) DO NOTHING;
+  -- Test oat-0: no new subscription token, and no credential turned into one.
+  BEGIN
+    INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id)
+      VALUES (sub_sponsor, 'anthropic', 'oauth_token', 'new-subscription', gen_random_uuid());
+    RAISE EXCEPTION 'FAIL [oat-0]: a subscription token was stored';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_key, key_sponsor, 'anthropic', 'api_key', 'key', gen_random_uuid());
+  BEGIN
+    UPDATE public.sponsor_credentials SET kind = 'oauth_token' WHERE id = c_key;
+    RAISE EXCEPTION 'FAIL [oat-0]: a credential was turned into a subscription token';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- One stored before the change (the guard is lifted only to set it up).
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid());
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  -- A stored one can still be updated (only a change to that kind is refused).
+  UPDATE public.sponsor_credentials SET label = 'subscription' WHERE id = c_sub;
+
+  -- Test oat-1: the subscription-token sponsorship ranks first, yet the
+  -- API-key one is resolved.
+  INSERT INTO public.sponsorships (sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap, priority) VALUES
+    (sub_sponsor, member, c_sub, 'anthropic', 100, 1),
+    (key_sponsor, member, c_key, 'anthropic', 100, 2),
+    (sub_sponsor, lone,   c_sub, 'anthropic', 100, 1);
+  SELECT credential_id INTO got_cred FROM public.resolve_sponsorship(member, 'anthropic');
+  IF got_cred IS DISTINCT FROM c_key THEN
+    RAISE EXCEPTION 'FAIL [oat-1]: resolve_sponsorship gave %, expected the API-key credential', got_cred;
+  END IF;
+
+  -- Test oat-2: only a subscription-token sponsorship -> nothing resolved.
+  SELECT count(*) INTO n FROM public.resolve_sponsorship(lone, 'anthropic');
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-2]: resolve_sponsorship resolved a subscription token';
+  END IF;
+
+  -- Test oat-3: the older pool on a subscription token is skipped, and its
+  -- counters are untouched; the API-key pool serves.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap, status, created_at) VALUES
+    ('cf000000-0000-0000-0000-0000000000a1', sub_sponsor, c_sub, 100, 'active', now() - interval '2 days'),
+    ('cf000000-0000-0000-0000-0000000000a2', key_sponsor, c_key, 100, 'active', now() - interval '1 day');
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS DISTINCT FROM 'cf000000-0000-0000-0000-0000000000a2'::uuid THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: consume_pool_slot gave pool %, expected the API-key pool', got_pool;
+  END IF;
+  SELECT used INTO n FROM public.sponsor_pools WHERE id = 'cf000000-0000-0000-0000-0000000000a1';
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: the subscription-token pool was charged';
+  END IF;
+
+  -- Test oat-4: only the subscription-token pool left -> no slot.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = 'cf000000-0000-0000-0000-0000000000a2';
+  got_pool := NULL;
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [oat-4]: consume_pool_slot handed out a subscription-token pool';
+  END IF;
+
+  -- Test oat-5: the stored credential itself is kept.
+  SELECT count(*) INTO n FROM public.sponsor_credentials WHERE id = c_sub AND revoked_at IS NULL;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [oat-5]: the subscription-token credential was changed';
+  END IF;
+END $$;
+
+-- Test oat-6: claude_eligibility() does not count a subscription-token
+-- sponsorship or pool (only those are left for 'lone').
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cf000000-0000-0000-0000-000000000004';
+DO $$
+DECLARE
+  e record;
+BEGIN
+  SELECT * INTO e FROM public.claude_eligibility();
+  IF e.has_sponsor OR e.has_pool THEN
+    RAISE EXCEPTION 'FAIL [oat-6]: claude_eligibility counted a subscription token (sponsor %, pool %)', e.has_sponsor, e.has_pool;
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test oat-7: a stored one can still be revoked by a write that names its
+-- kind unchanged, and rotated to an API key.
+DO $$
+BEGIN
+  UPDATE public.sponsor_credentials SET kind = 'oauth_token', revoked_at = now()
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+  UPDATE public.sponsor_credentials SET kind = 'api_key', revoked_at = NULL
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
 END $$;
 
 ROLLBACK;
@@ -3560,9 +3687,9 @@ DECLARE
   s3 CONSTANT uuid := 'd1000000-0000-0000-0003-000000000003';
   v_place uuid;
 BEGIN
-  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested)
   VALUES (s3, 'd1000000-0000-0000-0000-0000000000a1', now(),
-          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced');
+          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced', 'none');
   SELECT place_id INTO v_place FROM public.observations WHERE id = s3;
   IF v_place IS NULL THEN RAISE EXCEPTION 'FAIL [location-sentinel-14]: an exact row got no cell'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.places WHERE id = v_place AND source = 'auto_h3'
@@ -4055,7 +4182,7 @@ BEGIN
     ('d2000000-0000-0000-0000-0000000000c5', 'Canis lupus', 'species', 'Canidae');
   INSERT INTO public.taxa (id, scientific_name, taxon_rank, gbif_taxon_key)
   SELECT 'd2000000-0000-0000-0000-0000000000c6', 'Sensitivia gbifiana', 'species', s.gbif_key
-    FROM public.nom059_species s WHERE s.listed_name = 'Panthera onca';
+    FROM public.nom059_species s WHERE s.source = 'dof-2019-11-14' AND s.listed_name = 'Panthera onca';
   FOR r IN SELECT id, nom059_status, obscure_level FROM public.taxa WHERE id::text LIKE 'd2000000-%' LOOP
     IF (r.id = 'd2000000-0000-0000-0000-0000000000c1' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM ('P'::text, '0.2deg'::text))
        OR (r.id = 'd2000000-0000-0000-0000-0000000000c2' AND (r.nom059_status, r.obscure_level) IS DISTINCT FROM (NULL::text, 'none'::text))
@@ -4093,9 +4220,10 @@ DECLARE
   v_obs CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000a1';
   p1 geography := ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography;
 BEGIN
-  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id) VALUES
-    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1'),
-    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5');
+  -- Exact by the observer's choice, so only the taxon decides.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level_requested) VALUES
+    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1', 'none'),
+    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'none');
   INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level) VALUES
     ('d2000000-0000-0000-0001-000000000003', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'full');
   IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000001') <> '0.2deg' THEN
@@ -4133,8 +4261,14 @@ BEGIN
   IF (SELECT count(*) FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000002') <> 1 THEN
     RAISE EXCEPTION 'FAIL [sensitive-species-7]: anon cannot see the coarsened observation at all';
   END IF;
-  IF (SELECT category FROM public.nom059_species WHERE listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
+  IF (SELECT category FROM public.nom059_species WHERE source = 'dof-2019-11-14' AND listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: anon cannot read the official list';
+  END IF;
+  -- policy:public.nom059_sources.nom059_sources_public_read
+  -- The dates of the lists: readable by anyone (the triggers read them under
+  -- the writer's role), written by nobody but the schema.
+  IF (SELECT in_force_from FROM public.nom059_sources WHERE source = 'dof-2026-12-21') IS DISTINCT FROM DATE '2027-06-19' THEN
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: anon cannot read when the 2026 list takes effect';
   END IF;
 END $$;
 DO $$
@@ -4142,6 +4276,11 @@ BEGIN
   BEGIN
     INSERT INTO public.nom059_species (source, listed_name, category) VALUES ('x', 'Fakeus fakeus', 'E');
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: anon wrote to the official list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.nom059_sources SET in_force_from = DATE '2099-01-01' WHERE source = 'dof-2026-12-21';
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: anon moved the date a list takes effect';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
 END $$;
@@ -4162,7 +4301,12 @@ BEGIN
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: a signed-in user wrote to the official list';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
-  IF (SELECT category FROM public.nom059_species WHERE listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
+  BEGIN
+    UPDATE public.nom059_sources SET in_force_until = NULL WHERE source = 'dof-2019-11-14';
+    RAISE EXCEPTION 'FAIL [sensitive-species-9]: a signed-in user changed when a list ends';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  IF (SELECT category FROM public.nom059_species WHERE source = 'dof-2019-11-14' AND listed_name = 'Panthera onca') IS DISTINCT FROM 'P' THEN
     RAISE EXCEPTION 'FAIL [sensitive-species-8]: a signed-in user cannot read the official list';
   END IF;
 END $$;
@@ -4294,6 +4438,40 @@ BEGIN
   END IF;
 END $$;
 RESET ROLE;
+
+-- Test leaderboard-optout-1: place_top_observers() leaves out members who
+-- hide from leaderboards, as community_observers does, for anyone asking.
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+  ('a6000000-0000-0000-0000-00000000d002', 'a6000000-0000-0000-0000-0000000000a2', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced'),
+  ('a6000000-0000-0000-0000-00000000d003', 'a6000000-0000-0000-0000-0000000000a2', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced');
+UPDATE public.observations SET place_id = 'a6000000-0000-0000-0000-0000000000f1', hidden = false, obscure_level = 'none'
+ WHERE id IN ('a6000000-0000-0000-0000-00000000d002', 'a6000000-0000-0000-0000-00000000d003');
+UPDATE public.users SET hide_from_leaderboards = true WHERE id = 'a6000000-0000-0000-0000-0000000000a2';
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF (SELECT array_agg(user_id ORDER BY user_id) FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5))
+     IS DISTINCT FROM ARRAY['a6000000-0000-0000-0000-0000000000a1'::uuid] THEN
+    RAISE EXCEPTION 'FAIL [leaderboard-optout-1]: anon sees a member who hides from leaderboards in place_top_observers';
+  END IF;
+END $$;
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', 'a6000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF (SELECT array_agg(user_id ORDER BY user_id) FROM public.place_top_observers('a6000000-0000-0000-0000-0000000000f1', 5))
+     IS DISTINCT FROM ARRAY['a6000000-0000-0000-0000-0000000000a1'::uuid] THEN
+    RAISE EXCEPTION 'FAIL [leaderboard-optout-1]: a signed-in member sees one who hides from leaderboards in place_top_observers';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = 'a6000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [leaderboard-optout-1]: community_observers lists a member who hides from leaderboards';
+  END IF;
+END $$;
+RESET ROLE;
 ROLLBACK;
 
 -- ════════════════════════════════════════════════════════════════════════
@@ -4409,4 +4587,1219 @@ BEGIN
   END IF;
 END $$;
 
+ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Comments and reactions are written only where the writer may see the
+-- observation, and never across a block (either way).
+--   * The observer may comment on and react to their own observation,
+--     hidden or not.
+--   * Anyone else: a synced, visible, public observation only; not a
+--     hidden, unsynced, fully obscured or observations-private one, and not
+--     when either has blocked the other. The same for its photos and
+--     identifications.
+-- policy:public.observation_comments.comments_authenticated_insert
+-- policy:public.observation_reactions.obsreact_write
+-- policy:public.photo_reactions.photoreact_write
+-- policy:public.identification_reactions.idreact_write
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('e7000000-0000-0000-0000-0000000000a1', 'rx-owner@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a2', 'rx-viewer@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a3', 'rx-private@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a4', 'rx-blocker@example.test'),
+    ('e7000000-0000-0000-0000-0000000000a5', 'rx-blocked@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('e7000000-0000-0000-0000-0000000000a1', 'rx_owner'),
+    ('e7000000-0000-0000-0000-0000000000a2', 'rx_viewer'),
+    ('e7000000-0000-0000-0000-0000000000a3', 'rx_private'),
+    ('e7000000-0000-0000-0000-0000000000a4', 'rx_blocker'),
+    ('e7000000-0000-0000-0000-0000000000a5', 'rx_blocked')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET profile_privacy = jsonb_build_object('observations', 'private')
+   WHERE id = 'e7000000-0000-0000-0000-0000000000a3';
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level) VALUES
+    ('e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d002', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d003', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'full'),
+    ('e7000000-0000-0000-0000-00000000d004', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'pending', 'none'),
+    ('e7000000-0000-0000-0000-00000000d005', 'e7000000-0000-0000-0000-0000000000a3', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d006', 'e7000000-0000-0000-0000-0000000000a4', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e7000000-0000-0000-0000-00000000d007', 'e7000000-0000-0000-0000-0000000000a5', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none');
+  UPDATE public.observations SET hidden = true, hidden_reason = 'test', hidden_at = now()
+   WHERE id = 'e7000000-0000-0000-0000-00000000d002';
+  -- Some obscure_level triggers recompute it; pin the cases under test.
+  UPDATE public.observations SET obscure_level = 'full' WHERE id = 'e7000000-0000-0000-0000-00000000d003';
+  INSERT INTO public.media_files (id, observation_id, media_type, url) VALUES
+    ('e7000000-0000-0000-0000-00000000f001', 'e7000000-0000-0000-0000-00000000d001', 'photo', 'https://media.example/rx1.jpg'),
+    ('e7000000-0000-0000-0000-00000000f002', 'e7000000-0000-0000-0000-00000000d002', 'photo', 'https://media.example/rx2.jpg'),
+    ('e7000000-0000-0000-0000-00000000f006', 'e7000000-0000-0000-0000-00000000d006', 'photo', 'https://media.example/rx6.jpg');
+  INSERT INTO public.identifications (id, observation_id, scientific_name, confidence, source, is_primary) VALUES
+    ('e7000000-0000-0000-0000-00000000b001', 'e7000000-0000-0000-0000-00000000d001', 'Testus visibilis', 0.9, 'human', true),
+    ('e7000000-0000-0000-0000-00000000b002', 'e7000000-0000-0000-0000-00000000d002', 'Testus occultus', 0.9, 'human', true),
+    ('e7000000-0000-0000-0000-00000000b006', 'e7000000-0000-0000-0000-00000000d006', 'Testus bloqueus', 0.9, 'human', true);
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level) VALUES
+    ('e7000000-0000-0000-0000-00000000d008', 'e7000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced', 'none');
+  INSERT INTO public.observation_comments (id, observation_id, author_id, body) VALUES
+    ('e7000000-0000-0000-0000-00000000c001', 'e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a1', 'by the observer'),
+    ('e7000000-0000-0000-0000-00000000c004', 'e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a4', 'by someone who blocked the viewer'),
+    ('e7000000-0000-0000-0000-00000000c008', 'e7000000-0000-0000-0000-00000000d008', 'e7000000-0000-0000-0000-0000000000a1', 'on another observation');
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES
+    ('e7000000-0000-0000-0000-0000000000a4', 'e7000000-0000-0000-0000-0000000000a2'),
+    ('e7000000-0000-0000-0000-0000000000a2', 'e7000000-0000-0000-0000-0000000000a5');
+  IF (SELECT obscure_level FROM public.observations WHERE id = 'e7000000-0000-0000-0000-00000000d003') <> 'full'
+     OR (SELECT hidden FROM public.observations WHERE id = 'e7000000-0000-0000-0000-00000000d002') IS NOT TRUE THEN
+    RAISE EXCEPTION 'SETUP [rx]: fixtures did not take';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'e7000000-0000-0000-0000-0000000000a2';
+DO $$
+DECLARE
+  me CONSTANT uuid := 'e7000000-0000-0000-0000-0000000000a2';
+  refused text[] := ARRAY[
+    'e7000000-0000-0000-0000-00000000d002',  -- hidden
+    'e7000000-0000-0000-0000-00000000d003',  -- fully obscured
+    'e7000000-0000-0000-0000-00000000d004',  -- not synced
+    'e7000000-0000-0000-0000-00000000d005',  -- observations private
+    'e7000000-0000-0000-0000-00000000d006',  -- its observer blocked me
+    'e7000000-0000-0000-0000-00000000d007'   -- I blocked its observer
+  ];
+  obs text;
+BEGIN
+  -- Test rx-1: allowed on a public observation, its photo and its identification.
+  INSERT INTO public.observation_comments (observation_id, author_id, body)
+  VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'nice');
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'fave');
+  INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000f001', me, 'fave');
+  INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000b001', me, 'agree_id');
+
+  -- Test rx-2: refused on every observation I may not engage with.
+  FOREACH obs IN ARRAY refused LOOP
+    BEGIN
+      INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (obs::uuid, me, 'x');
+      RAISE EXCEPTION 'FAIL [rx-2]: commented on %', obs;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+    BEGIN
+      INSERT INTO public.observation_reactions (observation_id, user_id, kind) VALUES (obs::uuid, me, 'fave');
+      RAISE EXCEPTION 'FAIL [rx-2]: reacted to %', obs;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+
+  -- Test rx-3: refused on the photo and identification of a hidden
+  -- observation and of a blocker's observation.
+  BEGIN
+    INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000f002', me, 'fave');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to a photo of a hidden observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000f006', me, 'fave');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to a photo of someone who blocked me';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000b002', me, 'agree_id');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to an identification on a hidden observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000b006', me, 'agree_id');
+    RAISE EXCEPTION 'FAIL [rx-3]: reacted to an identification of someone who blocked me';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- Test rx-4: still only as myself.
+  BEGIN
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+    VALUES ('e7000000-0000-0000-0000-00000000d001', 'e7000000-0000-0000-0000-0000000000a1', 'helpful');
+    RAISE EXCEPTION 'FAIL [rx-4]: reacted as someone else';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Tests rx-6 / rx-7: a reply needs no block with the comment's author and
+-- stays on that comment's observation; a comment cannot be moved, and its
+-- author can still edit and delete it.
+-- policy:public.observation_comments.comments_self_update
+DO $$
+DECLARE
+  me CONSTANT uuid := 'e7000000-0000-0000-0000-0000000000a2';
+  mine uuid;
+  n int;
+BEGIN
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id)
+  VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'a reply', 'e7000000-0000-0000-0000-00000000c001')
+  RETURNING id INTO mine;
+  BEGIN
+    INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id)
+    VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'x', 'e7000000-0000-0000-0000-00000000c004');
+    RAISE EXCEPTION 'FAIL [rx-6]: replied to someone who blocked me';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id)
+    VALUES ('e7000000-0000-0000-0000-00000000d001', me, 'x', 'e7000000-0000-0000-0000-00000000c008');
+    RAISE EXCEPTION 'FAIL [rx-6]: replied to a comment on another observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET observation_id = 'e7000000-0000-0000-0000-00000000d006' WHERE id = mine;
+    RAISE EXCEPTION 'FAIL [rx-7]: moved my comment to another observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.observation_comments SET parent_id = 'e7000000-0000-0000-0000-00000000c004' WHERE id = mine;
+    RAISE EXCEPTION 'FAIL [rx-7]: re-parented my comment';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.observation_comments SET body = 'edited', edited_at = now() WHERE id = mine;
+  UPDATE public.observation_comments SET deleted_at = now() WHERE id = mine;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [rx-7]: could not delete my own comment'; END IF;
+END $$;
+
+-- Test rx-5: the observer may comment on and react to their own hidden,
+-- fully obscured or unsynced observation.
+SET LOCAL "request.jwt.claim.sub" = 'e7000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  me CONSTANT uuid := 'e7000000-0000-0000-0000-0000000000a1';
+BEGIN
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES
+    ('e7000000-0000-0000-0000-00000000d002', me, 'mine'),
+    ('e7000000-0000-0000-0000-00000000d003', me, 'mine'),
+    ('e7000000-0000-0000-0000-00000000d004', me, 'mine');
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000d002', me, 'fave');
+  INSERT INTO public.photo_reactions (media_file_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000f002', me, 'fave');
+  INSERT INTO public.identification_reactions (identification_id, user_id, kind)
+  VALUES ('e7000000-0000-0000-0000-00000000b002', me, 'helpful');
+END $$;
+RESET ROLE;
+
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.observation_comments WHERE author_id = 'e7000000-0000-0000-0000-0000000000a2') <> 2
+     OR (SELECT count(*) FROM public.observation_reactions WHERE user_id = 'e7000000-0000-0000-0000-0000000000a2') <> 1
+     OR (SELECT count(*) FROM public.photo_reactions WHERE user_id = 'e7000000-0000-0000-0000-0000000000a2') <> 1
+     OR (SELECT count(*) FROM public.identification_reactions WHERE user_id = 'e7000000-0000-0000-0000-0000000000a2') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [rx-1]: the allowed writes were not all stored, or a refused one was';
+  END IF;
+END $$;
+
+ROLLBACK;
+
+-- ════════════════════════════════════════════════════════════════════════
+-- Who reads comments and reactions.
+--   * Anyone, signed in or not, on an observation they can see (synced, not
+--     hidden, not fully obscured, observations facet open to them or they
+--     collaborate), except rows by someone either has blocked.
+--   * The observer: every comment on their own observation, and reactions
+--     except across a block.
+--   * Moderators and admins: every comment; a comment's author: their own.
+-- policy:public.observation_comments.comments_public_read
+-- policy:public.observation_comments.comments_mod_read
+-- policy:public.observation_reactions.obsreact_read
+-- policy:public.photo_reactions.photoreact_read
+-- policy:public.identification_reactions.idreact_read
+-- ════════════════════════════════════════════════════════════════════════
+BEGIN;
+
+DO $$
+DECLARE
+  o  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a1';  -- observer, observations public
+  v  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a2';  -- a signed-in reader
+  p  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a3';  -- observations private
+  bk CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a4';  -- blocked v
+  bd CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a5';  -- blocked by v
+  a  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a6';  -- writes everywhere
+  z  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a7';  -- blocked by the observer
+  k  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a8';  -- collaborator of p
+  m  CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000a9';  -- moderator
+  rs CONSTANT uuid := 'e9000000-0000-0000-0000-0000000000b1';  -- credentialed researcher
+  d  uuid;
+BEGIN
+  INSERT INTO auth.users (id, email)
+  SELECT x, 'reads-' || x || '@example.test' FROM unnest(ARRAY[o, v, p, bk, bd, a, z, k, m, rs]) x
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username)
+  SELECT x, 'rd_' || substr(x::text, 35, 2) FROM unnest(ARRAY[o, v, p, bk, bd, a, z, k, m, rs]) x
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"observations":"public"}' WHERE id = o;
+  UPDATE public.users SET profile_privacy = profile_privacy || '{"observations":"private"}' WHERE id = p;
+  INSERT INTO public.user_roles (user_id, role, granted_at) VALUES (m, 'moderator', now()), (rs, 'researcher', now()) ON CONFLICT DO NOTHING;
+  INSERT INTO public.follows (follower_id, followee_id, tier, status, accepted_at)
+  VALUES (k, p, 'collaborator', 'accepted', now());
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (bk, v), (v, bd), (o, z);
+
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level) VALUES
+    ('e9000000-0000-0000-0000-00000000d001', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d002', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d003', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'full'),
+    ('e9000000-0000-0000-0000-00000000d004', o, now(), 'SRID=4326;POINT(-99.1 19.4)', 'pending', 'none'),
+    ('e9000000-0000-0000-0000-00000000d005', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d006', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'none'),
+    ('e9000000-0000-0000-0000-00000000d007', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'pending', 'none'),
+    ('e9000000-0000-0000-0000-00000000d008', p, now(), 'SRID=4326;POINT(-99.1 19.4)', 'synced',  'full');
+  UPDATE public.observations SET hidden = true, hidden_reason = 'test', hidden_at = now()
+   WHERE id IN ('e9000000-0000-0000-0000-00000000d002', 'e9000000-0000-0000-0000-00000000d006');
+  UPDATE public.observations SET obscure_level = 'full'
+   WHERE id IN ('e9000000-0000-0000-0000-00000000d003', 'e9000000-0000-0000-0000-00000000d008');
+  INSERT INTO public.media_files (id, observation_id, media_type, url) VALUES
+    ('e9000000-0000-0000-0000-00000000f001', 'e9000000-0000-0000-0000-00000000d001', 'photo', 'https://media.example/rd1.jpg'),
+    ('e9000000-0000-0000-0000-00000000f002', 'e9000000-0000-0000-0000-00000000d002', 'photo', 'https://media.example/rd2.jpg');
+  INSERT INTO public.identifications (id, observation_id, scientific_name, confidence, source, is_primary) VALUES
+    ('e9000000-0000-0000-0000-00000000b001', 'e9000000-0000-0000-0000-00000000d001', 'Legibilis visibilis', 0.9, 'human', true),
+    ('e9000000-0000-0000-0000-00000000b002', 'e9000000-0000-0000-0000-00000000d002', 'Legibilis occultus', 0.9, 'human', true);
+
+  -- a writes on every observation, photo and identification.
+  FOR d IN SELECT id FROM public.observations WHERE id::text LIKE 'e9000000-%' LOOP
+    INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (d, a, 'by a');
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind) VALUES (d, a, 'fave');
+  END LOOP;
+  INSERT INTO public.photo_reactions (media_file_id, user_id, kind) VALUES
+    ('e9000000-0000-0000-0000-00000000f001', a, 'fave'), ('e9000000-0000-0000-0000-00000000f002', a, 'fave');
+  INSERT INTO public.identification_reactions (identification_id, user_id, kind) VALUES
+    ('e9000000-0000-0000-0000-00000000b001', a, 'agree_id'), ('e9000000-0000-0000-0000-00000000b002', a, 'agree_id');
+  -- On the public observation, also bk, bd and z; and a removed comment.
+  INSERT INTO public.observation_comments (observation_id, author_id, body)
+  SELECT 'e9000000-0000-0000-0000-00000000d001', x, 'by ' || x FROM unnest(ARRAY[bk, bd, z]) x;
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  SELECT 'e9000000-0000-0000-0000-00000000d001', x, 'fave' FROM unnest(ARRAY[bk, bd, z]) x;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, deleted_at)
+  VALUES ('e9000000-0000-0000-0000-00000000d001', a, 'removed', now());
+END $$;
+
+-- What the current role reads: "<observation suffix>:<author suffix>" per
+-- table, sorted, so each case is one comparison.
+CREATE FUNCTION pg_temp.rd_seen(p_table text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r text;
+BEGIN
+  IF p_table = 'comments' THEN
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(observation_id::text, 1) || ':' || right(author_id::text, 1)
+             || CASE WHEN deleted_at IS NOT NULL THEN 'x' ELSE '' END AS x
+        FROM public.observation_comments WHERE observation_id::text LIKE 'e9000000-%') q;
+  ELSIF p_table = 'reactions' THEN
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(observation_id::text, 1) || ':' || right(user_id::text, 1) AS x
+        FROM public.observation_reactions WHERE observation_id::text LIKE 'e9000000-%') q;
+  ELSIF p_table = 'photo' THEN
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(media_file_id::text, 1) AS x
+        FROM public.photo_reactions WHERE media_file_id::text LIKE 'e9000000-%') q;
+  ELSE
+    SELECT string_agg(x, ',' ORDER BY x) INTO r FROM (
+      SELECT right(identification_id::text, 1) AS x
+        FROM public.identification_reactions WHERE identification_id::text LIKE 'e9000000-%') q;
+  END IF;
+  RETURN coalesce(r, '');
+END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.rd_seen(text) TO anon, authenticated;
+
+CREATE FUNCTION pg_temp.rd_expect(p_case text, p_table text, p_want text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF pg_temp.rd_seen(p_table) IS DISTINCT FROM p_want THEN
+    RAISE EXCEPTION 'FAIL [%]: % read %, expected %', p_case, p_table, pg_temp.rd_seen(p_table), p_want;
+  END IF;
+END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.rd_expect(text, text, text) TO anon, authenticated;
+
+-- Test rd-1: a visitor reads everything on the public observation only.
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-1', 'comments', '1:4,1:5,1:6,1:7');
+SELECT pg_temp.rd_expect('rd-1', 'reactions', '1:4,1:5,1:6,1:7');
+SELECT pg_temp.rd_expect('rd-1', 'photo', '1');
+SELECT pg_temp.rd_expect('rd-1', 'ident', '1');
+RESET ROLE;
+
+-- Test rd-2: a signed-in reader, the same less anyone blocked either way;
+-- nothing on hidden, fully obscured, unsynced or private observations.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a2', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-2', 'comments', '1:6,1:7');
+SELECT pg_temp.rd_expect('rd-2', 'reactions', '1:6,1:7');
+SELECT pg_temp.rd_expect('rd-2', 'photo', '1');
+SELECT pg_temp.rd_expect('rd-2', 'ident', '1');
+RESET ROLE;
+
+-- Test rd-3: the observer reads every comment on their observations, and
+-- reactions except from someone they blocked.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-3', 'comments', '1:4,1:5,1:6,1:7,2:6,3:6,4:6');
+SELECT pg_temp.rd_expect('rd-3', 'reactions', '1:4,1:5,1:6,2:6,3:6,4:6');
+SELECT pg_temp.rd_expect('rd-3', 'photo', '1,2');
+SELECT pg_temp.rd_expect('rd-3', 'ident', '1,2');
+RESET ROLE;
+
+-- Test rd-4: a collaborator also reads an observation whose observations
+-- facet is private, but not that member's hidden, unsynced or fully
+-- obscured ones; and writes only where they read.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a8', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-4', 'comments', '1:4,1:5,1:6,1:7,5:6');
+SELECT pg_temp.rd_expect('rd-4', 'reactions', '1:4,1:5,1:6,1:7,5:6');
+DO $$
+BEGIN
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('e9000000-0000-0000-0000-00000000d005', 'e9000000-0000-0000-0000-0000000000a8', 'helpful');
+  BEGIN
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+    VALUES ('e9000000-0000-0000-0000-00000000d008', 'e9000000-0000-0000-0000-0000000000a8', 'helpful');
+    RAISE EXCEPTION 'FAIL [rd-4]: a collaborator reacted to a fully obscured observation they cannot read';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Test rd-5: a moderator reads every comment, removed ones included;
+-- reactions as anyone else.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a9', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-5', 'comments', '1:4,1:5,1:6,1:6x,1:7,2:6,3:6,4:6,5:6,6:6,7:6,8:6');
+SELECT pg_temp.rd_expect('rd-5', 'reactions', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+-- Test rd-5b: a credentialed researcher also reads comments on synced,
+-- visible observations whatever their obscuring or facet, but not on hidden
+-- or unsynced ones, nor removed ones; reactions as anyone else.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000b1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-5b', 'comments', '1:4,1:5,1:6,1:7,3:6,5:6,8:6');
+SELECT pg_temp.rd_expect('rd-5b', 'reactions', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+-- Test rd-6: an author reads their own comments wherever they are, and
+-- reactions as anyone else.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a6', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-6', 'comments', '1:4,1:5,1:6,1:6x,1:7,2:6,3:6,4:6,5:6,6:6,7:6,8:6');
+SELECT pg_temp.rd_expect('rd-6', 'reactions', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+-- Test rd-7: someone blocked by a commenter does not read them, and the
+-- commenter does not read the one they blocked.
+SELECT set_config('request.jwt.claim.sub', 'e9000000-0000-0000-0000-0000000000a4', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SELECT pg_temp.rd_expect('rd-7', 'comments', '1:4,1:5,1:6,1:7');
+RESET ROLE;
+
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Phone and computer alerts: a person's devices and field-alert choices
+-- are their own, and a device already stored can be stored again the way
+-- src/lib/push.ts does it (delete, then insert).
+-- policy:public.push_subscriptions.push_subs_select_own
+-- policy:public.push_subscriptions.push_subs_insert_own
+-- policy:public.push_subscriptions.push_subs_delete_own
+-- policy:public.kairos_subscriptions.kairos_subs_select_own
+-- policy:public.kairos_subscriptions.kairos_subs_insert_own
+-- policy:public.kairos_subscriptions.kairos_subs_update_own
+-- policy:public.kairos_subscriptions.kairos_subs_delete_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('ea000000-0000-0000-0000-0000000000a1', 'push-a@test.local'),
+  ('ea000000-0000-0000-0000-0000000000a2', 'push-b@test.local');
+INSERT INTO public.users (id, username) VALUES
+  ('ea000000-0000-0000-0000-0000000000a1', 'push_a'),
+  ('ea000000-0000-0000-0000-0000000000a2', 'push_b')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+VALUES ('ea000000-0000-0000-0000-0000000000a2', 'https://push.test/b', 'k', 'a');
+INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+VALUES ('ea000000-0000-0000-0000-0000000000a2', 'golden_hour', true);
+
+SELECT set_config('request.jwt.claim.sub', 'ea000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+
+-- Test push-subs-1: storing this device twice works; an upsert would not.
+DO $$
+BEGIN
+  FOR i IN 1..2 LOOP
+    DELETE FROM public.push_subscriptions
+     WHERE user_id = 'ea000000-0000-0000-0000-0000000000a1' AND endpoint = 'https://push.test/a';
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+    VALUES ('ea000000-0000-0000-0000-0000000000a1', 'https://push.test/a', 'k', 'a');
+  END LOOP;
+  BEGIN
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+    VALUES ('ea000000-0000-0000-0000-0000000000a1', 'https://push.test/a', 'k', 'a')
+    ON CONFLICT (user_id, endpoint) DO UPDATE SET last_seen_at = now();
+    RAISE EXCEPTION 'FAIL [push-subs-1]: an upsert is allowed now: src/lib/push.ts and its test can use one';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test push-subs-2: only their own rows, to read, add and delete.
+DO $$
+DECLARE n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.push_subscriptions;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [push-subs-2]: reads % device rows, expected their own 1', n; END IF;
+  DELETE FROM public.push_subscriptions WHERE user_id = 'ea000000-0000-0000-0000-0000000000a2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [push-subs-2]: deleted another person''s device'; END IF;
+  BEGIN
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth)
+    VALUES ('ea000000-0000-0000-0000-0000000000a2', 'https://push.test/a', 'k', 'a');
+    RAISE EXCEPTION 'FAIL [push-subs-2]: added a device to another person''s account';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+-- Test kairos-subs-1: a field alert is turned on and off by its owner only.
+DO $$
+DECLARE n int; v boolean;
+BEGIN
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+  VALUES ('ea000000-0000-0000-0000-0000000000a1', 'after_rain', true);
+  INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+  VALUES ('ea000000-0000-0000-0000-0000000000a1', 'after_rain', false)
+  ON CONFLICT (user_id, kind) DO UPDATE SET opt_in = EXCLUDED.opt_in;
+  SELECT count(*), bool_or(opt_in) INTO n, v FROM public.kairos_subscriptions;
+  IF n <> 1 OR v THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: reads % rows (opt_in %), expected their own 1, off', n, v; END IF;
+  UPDATE public.kairos_subscriptions SET opt_in = false WHERE user_id = 'ea000000-0000-0000-0000-0000000000a2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: changed another person''s field alert'; END IF;
+  DELETE FROM public.kairos_subscriptions WHERE user_id = 'ea000000-0000-0000-0000-0000000000a2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: deleted another person''s field alert'; END IF;
+  BEGIN
+    INSERT INTO public.kairos_subscriptions (user_id, kind, opt_in)
+    VALUES ('ea000000-0000-0000-0000-0000000000a2', 'lunar_event', true);
+    RAISE EXCEPTION 'FAIL [kairos-subs-1]: turned on an alert for another person';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  DELETE FROM public.kairos_subscriptions WHERE user_id = 'ea000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [kairos-subs-1]: could not delete their own field alert'; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Comment notifications (#873, #970): notify_on_comment() tells the
+-- observation's owner and, on a reply, the parent comment's author; the
+-- commenter is never told about their own comment, nobody is told twice
+-- about one comment, and one person gets at most one 'comment'
+-- notification per observation per 30 minutes.
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  a CONSTANT uuid := 'eb000000-0000-0000-0000-0000000000a1';
+  b CONSTANT uuid := 'eb000000-0000-0000-0000-0000000000a2';
+  c CONSTANT uuid := 'eb000000-0000-0000-0000-0000000000a3';
+  o uuid[] := ARRAY(SELECT ('eb000000-0000-0000-0001-0000000000' || lpad(i::text, 2, '0'))::uuid FROM generate_series(1, 10) i);
+  cid uuid; pid uuid; n int; p jsonb;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'cn-a@test.local'), (b, 'cn-b@test.local'), (c, 'cn-c@test.local');
+  INSERT INTO public.users (id, username) VALUES (a, 'cn_a'), (b, 'cn_b'), (c, 'cn_c') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, sync_status) SELECT x, a, 'synced' FROM unnest(o) x;
+
+  -- Test comment-notify-1: a stranger's comment tells the owner, with the comment, observation and commenter.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[1], b, 'hola') RETURNING id INTO cid;
+  SELECT count(*), max(payload::text)::jsonb INTO n, p FROM public.notifications WHERE kind = 'comment' AND payload->>'observation_id' = o[1]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-1]: the owner got % notifications, expected 1', n; END IF;
+  IF p->>'comment_id' IS DISTINCT FROM cid::text OR p->>'commenter_id' IS DISTINCT FROM b::text
+     OR p->>'observation_id' IS DISTINCT FROM o[1]::text OR p ? 'is_reply' THEN
+    RAISE EXCEPTION 'FAIL [comment-notify-1]: payload %', p;
+  END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE user_id = b;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-1]: the commenter was notified of their own comment'; END IF;
+
+  -- Test comment-notify-2: the owner commenting on their own observation tells nobody.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[2], a, 'nota');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[2]::text;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-2]: % notifications for the owner''s own comment', n; END IF;
+
+  -- Test comment-notify-3: a reply tells the owner and the parent's author (marked as a reply), not the replier.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[3], b, 'primero') RETURNING id INTO pid;
+  DELETE FROM public.notifications WHERE payload->>'observation_id' = o[3]::text;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[3], c, 'respuesta', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[3]::text AND user_id = a AND NOT payload ? 'is_reply';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-3]: the owner got % notifications for a reply, expected 1', n; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[3]::text AND user_id = b AND (payload->>'is_reply')::boolean;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-3]: the parent''s author got % reply notifications, expected 1', n; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[3]::text AND user_id = c;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-3]: the replier was notified'; END IF;
+
+  -- Test comment-notify-10: replying to your own comment does not notify you.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[10], c, 'mía') RETURNING id INTO pid;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[10], c, 'y otra', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[10]::text AND user_id = c;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-10]: notified of a reply to their own comment'; END IF;
+  DELETE FROM public.notifications WHERE payload->>'observation_id' = o[10]::text;
+
+  -- Test comment-notify-4: the owner replying on their own observation tells the parent's author only.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[4], b, 'pregunta') RETURNING id INTO pid;
+  DELETE FROM public.notifications WHERE payload->>'observation_id' = o[4]::text;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[4], a, 'respuesta', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[4]::text AND user_id = a;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [comment-notify-4]: the owner was notified of their own reply'; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[4]::text AND user_id = b;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-4]: the parent''s author got % notifications, expected 1', n; END IF;
+
+  -- Test comment-notify-5: a reply to the owner's own comment tells the owner once, not twice.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[5], a, 'mi nota') RETURNING id INTO pid;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[5], b, 'respuesta', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[5]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-5]: the owner got % notifications, expected 1', n; END IF;
+
+  -- Test comment-notify-6: within 30 minutes a second comment on the same observation tells the owner nothing more.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[6], b, 'uno');
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[6], c, 'dos');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[6]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-6]: % notifications within 30 minutes, expected 1', n; END IF;
+
+  -- Test comment-notify-7: after 30 minutes the owner is told again.
+  INSERT INTO public.notifications (user_id, kind, payload, created_at)
+  VALUES (a, 'comment', jsonb_build_object('observation_id', o[7]), now() - interval '31 minutes');
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[7], b, 'otra vez');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[7]::text AND user_id = a;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL [comment-notify-7]: % notifications after the window, expected 2', n; END IF;
+
+  -- Test comment-notify-8: the window is per observation (o[1] was notified above) and per kind.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[8], b, 'otra');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[8]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-8]: a recent notification on another observation held this one back'; END IF;
+  INSERT INTO public.notifications (user_id, kind, payload) VALUES (a, 'reaction', jsonb_build_object('observation_id', o[10]));
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[10], b, 'tras reacción');
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[10]::text AND user_id = a AND kind = 'comment';
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-8]: a recent reaction held back the comment notification'; END IF;
+
+  -- Test comment-notify-9: within 30 minutes a second reply tells the parent's author nothing more.
+  INSERT INTO public.observation_comments (observation_id, author_id, body) VALUES (o[9], b, 'raíz') RETURNING id INTO pid;
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[9], c, 'r1', pid);
+  INSERT INTO public.observation_comments (observation_id, author_id, body, parent_id) VALUES (o[9], c, 'r2', pid);
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[9]::text AND user_id = b;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-9]: the parent''s author got % reply notifications, expected 1', n; END IF;
+  SELECT count(*) INTO n FROM public.notifications WHERE payload->>'observation_id' = o[9]::text AND user_id = a;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [comment-notify-9]: the owner got % notifications, expected 1', n; END IF;
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- normalize_country_code(): a free-text region becomes an ISO code, by
+-- exact code or name (English or Spanish, any case, trimmed), else by a
+-- close spelling (pg_trgm similarity > 0.6); anything else is NULL.
+-- Read by visitors without an account (granted to anon).
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+-- A look-alike with a smaller code: an exact name must still win over it.
+INSERT INTO public.iso_countries (code, name_en, name_es) VALUES ('AA', 'Mexicoo', 'Méxicoo');
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+DO $$
+DECLARE r record; bad text[] := '{}'; n int;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('MX', 'MX'), ('mx', 'MX'), (' MX ', 'MX'), ('Mexico', 'MX'), ('  mexico  ', 'MX'), ('México', 'MX'),
+    ('United States', 'US'), ('Estados Unidos', 'US'), ('Brazil', 'BR'), ('Brasil', 'BR'), ('España', 'ES'),
+    ('Perú', 'PE'), ('Peru', 'PE'),
+    ('México DF', 'MX'), ('Argentin', 'AR'),
+    ('xyzzy', NULL), ('not-a-country', NULL), ('Atlantis', NULL), ('', NULL), ('   ', NULL),
+    ('Ciudad de México', NULL)
+  ) v(q, want) LOOP
+    IF public.normalize_country_code(r.q) IS DISTINCT FROM r.want THEN
+      bad := bad || format('%L -> %s (want %s)', r.q, coalesce(public.normalize_country_code(r.q), 'NULL'), coalesce(r.want, 'NULL'));
+    END IF;
+  END LOOP;
+  IF public.normalize_country_code(NULL) IS NOT NULL THEN bad := bad || 'NULL input'::text; END IF;
+  SELECT count(*) INTO n FROM public.iso_countries WHERE public.normalize_country_code(code) IS DISTINCT FROM code;
+  IF n > 0 THEN bad := bad || format('%s codes do not map to themselves', n); END IF;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [country-normalize-1]: %', bad; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- is_first_in_sector(): "first in this area today" is claimed only for the
+-- caller's own observation, only where the 1 km around it holds at least
+-- 50 other public observations (honest-norms, MIN_N_THRESHOLD), and only
+-- when none of them is from the same UTC day. Hidden, unsynced and
+-- farther observations do not count.
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('ec000000-0000-0000-0000-0000000000a1', 'sector-me@test.local'),
+  ('ec000000-0000-0000-0000-0000000000a2', 'sector-other@test.local');
+INSERT INTO public.users (id, username) VALUES
+  ('ec000000-0000-0000-0000-0000000000a1', 'sector_me'),
+  ('ec000000-0000-0000-0000-0000000000a2', 'sector_other')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+VALUES ('ec000000-0000-0000-0001-000000000000', 'ec000000-0000-0000-0000-0000000000a1', '2026-06-10T12:00:00Z',
+        ST_SetSRID(ST_MakePoint(-99.0, 19.0), 4326)::geography, 'synced', 'none');
+-- 49 neighbours within 1 km on earlier days, plus same-day ones that must not count:
+-- hidden, not synced, and 2 km away.
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level, hidden)
+SELECT 'ec000000-0000-0000-0000-0000000000a2', '2026-06-01T12:00:00Z'::timestamptz - (i || ' days')::interval,
+       ST_SetSRID(ST_MakePoint(-99.0 + i * 0.00005, 19.0), 4326)::geography, 'synced', 'none', false
+  FROM generate_series(1, 48) i;
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level, hidden) VALUES
+  -- The evening before, in UTC: an earlier day, not today.
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-09T23:59:59Z', ST_SetSRID(ST_MakePoint(-99.0, 18.9995), 4326)::geography, 'synced', 'none', false),
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T08:00:00Z', ST_SetSRID(ST_MakePoint(-99.001, 19.0), 4326)::geography, 'synced', 'none', true),
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T08:00:00Z', ST_SetSRID(ST_MakePoint(-99.001, 19.0), 4326)::geography, 'pending', 'none', false),
+  ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T08:00:00Z', ST_SetSRID(ST_MakePoint(-98.981, 19.0), 4326)::geography, 'synced', 'none', false);
+
+SELECT set_config('request.jwt.claim.sub', 'ec000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test first-in-sector-1: 49 neighbours are too few to claim anything.
+DO $$ BEGIN
+  IF public.is_first_in_sector('ec000000-0000-0000-0001-000000000000') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-1]: claimed "first" with 49 neighbours';
+  END IF;
+END $$;
+RESET ROLE;
+INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level)
+VALUES ('ec000000-0000-0000-0001-000000000050', 'ec000000-0000-0000-0000-0000000000a2', '2025-01-01T12:00:00Z', ST_SetSRID(ST_MakePoint(-99.0, 19.0005), 4326)::geography, 'synced', 'none');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test first-in-sector-2: at 50, with no countable neighbour today, it is first.
+DO $$ BEGIN
+  IF NOT public.is_first_in_sector('ec000000-0000-0000-0001-000000000000') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-2]: not "first" with 50 neighbours and none today (hidden, unsynced or farther ones counted?)';
+  END IF;
+  -- Another person's observation, alone on its day in the same busy sector:
+  -- the caller is told nothing about it.
+  IF public.is_first_in_sector('ec000000-0000-0000-0001-000000000050') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-2]: answered for another person''s observation';
+  END IF;
+END $$;
+RESET ROLE;
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status, obscure_level)
+VALUES ('ec000000-0000-0000-0000-0000000000a2', '2026-06-10T03:00:00Z', ST_SetSRID(ST_MakePoint(-99.002, 19.0), 4326)::geography, 'synced', 'none');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test first-in-sector-3: one public neighbour the same UTC day (03:00, the evening
+-- before in Mexico) and it is not first.
+DO $$ BEGIN
+  IF public.is_first_in_sector('ec000000-0000-0000-0001-000000000000') THEN
+    RAISE EXCEPTION 'FAIL [first-in-sector-3]: claimed "first" with a neighbour the same day';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- Species lists (#875): a public list and its species are readable by
+-- anyone, a private one by its owner only; only the owner writes either.
+-- policy:public.species_lists.species_lists_public_read
+-- policy:public.species_lists.species_lists_owner_write
+-- policy:public.species_list_items.species_list_items_read
+-- policy:public.species_list_items.species_list_items_owner_write
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+INSERT INTO auth.users (id, email) VALUES
+  ('ed000000-0000-0000-0000-0000000000a1', 'lists-owner@test.local'),
+  ('ed000000-0000-0000-0000-0000000000a2', 'lists-other@test.local');
+INSERT INTO public.users (id, username) VALUES
+  ('ed000000-0000-0000-0000-0000000000a1', 'lists_owner'),
+  ('ed000000-0000-0000-0000-0000000000a2', 'lists_other')
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES
+  ('ed000000-0000-0000-0002-000000000001', 'Listus publicus', 'Plantae'),
+  ('ed000000-0000-0000-0002-000000000002', 'Listus privatus', 'Plantae'),
+  ('ed000000-0000-0000-0002-000000000003', 'Listus novus', 'Plantae');
+INSERT INTO public.species_lists (id, user_id, name_es, slug, visibility) VALUES
+  ('ed000000-0000-0000-0001-000000000001', 'ed000000-0000-0000-0000-0000000000a1', 'Pública', 'publica', 'public'),
+  ('ed000000-0000-0000-0001-000000000002', 'ed000000-0000-0000-0000-0000000000a1', 'Privada', 'privada', 'private');
+INSERT INTO public.species_list_items (list_id, taxon_id) VALUES
+  ('ed000000-0000-0000-0001-000000000001', 'ed000000-0000-0000-0002-000000000001'),
+  ('ed000000-0000-0000-0001-000000000002', 'ed000000-0000-0000-0002-000000000002');
+
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test species-lists-rls-1: a visitor without an account reads the public list and its species only.
+DO $$
+DECLARE n int; m int;
+BEGIN
+  SELECT count(*) INTO n FROM public.species_lists WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  SELECT count(*) INTO m FROM public.species_list_items WHERE list_id::text LIKE 'ed000000-%';
+  IF n <> 1 OR m <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-1]: anon reads % lists and % items, expected 1 and 1', n, m; END IF;
+  BEGIN
+    INSERT INTO public.species_lists (user_id, name_es, slug) VALUES ('ed000000-0000-0000-0000-0000000000a1', 'x', 'x');
+    RAISE EXCEPTION 'FAIL [species-lists-rls-1]: anon created a list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+SELECT set_config('request.jwt.claim.sub', 'ed000000-0000-0000-0000-0000000000a2', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test species-lists-rls-2: another signed-in person reads the same, and changes nothing of the owner's.
+DO $$
+DECLARE n int; m int;
+BEGIN
+  SELECT count(*) INTO n FROM public.species_lists WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  SELECT count(*) INTO m FROM public.species_list_items WHERE list_id::text LIKE 'ed000000-%';
+  IF n <> 1 OR m <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-2]: reads % lists and % items, expected 1 and 1', n, m; END IF;
+  UPDATE public.species_lists SET name_es = 'cambiada' WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-2]: renamed % of another person''s lists', n; END IF;
+  DELETE FROM public.species_list_items WHERE list_id = 'ed000000-0000-0000-0001-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-2]: removed a species from another person''s list'; END IF;
+  BEGIN
+    INSERT INTO public.species_list_items (list_id, taxon_id) VALUES ('ed000000-0000-0000-0001-000000000001', 'ed000000-0000-0000-0002-000000000003');
+    RAISE EXCEPTION 'FAIL [species-lists-rls-2]: added a species to another person''s list';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.species_lists (user_id, name_es, slug) VALUES ('ed000000-0000-0000-0000-0000000000a1', 'ajena', 'ajena');
+    RAISE EXCEPTION 'FAIL [species-lists-rls-2]: created a list in another person''s name';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+SELECT set_config('request.jwt.claim.sub', 'ed000000-0000-0000-0000-0000000000a1', true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test species-lists-rls-3: the owner reads both lists and writes to them.
+DO $$
+DECLARE n int; m int;
+BEGIN
+  SELECT count(*) INTO n FROM public.species_lists WHERE user_id = 'ed000000-0000-0000-0000-0000000000a1';
+  SELECT count(*) INTO m FROM public.species_list_items WHERE list_id::text LIKE 'ed000000-%';
+  IF n <> 2 OR m <> 2 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-3]: the owner reads % lists and % items, expected 2 and 2', n, m; END IF;
+  UPDATE public.species_lists SET name_es = 'Privada 2' WHERE id = 'ed000000-0000-0000-0001-000000000002';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-3]: the owner could not rename their list'; END IF;
+  INSERT INTO public.species_list_items (list_id, taxon_id) VALUES ('ed000000-0000-0000-0001-000000000002', 'ed000000-0000-0000-0002-000000000003');
+  DELETE FROM public.species_list_items WHERE list_id = 'ed000000-0000-0000-0001-000000000001';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [species-lists-rls-3]: the owner could not remove a species'; END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- observations_material_edit_check(): an edit counts as material (and
+-- sets last_material_edit_at, behind the "Edited after IDs" badge) when
+-- the location moves more than 1 km, observed_at moves more than 24 h
+-- either way, or the primary taxon changes. Smaller edits leave it alone.
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  u CONSTANT uuid := 'ee000000-0000-0000-0000-0000000000a1';
+  obs CONSTANT uuid := 'ee000000-0000-0000-0001-000000000001';
+  base_loc CONSTANT geography := ST_SetSRID(ST_MakePoint(-101.6, 19.5), 4326)::geography;
+  base_at CONSTANT timestamptz := '2026-04-01T12:00:00Z';
+  t1 CONSTANT uuid := 'ee000000-0000-0000-0002-000000000001';
+  t2 CONSTANT uuid := 'ee000000-0000-0000-0002-000000000002';
+  r record; got boolean; bad text[] := '{}';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (u, 'material@test.local');
+  INSERT INTO public.users (id, username) VALUES (u, 'material_edit') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES (t1, 'Materia prima', 'Plantae'), (t2, 'Materia secunda', 'Plantae');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id)
+  VALUES (obs, u, base_at, base_loc, 'synced', t1);
+  FOR r IN SELECT * FROM (VALUES
+    ('no change',                    base_loc, base_at, t1, false),
+    ('location ~500 m',              ST_SetSRID(ST_MakePoint(-101.6 + 0.0048, 19.5), 4326)::geography, base_at, t1, false),
+    ('location ~890 m',              ST_SetSRID(ST_MakePoint(-101.6, 19.508), 4326)::geography, base_at, t1, false),
+    ('location ~5 km',               ST_SetSRID(ST_MakePoint(-101.6, 19.545), 4326)::geography, base_at, t1, true),
+    ('observed_at +1 h',             base_loc, base_at + interval '1 hour', t1, false),
+    ('observed_at +24 h exactly',    base_loc, base_at + interval '24 hours', t1, false),
+    ('observed_at +36 h',            base_loc, base_at + interval '36 hours', t1, true),
+    ('observed_at -36 h',            base_loc, base_at - interval '36 hours', t1, true),
+    ('primary taxon changes',        base_loc, base_at, t2, true),
+    ('primary taxon cleared',        base_loc, base_at, NULL::uuid, true),
+    ('location and taxon together',  ST_SetSRID(ST_MakePoint(-101.6, 19.6), 4326)::geography, base_at, t2, true)
+  ) v(label, loc, at, taxon, want) LOOP
+    UPDATE public.observations SET location = base_loc, observed_at = base_at, primary_taxon_id = t1 WHERE id = obs;
+    UPDATE public.observations SET last_material_edit_at = NULL WHERE id = obs;
+    UPDATE public.observations SET location = r.loc, observed_at = r.at, primary_taxon_id = r.taxon WHERE id = obs;
+    SELECT last_material_edit_at IS NOT NULL INTO got FROM public.observations WHERE id = obs;
+    IF got IS DISTINCT FROM r.want THEN bad := bad || format('%s: flagged=%s, want %s', r.label, got, r.want); END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [material-edit-1]: %', bad; END IF;
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- karma-gates: suggesting a species and applying to be an expert need no
+-- karma (threshold 0), even for someone whose karma went below zero. A
+-- threshold an operator raises above 0 still gates. With no minimum, an
+-- applicant writes only the form's columns, has one pending application at
+-- a time and at most 3 in 30 days.
+-- policy:public.identifications.id_validator_insert
+-- policy:public.expert_applications.expert_apps_insert_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg-owner@example.test'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg-neg@example.test'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg-busy@example.test'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg-some@example.test'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg-zero@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg_owner'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg_neg'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg_busy'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg_some'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg_zero')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET karma_total = -5 WHERE id = 'a4000000-0000-0000-0000-0000000000b2';
+  UPDATE public.users SET karma_total = 20 WHERE id = 'a4000000-0000-0000-0000-0000000000d4';
+  UPDATE public.users SET karma_total = 0  WHERE id IN ('a4000000-0000-0000-0000-0000000000c3', 'a4000000-0000-0000-0000-0000000000e5');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- kg_busy was turned down three times this month.
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, status, created_at)
+  SELECT 'a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Earlier try', 'rejected', now() - make_interval(days => g)
+    FROM generate_series(1, 3) g;
+
+  SELECT count(*) INTO n FROM public.karma_thresholds
+   WHERE privilege IN ('validation_suggest', 'expert_application') AND min_karma = 0;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL [karma-gates]: % of the 2 thresholds are 0', n; END IF;
+END $$;
+
+-- Below zero karma: may still suggest and apply, once, and only as an applicant.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  st text;
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+          'a4000000-0000-0000-0000-0000000000b2', now());
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials, status, reviewer_id, reviewed_at)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Self-approved', 'approved',
+            'a4000000-0000-0000-0000-0000000000a1', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: an applicant wrote the review columns';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, institution, orcid)
+  VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Field ornithologist', 'UNAM', '0000-0002-1825-0097');
+  SELECT status INTO st FROM public.expert_applications WHERE user_id = 'a4000000-0000-0000-0000-0000000000b2';
+  IF st IS DISTINCT FROM 'pending' THEN RAISE EXCEPTION 'FAIL [karma-gates]: new application is %, expected pending', st; END IF;
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Fungi'], 'A second one');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a second pending application was accepted';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+END $$;
+
+-- Three this month already: refused.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Fourth try');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a fourth application in 30 days was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Signed out: neither.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Signed out');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor applied';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+    VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+            'a4000000-0000-0000-0000-0000000000e5', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor suggested';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An operator raises the expert threshold to 10: 0 karma is refused, 20 is not.
+UPDATE public.karma_thresholds SET min_karma = 10 WHERE privilege = 'expert_application';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000e5';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Below a raised threshold');
+    RAISE EXCEPTION 'FAIL [karma-gates]: applied below a raised threshold';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000d4';
+DO $$
+BEGIN
+  INSERT INTO public.expert_applications (user_id, taxa, credentials)
+  VALUES ('a4000000-0000-0000-0000-0000000000d4', ARRAY['Aves'], 'Above a raised threshold');
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- location-precision: a new observation is public at about 1 km unless
+-- its observer marks it exact (per observation, or by profile default).
+-- Owner: the exact point (get_own_observation_locations). Follower,
+-- stranger, signed-out visitor and credentialed researcher: the same
+-- public point, never `location`. Protected species stay coarser.
+-- policy:public.observations.obs_public_read
+-- policy:public.observations.obs_owner
+-- policy:public.observations.obs_credentialed_read
+-- policy:public.user_location_prefs.user_location_prefs_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'lp-owner@example.test'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'lp-follower@example.test'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'lp-stranger@example.test'),
+    ('a5000000-0000-0000-0000-0000000000d4', 'lp-researcher@example.test'),
+    ('a5000000-0000-0000-0000-0000000000e5', 'lp-exact@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'lp_owner'), ('a5000000-0000-0000-0000-0000000000b2', 'lp_follower'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'lp_stranger'), ('a5000000-0000-0000-0000-0000000000d4', 'lp_researcher'),
+    ('a5000000-0000-0000-0000-0000000000e5', 'lp_exact')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET credentialed_researcher = true WHERE id = 'a5000000-0000-0000-0000-0000000000d4';
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000e5', 'exact');
+  INSERT INTO public.follows (follower_id, followee_id, status)
+  VALUES ('a5000000-0000-0000-0000-0000000000b2', 'a5000000-0000-0000-0000-0000000000a1', 'accepted');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom, family) VALUES
+    ('a5000000-0000-0000-0000-00000000c001', 'Orchis precisa', 'species', 'Plantae', 'Orchidaceae');
+END $$;
+
+-- The owner writes three observations the way the app does: no level
+-- (the default), explicitly exact, and explicitly exact on an orchid.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  -- No preference row: approximate.
+  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: the owner sees a preference row they do not have';
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1337 19.4321)', 'synced');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.2337 19.5321)', 'synced', 'none');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested, primary_taxon_id) VALUES
+    ('a5000000-0000-0000-0000-00000000d003', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.3337 19.6321)', 'synced', 'none',
+     'a5000000-0000-0000-0000-00000000c001');
+END $$;
+
+-- The owner: the exact point of every one, through the owner reader.
+DO $$
+DECLARE
+  n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.get_own_observation_locations(ARRAY[
+    'a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-00000000d003']::uuid[]) g
+   WHERE (g.observation_id = 'a5000000-0000-0000-0000-00000000d001' AND abs(g.lat - 19.4321) < 1e-9 AND abs(g.lng + 99.1337) < 1e-9)
+      OR (g.observation_id = 'a5000000-0000-0000-0000-00000000d002' AND abs(g.lat - 19.5321) < 1e-9)
+      OR (g.observation_id = 'a5000000-0000-0000-0000-00000000d003' AND abs(g.lat - 19.6321) < 1e-9);
+  IF n <> 3 THEN RAISE EXCEPTION 'FAIL [location-precision]: owner reads % of 3 exact points', n; END IF;
+END $$;
+
+-- What belongs to the exact point goes with it: no client reads the
+-- altitude, and its owner still writes it (a new row, and a retry).
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, altitude_m, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d009', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1337 19.4321)', 2244.7, 'synced');
+  WITH retry AS (
+    UPDATE public.observations SET altitude_m = 2245.1 WHERE id = 'a5000000-0000-0000-0000-00000000d009' RETURNING id
+  ) SELECT count(*) INTO n FROM retry;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [location-precision]: the owner could not save an altitude again'; END IF;
+  DELETE FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d009';
+
+  SELECT count(*) INTO n
+    FROM (VALUES ('public.observations', 'location'), ('public.observations', 'altitude_m'),
+                 ('public.observations', 'country_code'), ('public.observations', 'locality'),
+                 ('public.media_files', 'gps_lat'), ('public.media_files', 'gps_lng'), ('public.media_files', 'gps_alt')) c(tbl, col),
+         (VALUES ('anon'), ('authenticated')) r(who)
+   WHERE has_column_privilege(r.who, c.tbl, c.col, 'SELECT');
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: a client role reads % columns that belong to an exact point', n; END IF;
+END $$;
+
+-- Each other reader: the same public points, and never `location`.
+CREATE TEMP TABLE lp_seen (reader text, id uuid, level text, lat double precision, lng double precision) ON COMMIT DROP;
+GRANT INSERT, SELECT ON lp_seen TO anon, authenticated;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000b2';
+INSERT INTO lp_seen SELECT 'follower', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000c3';
+INSERT INTO lp_seen SELECT 'stranger', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000d4';
+INSERT INTO lp_seen SELECT 'researcher', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  n int;
+BEGIN
+  -- The researcher has no precise reader either.
+  SELECT count(*) INTO n FROM public.get_own_observation_locations(ARRAY['a5000000-0000-0000-0000-00000000d001']::uuid[]);
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: a researcher read a precise point through the owner reader'; END IF;
+  BEGIN
+    PERFORM location FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [location-precision]: a researcher read observations.location';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Nobody else reads someone's default.
+  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: a researcher read another person''s preference';
+  END IF;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO lp_seen SELECT 'signed-out', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  BEGIN
+    PERFORM location FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read observations.location';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM 1 FROM public.user_location_prefs;
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read the preferences table';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor wrote a preference';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  r record;
+  bad text[] := '{}';
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('a5000000-0000-0000-0000-00000000d001'::uuid, '1km',    19.4321, -99.1337, 1000.0),
+    ('a5000000-0000-0000-0000-00000000d002'::uuid, 'none',   19.5321, -99.2337, 0.0),
+    ('a5000000-0000-0000-0000-00000000d003'::uuid, '0.2deg', 19.6321, -99.3337, 30000.0)
+  ) v(id, level, lat, lng, max_m) LOOP
+    IF (SELECT count(*) FROM lp_seen s WHERE s.id = r.id) <> 4 THEN
+      bad := bad || format('%s: seen by %s of 4 readers', r.level, (SELECT count(*) FROM lp_seen s WHERE s.id = r.id));
+    END IF;
+    IF EXISTS (SELECT 1 FROM lp_seen s WHERE s.id = r.id AND s.level IS DISTINCT FROM r.level) THEN
+      bad := bad || format('%s: a reader saw another level', r.level);
+    END IF;
+    -- Every reader sees the same point: snapped (not the exact one) unless exact.
+    IF (SELECT count(DISTINCT (s.lat, s.lng)) FROM lp_seen s WHERE s.id = r.id) <> 1 THEN
+      bad := bad || format('%s: readers saw different points', r.level);
+    END IF;
+    IF EXISTS (SELECT 1 FROM lp_seen s WHERE s.id = r.id AND (
+         (r.max_m = 0 AND (abs(s.lat - r.lat) > 1e-9 OR abs(s.lng - r.lng) > 1e-9))
+      OR (r.max_m > 0 AND abs(s.lat - r.lat) < 1e-6 AND abs(s.lng - r.lng) < 1e-6)
+      OR ST_Distance(ST_SetSRID(ST_MakePoint(s.lng, s.lat), 4326)::geography,
+                     ST_SetSRID(ST_MakePoint(r.lng, r.lat), 4326)::geography) > greatest(r.max_m, 1))) THEN
+      bad := bad || format('%s: public point wrong for its level', r.level);
+    END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: %', bad; END IF;
+END $$;
+
+-- An observer whose profile says exact: a new observation without a level is exact.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000e5';
+DO $$
+DECLARE
+  lvl text;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d005', 'a5000000-0000-0000-0000-0000000000e5', now(), 'SRID=4326;POINT(-98.1 19.1)', 'synced');
+  SELECT obscure_level INTO lvl FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d005';
+  IF lvl IS DISTINCT FROM 'none' THEN RAISE EXCEPTION 'FAIL [location-precision]: an exact-by-default observer got %', lvl; END IF;
+  -- ...and approximate when chosen for this one.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a5000000-0000-0000-0000-00000000d006', 'a5000000-0000-0000-0000-0000000000e5', now(), 'SRID=4326;POINT(-98.2 19.2)', 'synced', '1km');
+  SELECT obscure_level INTO lvl FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d006';
+  IF lvl IS DISTINCT FROM '1km' THEN RAISE EXCEPTION 'FAIL [location-precision]: chosen approximate got %', lvl; END IF;
+  -- The owner changes their own default (the upsert Profile → Edit sends); nobody else's.
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000e5', 'approx')
+  ON CONFLICT (user_id) DO UPDATE SET location_precision = EXCLUDED.location_precision;
+  IF (SELECT location_precision FROM public.user_location_prefs) <> 'approx' THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: own default not saved';
+  END IF;
+  BEGIN
+    INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
+    RAISE EXCEPTION 'FAIL [location-precision]: a user set someone else''s default';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An approximate observation can be suggested on and is in the queue.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a5000000-0000-0000-0000-00000000d001', 'Testus approximatus', 0.7, 'human', false, 'a5000000-0000-0000-0000-0000000000c3', now());
+  IF NOT EXISTS (SELECT 1 FROM public.validation_queue q WHERE q.observation_id = 'a5000000-0000-0000-0000-00000000d001') THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: an approximate observation is not in the validation queue';
+  END IF;
+END $$;
 ROLLBACK;

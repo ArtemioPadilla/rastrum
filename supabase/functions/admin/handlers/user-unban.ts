@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
+import { assertBeforeRead, afterSnapshot } from '../_shared/snapshot.ts';
 
 const Payload = z.object({
   target_user_id: z.string().uuid(),
@@ -12,12 +13,13 @@ export const userUnbanHandler: ActionHandler<Payload> = {
   requiredRole: 'moderator',
   payloadSchema: Payload,
   async execute(admin, payload, actor, reason) {
-    const { data: before } = await admin
+    const { data: before, error: beforeErr } = await admin
       .from('user_bans')
       .select('*')
       .eq('id', payload.ban_id)
       .eq('user_id', payload.target_user_id)
       .single();
+    assertBeforeRead('user.unban', beforeErr);
     // Fail fast if the ban doesn't belong to the stated target — prevents
     // a mismatched (ban_id, target_user_id) pair from corrupting the audit chain.
     if (!before) throw new Error('unban: ban_id does not belong to target_user_id');
@@ -35,10 +37,11 @@ export const userUnbanHandler: ActionHandler<Payload> = {
     if (error) throw new Error(`user.unban: ${error.message}`);
     if (!updated || updated.length === 0) throw new Error('unban: ban_id does not belong to target_user_id');
 
-    const { data: after } = await admin.from('user_bans').select('*').eq('id', payload.ban_id).single();
+    const { data: afterRow, error: afterErr } = await admin.from('user_bans').select('*').eq('id', payload.ban_id).single();
+    const after = afterSnapshot(afterRow, afterErr);
 
-    try {
-      await admin.from('notifications').insert({
+    // The action is done; a missing notification is logged, not fatal.
+    const { error: notifErr } = await admin.from('notifications').insert({
         user_id: payload.target_user_id,
         kind: 'ban_lifted',
         payload: {
@@ -46,9 +49,7 @@ export const userUnbanHandler: ActionHandler<Payload> = {
           revoke_reason: reason,
         },
       });
-    } catch (notifErr) {
-      console.warn('[user.unban] notification insert failed:', notifErr);
-    }
+    if (notifErr) console.warn(`[user.unban] notification insert failed (${notifErr.code ?? 'no code'})`);
 
     return { before, after, target: { type: 'user', id: payload.target_user_id } };
   },

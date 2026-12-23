@@ -41,6 +41,17 @@ export interface ImageVariantSet {
   webpSrcset: string;
 }
 
+/** Path inserted between the host and the photo's own path. */
+const variantPath = (width: number) => `/cdn-cgi/image/width=${width},format=avif,fit=cover,quality=80/`;
+
+/** The 640 px variant split around the photo's path, for the inline script of
+ *  /share/obs/, which cannot import this module. Same options as the explore
+ *  grid, so a photo seen in both counts once against the quota. */
+export const PHONE_VARIANT = {
+  origin: 'https://media.rastrum.org/',
+  prefix: `https://media.rastrum.org${variantPath(640)}`,
+} as const;
+
 function getHost(url: string): string | null {
   try {
     return new URL(url).host;
@@ -56,11 +67,10 @@ function cdnTransform(url: string, width: number): string {
   // We re-anchor on the same host so the worker pulls from the same R2
   // bucket via the same custom-domain binding.
   const parsed = new URL(url);
-  const opts = `width=${width},format=avif,fit=cover,quality=80`;
-  // Strip any leading slash from the pathname so `/cdn-cgi/image/<opts>/<path>`
+  // Strip any leading slash from the pathname so the variant path plus <path>
   // has exactly one separator between the option string and the origin path.
   const path = parsed.pathname.replace(/^\/+/, '');
-  return `${parsed.protocol}//${parsed.host}/cdn-cgi/image/${opts}/${path}${parsed.search}`;
+  return `${parsed.protocol}//${parsed.host}${variantPath(width)}${path}${parsed.search}`;
 }
 
 /**

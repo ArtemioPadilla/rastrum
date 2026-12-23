@@ -115,6 +115,14 @@ describe('early narrowing lists equal the late grants', () => {
     }
   });
 
+  it('expert_applications INSERT: what the form sends, never the review', () => {
+    expect(sorted(earlyArray('v_expert_applications_insert')))
+      .toEqual(sorted(union(lateColumnGrants('INSERT', 'expert_applications', 'authenticated'))));
+    for (const reviewOnly of ['id', 'status', 'reviewer_id', 'reviewer_note', 'reviewed_at', 'created_at']) {
+      expect(earlyArray('v_expert_applications_insert')).not.toContain(reviewOnly);
+    }
+  });
+
   it('objects without RLS: early revokes exactly the privilege the late block revokes', () => {
     const lateRevokes = (priv: string) => [...sql.slice(EARLY_END).matchAll(new RegExp(
       `REVOKE\\s+${priv}\\s+ON\\s+public\\.([a-z0-9_]+)\\s+FROM\\s+[^;]*\\b(?:anon|authenticated)\\b[^;]*;`, 'g'))]
@@ -133,6 +141,8 @@ describe('early narrowing lists equal the late grants', () => {
 
 // Late narrowings where RLS already prevents harm during the window.
 const RLS_GATED: Record<string, string> = {
+  environment_enrichment_attempts: 'RLS on with no client policy: every client read and write is denied',
+  job_heartbeats: 'RLS on with no client policy: every client read and write is denied',
   pool_donation_awards: 'RLS on with no client policy: every client read and write is denied',
   ai_accuracy_weekly: 'RLS on with no client policy: every client read and write is denied',
   probable_taxa_cache: 'only writes are narrowed, and RLS has no write policy',
@@ -141,11 +151,18 @@ const RLS_GATED: Record<string, string> = {
   community_observers_with_centroid: 'security_invoker view; centroid_geog is gated early by the users block',
   moderator_trust_scores: 'security_invoker view over role-gated tables',
   nom059_species: 'public read is intended (an official list): revoked then SELECT re-granted; RLS has no write policy',
+  nom059_sources: 'public read is intended (the dates of official lists): revoked then SELECT re-granted; RLS has no write policy',
+  nom059_unhide_candidates: 'security_invoker view; revoked from anon and authenticated, SELECT granted to service_role only',
+  taxon_traits_curated: 'RLS on with no client policy: every client read and write is denied',
+  plantnet_benchmark_runs: 'RLS on with no client policy: every client read and write is denied',
+  observation_location_backfill: 'RLS on with no client policy: every client read and write is denied',
+  location_default_backfill_run: 'RLS on with no client policy: every client read and write is denied',
+  user_location_prefs: 'RLS lets each signed-in person read and write only their own row; anon has no policy',
 };
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
   const earlyObjects = new Set([
-    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'karma_leaderboard_30d',
+    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'expert_applications', 'karma_leaderboard_30d',
     ...earlyArray('v_no_client_select'), ...earlyArray('v_no_client_all'),
   ]);
 
@@ -160,7 +177,7 @@ describe('ratchet: late narrowings of the blanket grants are covered early', () 
   });
 
   it('the leaderboard is narrowed with the users columns, to the same list as where it is defined', () => {
-    const grant = /REVOKE SELECT ON public\.karma_leaderboard_30d FROM anon;(?:\s|--[^\n]*)*GRANT SELECT \(([^)]*)\)\s+ON public\.karma_leaderboard_30d TO anon;/;
+    const grant = /REVOKE SELECT ON public\.karma_leaderboard_30d FROM anon;\s*GRANT SELECT \(([^)]*)\)\s+ON public\.karma_leaderboard_30d TO anon;/;
     const first = sql.slice(USERS_EARLY_START, USERS_EARLY_END).match(grant)?.[1];
     expect(first).toBeTruthy();
     expect(sql.slice(EARLY_END).match(grant)?.[1]).toBe(first);

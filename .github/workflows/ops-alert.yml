@@ -20,6 +20,7 @@ on:
   workflow_run:
     workflows:
       - Nightly Smoke Test
+      - Nightly visitor test
       - CodeQL
       - Scheduled scans
       - db-advisor-smoke
@@ -29,12 +30,14 @@ on:
       - Deploy to GitHub Pages
       - Deploy Supabase Edge Functions
       - db-apply
-      - WDPA Import
+      - Protected Areas Import
       - Keepalive (re-enable scheduled workflows)
       - Ops heartbeat
       - Triage issue
       - Weekly maintainer digest
       - Schema drift report
+      - PlantNet benchmark
+      - Weekly backup
     types: [completed]
   schedule:
     - cron: '37 */6 * * *'

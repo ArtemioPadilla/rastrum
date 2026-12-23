@@ -96,6 +96,7 @@ const customLabel = tr.console.quick_reason_custom;
 </div>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   type OpenDetail = { id: string; title: string; action: string; payload: unknown };
 
   // PR14: must mirror IRREVERSIBLE_OPS in supabase/functions/admin/_shared/irreversible.ts.
@@ -104,6 +105,7 @@ const customLabel = tr.console.quick_reason_custom;
     'user.ban',
     'observation.hide',
     'badge.revoke',
+    'user.merge',
   ]);
 
   document.addEventListener('console:slideover-open', (ev) => {
@@ -188,7 +190,7 @@ const customLabel = tr.console.quick_reason_custom;
     const reason = (reasonEl?.value ?? '').trim();
     if (reason.length < 5) {
       if (errorEl) {
-        errorEl.textContent = 'Reason must be at least 5 characters.';
+        errorEl.textContent = consoleText('reasonMinChars');
         errorEl.classList.remove('hidden');
       }
       return;
@@ -230,11 +232,11 @@ const customLabel = tr.console.quick_reason_custom;
       const supabase = getSupabase();
       const session = await getCachedSession();
       if (!session?.access_token) {
-        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: root.id, ok: false, error: 'Session expired.' } }));
+        document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id: root.id, ok: false, error: consoleText('sessionExpired') } }));
         return;
       }
       // Resolve a stable target descriptor from the underlying payload.
-      // The four irreversible ops use different payload keys, so we
+      // The irreversible ops use different payload keys, so we
       // probe in priority order. Any unmapped op falls back to a
       // best-effort target_id of empty string — proposal.create will
       // reject with a Zod error if it ends up empty.
@@ -243,6 +245,7 @@ const customLabel = tr.console.quick_reason_custom;
         (payload.target_user_id as string | undefined) ??
         (payload.observation_id as string | undefined) ??
         (payload.badge_key as string | undefined) ??
+        (payload.discard_user_id as string | undefined) ??
         '',
       );
       const result = await adminClient.proposal.create(
@@ -278,6 +281,7 @@ const customLabel = tr.console.quick_reason_custom;
     switch (action) {
       case 'role.revoke':      return 'user';
       case 'user.ban':         return 'user';
+      case 'user.merge':       return 'user';
       case 'observation.hide': return 'observation';
       case 'badge.revoke':     return 'badge';
       default:                 return 'unknown';
@@ -295,7 +299,7 @@ const customLabel = tr.console.quick_reason_custom;
       root.classList.add('hidden');
     } else {
       if (errorEl) {
-        errorEl.textContent = error ?? 'Action failed.';
+        errorEl.textContent = error ?? consoleText('actionFailed');
         errorEl.classList.remove('hidden');
       }
     }

@@ -1,5 +1,6 @@
 ---
 import { t, getLocalizedPath, getDocPath, getAlternateLocale, getAlternateUrl, routes, docPages, type Locale } from '../i18n/utils';
+import { isDocListed, isHidden } from '../lib/hidden-features';
 import RastrumLogo from './RastrumLogo.astro';
 
 interface Props {
@@ -132,7 +133,7 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
           <a href={getDocPath(lang)} class="block py-1 text-zinc-700 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400">
             {tr.docs.back_to_docs}
           </a>
-          {docPages.map(page => (
+          {docPages.filter(isDocListed).map(page => (
             <a
               href={getDocPath(lang, page)}
               class="block py-1 text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400"
@@ -155,8 +156,12 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
       <a href={profileExportPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.profile.export}</a>
       <a href={profileImportPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{(tr as unknown as { import: { title: string } }).import.title}</a>
       <a href={settingsPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.profile.settings_link} ▸</a>
-      <a href={sponsoringPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.page_title}</a>
-      <a href={sponsoredByPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.quota_nav_label}</a>
+      {!isHidden('thirdPartySponsorship') && (
+        <>
+          <a href={sponsoringPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.page_title}</a>
+          <a href={sponsoredByPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.quota_nav_label}</a>
+        </>
+      )}
       <a id="mobile-console-link"
          href={getLocalizedPath(lang, routes.console[locale] + '/')}
          class="hidden block px-3 py-2 text-sm rounded hover:bg-zinc-100 dark:hover:bg-zinc-900">
@@ -255,6 +260,12 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
   })();
 
   signOutBtn?.addEventListener('click', async () => {
+    // Observations not uploaded yet would be lost if this browser's data is
+    // cleared after signing out: ask first (default: stay signed in).
+    const goAhead = await import('../lib/unsynced')
+      .then((m) => m.confirmSignOutWithUnsynced((document.documentElement.lang === 'es' ? 'es' : 'en')))
+      .catch(() => true);
+    if (!goAhead) return;
     try { await signOut(); } catch { /* dead refresh token — fall through to local cleanup */ }
     try {
       window.posthog?.reset();

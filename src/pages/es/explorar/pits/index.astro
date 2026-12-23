@@ -9,13 +9,12 @@ import PitLandingView from '../../../../components/PitLandingView.astro';
 import { t } from '../../../../i18n/utils';
 
 const lang = 'es';
-const slug = Astro.url.searchParams.get('slug') ?? '';
+// Static page: ?slug= is read in the browser (PitLandingView), so the
+// title is the index one.
 const tr = t(lang) as { pit_landing: Record<string, string> };
-const title = slug ? tr.pit_landing.meta_title_detail : tr.pit_landing.meta_title_index;
-const description = slug
-  ? tr.pit_landing.meta_description_detail
-  : tr.pit_landing.meta_description_index;
+const title = tr.pit_landing.meta_title_index;
+const description = tr.pit_landing.meta_description_index;
 ---
 <BaseLayout title={title} description={description} lang={lang}>
-  <PitLandingView lang={lang} slug={slug} />
+  <PitLandingView lang={lang} />
 </BaseLayout>

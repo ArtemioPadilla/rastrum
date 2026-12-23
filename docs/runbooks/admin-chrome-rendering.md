@@ -62,8 +62,8 @@ would cause a ~200 ms blank-sidebar flash on every nav. Not worth it.
 
 ## When adding a new console tab
 
-The contract is described in [`CLAUDE.md` § "Console / privileged
-surfaces"](../../CLAUDE.md). One entry in `src/lib/console-tabs.ts`,
+The contract is described in [`AGENTS.md` § "Console / privileged
+surfaces"](../../AGENTS.md). One entry in `src/lib/console-tabs.ts`,
 one route pair in `src/i18n/utils.ts`, one EN page, one ES page. Both
 pages **must** wrap their content in `ConsoleLayout`:
 
@@ -80,6 +80,25 @@ const lang = 'en';
 
 If you accidentally use `BaseLayout`, you'll see a `console.warn` in
 `npm run build` output. Fix it before merging.
+
+## Tabs off the sidebar ("More pages")
+
+The sidebar lists about ten pages per role (admin: overview, users,
+experts, observations, cron, flags, audit, anomalies, health, errors,
+features; anomalies stays because nothing else shows the hourly
+detector's findings). A
+tab with a `hidden: '<reason>'` field in `console-tabs.ts`, or one that
+belongs to a hidden feature (`feature`, see `src/lib/hidden-features.ts`),
+is off the sidebar but keeps its page, its route and its role check. It
+opens by URL and is listed under **More pages** in the `?` overlay (also
+opened by the "More pages" button at the foot of the sidebar and the
+mobile drawer), for the same role only: `ConsoleLayout` renders the
+per-role lists into `[data-console-more]`, and the role toggle keeps them
+on the active role.
+
+To put a tab back in the sidebar, delete its `hidden` reason. The tests
+in `tests/lib/console-tabs.test.ts` pin the listed set per role and
+require a reason on every tab off the sidebar.
 
 ## Verifying the chrome ships in `dist/`
 

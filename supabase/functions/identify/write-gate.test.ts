@@ -20,6 +20,8 @@ interface World {
   observer?: string;
   /** The caller's IP is already over the guest limit. */
   overGuestLimit?: boolean;
+  /** upsert_primary_identification answers with an error. */
+  failWrite?: boolean;
 }
 
 interface Trace {
@@ -85,7 +87,12 @@ async function call(
       return new Response(null, { status: 201 });
     }
     if (url.pathname === '/rest/v1/taxa') return json([{ id: 'taxon-1' }], 201);
-    if (url.pathname.startsWith('/rest/v1/rpc/')) { t.rpcs.push(url.pathname.slice('/rest/v1/rpc/'.length)); return json(null); }
+    if (url.pathname.startsWith('/rest/v1/rpc/')) {
+      const rpc = url.pathname.slice('/rest/v1/rpc/'.length);
+      t.rpcs.push(rpc);
+      if (world.failWrite && rpc === WRITE) return json({ code: 'XX000', message: 'boom' }, 500);
+      return json(null);
+    }
     if (url.pathname === '/functions/v1/enrich-taxon') return json({ ok: true });
     throw new Error(`unexpected fetch ${req.method} ${url.href}`);
   };
@@ -211,6 +218,14 @@ Deno.test('identify write gate: the response says whether the result was saved',
   assertEquals(skipped.body.persist_skipped_reason, 'observation_not_found');
   const cascade = await call({ observer: OWNER }, { bearer: JWT.owner, observationId: 'cascade-only' });
   assertEquals('persisted' in cascade.body, false);
+});
+
+Deno.test('identify write gate: a write that fails is reported as not saved', async () => {
+  const t = await call({ observer: OWNER, failWrite: true }, { bearer: JWT.owner });
+  assertEquals(t.status, 200);
+  assertEquals(t.rpcs.includes(WRITE), true);
+  assertEquals(t.body.persisted, false);
+  assertEquals(t.body.persist_skipped_reason, 'write_failed');
 });
 
 Deno.test('identify guest limit: applies to every caller that is not a verified user or the service caller', async () => {

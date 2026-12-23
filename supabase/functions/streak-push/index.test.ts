@@ -29,6 +29,7 @@ interface World {
   prefs?: Record<string, unknown>;
   rpc?: boolean | 'error';
   failUsers?: boolean;
+  failStreaks?: boolean;
 }
 
 async function run(w: World, now = NOW, body = '{}') {
@@ -57,6 +58,7 @@ async function run(w: World, now = NOW, body = '{}') {
       if (w.failUsers) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
       return ok([{ id: 'u1', streak_digest_opt_in: true, notification_prefs: w.prefs ?? {}, timezone: null }]);
     }
+    if (table === 'user_streaks' && w.failStreaks) return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
     if (table === 'user_streaks') return ok([{ user_id: 'u1', last_qualifying_day: w.last ?? YESTERDAY_MX, current_days: 4 }]);
     throw new Error(`unexpected ${req.method} ${u.pathname}`);
   };
@@ -97,6 +99,12 @@ Deno.test('streak-push: the users read failing is a 500 and a function_errors ro
   assertEquals(r.errors.map((e) => e.code), ['users_read_failed']);
 });
 
+Deno.test('streak-push: the streaks read failing is a 500 and a function_errors row, not "sent 0"', async () => {
+  const r = await run({ failStreaks: true });
+  assertEquals([r.status, r.sent], [500, []]);
+  assertEquals(r.errors.map((e) => e.code), ['streaks_read_failed']);
+});
+
 const HOURLY = '{"mode":"hourly"}';
 
 Deno.test('streak-push hourly mode: each timezone is reminded at 19:xx local, once a day', async () => {
@@ -119,4 +127,24 @@ Deno.test('streak-push without the hourly body keeps the once-a-day run for ever
 Deno.test('streak-push: quiet hours hold the push', async () => {
   const r = await run({ rpc: true, prefs: { quiet_hours: { start: 19, end: 21 } } });
   assertEquals([r.sent, r.body.quiet_hours], [[], 1]);
+});
+
+// A run that cannot do its job must not answer 200: the ops heartbeat only
+// sees non-2xx answers from the cron.
+Deno.test('streak-push: VAPID keys missing → 503, nothing sent', async () => {
+  const env: Record<string, string | undefined> = { CRON_SECRET: 'cron', SUPABASE_URL: 'http://pg.test', SUPABASE_SERVICE_ROLE_KEY: 'role', VAPID_PUBLIC_KEY: undefined, VAPID_PRIVATE_KEY: undefined };
+  const saved = Object.keys(env).map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k, v] of Object.entries(env)) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = () => { calls++; return Promise.reject(new Error('no network expected')); };
+  try {
+    const res = await handler(new Request('http://localhost/', { method: 'POST', headers: { 'x-cron-secret': 'cron' } }));
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).error, 'vapid_unconfigured');
+    assertEquals(calls, 0);
+  } finally {
+    globalThis.fetch = original;
+    for (const [k, v] of saved) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+  }
 });

@@ -31,7 +31,7 @@ const indexContent = readFileSync(join(HANDLERS_DIR, 'index.ts'), 'utf-8');
 describe('admin handlers registry consistency', () => {
   it('every handler file has a matching import in handlers/index.ts', () => {
     const files = readdirSync(HANDLERS_DIR).filter(
-      (f) => f.endsWith('.ts') && f !== 'index.ts' && !f.startsWith('_'),
+      (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && f !== 'index.ts' && !f.startsWith('_'),
     );
 
     for (const file of files) {

@@ -47,8 +47,8 @@ const labels = {
   title={labels.title}
   description={labels.description}
   filters={[
-    { key: 'identifier', kind: 'text', label: labels.filterIdentifier, placeholder: 'uuid or @username' },
-    { key: 'taxon',      kind: 'text', label: labels.filterTaxon,      placeholder: 'uuid or scientific name' },
+    { key: 'identifier', kind: 'text', label: labels.filterIdentifier, placeholder: 'user' },
+    { key: 'taxon',      kind: 'text', label: labels.filterTaxon,      placeholder: 'taxon' },
     { key: 'source',     kind: 'select', label: labels.filterSource },
     { key: 'validated',  kind: 'select', label: labels.filterValidated, options: [
       { value: 'yes', label: labels.valYes },
@@ -77,6 +77,7 @@ const labels = {
   import { getUserRoles } from '../lib/user-roles';
   import {
     EntityBrowser,
+    browserSetupFailed,
     filterPredicates,
     fmtTs,
     confidencePill,
@@ -116,7 +117,10 @@ const labels = {
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
     const supabase = getSupabase();
-    const { data } = await supabase.from('users').select('id').eq('username', trimmed).maybeSingle();
+    const { data, error } = await supabase.from('users').select('id').eq('username', trimmed).maybeSingle();
+    // A failed lookup is not "no such user" (an empty list): the browser
+    // shows its load error instead.
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
@@ -125,18 +129,18 @@ const labels = {
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
     const supabase = getSupabase();
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('taxa')
       .select('id')
       .eq('scientific_name', trimmed)
       .maybeSingle();
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
   const filters: FilterSpec[] = [
     {
       key: 'identifier',
-      label: 'Identifier',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveUserId(v);
@@ -145,7 +149,6 @@ const labels = {
     },
     {
       key: 'taxon',
-      label: 'Taxon',
       kind: 'autocomplete',
       apply: async (q: SupabaseQuery, v: string): Promise<{ q: SupabaseQuery | null }> => {
         const id = await resolveTaxonId(v);
@@ -154,21 +157,18 @@ const labels = {
     },
     {
       key: 'source',
-      label: 'Source',
       kind: 'select',
       autoPopulateColumn: 'source',
       apply: filterPredicates.eq('source'),
     },
     {
       key: 'validated',
-      label: 'Validated',
       kind: 'select',
       apply: (q: SupabaseQuery, v: string) =>
         v === 'yes' ? q.not('validated_at', 'is', null) : q.is('validated_at', null),
     },
     {
       key: 'rg',
-      label: 'Research grade',
       kind: 'select',
       apply: (q: SupabaseQuery, v: string) => q.eq('is_research_grade', v === 'yes'),
     },
@@ -177,34 +177,28 @@ const labels = {
   const columns: ColumnSpec<Row>[] = [
     {
       key: 'created_at',
-      label: 'Created',
       cellClass: 'whitespace-nowrap font-mono text-[11px] text-zinc-600 dark:text-zinc-300',
       render: r => escapeHtml(fmtTs(r.created_at)),
     },
     {
       key: 'identifier',
-      label: 'Identifier',
       render: (r, ctx: RenderContext) => renderUserPill(r.validated_by, ctx),
     },
     {
       key: 'taxon',
-      label: 'Taxon',
       render: (r, ctx: RenderContext) => renderTaxonPill(r.taxon_id, r.scientific_name, ctx),
     },
     {
       key: 'confidence',
-      label: 'Confidence',
       align: 'right',
       render: r => confidencePill(r.confidence),
     },
     {
       key: 'source',
-      label: 'Source',
       render: r => `<code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.source)}</code>`,
     },
     {
       key: 'validated',
-      label: 'Validated',
       render: r =>
         r.validated_at
           ? '<span class="inline-flex items-center rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 text-[11px]">✓</span>'
@@ -212,7 +206,6 @@ const labels = {
     },
     {
       key: 'observation',
-      label: 'Observation',
       render: r =>
         `<a href="/share/obs/?id=${encodeURIComponent(r.observation_id)}" class="text-emerald-700 dark:text-emerald-400 hover:underline font-mono text-[10px]" target="_blank" rel="noopener">${escapeHtml(r.observation_id.slice(0, 8))}…</a>`,
     },
@@ -273,12 +266,5 @@ const labels = {
     await browser.init();
   }
 
-  init().catch(err => {
-    document.getElementById('ids-skeleton')?.classList.add('hidden');
-    const errEl = document.getElementById('ids-error');
-    if (errEl) {
-      errEl.textContent = (err as Error).message;
-      errEl.classList.remove('hidden');
-    }
-  });
+  init().catch(err => browserSetupFailed('ids', err));
 </script>

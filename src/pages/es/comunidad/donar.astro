@@ -2,6 +2,7 @@
 import BaseLayout from '../../../layouts/BaseLayout.astro';
 import PoolDonateView from '../../../components/PoolDonateView.astro';
 import { t } from '../../../i18n/utils';
+import { robotsFor } from '../../../lib/hidden-features';
 
 const lang = 'es';
 const tr = t(lang);
@@ -10,6 +11,6 @@ const pageTitle = sp.donate_title ?? 'Donar a un fondo de la plataforma';
 const pageDesc = sp.donate_subtitle ?? 'Patrocina identificaciones con IA para toda la comunidad.';
 ---
 
-<BaseLayout title={`${pageTitle} — Rastrum`} description={pageDesc} lang={lang}>
+<BaseLayout title={`${pageTitle} — Rastrum`} description={pageDesc} lang={lang} robots={robotsFor('sponsorPools')}>
   <PoolDonateView lang={lang} />
 </BaseLayout>

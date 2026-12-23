@@ -1,4 +1,5 @@
 ---
+import { phaseTone, type PhaseTone } from '../lib/roadmap';
 import { t } from '../i18n/utils';
 import progressData from '../../docs/progress.json';
 
@@ -81,16 +82,8 @@ const govItems = progressData.governance_track
     }))
   : [];
 
-// Visual treatment per phase: shipped (sky), in_progress/active (emerald),
-// shipped-but-deferred (amber, status string mentions "deferred"), planned (zinc).
-type PhaseTone = 'shipped' | 'partial' | 'active' | 'planned';
-function phaseTone(status: string): PhaseTone {
-  const s = status.toLowerCase();
-  if (s.includes('deferred') || s.includes('partial')) return 'partial';
-  if (s === 'done' || s.startsWith('shipped')) return 'shipped';
-  if (s === 'in_progress' || s === 'current') return 'active';
-  return 'planned';
-}
+// Visual treatment per phase comes from its items (src/lib/roadmap.ts); the
+// free-text status is only shown.
 
 interface ToneConfig {
   ring: string;
@@ -210,7 +203,7 @@ const payloadJson = JSON.stringify({
   <!-- Phases -->
   <div class="space-y-3" data-roadmap-root>
     {phases.map((phase) => {
-      const tone = phaseTone(phase.status);
+      const tone = phaseTone(phase.items);
       const cfg = toneConfig[tone];
       const doneCount = phase.items.filter(i => i.done).length;
       const total = phase.items.length;

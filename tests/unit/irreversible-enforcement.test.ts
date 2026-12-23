@@ -20,6 +20,13 @@ import {
 } from '../../supabase/functions/admin/_shared/irreversible-enforcement';
 
 describe('checkIrreversibleEnforcement', () => {
+  it('an account merge is gated like the other irreversible ops', () => {
+    const payload = { keep_user_id: 'a', discard_user_id: 'b', confirmed_same_person: true };
+    expect(checkIrreversibleEnforcement('user.merge', payload, false).allowed).toBe(true);
+    expect(checkIrreversibleEnforcement('user.merge', payload, true)).toMatchObject({ allowed: false, code: 'direct_irreversible_call_forbidden' });
+    expect(checkIrreversibleEnforcement('user.merge', { ...payload, _via_proposal: true }, true).allowed).toBe(true);
+  });
+
   describe('flag disabled', () => {
     it('allows direct calls to irreversible ops when flag is off', () => {
       const r = checkIrreversibleEnforcement('user.ban', { target_user_id: 'u' }, false);

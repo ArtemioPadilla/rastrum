@@ -10,6 +10,7 @@ import {
   type FilterSpec,
   type SupabaseQuery,
   type RenderContext,
+  paginationSummary,
 } from '../../src/lib/entity-browser';
 
 /**
@@ -82,13 +83,11 @@ describe('entity-browser: applyFilters', () => {
   const filters: FilterSpec[] = [
     {
       key: 'source',
-      label: 'Source',
       kind: 'select',
       apply: (q, v) => filterPredicates.eq('source')(q, v),
     },
     {
       key: 'q',
-      label: 'Search',
       kind: 'text',
       apply: (q, v) => filterPredicates.ilike('body')(q, v),
     },
@@ -114,7 +113,6 @@ describe('entity-browser: applyFilters', () => {
     const shortFilter: FilterSpec[] = [
       {
         key: 'identifier',
-        label: 'Identifier',
         kind: 'text',
         apply: () => null,
       },
@@ -159,7 +157,7 @@ describe('entity-browser: applyFilters', () => {
       }) as unknown as SupabaseQuery;
 
       const syncFilter: FilterSpec[] = [
-        { key: 'k', label: 'k', kind: 'select', apply: filterPredicates.eq('col') },
+        { key: 'k', kind: 'select', apply: filterPredicates.eq('col') },
       ];
       const result = await applyFilters(q, syncFilter, { k: 'v' });
 
@@ -190,7 +188,6 @@ describe('entity-browser: applyFilters', () => {
       const asyncFilter: FilterSpec[] = [
         {
           key: 'actor',
-          label: 'actor',
           kind: 'autocomplete',
           apply: async (qq, v) => {
             await Promise.resolve();
@@ -220,7 +217,6 @@ describe('entity-browser: applyFilters', () => {
       const filterList: FilterSpec[] = [
         {
           key: 'actor',
-          label: 'actor',
           kind: 'autocomplete',
           apply: async () => ({ q: null }),
         },
@@ -309,5 +305,19 @@ describe('entity-browser: render helpers', () => {
     const html = renderTaxonPill('t1', null, ctx);
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;');
+  });
+});
+
+describe('entity-browser: paginationSummary', () => {
+  const es = { page: 'Página {page}', none: '0 resultados', range: '{start}–{end} de {total} (página {page} de {pages})' };
+  it('fills the page language templates', () => {
+    expect(paginationSummary(es, { page: 1, start: 51, end: 100, totalCount: 120, totalPages: 3 }))
+      .toBe('51–100 de 120 (página 2 de 3)');
+    expect(paginationSummary(es, { page: 0, start: 1, end: 0, totalCount: 0, totalPages: 1 })).toBe('0 resultados');
+    expect(paginationSummary(es, { page: 2, start: 101, end: 150, totalCount: null, totalPages: 3 })).toBe('Página 3');
+  });
+  it('leaves an unknown placeholder as written and needs no English fallback', () => {
+    expect(paginationSummary({ range: '{start} {x}' }, { page: 0, start: 1, end: 5, totalCount: 5, totalPages: 1 })).toBe('1 {x}');
+    expect(paginationSummary({}, { page: 0, start: 1, end: 5, totalCount: 5, totalPages: 1 })).toBe('');
   });
 });

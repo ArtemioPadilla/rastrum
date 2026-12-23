@@ -10,6 +10,14 @@ const tr = t(lang);
   data-view-user-label={tr.console.sync_view_user}
   data-retry-label={tr.console.sync_retry_pr4}
   data-summary-template={tr.console.sync_summary}
+  data-days-one={tr.console.sync_days_one}
+  data-days-other={tr.console.sync_days_other}
+  data-col-day={tr.console.sync_col_day}
+  data-col-hits={tr.console.sync_col_hits}
+  data-col-app-version={tr.console.sync_col_app_version}
+  data-col-user={tr.console.sync_col_user}
+  data-col-blobs={tr.console.sync_col_blobs}
+  data-col-last-seen={tr.console.sync_col_last_seen}
 >
   <h1 class="text-xl font-semibold mb-1">{tr.console.sync_heading}</h1>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.sync_intro}</p>
@@ -33,7 +41,7 @@ const tr = t(lang);
       <input
         id="sync-error-filter"
         type="search"
-        placeholder="Filter by error text…"
+        placeholder={tr.console.sync_filter_error_placeholder}
         class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-sm w-64"
       />
     </div>
@@ -185,7 +193,7 @@ const tr = t(lang);
         <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 overflow-hidden">
           <div class="bg-zinc-100 dark:bg-zinc-800/60 px-4 py-2 flex items-center justify-between">
             <span class="font-mono text-xs text-zinc-600 dark:text-zinc-400 truncate">${escHtml(hash)}</span>
-            <span class="text-xs text-zinc-600 dark:text-zinc-300 shrink-0 ml-3">${rows.length} day${rows.length !== 1 ? 's' : ''}</span>
+            <span class="text-xs text-zinc-600 dark:text-zinc-300 shrink-0 ml-3">${escHtml(((rows.length === 1 ? sectionEl.dataset.daysOne : sectionEl.dataset.daysOther) ?? '').replace('{n}', String(rows.length)))}</span>
           </div>
           <div class="px-4 py-2 text-sm text-zinc-800 dark:text-zinc-200 bg-red-50 dark:bg-red-900/10 border-b border-zinc-200 dark:border-zinc-800 break-all">
             ${escHtml(firstRow.error_message)}
@@ -194,12 +202,12 @@ const tr = t(lang);
             <table class="min-w-full text-sm text-zinc-900 dark:text-zinc-100">
               <thead>
                 <tr class="text-left text-xs text-zinc-600 dark:text-zinc-300 border-b border-zinc-200 dark:border-zinc-800">
-                  <th class="px-3 py-2 font-medium">Day</th>
-                  <th class="px-3 py-2 font-medium text-center">Hits</th>
-                  <th class="px-3 py-2 font-medium">App version</th>
-                  <th class="px-3 py-2 font-medium">User</th>
-                  <th class="px-3 py-2 font-medium">Blobs</th>
-                  <th class="px-3 py-2 font-medium">Last seen</th>
+                  <th class="px-3 py-2 font-medium">${escHtml(sectionEl.dataset.colDay ?? '')}</th>
+                  <th class="px-3 py-2 font-medium text-center">${escHtml(sectionEl.dataset.colHits ?? '')}</th>
+                  <th class="px-3 py-2 font-medium">${escHtml(sectionEl.dataset.colAppVersion ?? '')}</th>
+                  <th class="px-3 py-2 font-medium">${escHtml(sectionEl.dataset.colUser ?? '')}</th>
+                  <th class="px-3 py-2 font-medium">${escHtml(sectionEl.dataset.colBlobs ?? '')}</th>
+                  <th class="px-3 py-2 font-medium">${escHtml(sectionEl.dataset.colLastSeen ?? '')}</th>
                   <th class="px-3 py-2 font-medium"></th>
                 </tr>
               </thead>

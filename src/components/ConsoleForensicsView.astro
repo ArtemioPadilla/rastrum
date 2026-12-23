@@ -49,14 +49,14 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
           {fFilters.actor ?? 'Actor'}
         </span>
-        <input id="forensics-actor" type="text" placeholder="username or uuid" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+        <input id="forensics-actor" type="text" placeholder={tr.console.placeholder_user} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
       </label>
       <label class="block text-sm">
         <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
           {fFilters.op ?? 'Operation'}
         </span>
         <select id="forensics-op" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
-          <option value="">— any —</option>
+          <option value="">{tr.console.entityBrowser.anyOption}</option>
         </select>
       </label>
       <label class="block text-sm">
@@ -95,13 +95,14 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
       </table>
     </div>
 
-    <p id="forensics-error" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+    <p id="forensics-error" data-load-error={tr.common.load_error} data-no-such-user={c.no_such_user} class="hidden text-sm text-red-600 dark:text-red-400"></p>
   </div>
 </section>
 
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError, type AdminAuditRow, type AuditExportResult } from '../lib/admin-client';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
@@ -154,11 +155,14 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
     const trimmed = input.trim();
     if (!trimmed) return undefined;
     if (isUuid(trimmed)) return trimmed;
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('users')
       .select('id')
       .eq('username', trimmed)
       .maybeSingle();
+    // A failed lookup is not "no such user": the export would then cover
+    // every actor instead of this one.
+    if (error) throw error;
     return (data as { id: string } | null)?.id;
   }
 
@@ -234,11 +238,29 @@ const fCols = (forensicsNs?.columns as Record<string, string>) ?? {};
     if (!jwt) return null;
     const form = readForm();
     const supabase = getSupabase();
-    const actorId = await resolveActorId(form.actor, supabase);
     persistFilters();
 
     show('forensics-loading');
     hide('forensics-error');
+
+    let actorId: string | undefined;
+    try {
+      actorId = await resolveActorId(form.actor, supabase);
+    } catch (err) {
+      // No export without the actor it is scoped to; said in plain words.
+      hide('forensics-loading');
+      logLoadFailure('forensics actor', err);
+      const errEl = document.getElementById('forensics-error');
+      if (errEl) { errEl.textContent = errEl.dataset.loadError ?? ''; errEl.classList.remove('hidden'); }
+      return null;
+    }
+    // A name typed that matches nobody exports nothing (not every actor).
+    if (form.actor.trim() && !actorId) {
+      hide('forensics-loading');
+      const errEl = document.getElementById('forensics-error');
+      if (errEl) { errEl.textContent = errEl.dataset.noSuchUser ?? ''; errEl.classList.remove('hidden'); }
+      return null;
+    }
 
     try {
       const res = await adminClient.auditExport(

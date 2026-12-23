@@ -1,11 +1,16 @@
 {
+  "lock": {
+    "path": "./deno.lock",
+    "frozen": true
+  },
   "imports": {
-    "@aws-sdk/client-s3": "https://esm.sh/@aws-sdk/client-s3@3.658.1",
-    "@aws-sdk/s3-request-presigner": "https://esm.sh/@aws-sdk/s3-request-presigner@3.658.1",
+    "@aws-sdk/client-s3": "./_vendor/aws-client-s3.ts",
+    "@aws-sdk/s3-request-presigner": "./_vendor/aws-s3-request-presigner.ts",
     "@std/assert": "https://deno.land/std@0.224.0/assert/mod.ts",
     "@std/http/server": "https://deno.land/std@0.224.0/http/server.ts",
-    "@supabase/supabase-js": "https://esm.sh/@supabase/supabase-js@2.39.7",
-    "jszip": "https://esm.sh/jszip@3.10.1",
-    "zod": "https://esm.sh/zod@3.23.8"
+    "@std/testing/time": "https://deno.land/std@0.224.0/testing/time.ts",
+    "@supabase/supabase-js": "./_vendor/supabase-js.ts",
+    "jszip": "./_vendor/jszip.ts",
+    "zod": "./_vendor/zod.ts"
   }
 }

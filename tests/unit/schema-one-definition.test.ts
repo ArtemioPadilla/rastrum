@@ -16,11 +16,7 @@ import { join } from 'node:path';
 
 const schemaPath = join(__dirname, '../../docs/specs/infra/supabase-schema.sql');
 
-const ALLOWED: Record<string, string> = {
-  'function recompute_consensus(uuid)':
-    'consensus-untouched.test.ts pins text that only the earlier definitions contain; ' +
-    'that guard is part of the consensus firewall and is changed on its own.',
-};
+const ALLOWED: Record<string, string> = {};
 
 const TYPE_ALIASES: Record<string, string> = {
   int: 'integer',

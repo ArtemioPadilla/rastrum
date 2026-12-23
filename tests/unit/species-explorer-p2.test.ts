@@ -12,19 +12,9 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { buildTaxonomicTree, type TaxonNode, type TaxonInput } from '../../src/lib/species-display';
+import { buildTaxonomicTree, collectCladeTaxonIds, type TaxonInput, type TaxonNode } from '../../src/lib/species-display';
 
 // ── Re-implement collectCladeTaxonIds from ExploreSpeciesView ─────────────
-function collectCladeTaxonIds(node: TaxonNode): Set<string> {
-  const ids = new Set<string>();
-  function walk(n: TaxonNode) {
-    if (n.taxonId) ids.add(n.taxonId);
-    n.children.forEach(walk);
-  }
-  walk(node);
-  return ids;
-}
-
 function taxon(over: Partial<TaxonInput> = {}): TaxonInput {
   return {
     id: over.id ?? 'x',
@@ -130,8 +120,9 @@ describe('#463 — Species Explorer Phase 2 — UI structure', () => {
     expect(exploreSrc).toContain('id="es-clade-filter-clear"');
   });
 
-  it('has collectCladeTaxonIds function', () => {
-    expect(exploreSrc).toContain('collectCladeTaxonIds');
+  it('uses the shared collectCladeTaxonIds for the clade filter', () => {
+    expect(exploreSrc).toContain('sunburstCladeIds = collectCladeTaxonIds(child)');
+    expect(exploreSrc).not.toMatch(/function collectCladeTaxonIds/);
   });
 
   it('sunburstCladeIds drives the grid filter', () => {

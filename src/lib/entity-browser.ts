@@ -14,16 +14,16 @@
  *   - Auto-populated dropdowns over the last 90 days, capped at 2000.
  */
 import { getSupabase } from './supabase';
+import { memberNames } from './member-name';
 import { escapeHtml } from './escape';
+import { logLoadFailure } from './load-error';
 import { readFilterState, writeFilterState } from './console-filter-state';
 
 export type FilterKind = 'text' | 'select' | 'date' | 'autocomplete' | 'segmented';
 
 export interface FilterSpec {
-  /** URL parameter key + form element id suffix */
+  /** URL parameter key + form element id suffix. Its label is in the page (ConsoleEntityBrowser). */
   key: string;
-  /** Human label (already-translated) */
-  label: string;
   kind: FilterKind;
   /** For 'select' kind: static options; auto-populated dropdowns leave undefined and set autoPopulate */
   options?: Array<{ value: string; label: string }>;
@@ -60,8 +60,8 @@ export interface FilterSpec {
 
 /** Render-side type for one column. `render` returns a trusted HTML fragment (escape your inputs). */
 export interface ColumnSpec<Row> {
+  /** Its heading is in the page (ConsoleEntityBrowser). */
   key: string;
-  label: string;
   /** Right-align numeric columns */
   align?: 'left' | 'right';
   /** CSS class name applied to the <th> + <td> for width control */
@@ -416,12 +416,14 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
     }
 
     for (const [col, fs] of cols.entries()) {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from(this.cfg.tableName)
         .select(col)
         .gte('created_at', since)
         .order('created_at', { ascending: false })
         .limit(2000);
+      // The dropdown stays empty; the table still loads.
+      if (error) logLoadFailure(`${this.cfg.prefix} filter options`, error);
 
       const distinct = new Set<string>();
       for (const r of (data ?? []) as unknown as Array<Record<string, unknown>>) {
@@ -510,7 +512,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
         count?: number | null;
       }>));
 
-      if (result.error) throw new Error(result.error.message);
+      if (result.error) throw result.error; // logged by its code, never shown
       this.st.rows = result.data ?? [];
       if (filtersChanged && typeof result.count === 'number') {
         this.st.pagination.totalCount = result.count;
@@ -528,7 +530,10 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       this.show('rows');
     } catch (err) {
       this.hide('skeleton');
-      this.showError((err as Error).message);
+      // The next load (the same filters again) must recount too.
+      this.st.lastFilterFingerprint = '';
+      logLoadFailure(`${this.cfg.prefix} list`, err);
+      this.showError();
     }
   }
 
@@ -542,12 +547,15 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
         }
       }
       if (ids.size > 0) {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('users')
-          .select('id, username, display_name')
+          .select('id, username')
           .in('id', [...ids]);
-        for (const u of (data ?? []) as Array<{ id: string; username: string | null; display_name: string | null }>) {
-          this.st.ctx.users[u.id] = { username: u.username, display_name: u.display_name };
+        // Without names the rows show the ids.
+        if (error) logLoadFailure(`${this.cfg.prefix} usernames`, error);
+        const names = await memberNames([...ids]);
+        for (const u of (data ?? []) as Array<{ id: string; username: string | null }>) {
+          this.st.ctx.users[u.id] = { username: u.username, display_name: names.get(u.id) ?? null };
         }
       }
     }
@@ -559,7 +567,8 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
         }
       }
       if (ids.size > 0) {
-        const { data } = await supabase.from('taxa').select('id, scientific_name').in('id', [...ids]);
+        const { data, error } = await supabase.from('taxa').select('id, scientific_name').in('id', [...ids]);
+        if (error) logLoadFailure(`${this.cfg.prefix} taxon names`, error);
         for (const t of (data ?? []) as Array<{ id: string; scientific_name: string | null }>) {
           this.st.ctx.taxa[t.id] = { scientific_name: t.scientific_name };
         }
@@ -585,7 +594,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       html.push(
         `<tr data-row-id="${escapeHtml(rowId)}" class="hover:bg-zinc-50 dark:hover:bg-zinc-900/40 align-top">${cells}${
           this.cfg.renderDrilldown
-            ? `<td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-toggle-row="${escapeHtml(rowId)}" aria-expanded="${isExpanded}" class="text-emerald-700 dark:text-emerald-400 text-xs hover:underline">${isExpanded ? '−' : '+'}</button></td>`
+            ? `<td class="px-3 py-2 text-right whitespace-nowrap"><button type="button" data-toggle-row="${escapeHtml(rowId)}" aria-expanded="${isExpanded}" aria-label="${escapeHtml(tbody.dataset.labelExpand ?? '')}" class="text-emerald-700 dark:text-emerald-400 text-xs hover:underline">${isExpanded ? '−' : '+'}</button></td>`
             : ''
         }</tr>`,
       );
@@ -606,7 +615,7 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
       const kind = (el.dataset.mediaKind === 'video' ? 'video' : 'audio') as 'audio' | 'video';
       if (url) {
         import('./media-player').then(({ mountMediaPlayer }) => {
-          mountMediaPlayer(el, url, { kind, size: 'xs', lang: 'en' });
+          mountMediaPlayer(el, url, { kind, size: 'xs', lang: this.cfg.lang });
         });
       }
     });
@@ -627,26 +636,63 @@ export class EntityBrowser<Row extends { id?: string; [k: string]: unknown }> {
     const end = Math.min(start + this.st.rows.length - 1, totalCount ?? start + this.st.rows.length - 1);
     const totalPages = totalCount !== null ? Math.max(1, Math.ceil(totalCount / pageSize)) : page + 1;
     const summary = this.$('pagination-summary');
-    if (summary) {
-      if (totalCount === null) {
-        summary.textContent = `Page ${page + 1}`;
-      } else if (totalCount === 0) {
-        summary.textContent = `0 results`;
-      } else {
-        summary.textContent = `${start}–${end} of ${totalCount} (page ${page + 1} of ${totalPages})`;
-      }
-    }
+    if (summary) summary.textContent = paginationSummary(summary.dataset, { page, start, end, totalCount, totalPages });
     const prev = this.$('prev') as HTMLButtonElement | null;
     const next = this.$('next') as HTMLButtonElement | null;
     if (prev) prev.disabled = page === 0;
     if (next) next.disabled = totalCount !== null && page >= totalPages - 1;
   }
 
-  showError(msg: string): void {
-    const el = this.$('error');
-    if (el) {
-      el.textContent = msg;
-      el.classList.remove('hidden');
-    }
+  /** The translated "couldn't load" sentence (never the database's text), with "Try again". */
+  showError(): void {
+    showBrowserError(this.$('error'), () => this.refresh(true));
   }
+}
+
+/** Templates (from ConsoleEntityBrowser's data-* attributes) for the pagination line. */
+export interface PaginationLabels { page?: string; none?: string; range?: string }
+
+/** The pagination line in the page's language: {page}, {start}, {end}, {total}, {pages}. */
+export function paginationSummary(
+  labels: PaginationLabels,
+  p: { page: number; start: number; end: number; totalCount: number | null; totalPages: number },
+): string {
+  const fill = (tpl: string | undefined, vals: Record<string, number>): string =>
+    (tpl ?? '').replace(/\{(\w+)\}/g, (m, k: string) => (k in vals ? String(vals[k]) : m));
+  if (p.totalCount === null) return fill(labels.page, { page: p.page + 1 });
+  if (p.totalCount === 0) return labels.none ?? '';
+  return fill(labels.range, { start: p.start, end: p.end, total: p.totalCount, page: p.page + 1, pages: p.totalPages });
+}
+
+/** The browser's error line: the translated sentence (never the error's text) and "Try again". */
+function showBrowserError(el: HTMLElement | null, retry: () => Promise<void>): void {
+  if (!el) return;
+  el.textContent = el.dataset.loadError ?? '';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'ml-2 underline font-medium';
+  btn.textContent = el.dataset.retry ?? '';
+  btn.addEventListener('click', () => {
+    el.classList.add('hidden');
+    void retry();
+  });
+  el.append(' ', btn);
+  el.classList.remove('hidden');
+}
+
+/**
+ * A browser page whose setup (sign-in, roles, first load) threw: say so, log
+ * the code, offer "Try again". By default that reloads the page (the filters
+ * are in the address): running the setup again in place could wire a second
+ * browser onto the same table.
+ */
+export function browserSetupFailed(prefix: string, err: unknown, retry: () => Promise<void> = reloadPage): void {
+  document.getElementById(`${prefix}-skeleton`)?.classList.add('hidden');
+  logLoadFailure(`${prefix} setup`, err);
+  showBrowserError(document.getElementById(`${prefix}-error`), () =>
+    retry().catch((e: unknown) => browserSetupFailed(prefix, e, retry)));
+}
+
+async function reloadPage(): Promise<void> {
+  window.location.reload();
 }

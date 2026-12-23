@@ -24,6 +24,11 @@ const tr = t(lang);
       <option value="conanp">CONANP ANP report</option>
     </select>
 
+    <label class="flex items-start gap-2 text-sm mb-3 text-zinc-700 dark:text-zinc-300">
+      <input id="exact-locations" type="checkbox" class="mt-0.5 rounded border-zinc-300 dark:border-zinc-700" />
+      <span>{tr.export.exact_locations}</span>
+    </label>
+
     <button id="download-btn" class="block rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
       <span data-label>{tr.export.download_csv}</span>
     </button>
@@ -66,6 +71,7 @@ const tr = t(lang);
         <option value="CC-BY-4.0">CC BY 4.0</option>
         <option value="CC-BY-NC-4.0">CC BY-NC 4.0</option>
       </select>
+      <span class="block text-xs text-zinc-600 dark:text-zinc-300 mt-1">{tr.export.gbif_license_hint}</span>
     </label>
 
     <label class="inline-flex items-center gap-2 text-sm mb-4">
@@ -76,7 +82,7 @@ const tr = t(lang);
     <button id="gbif-download-btn" class="block rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
       <span data-gbif-label>{tr.export.gbif_download}</span>
     </button>
-    <p id="gbif-err" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+    <p id="gbif-err" data-empty={tr.export.gbif_empty} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
     <p class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">{tr.export.gbif_footer}</p>
   </section>
 </div>
@@ -84,6 +90,7 @@ const tr = t(lang);
 <script>
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { getMyProfile } from '../lib/my-profile';
   import { toDwCRecord, toCSV, toCsvSnib, toCsvConanp, downloadCSV, type DwCInput } from '../lib/darwin-core';
 
@@ -100,11 +107,17 @@ const tr = t(lang);
     const supabase = getSupabase();
     const user = await getCachedUser();
     if (!user) { if (countEl) countEl.textContent = '0'; btn && (btn.disabled = true); return; }
-    const { count } = await supabase
+    const { count, error } = await supabase
       .from('observations')
       .select('id', { count: 'exact', head: true })
       .eq('observer_id', user.id)
       .eq('sync_status', 'synced');
+    // A count that failed is unknown, not 0: the export itself may still work.
+    if (error) {
+      logLoadFailure('export count', error);
+      if (countEl) countEl.textContent = '—';
+      return;
+    }
     if (countEl) countEl.textContent = String(count ?? 0);
     if ((count ?? 0) === 0) {
       empty?.classList.remove('hidden');
@@ -125,14 +138,16 @@ const tr = t(lang);
 
       // observer_license is not a public users column.
       const profile = await getMyProfile();
+      const exactLocations = (document.getElementById('exact-locations') as HTMLInputElement | null)?.checked ?? false;
 
       const { data: obs, error: obsErr } = await supabase
         .from('observations')
         .select(`
-          id, observed_at, accuracy_m, obscure_level,
-          state_province, habitat,
-          identifications!inner(scientific_name, confidence, source, is_primary),
-          taxa:primary_taxon_id(kingdom)
+          id, observed_at, accuracy_m, obscure_level, location_public, license, observer_id,
+          state_province, habitat, establishment_means, vital_status, life_stage,
+          identifications!inner(scientific_name, confidence, source, is_primary,
+            validator:validated_by(username, profile_public, profile_privacy)),
+          taxa:primary_taxon_id(kingdom, scientific_name, taxon_rank)
         `)
         .eq('observer_id', user.id)
         .eq('sync_status', 'synced')
@@ -140,39 +155,28 @@ const tr = t(lang);
 
       if (obsErr) throw obsErr;
 
-      // Precise coords for the export come from the owner-only SECURITY
-      // DEFINER RPC — the `location` column itself is no longer
-      // SELECT-granted to clients (2026-06 audit F1).
-      const { data: ownLocs, error: locErr } = await supabase
-        .rpc('get_own_observation_locations');
-      if (locErr) throw locErr;
-      const locById = new Map<string, { lat: number; lng: number }>(
-        ((ownLocs ?? []) as { observation_id: string; lat: number; lng: number }[])
-          .map(l => [l.observation_id, { lat: l.lat, lng: l.lng }]),
-      );
+      // Exact points only when asked for, from the owner-only SECURITY
+      // DEFINER RPC: the `location` column is not SELECT-granted to clients
+      // (2026-06 audit F1). Otherwise every row carries its public point.
+      const locById = new Map<string, { lat: number; lng: number }>();
+      if (exactLocations) {
+        const { data: ownLocs, error: locErr } = await supabase.rpc('get_own_observation_locations');
+        if (locErr) throw locErr;
+        for (const l of (ownLocs ?? []) as { observation_id: string; lat: number; lng: number }[]) {
+          locById.set(l.observation_id, { lat: l.lat, lng: l.lng });
+        }
+      }
 
-      const rows: DwCInput[] = (obs ?? []).map(r => {
-        const loc = locById.get(r.id as string) ?? null;
-        const id0 = Array.isArray(r.identifications) ? r.identifications[0] : r.identifications;
-        return {
-          id: r.id as string,
-          observed_at: r.observed_at as string,
-          lat: loc?.lat ?? 0,
-          lng: loc?.lng ?? 0,
-          accuracy_m: r.accuracy_m as number | null,
-          obscure_level: (r.obscure_level as string) ?? 'none',
-          scientific_name: id0?.scientific_name ?? null,
-          confidence: id0?.confidence ?? null,
-          id_source: id0?.source ?? null,
-          kingdom: (r.taxa as { kingdom: string | null } | null)?.kingdom ?? null,
-          state_province: r.state_province as string | null,
-          habitat: r.habitat as string | null,
-          observer_display_name: profile?.display_name || profile?.username || null,
-          observer_license: profile?.observer_license ?? 'CC BY 4.0',
-        };
-      });
+      const observer = profile
+        ? { username: profile.username, profile_public: profile.profile_public, profile_privacy: profile.profile_privacy, observer_license: profile.observer_license }
+        : null;
+      const rows: DwCInput[] = ((obs ?? []) as unknown as Omit<DwCInput, 'users' | 'exact'>[]).map((r) => ({
+        ...r,
+        users: observer,
+        exact: locById.get(r.id) ?? null,
+      }));
 
-      const dwcRows = rows.map(toDwCRecord);
+      const dwcRows = rows.map((r) => toDwCRecord(r, exactLocations));
       const fmt = (document.getElementById('format') as HTMLSelectElement | null)?.value ?? 'dwc';
       let csv = '';
       let suffix = '';
@@ -182,7 +186,7 @@ const tr = t(lang);
         default:       csv = toCSV(dwcRows);        suffix = 'dwc';   break;
       }
       const today = new Date().toISOString().slice(0, 10);
-      downloadCSV(csv, `rastrum-${suffix}-${today}.csv`);
+      downloadCSV(csv, `rastrum-${suffix}-${today}${exactLocations ? '-exact-locations' : ''}.csv`);
       window.posthog?.capture('observations_exported', { format: fmt, row_count: rows.length, type: 'csv' });
     } catch (e) {
       if (err) {
@@ -238,6 +242,10 @@ const tr = t(lang);
       if (!res.ok) {
         const txt = await res.text();
         throw new Error(`HTTP ${res.status}: ${txt}`);
+      }
+      if (res.headers.get('X-Rastrum-Records') === '0') {
+        await res.body?.cancel();
+        throw new Error(gbifErr?.dataset.empty ?? 'No observations can go in this archive.');
       }
       const blob = await res.blob();
       const today = new Date().toISOString().slice(0, 10);

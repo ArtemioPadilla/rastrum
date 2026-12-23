@@ -11,9 +11,8 @@ export type CredentialKind =
   | 'api_key' | 'oauth_token'
   | 'bedrock' | 'openai_api_key' | 'azure_openai' | 'gemini_api_key' | 'vertex_ai';
 
-export function detectKind(secret: string): 'api_key' | 'oauth_token' | null {
+export function detectKind(secret: string): 'api_key' | null {
   if (secret.startsWith('sk-ant-api03-')) return 'api_key';
-  if (secret.startsWith('sk-ant-oat01-')) return 'oauth_token';
   return null;
 }
 
@@ -23,7 +22,7 @@ export function detectKind(secret: string): 'api_key' | 'oauth_token' | null {
  *  envelopes). Pure helper — exported for tests. */
 export function detectAnyKind(secret: string): CredentialKind | null {
   if (secret.startsWith('sk-ant-api03-')) return 'api_key';
-  if (secret.startsWith('sk-ant-oat01-')) return 'oauth_token';
+  if (secret.startsWith('sk-ant-'))       return null;
   if (secret.startsWith('sk-'))           return 'openai_api_key';
   if (secret.startsWith('AIza'))          return 'gemini_api_key';
   // Bedrock + Vertex are JSON envelopes; can't disambiguate by prefix.
@@ -51,7 +50,9 @@ async function authedFetch(path: string, init?: RequestInit): Promise<Response> 
   // error. Fail loudly with a clearer message + force re-auth.
   const token = session.access_token;
   if (typeof token !== 'string' || !/^[\x20-\x7E]+$/.test(token)) {
-    await getSupabase().auth.signOut().catch(() => {});
+    // Local scope: a global sign-out needs the server to accept this
+    // token, fails, and then leaves the corrupted session in place.
+    await getSupabase().auth.signOut({ scope: 'local' }).catch(() => {});
     throw new Error('session_token_corrupted_please_sign_in_again');
   }
   return fetch(`${FN_BASE}${path}`, {

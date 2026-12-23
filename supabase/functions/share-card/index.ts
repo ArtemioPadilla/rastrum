@@ -10,6 +10,7 @@
  * Respects the observation's obscure_level — 'full' returns 404 to prevent
  * sharing of fully-withheld species' precise data.
  */
+import { showsCoarsenedBadge } from './badge.ts';
 import { serve } from '@std/http/server';
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
@@ -41,13 +42,14 @@ export async function handler(req: Request): Promise<Response> {
   const obsId = url.searchParams.get('obs_id') ?? url.searchParams.get('id');
   const format = url.searchParams.get('format') ?? 'html';   // html | svg
   if (!obsId) return new Response('Missing obs_id', { status: 400, headers: CORS_HEADERS });
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(obsId)) return new Response('Not found', { status: 404, headers: CORS_HEADERS });
 
   const sUrl = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!sUrl || !role) return new Response('Function not configured', { status: 500, headers: CORS_HEADERS });
   const db = createClient(sUrl, role);
 
-  const { data: obs } = await db
+  const { data: obs, error: obsErr } = await db
     .from('observations')
     .select(`
       id, observed_at, obscure_level, state_province, habitat,
@@ -58,6 +60,8 @@ export async function handler(req: Request): Promise<Response> {
     .eq('identifications.is_primary', true)
     .maybeSingle();
 
+  // A failed read is not a missing observation (a 404 would be cached).
+  if (obsErr) return new Response('Read failed', { status: 500, headers: CORS_HEADERS });
   if (!obs) return new Response('Not found', { status: 404, headers: CORS_HEADERS });
   if (obs.obscure_level === 'full') return new Response('Not found', { status: 404, headers: CORS_HEADERS });
 
@@ -110,7 +114,7 @@ export async function handler(req: Request): Promise<Response> {
     <text y="32" font-family="system-ui, sans-serif" font-size="16" fill="#6ee7b7">rastrum.org</text>
   </g>
 
-  ${obs.obscure_level && obs.obscure_level !== 'none' ? `
+  ${showsCoarsenedBadge(obs.obscure_level) ? `
   <g transform="translate(${W - 220}, ${H - 100})">
     <rect x="0" y="0" width="180" height="70" rx="8" fill="#fef3c7" fill-opacity="0.15" stroke="#fcd34d"/>
     <text x="14" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#fcd34d">Sensitive species</text>

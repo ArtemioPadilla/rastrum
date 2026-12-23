@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
+import { isNoRow } from '../_shared/no-row.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -42,14 +43,16 @@ export async function handler(req: Request): Promise<Response> {
   const action = String(body.action ?? '');
 
   // Rate-limit: count follows by this user in last hour.
-  const { count: hourCount } = await supabase
+  const { count: hourCount, error: hourErr } = await supabase
     .from('follows')
     .select('*', { count: 'exact', head: true })
     .eq('follower_id', userId)
     .gte('requested_at', new Date(Date.now() - 3600_000).toISOString());
-
   // Only new follows are limited; answering or withdrawing one never is.
-  if ((hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR && action !== 'unfollow' && action !== 'accept' && action !== 'reject') {
+  // For those, an unknown count is not zero: the limit fails closed.
+  const limited = action !== 'unfollow' && action !== 'accept' && action !== 'reject';
+  if (limited && hourErr) return json({ error: 'rate_check_failed' }, 503);
+  if (limited && (hourCount ?? 0) >= FOLLOW_RATE_PER_HOUR) {
     return json({ error: 'rate_limited', retry_after_s: 3600 }, 429);
   }
 
@@ -57,22 +60,28 @@ export async function handler(req: Request): Promise<Response> {
     const target = String(body.target_user_id ?? '');
     const tier = (body.tier === 'collaborator' ? 'collaborator' : 'follower') as 'follower' | 'collaborator';
     if (!target || target === userId) return json({ error: 'bad_target' }, 400);
+    // Not a user id: answer it here, not as a failed read.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)) return json({ error: 'bad_target' }, 400);
 
     if (tier === 'collaborator') {
-      const { count: dayCount } = await supabase
+      const { count: dayCount, error: dayErr } = await supabase
         .from('follows')
         .select('*', { count: 'exact', head: true })
         .eq('follower_id', userId)
         .eq('tier', 'collaborator')
         .gte('requested_at', new Date(Date.now() - 86400_000).toISOString());
+      if (dayErr) return json({ error: 'rate_check_failed' }, 503);
       if ((dayCount ?? 0) >= COLLAB_REQUEST_PER_DAY) {
         return json({ error: 'rate_limited', retry_after_s: 86400 }, 429);
       }
     }
 
     // Profile-privacy gate: if target's profile_privacy.profile = 'private', store as pending.
-    const { data: target_user } = await supabase
+    const { data: target_user, error: targetErr } = await supabase
       .from('users').select('profile_privacy').eq('id', target).single();
+    // Without the target's privacy setting, an approval-only profile would be
+    // followed at once; "no such user" (PGRST116) keeps today's answer.
+    if (targetErr && !isNoRow(targetErr)) return json({ error: 'target_read_failed' }, 503);
 
     const profileMode = (target_user?.profile_privacy as Record<string, string> | null)
       ?.profile ?? 'signed_in';

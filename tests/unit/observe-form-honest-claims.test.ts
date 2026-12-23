@@ -10,20 +10,11 @@
  *     function enforces this gate inside Postgres: sectors with < 50
  *     historical observations always return `false`, even when no other
  *     observation has been logged that day.
- *   - There is no pglite/pgmem harness in this repo, and standing up real
- *     PostGIS for one assertion is overkill. So this file pins the contract
- *     in two complementary layers:
- *
- *       (a) Snapshot of the SQL body: the `< 50` literal + the
- *           `same_day_neighbours = 0` branch are pinned against
- *           `docs/specs/infra/supabase-schema.sql`. Any rewrite that loses
- *           the gate (raises/lowers the threshold, drops the same-day
- *           filter, flips the boolean) trips here loudly.
- *       (b) Pure-TS mirror: table-driven cases that mirror the function's
- *           CASE-WHEN logic. The Playwright path exercises the real SQL
- *           against a seeded DB; this file pins the *intent* so a future
- *           refactor that keeps the SQL valid but changes its semantics
- *           still fails the build.
+ *   - What the function answers (49 vs 50 neighbours, same UTC day, hidden,
+ *     unsynced and farther observations, another person's observation) is
+ *     tested on Postgres in tests/sql/rls.sql (first-in-sector-1..3). This
+ *     file pins the SQL text: the `< 50` gate against MIN_N_THRESHOLD, the
+ *     `same_day_neighbours = 0` branch and the grants.
  *
  * If this test ever fails: the change to the SQL function or the threshold
  * is intentional only if `docs/runbooks/observe-progressive-card.md` and the
@@ -100,54 +91,9 @@ describe('is_first_in_sector — schema snapshot (honest-norms invariant)', () =
   });
 });
 
-/**
- * Pure-TS mirror of the SQL function's CASE-WHEN logic.
- *
- * This is *not* an integration test of the SQL — pglite + PostGIS is out
- * of reach for this suite. It pins the *intent* table-driven so a future
- * change that keeps the SQL valid but changes its semantics still fails.
- *
- * Mirrors the function exactly:
- *   IF historicalNeighbours < 50  → false  (honest-norms gate)
- *   ELSE NOT EXISTS(same-day neighbour) i.e. todaySameSector == 0
- */
-function isFirstInSectorPureLogic(args: {
-  historicalNeighbours: number;
-  todaySameSector: number;
-}): boolean {
-  if (args.historicalNeighbours < 50) return false;
-  return args.todaySameSector === 0;
-}
-
-describe('is_first_in_sector — table-driven logic mirror', () => {
-  // Each row: [historical, today, expected, why]
-  const cases: ReadonlyArray<readonly [number, number, boolean, string]> = [
-    // Honest-norms gate — n < 50 always false, even with 0 obs today.
-    [0, 0, false, 'empty sector — n=0 < 50'],
-    [1, 0, false, 'single historical obs — n=1 < 50'],
-    [49, 0, false, 'just under threshold (n=49) — still false'],
-    [49, 5, false, 'just under threshold even with same-day obs'],
-    // At threshold — "first" iff no same-day obs.
-    [50, 0, true, 'exactly threshold, no same-day obs → first'],
-    [50, 1, false, 'exactly threshold but one same-day obs → not first'],
-    [50, 99, false, 'exactly threshold but busy day → not first'],
-    // Well above threshold — same rule applies.
-    [500, 0, true, 'busy sector, fresh day → first'],
-    [500, 1, false, 'busy sector, someone else already today → not first'],
-    [10_000, 0, true, 'historic hotspot, fresh day → first'],
-  ];
-
-  for (const [historical, today, expected, why] of cases) {
-    it(`historical=${historical}, today=${today} → ${expected} (${why})`, () => {
-      expect(
-        isFirstInSectorPureLogic({
-          historicalNeighbours: historical,
-          todaySameSector: today,
-        }),
-      ).toBe(expected);
-    });
-  }
-
+describe('is_first_in_sector — the threshold', () => {
+  // What the function answers is tested on Postgres: tests/sql/rls.sql
+  // (first-in-sector-1..3).
   it('the threshold matches the v1.1.5 honest-norms MIN_N_THRESHOLD (=50)', async () => {
     // The MIN_N_THRESHOLD constant in peer-norms.ts is the single source of
     // truth for the honest-norms gate across the codebase. If anyone changes

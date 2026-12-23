@@ -14,6 +14,8 @@ export interface ConfirmDialogOptions {
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'default' | 'danger';
+  /** An optional link under the message (e.g. to the items it is about). */
+  link?: { href: string; label: string };
 }
 
 export const CONFIRM_DIALOG_ID = 'rastrum-confirm-dialog';
@@ -35,6 +37,12 @@ export function openConfirmDialog(opts: ConfirmDialogOptions): Promise<boolean> 
 
   if (titleEl) titleEl.textContent = opts.title;
   if (messageEl) messageEl.textContent = opts.message;
+  const linkEl = dialog.querySelector<HTMLAnchorElement>('[data-cd-link]');
+  if (linkEl) {
+    linkEl.classList.toggle('hidden', !opts.link);
+    linkEl.href = opts.link?.href ?? '#';
+    linkEl.textContent = opts.link?.label ?? '';
+  }
 
   const lang = (dialog.dataset.lang === 'es' ? 'es' : 'en') as 'en' | 'es';
   const defaultConfirm = dialog.dataset.defaultConfirm ?? (lang === 'es' ? 'Confirmar' : 'Confirm');

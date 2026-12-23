@@ -12,7 +12,11 @@
  *      used in that country, shown first; the GBIF one becomes another name
  *   5. the NOM-059 reference CSV in this repo               → protected species (MX)
  *
- * `--names-only` skips 1-3 and redoes 4-5 on the committed snapshot.
+ *   6. iNaturalist photos: one per species, CC0 / CC BY / CC BY-SA only
+ *   7. /v1/occurrence/search?facet=month&facet=gadmLevel1Gid → when and where
+ *
+ * `--names-only` redoes 4-5 on the committed snapshot; `--details-only`, 6-7;
+ * `--details-only --missing`, 6-7 for species without a photo or records.
  *
  * Refuses to overwrite the snapshot when the run looks broken (empty facet,
  * too many failed lookups), so a partial GBIF outage cannot silently shrink
@@ -26,16 +30,26 @@ import {
   assignSlugs,
   matchInatTaxon,
   parseNom059,
+  pickObservationPhoto,
+  pickTaxonPhoto,
+  photoFile,
   pickVernacular,
+  SKIP_PHOTOS,
+  summarizeRecords,
+  type GbifFacet,
   type GbifVernacular,
+  type InatObservation,
   type InatTaxon,
   type SpeciesEntry,
+  type SpeciesPhoto,
   type SpeciesSnapshot,
 } from './lib/species-snapshot.ts';
 
 const API = 'https://api.gbif.org/v1';
 const MAX_LIMIT = 1000;
 const CONCURRENCY = 6;
+/** Occurrence facets are heavier: GBIF answers 429 at 6. */
+const FACET_CONCURRENCY = 3;
 const INAT = 'https://api.inaturalist.org/v1';
 /** iNaturalist asks for at most ~60 requests a minute. */
 const INAT_PAUSE_MS = 1100;
@@ -89,11 +103,14 @@ interface GbifSpecies {
 
 const previous: SpeciesSnapshot | null = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')) : null;
 const namesOnly = process.argv.includes('--names-only');
-if (namesOnly && !previous) throw new Error(`--names-only needs an existing ${OUT}`);
+const detailsOnly = process.argv.includes('--details-only');
+const missingOnly = detailsOnly && process.argv.includes('--missing');
+if ((namesOnly || detailsOnly) && !previous) throw new Error(`--names-only and --details-only need an existing ${OUT}`);
 
-const base = namesOnly && previous ? previous : await fetchFromGbif();
-const species = addNom059(await addLocalNames(base.species));
-const snapshot: SpeciesSnapshot = { ...base, species };
+const base = (namesOnly || detailsOnly) && previous ? previous : await fetchFromGbif();
+let species = detailsOnly ? base.species : addNom059(await addLocalNames(base.species));
+if (!namesOnly) species = await addRecords(await addPhotos(species));
+const snapshot: SpeciesSnapshot = { ...base, ...(namesOnly || missingOnly ? {} : { detailsAt: new Date().toISOString() }), species };
 
 async function fetchFromGbif(): Promise<SpeciesSnapshot> {
   const occurrenceQuery = `${API}/occurrence/search?country=${country}&facet=speciesKey&facetLimit=${limit}&limit=0`;
@@ -162,7 +179,6 @@ async function addLocalNames(list: SpeciesEntry[]): Promise<SpeciesEntry[]> {
   const place = INAT_PLACE[country];
   if (!place) return list;
   const query = `locale=es&preferred_place_id=${place}`;
-  const pause = () => new Promise((r) => setTimeout(r, INAT_PAUSE_MS));
   const known = new Map((previous?.species ?? []).map((s) => [s.key, s.inatId]));
   const ids = new Map<number, number>();
   for (const s of list) {
@@ -173,14 +189,14 @@ async function addLocalNames(list: SpeciesEntry[]): Promise<SpeciesEntry[]> {
     );
     const match = matchInatTaxon(s.scientificName, hit.results);
     if (match) ids.set(s.key, match.id);
-    await pause();
+    await pauseInat();
   }
   const taxa = new Map<number, InatTaxon>();
   const all = [...new Set(ids.values())];
   for (let i = 0; i < all.length; i += 30) {
     const page = await getJson<{ results: InatTaxon[] }>(`${INAT}/taxa/${all.slice(i, i + 30).join(',')}?${query}`);
     for (const t of page.results) taxa.set(t.id, t);
-    await pause();
+    await pauseInat();
   }
   if (taxa.size < list.length * 0.8) {
     throw new Error(`iNaturalist answered for ${taxa.size}/${list.length} species; refusing to write`);
@@ -189,6 +205,97 @@ async function addLocalNames(list: SpeciesEntry[]): Promise<SpeciesEntry[]> {
     const id = ids.get(s.key) ?? null;
     return { ...applyLocalName(s, id ? taxa.get(id) : null), inatId: id };
   });
+}
+
+function pauseInat(): Promise<void> {
+  return new Promise((r) => setTimeout(r, INAT_PAUSE_MS));
+}
+
+/** Photos in the committed snapshot. They were looked at one by one, so a new run keeps them. */
+function chosenPhotos(): Map<number, SpeciesPhoto> {
+  if (!existsSync(OUT)) return new Map();
+  const { species } = JSON.parse(readFileSync(OUT, 'utf8')) as SpeciesSnapshot;
+  return new Map(species.flatMap((s) => (s.photo && !SKIP_PHOTOS.has(s.photo.id) ? [[s.key, s.photo] as const] : [])));
+}
+
+/** The bucket holds openly licensed photos only: one that is gone was deleted or relicensed. */
+async function stillOpen(photo: SpeciesPhoto): Promise<boolean> {
+  const { url } = photoFile(photo, 'small');
+  const res = await fetch(url, { method: 'HEAD' });
+  if (res.ok) return true;
+  if (res.status === 403 || res.status === 404) return false;
+  throw new Error(`${res.status} for ${url}`);
+}
+
+/**
+ * One openly licensed photo per species. The committed one stays while it is
+ * still open; otherwise the taxon's own, then a verified observation's,
+ * seen in the country first.
+ */
+async function addPhotos(list: SpeciesEntry[]): Promise<SpeciesEntry[]> {
+  const chosen = chosenPhotos();
+  const kept = new Map<number, SpeciesPhoto>();
+  await pool(list, CONCURRENCY, async (s) => {
+    const photo = chosen.get(s.key);
+    if (photo && (missingOnly || (await stillOpen(photo)))) kept.set(s.key, photo);
+  });
+  const ids = [...new Set(list.flatMap((s) => (s.inatId && !kept.has(s.key) ? [s.inatId] : [])))];
+  const taxa = new Map<number, InatTaxon>();
+  for (let i = 0; i < ids.length; i += 30) {
+    const page = await getJson<{ results: InatTaxon[] }>(`${INAT}/taxa/${ids.slice(i, i + 30).join(',')}`);
+    for (const t of page.results) taxa.set(t.id, t);
+    await pauseInat();
+  }
+  const place = INAT_PLACE[country];
+  const out: SpeciesEntry[] = [];
+  const added: string[] = [];
+  for (const s of list) {
+    let photo = kept.get(s.key) ?? pickTaxonPhoto(s.inatId ? taxa.get(s.inatId) : null);
+    for (const where of place ? [`&place_id=${place}`, ''] : ['']) {
+      if (photo || !s.inatId) break;
+      const page = await getJson<{ results: InatObservation[] }>(
+        `${INAT}/observations?taxon_id=${s.inatId}&quality_grade=research&photo_license=cc0,cc-by,cc-by-sa&order_by=votes&per_page=30${where}`,
+      );
+      photo = pickObservationPhoto(page.results);
+      await pauseInat();
+    }
+    if (photo && !kept.has(s.key)) added.push(s.slug);
+    out.push({ ...s, photo });
+  }
+  if (added.length) console.log(`[seed-species] new photos, look at them: ${added.join(' ')}`);
+  const found = out.filter((s) => s.photo).length;
+  if (found < list.length * 0.6) throw new Error(`photos for only ${found}/${list.length} species; refusing to write`);
+  console.log(`[seed-species] photos: ${found}/${list.length}`);
+  return out;
+}
+
+/** Records per month and state, from GBIF facets. */
+async function addRecords(list: SpeciesEntry[]): Promise<SpeciesEntry[]> {
+  const iso3: Record<string, string> = { MX: 'MEX' };
+  const names = new Map<string, string>();
+  if (iso3[country]) {
+    const RENAMED: Record<string, string> = { México: 'Estado de México', 'Distrito Federal': 'Ciudad de México' };
+    for (const { id, name } of await getJson<{ id: string; name: string }[]>(`${API}/geocode/gadm/browse/${iso3[country]}`)) {
+      names.set(id, RENAMED[name] ?? name);
+    }
+    if (country === 'MX' && names.size !== 32) throw new Error(`expected 32 states from GBIF, got ${names.size}`);
+  }
+  let failed = 0;
+  const out = await pool(list, FACET_CONCURRENCY, async (s) => {
+    if (missingOnly && s.records) return s;
+    try {
+      const res = await getJson<{ facets: GbifFacet[] }>(
+        `${API}/occurrence/search?taxonKey=${s.key}&country=${country}&limit=0&facet=month&facet=gadmLevel1Gid&facetLimit=60`,
+      );
+      return { ...s, records: summarizeRecords(res.facets, names) };
+    } catch (e) {
+      failed++;
+      console.warn(`[seed-species] no records for ${s.key}: ${(e as Error).message}`);
+      return { ...s, records: s.records ?? null };
+    }
+  });
+  if (failed > list.length * 0.05) throw new Error(`${failed}/${list.length} record lookups failed; refusing to write`);
+  return out;
 }
 
 function addNom059(list: SpeciesEntry[]): SpeciesEntry[] {

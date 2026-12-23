@@ -8,6 +8,7 @@
  * a static placeholder; v1.2.1 wires real widget mini-renders.
  */
 import { t } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -62,6 +63,8 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
 ---
 
 <section class="rastrum-privacy-matrix" data-lang={lang}>
+  <LoadError id="privacy-matrix-load-error" lang={lang} />
+  <div data-privacy-body>
   <header class="mb-6">
     <h2 class="text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{pm.heading}</h2>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-1">{pm.subheading}</p>
@@ -190,6 +193,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
       </div>
     </form>
   </dialog>
+  </div>
 </section>
 
 <script
@@ -202,6 +206,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { SUPABASE_AUTH_STORAGE_KEY } from '../lib/auth';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import {
     applyPreset,
     detectPreset,
@@ -218,7 +223,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
   type LevelButton = HTMLButtonElement & { dataset: DOMStringMap };
 
   const root = document.querySelector<HTMLElement>('.rastrum-privacy-matrix');
-  if (root) init(root);
+  if (root) void init(root);
 
   async function init(rootEl: HTMLElement) {
     const supabase = getSupabase();
@@ -228,11 +233,24 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
       return;
     }
 
-    const { data: profile } = await supabase
+    // The settings are only shown, and can only be changed, once the current
+    // ones have loaded: from a failed read the page would show the defaults,
+    // and the first change would save them over everything the person set.
+    const body = rootEl.querySelector<HTMLElement>('[data-privacy-body]');
+    const errEl = document.getElementById('privacy-matrix-load-error');
+    hideLoadError(errEl);
+    const { data: profile, error: profileError } = await supabase
       .from('users')
       .select('profile_privacy')
       .eq('id', user.id)
       .maybeSingle<{ profile_privacy: Record<string, string> | null }>();
+    if (profileError) {
+      body?.classList.add('hidden');
+      logLoadFailure('privacy settings', profileError);
+      showLoadError(errEl, () => init(rootEl));
+      return;
+    }
+    body?.classList.remove('hidden');
 
     let matrix: PrivacyMatrix = normalizeMatrix(profile?.profile_privacy ?? null);
     paintMatrix(rootEl, matrix);
@@ -253,9 +271,11 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
       if (error) throw error;
     };
 
+    // `matrix` is what is saved: it changes only once the write went
+    // through, so a failed save repaints (rolls back to) the saved one.
     bindMatrix(rootEl, async (next) => {
-      matrix = next;
       await persist(next);
+      matrix = next;
     }, () => matrix);
 
     bindNuclear(rootEl, async () => {
@@ -278,11 +298,13 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
     userId: string,
   ): Promise<string | null> {
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from('users')
         .select('country_code')
         .eq('id', userId)
         .maybeSingle<{ country_code: string | null }>();
+      // Peer-norm bars are extras: without the country they use no region.
+      if (error) return null;
       const v = (data?.country_code ?? '').trim().toUpperCase();
       return /^[A-Z]{2}$/.test(v) ? v : null;
     } catch {

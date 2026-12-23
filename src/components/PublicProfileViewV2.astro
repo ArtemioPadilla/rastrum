@@ -18,6 +18,7 @@ import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
  */
 import { t } from '../i18n/utils';
 import FollowButton from './FollowButton.astro';
+import LoadError from './LoadError.astro';
 import ShareButton from './ShareButton.astro';
 import ExpertiseLegendBadge from './ExpertiseLegendBadge.astro';
 import ExpertiseCoverageGrid from './ExpertiseCoverageGrid.astro';
@@ -89,6 +90,8 @@ const sponsoringI18n = {
       {pm.not_found_cta}
     </a>
   </div>
+
+  <LoadError id="pp-load-error" lang={lang} class="my-6" />
 
   <div data-pp-signed-in class="hidden py-12 text-center">
     <p class="text-base font-semibold text-zinc-900 dark:text-zinc-100">{pm.signed_in_required_title}</p>
@@ -260,10 +263,10 @@ const sponsoringI18n = {
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
   import { escapeHtml } from '../lib/escape';
   import { wireOverflowMenu } from '../lib/overflow-menu';
   import { showToast } from '../lib/toast';
+  import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import { tierForKarma } from '../lib/karma-frame';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
@@ -331,13 +334,26 @@ const sponsoringI18n = {
     }
 
     const viewer = await getCachedUser();
-    const nameCol = await nameColumn();
 
-    const { data: profile } = await supabase
+    const loadErrEl = document.getElementById('pp-load-error');
+    // A read that failed is not "this person doesn't exist" (nor a profile
+    // with every section hidden): say so, and "Try again" starts over.
+    const failed = (what: string, err: unknown) => {
+      logLoadFailure(what, err);
+      hide(root.querySelector('[data-pp-loading]'));
+      showLoadError(loadErrEl, () => {
+        show(root.querySelector('[data-pp-loading]'));
+        return init();
+      });
+    };
+
+    const { data: profile, error: profileErr } = await supabase
       .from('users')
-      .select(`id, username${nameCol}, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
+      .select(`id, username, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
       .eq('username', username)
       .maybeSingle<PublicUser>();
+    if (profileErr) { failed('profile', profileErr); return; }
+    hideLoadError(loadErrEl);
 
     if (!profile) {
       hide(root.querySelector('[data-pp-loading]'));
@@ -361,17 +377,26 @@ const sponsoringI18n = {
       'obs_list', 'karma_total', 'pokedex',
     ];
 
-    const { data: facetData } = await supabase.rpc('can_see_facets', {
-      target: profile.id,
-      facets: facetList,
-      viewer: viewer?.id ?? null,
-    });
+    // The name as this reader may see it (member_name() applies the owner's
+    // real_name setting). Signed in, it is asked alongside the visibility
+    // check; a visitor asks only when the setting makes the name public.
+    const nameRead = () => supabase.rpc('member_name', { p_user_id: profile.id });
+    const [{ data: facetData, error: facetErr }, early] = await Promise.all([
+      supabase.rpc('can_see_facets', {
+        target: profile.id,
+        facets: facetList,
+        viewer: viewer?.id ?? null,
+      }),
+      viewer ? nameRead() : Promise.resolve(null),
+    ]);
+    if (facetErr) { failed('profile visibility', facetErr); return; }
     const facets = (facetData ?? {}) as FacetMap;
 
-    // Signed out, a name shows only when its owner made it public.
-    if (!viewer && facets.real_name) {
-      const { data: publicName } = await supabase.rpc('member_name', { p_user_id: profile.id });
-      profile.display_name = publicName as string | null;
+    if (facets.real_name) {
+      const { data: shownName, error: nameErr } = early ?? await nameRead();
+      // Without it the username stands alone, as for a private name.
+      if (nameErr) logLoadFailure('member name', nameErr);
+      profile.display_name = (shownName as string | null) ?? null;
     }
 
     if (!isOwner && facets.profile === false) {
@@ -504,13 +529,15 @@ const sponsoringI18n = {
       pillsEl?.classList.remove('hidden');
 
       try {
-        const { count: sponsorCount } = await supabase
+        const { count: sponsorCount, error: sponsorErr } = await supabase
           .from('sponsorships')
           .select('id', { count: 'exact', head: true })
           .eq('sponsor_id', profile.id)
           .eq('status', 'active')
           .eq('sponsor_public', true)
           .eq('beneficiary_public', true);
+        // A badge, not a count anyone reads as zero: left out if unread.
+        if (sponsorErr) logLoadFailure('sponsor badge', sponsorErr);
         if (sponsorCount && sponsorCount > 0) {
           const badge = root.querySelector<HTMLElement>('[data-pp-sponsor-badge]');
           const countEl = root.querySelector<HTMLElement>('[data-pp-sponsor-count]');
@@ -520,7 +547,7 @@ const sponsoringI18n = {
       } catch { /* not reachable or RLS blocks — silent */ }
 
       try {
-        const { data: sponsorships } = await supabase
+        const { data: sponsorships, error: sponsoredErr } = await supabase
           .from('sponsorships')
           .select('sponsor_id')
           .eq('beneficiary_id', profile.id)
@@ -528,13 +555,15 @@ const sponsoringI18n = {
           .eq('sponsor_public', true)
           .eq('beneficiary_public', true)
           .limit(5);
+        if (sponsoredErr) logLoadFailure('sponsored-by badge', sponsoredErr);
 
         if (sponsorships && sponsorships.length > 0) {
           const sponsorIds = (sponsorships as Array<{ sponsor_id: string }>).map(s => s.sponsor_id);
-          const { data: sponsors } = await supabase
+          const { data: sponsors, error: sponsorsErr } = await supabase
             .from('users')
             .select('id, username')
             .in('id', sponsorIds);
+          if (sponsorsErr) logLoadFailure('sponsor names', sponsorsErr);
           if (sponsors && sponsors.length > 0) {
             const list = sponsors as Array<{ id: string; username: string }>;
             const text = list.length === 1
@@ -615,36 +644,47 @@ const sponsoringI18n = {
     }
 
     // Stats, map, validation — no inter-dependencies: fire in parallel
-    const [statsRow, mapCount, idCount] = await Promise.all([
+    const [statsRes, mapRes, idsRes] = await Promise.all([
       showStats
         ? supabase
             .from('profile_stats_counts')
             .select('total_observations, research_grade_count, kingdoms_validated')
             .eq('owner_id', profile.id)
             .maybeSingle<{ total_observations: number; research_grade_count: number; kingdoms_validated: number }>()
-            .then(r => r.data)
         : Promise.resolve(null),
       showMap
         ? supabase
             .from('profile_observation_pins')
             .select('observation_id', { count: 'exact', head: true })
             .eq('observer_id', profile.id)
-            .then(r => r.count)
         : Promise.resolve(null),
       showValidation
         ? supabase
             .from('identifications')
             .select('id', { count: 'exact', head: true })
             .eq('validated_by', profile.id)
-            .then(r => r.count)
         : Promise.resolve(null),
     ]);
+    // A section whose numbers could not be read shows "—" (or nothing),
+    // never 0 or "no observations"; the page says what failed.
+    if (statsRes?.error) logLoadFailure('profile stats', statsRes.error);
+    if (mapRes?.error) logLoadFailure('map pins', mapRes.error);
+    if (idsRes?.error) logLoadFailure('validations', idsRes.error);
+    if (statsRes?.error || mapRes?.error || idsRes?.error) showLoadError(loadErrEl, () => location.reload());
+    const statsRow = statsRes?.error ? undefined : (statsRes?.data ?? null);
+    const mapCount = mapRes?.error ? undefined : (mapRes?.count ?? null);
+    const idCount = idsRes?.error ? undefined : (idsRes?.count ?? null);
 
     // Stats
     if (showStats) {
       const statsEl = root.querySelector<HTMLElement>('[data-pp-stats]');
       statsEl?.classList.remove('hidden');
-      if (statsRow) {
+      if (statsRow === undefined) {
+        for (const sel of ['[data-pp-stat-obs]', '[data-pp-stat-rg]', '[data-pp-stat-kingdoms]']) {
+          const numEl = root.querySelector<HTMLElement>(sel);
+          if (numEl) numEl.textContent = '—';
+        }
+      } else if (statsRow) {
         const obsEl = root.querySelector<HTMLElement>('[data-pp-stat-obs]');
         if (obsEl) obsEl.textContent = String(statsRow.total_observations ?? 0);
         const rgEl = root.querySelector<HTMLElement>('[data-pp-stat-rg]');
@@ -667,7 +707,10 @@ const sponsoringI18n = {
       }
 
       // Only render the map if there are actual pins
-      if ((mapCount ?? 0) === 0) {
+      if (mapCount === undefined) {
+        const container = root.querySelector<HTMLElement>('[data-pp-map-container]');
+        if (container) container.style.display = 'none';
+      } else if ((mapCount ?? 0) === 0) {
         // No pins: hide container, show empty state
         const container = root.querySelector<HTMLElement>('[data-pp-map-container]');
         if (container) container.style.display = 'none';
@@ -850,7 +893,7 @@ const sponsoringI18n = {
     if (showValidation) {
       show(root.querySelector('[data-pp-validation-section]'));
       const body = root.querySelector<HTMLElement>('[data-pp-validation-body]');
-      if (body) {
+      if (body && idCount !== undefined) {
         body.textContent = lang === 'es'
           ? `${idCount ?? 0} identificaciones aportadas.`
           : `${idCount ?? 0} identifications contributed.`;
@@ -913,10 +956,12 @@ const sponsoringI18n = {
     // discoverability path for public profiles.
   }
 
-  init().catch(() => {
+  init().catch((err) => {
+    // Something threw: that is not "this profile is private".
+    logLoadFailure('profile page', err);
     const root = document.querySelector<HTMLElement>('.rastrum-public-profile-v2');
     if (!root) return;
     hide(root.querySelector('[data-pp-loading]'));
-    show(root.querySelector('[data-pp-private]'));
+    showLoadError(document.getElementById('pp-load-error'), () => location.reload());
   });
 </script>

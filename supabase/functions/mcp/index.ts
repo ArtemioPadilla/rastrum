@@ -41,10 +41,12 @@
  *
  * Tokens are issued at https://rastrum.org/profile/tokens.
  */
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
 import { touchTokenLastUsed } from '../_shared/token-usage.ts';
 import { lookupTaxonId } from '../_shared/taxon-lookup.ts';
+import { requestedLevelFor } from '../_shared/location-precision.ts';
+import type { TokenScope } from '../_shared/token-scopes.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -67,13 +69,13 @@ const PROTOCOL_VERSION = '2024-11-05';
 interface Tool {
   name: string;
   description: string;
-  scope: 'observe' | 'identify' | 'export' | 'status' | 'admin';
+  scope: TokenScope;
   inputSchema: Record<string, unknown>;
   handler: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<unknown>;
 }
 
 interface ToolCtx {
-  supabase: ReturnType<typeof createClient>;
+  supabase: SupabaseClient;
   user_id: string;
 }
 
@@ -136,9 +138,12 @@ export const TOOLS: Tool[] = [
         habitat:         { type: 'string' },
         evidence_type:   { type: 'string', default: 'direct_sighting' },
         scientific_name: { type: 'string' },
+        location_precision: { type: 'string', enum: ['approx', 'exact'], description: "What others see of the location: 'approx' (about 1 km) or 'exact'. Defaults to the observer's profile setting." },
       },
     },
     async handler(args, ctx) {
+      const precision = requestedLevelFor(args.location_precision);
+      if (precision.error) throw new Error(precision.error);
       // The taxon goes in with the row so its location level applies from
       // the first write; a failed lookup throws before anything is written.
       const primaryTaxonId = await lookupTaxonId(ctx.supabase, args.scientific_name);
@@ -153,6 +158,7 @@ export const TOOLS: Tool[] = [
           evidence_type: args.evidence_type ?? 'direct_sighting',
           app_version:   'mcp/v1',
           sync_status:   'synced',
+          ...(precision.level ? { obscure_level_requested: precision.level } : {}),
           ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
         })
         .select('id, observed_at, created_at')
@@ -344,9 +350,17 @@ async function sha256(text: string): Promise<string> {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** The user_api_tokens columns verifyToken reads. */
+interface TokenRow {
+  id: string;
+  user_id: string;
+  scopes: string[] | null;
+  expires_at: string | null;
+}
+
 async function verifyToken(
   token: string,
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
 ): Promise<{ user_id: string; scopes: string[] } | null> {
   const hash = await sha256(token);
   const { data, error } = await supabase
@@ -354,7 +368,7 @@ async function verifyToken(
     .select('id, user_id, scopes, expires_at')
     .eq('token_hash', hash)
     .is('revoked_at', null)
-    .maybeSingle();
+    .maybeSingle<TokenRow>();
   if (error || !data) return null;
   if (data.expires_at && new Date(data.expires_at) < new Date()) return null;
   if (!Array.isArray(data.scopes) || data.scopes.length === 0) return null;

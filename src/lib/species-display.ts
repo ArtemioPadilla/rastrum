@@ -135,3 +135,71 @@ export function taxonomicDepth(node: TaxonNode): number {
   for (const c of node.children) m = Math.max(m, taxonomicDepth(c));
   return 1 + m;
 }
+
+/** Taxon ids of every node under `node` (the sunburst's clade filter, #463). */
+export function collectCladeTaxonIds(node: TaxonNode): Set<string> {
+  const ids = new Set<string>();
+  const walk = (n: TaxonNode) => {
+    if (n.taxonId) ids.add(n.taxonId);
+    n.children.forEach(walk);
+  };
+  walk(node);
+  return ids;
+}
+
+export type RadialNode = TaxonNode & { _angle: number; _depth: number };
+
+/**
+ * Radial dendrogram layout: leaves evenly spaced round the circle in tree
+ * order, each parent at the middle of its first and last child, and every
+ * node's depth from the root. Mutates the nodes; returns the leaves.
+ */
+export function radialLayout(tree: TaxonNode): { leaves: RadialNode[]; maxDepth: number } {
+  const leaves: RadialNode[] = [];
+  const collect = (n: TaxonNode) => {
+    if (!n.children.length) leaves.push(n as RadialNode);
+    else n.children.forEach(collect);
+  };
+  collect(tree);
+  const total = Math.max(1, leaves.length);
+  leaves.forEach((leaf, i) => { leaf._angle = (i / total) * 2 * Math.PI; });
+  const assign = (n: TaxonNode, depth: number): number => {
+    const rn = n as RadialNode;
+    rn._depth = depth;
+    if (!n.children.length) return rn._angle;
+    const angles = n.children.map((c) => assign(c, depth + 1));
+    rn._angle = (angles[0] + angles[angles.length - 1]) / 2;
+    return rn._angle;
+  };
+  assign(tree, 0);
+  return { leaves, maxDepth: Math.max(1, taxonomicDepth(tree)) };
+}
+
+// Sunburst labels (#680). Character widths as a fraction of the em, for
+// system-ui, used where OffscreenCanvas cannot measure text.
+const WIDE = new Set([...'WMwm']);
+const NARROW = new Set([...'ilrtfj.,:; ']);
+function charWidthEm(c: string): number {
+  if (WIDE.has(c)) return 0.78;
+  if (NARROW.has(c)) return c === ' ' ? 0.28 : 0.40;
+  if (c >= 'A' && c <= 'Z') return 0.68;
+  return 0.62;
+}
+
+/** Estimated width of `s` at font size `font` (SVG user units). */
+export function estimateLabelWidth(s: string, font: number): number {
+  let w = 0;
+  for (const c of s) w += charWidthEm(c) * font;
+  return w;
+}
+
+/** `name`, or its longest prefix plus "…" that `measure` says fits in `budget`; at least one character. */
+export function truncateLabel(name: string, budget: number, measure: (s: string) => number): string {
+  if (measure(name) <= budget) return name;
+  let lo = 1, hi = name.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (measure(name.slice(0, mid) + '…') <= budget) lo = mid; else hi = mid - 1;
+  }
+  return name.slice(0, lo) + '…';
+}

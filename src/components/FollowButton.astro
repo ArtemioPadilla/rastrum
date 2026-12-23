@@ -53,6 +53,7 @@ const signInPath = getLocalizedPath(lang, routes.signIn[lang] + '/');
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { logLoadFailure } from '../lib/load-error';
   import { followUser, unfollowUser } from '../lib/social';
 
   type FollowEl = HTMLElement & { __wired?: boolean };
@@ -60,7 +61,7 @@ const signInPath = getLocalizedPath(lang, routes.signIn[lang] + '/');
 
   const STATE_CLASSES: Record<ButtonState, string[]> = {
     follow: [
-      'border-emerald-600/60', 'text-emerald-700 dark:text-emerald-400', 'dark:text-emerald-400',
+      'border-emerald-600/60', 'text-emerald-700', 'dark:text-emerald-400',
       'hover:bg-emerald-50', 'dark:hover:bg-emerald-900/20',
     ],
     following: [
@@ -91,13 +92,15 @@ const signInPath = getLocalizedPath(lang, routes.signIn[lang] + '/');
     else labelEl.textContent = root.dataset.labelSignin ?? '';
   }
 
-  async function readExisting(supabase: ReturnType<typeof getSupabase>, follower: string, followee: string): Promise<'none' | 'pending' | 'accepted'> {
-    const { data } = await supabase
+  async function readExisting(supabase: ReturnType<typeof getSupabase>, follower: string, followee: string): Promise<'none' | 'pending' | 'accepted' | null> {
+    const { data, error } = await supabase
       .from('follows')
       .select('status')
       .eq('follower_id', follower)
       .eq('followee_id', followee)
       .maybeSingle<{ status?: string | null }>();
+    // Unknown: null, not "not following" (that would offer "Follow" to a follower).
+    if (error) { logLoadFailure('follow state', error); return null; }
     if (!data) return 'none';
     if (data.status === 'pending') return 'pending';
     return 'accepted';
@@ -130,7 +133,9 @@ const signInPath = getLocalizedPath(lang, routes.signIn[lang] + '/');
       return;
     }
 
-    let dbState: 'none' | 'pending' | 'accepted' = await readExisting(supabase, user.id, targetId);
+    const existing = await readExisting(supabase, user.id, targetId);
+    if (existing === null) return; // the button stays hidden
+    let dbState: 'none' | 'pending' | 'accepted' = existing;
     let visible: ButtonState = dbState === 'accepted' ? 'following' : dbState === 'pending' ? 'requested' : 'follow';
     paint(btn, visible, root);
 

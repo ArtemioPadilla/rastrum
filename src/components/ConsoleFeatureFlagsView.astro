@@ -6,7 +6,15 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-4xl">
+<section
+  class="max-w-4xl"
+  data-flag-labels
+  data-label-on={tr.console.features_on}
+  data-label-off={tr.console.features_off}
+  data-label-toggle={tr.console.features_toggle_btn}
+  data-label-success={tr.console.features_toggle_success}
+  data-label-error={tr.common.action_error}
+>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.features_intro}</p>
 
   <div id="features-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
@@ -26,6 +34,7 @@ const tr = t(lang);
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient } from '../lib/admin-client';
+  import { logLoadFailure } from '../lib/load-error';
 
   type FlagRow = {
     key: string;
@@ -39,6 +48,8 @@ const tr = t(lang);
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+  const flagLabels = document.querySelector<HTMLElement>('section[data-flag-labels]')?.dataset ?? {};
+
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
   }
@@ -100,7 +111,7 @@ const tr = t(lang);
         const valueClass = flag.value
           ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
           : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300';
-        const valueLabel = flag.value ? 'ON' : 'OFF';
+        const valueLabel = escHtml((flag.value ? flagLabels.labelOn : flagLabels.labelOff) ?? '');
         return `<div class="flex items-start gap-4 px-4 py-3">
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2">
@@ -115,7 +126,7 @@ const tr = t(lang);
               data-flag-key="${escHtml(flag.key)}"
               data-flag-value="${flag.value}"
               class="inline-flex items-center px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-xs text-zinc-600 dark:text-zinc-400 hover:border-zinc-500 dark:hover:border-zinc-500"
-            >Toggle</button>
+            >${escHtml(flagLabels.labelToggle ?? '')}</button>
           </div>
         </div>`;
       }).join('');
@@ -148,12 +159,13 @@ const tr = t(lang);
     try {
       await adminClient.featureFlag.toggle({ key, value: newValue }, reason, session.access_token);
       const s = document.getElementById('features-success')!;
-      s.textContent = 'Flag toggled successfully.';
+      s.textContent = flagLabels.labelSuccess ?? '';
       show('features-success');
       await loadFlags();
     } catch (err) {
       const e = document.getElementById('features-error')!;
-      e.textContent = 'Failed to toggle flag: ' + (err as Error).message;
+      logLoadFailure('console feature flag toggle', err);
+      e.textContent = flagLabels.labelError ?? '';
       show('features-error');
       btn.disabled = false;
     }

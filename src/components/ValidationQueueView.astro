@@ -12,6 +12,7 @@
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import SuggestIdModal from './SuggestIdModal.astro';
+import LoadError from './LoadError.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -77,17 +78,17 @@ const sharePathBase = '/share/obs/';
   <ul id="vq-list" class="space-y-3"></ul>
   <p id="vq-loading" class="hidden text-sm text-zinc-600 dark:text-zinc-300 text-center py-8">{v.queue_loading}</p>
   <p id="vq-empty"   class="hidden text-sm text-zinc-600 dark:text-zinc-300 text-center py-8 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700">{v.queue_empty}</p>
-  <p id="vq-error"   class="hidden text-sm text-red-600 dark:text-red-400 text-center py-8" role="alert"></p>
+  <LoadError id="vq-error" lang={lang} class="my-8" />
 
-  <div id="vq-toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
 </div>
 
 <SuggestIdModal lang={lang} />
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { showToast as showStackedToast } from '../lib/toast';
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { nameColumn } from '../lib/member-name';
+  import { logLoadFailure, showLoadError } from '../lib/load-error';
+  import { memberNames } from '../lib/member-name';
   import { sourceTrustRank } from '../lib/source-trust';
   import type { ValidationQueueRow } from '../lib/types';
   import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
@@ -212,13 +213,9 @@ const sharePathBase = '/share/obs/';
       </li>`;
     }
 
+    // The shared toast stack (src/lib/toast.ts), so it never covers another toast.
     function showToast(msg: string) {
-      const el = document.getElementById('vq-toast');
-      if (!el) return;
-      el.textContent = msg;
-      el.className = 'fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg bg-emerald-700 text-white';
-      el.classList.remove('hidden');
-      setTimeout(() => el.classList.add('hidden'), 4000);
+      showStackedToast({ message: msg, variant: 'success' });
     }
 
     function visibleRows(): ValidationQueueRow[] {
@@ -308,8 +305,11 @@ const sharePathBase = '/share/obs/';
         if (!userId) document.getElementById('vq-signin')?.classList.remove('hidden');
 
         if (userId) {
-          const { data: me } = await supabase.from('users').select('expert_taxa').eq('id', userId).maybeSingle();
-          myExpertTaxa = ((me as { expert_taxa?: string[] | null } | null)?.expert_taxa as string[] | null) ?? [];
+          const { data: me, error: meError } = await supabase.from('users').select('expert_taxa').eq('id', userId).maybeSingle();
+          // Without the expert's taxa the "my taxa" chip stays hidden (it
+          // needs them) and the queue still lists.
+          if (meError) logLoadFailure('validation queue expert taxa', meError);
+          myExpertTaxa = meError ? [] : ((me as { expert_taxa?: string[] | null } | null)?.expert_taxa as string[] | null) ?? [];
         }
 
         const { data, error } = await supabase
@@ -354,13 +354,16 @@ const sharePathBase = '/share/obs/';
         // Side-fetch primary media (url + media_type) + observer username for each row.
         const obsIds = rows.map(r => r.observation_id);
         const observerIds = Array.from(new Set(rows.map(r => r.observer_id)));
-        const nameCol = await nameColumn();
-        const [{ data: media }, { data: users }, flags, viewer] = await Promise.all([
+        const [{ data: media, error: mediaError }, { data: users, error: usersError }, names, flags, viewer] = await Promise.all([
           supabase.from('media_files').select('observation_id, url, is_primary, media_type').in('observation_id', obsIds),
-          supabase.from('users').select(`id, username${nameCol}`).in('id', observerIds),
+          supabase.from('users').select('id, username').in('id', observerIds),
+          memberNames(observerIds),
           fetchSensitiveFlags(obsIds),
           getSensitiveViewer(),
         ]);
+        // Photos and usernames are extras: the queue still lists without them.
+        if (mediaError) logLoadFailure('validation queue photos', mediaError);
+        if (usersError) logLoadFailure('validation queue usernames', usersError);
         sensitiveViewer = viewer;
         sensitiveByObs = Object.fromEntries(flags);
         mediaByObs = {};
@@ -376,7 +379,7 @@ const sharePathBase = '/share/obs/';
         observerById = {};
         for (const u of (users ?? [])) {
           const id = (u as { id: string }).id;
-          observerById[id] = (u as { display_name?: string; username?: string }).display_name
+          observerById[id] = names.get(id)
                           ?? (u as { username?: string }).username
                           ?? '?';
         }
@@ -384,12 +387,9 @@ const sharePathBase = '/share/obs/';
         setupFilterBar();
         renderList();
       } catch (err) {
-        const msg = errorMessage(err);
-        const errEl = document.getElementById('vq-error');
-        if (errEl) {
-          errEl.textContent = (root.dataset.labelError ?? 'Error') + ' (' + msg + ')';
-          errEl.classList.remove('hidden');
-        }
+        // A failed read is not "nothing to validate"; the cause goes to the log.
+        logLoadFailure('validation queue', err);
+        showLoadError(document.getElementById('vq-error'), load);
       } finally {
         document.getElementById('vq-loading')?.classList.add('hidden');
       }

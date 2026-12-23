@@ -12,7 +12,6 @@
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import Skeleton from './Skeleton.astro';
-import FirstObservationCelebration from './FirstObservationCelebration.astro';
 import LoadError from './LoadError.astro';
 
 interface Props {
@@ -87,6 +86,11 @@ const tabs = [
   data-label-retry={retryLabel}
   data-label-retrying={retryingLabel}
   data-label-action-error={tr.common.action_error}
+  data-label-other-account-one={tr.observe.other_account_waiting_one}
+  data-label-other-account-other={tr.observe.other_account_waiting_other}
+  data-label-file-only-one={tr.observe.file_only_on_device_one}
+  data-label-file-only-other={tr.observe.file_only_on_device_other}
+  data-label-save-file={tr.observe.save_file_to_device}
   data-label-sync-report-bug={syncReportBugLabel}
   data-label-retry-ok={retryOkLabel}
   data-label-last-sync={lastSyncTpl}
@@ -146,7 +150,7 @@ const tabs = [
       <button id="mo-stale-retry" type="button" class="ml-2 underline font-semibold">{lang === 'es' ? 'Reintentar todo' : 'Retry all'}</button>
     </div>
   </div>
-  <div id="mo-toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
+  <p id="mo-other-account" class="hidden mb-4 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 p-3 text-xs text-zinc-700 dark:text-zinc-300" role="status"></p>
 
   <div id="mo-signin" class="hidden rounded-lg border border-zinc-300 dark:border-zinc-700 p-4 text-sm space-y-2">
     <p id="mo-signin-msg">{tr.profile.not_signed_in}</p>
@@ -224,9 +228,9 @@ const tabs = [
   </div>
 </div>
 
-<FirstObservationCelebration lang={lang} />
 
 <script>
+  import { showToast as showStackedToast } from '../lib/toast';
   import { errorCode, hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { getSupabase } from '../lib/supabase';
   import { getCachedUser } from '../lib/supabase';
@@ -365,7 +369,7 @@ const tabs = [
           <a href="${escapeText(root?.dataset.appealPath ?? '/en/profile/appeal/')}" class="ml-2 underline text-emerald-700 dark:text-emerald-400">${escapeText(root?.dataset.labelHiddenAppealLink ?? 'View / Appeal')}</a>
         </div>`
       : '';
-    return `<li class="rounded-lg border ${r.hidden ? 'border-red-200 dark:border-red-900/60' : 'border-zinc-200 dark:border-zinc-800'} bg-white dark:bg-zinc-900/50 overflow-hidden">
+    return `<li data-obs-id="${escapeText(r.id)}" class="rounded-lg border ${r.hidden ? 'border-red-200 dark:border-red-900/60' : 'border-zinc-200 dark:border-zinc-800'} bg-white dark:bg-zinc-900/50 overflow-hidden">
       <div class="flex items-center gap-3 p-3 ${isSynced ? 'hover:bg-zinc-50 dark:hover:bg-zinc-800/40' : 'opacity-90'} ${hiddenOverlayClass}">
         <${wrapTag} ${wrapAttr} class="flex items-center gap-3 min-w-0 flex-1">
           <div class="w-16 h-16 shrink-0 rounded-lg overflow-hidden bg-zinc-100 dark:bg-zinc-800">
@@ -456,43 +460,47 @@ const tabs = [
     // capture, slow network, server hiccup). Without this merge, a user
     // who took 4 photos with flaky signal sees an empty list and thinks
     // the app dropped their work.
+    // A failed read of this device's storage throws: the list then shows
+    // the load error instead of looking empty (#mo-load-error).
     async function fetchDexie(statuses: ReadonlyArray<'pending' | 'error' | 'draft'>): Promise<Row[]> {
-      try {
-        const { getDB } = await import('../lib/db');
-        const db = getDB();
-        const all: Row[] = [];
-        for (const status of statuses) {
-          const recs = await db.observations
-            .where('sync_status').equals(status)
-            .reverse()
-            .sortBy('created_at');
-          for (const rec of recs) {
-            // Hydrate the primary photo from the local mediaBlobs store.
-            // Without this, pending rows render with no thumbnail — looks
-            // like the app lost the photo. URL.createObjectURL is cheap;
-            // the URL stays valid until the page navigates away.
-            let primaryPhotoUrl = '';
-            try {
-              const blobs = await db.mediaBlobs.where('observation_id').equals(rec.id).toArray();
-              const photo = blobs.find(b => b.mime_type.startsWith('image/')) ?? blobs[0];
-              if (photo?.blob) primaryPhotoUrl = URL.createObjectURL(photo.blob);
-            } catch { /* mediaBlobs missing — render without thumbnail */ }
-            all.push({
-              id: rec.id,
-              observed_at: rec.created_at,
-              sync_status: status,
-              state_province: null,
-              identifications: rec.data.identification?.scientificName
-                ? { scientific_name: rec.data.identification.scientificName, is_primary: true }
-                : null,
-              media_files: primaryPhotoUrl
-                ? [{ url: primaryPhotoUrl, is_primary: true }]
-                : [],
-            });
-          }
+      const { getDB } = await import('../lib/db');
+      const { isOtherAccount } = await import('../lib/unsynced');
+      const db = getDB();
+      const all: Row[] = [];
+      for (const status of statuses) {
+        const recs = await db.observations
+          .where('sync_status').equals(status)
+          .reverse()
+          .sortBy('created_at');
+        for (const rec of recs) {
+          // Another account's rows wait here for that account (counted in
+          // #mo-other-account), they are not this person's observations.
+          if (userId && isOtherAccount(rec, userId)) continue;
+          // Hydrate the primary photo from the local mediaBlobs store.
+          // Without this, pending rows render with no thumbnail — looks
+          // like the app lost the photo. URL.createObjectURL is cheap;
+          // the URL stays valid until the page navigates away.
+          let primaryPhotoUrl = '';
+          try {
+            const blobs = await db.mediaBlobs.where('observation_id').equals(rec.id).toArray();
+            const photo = blobs.find(b => b.mime_type.startsWith('image/')) ?? blobs[0];
+            if (photo?.blob) primaryPhotoUrl = URL.createObjectURL(photo.blob);
+          } catch { /* mediaBlobs missing — render without thumbnail */ }
+          all.push({
+            id: rec.id,
+            observed_at: rec.created_at,
+            sync_status: status,
+            state_province: null,
+            identifications: rec.data.identification?.scientificName
+              ? { scientific_name: rec.data.identification.scientificName, is_primary: true }
+              : null,
+            media_files: primaryPhotoUrl
+              ? [{ url: primaryPhotoUrl, is_primary: true }]
+              : [],
+          });
         }
-        return all;
-      } catch { return []; }
+      }
+      return all;
     }
 
     if (currentTab === 'draft' || currentTab === 'pending' || currentTab === 'error') {
@@ -542,8 +550,11 @@ const tabs = [
 
     // Top of "All" tab: merge in Dexie unsynced rows so users see their
     // pending/error/draft work alongside successfully synced rows.
-    const local = await fetchDexie(['pending', 'error', 'draft']);
+    let local: Row[] = [];
+    let localErr: unknown = null;
+    try { local = await fetchDexie(['pending', 'error', 'draft']); } catch (err) { localErr = err; }
     if (error) throw new PartialPage(local.slice(0, PAGE_SIZE), error);
+    if (localErr) throw new PartialPage(remote.slice(0, PAGE_SIZE), localErr);
     const merged = [...local, ...remote].sort((a, b) =>
       (b.observed_at ?? '').localeCompare(a.observed_at ?? '')
     );
@@ -554,17 +565,9 @@ const tabs = [
     document.getElementById('mo-empty')?.classList.toggle('hidden', !visible);
   }
 
+  // The shared toast stack (src/lib/toast.ts), so it never covers another toast.
   function showToast(msg: string, kind: 'ok' | 'err' = 'ok') {
-    const el = document.getElementById('mo-toast');
-    if (!el) return;
-    el.textContent = msg;
-    el.className = `fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg ${
-      kind === 'ok'
-        ? 'bg-emerald-700 text-white'
-        : 'bg-red-700 text-white'
-    }`;
-    el.classList.remove('hidden');
-    setTimeout(() => el.classList.add('hidden'), 4_000);
+    showStackedToast({ message: msg, variant: kind === 'ok' ? 'success' : 'error' });
   }
 
   // Self-healing: any error row older than 24h gets surfaced in a banner
@@ -579,7 +582,9 @@ const tabs = [
     try {
       const { getDB } = await import('../lib/db');
       const db = getDB();
-      const all = await db.observations.where('sync_status').anyOf('pending', 'error').toArray();
+      const { isOtherAccount } = await import('../lib/unsynced');
+      const all = (await db.observations.where('sync_status').anyOf('pending', 'error').toArray())
+        .filter(r => !isOtherAccount(r, userId));
       const stale = all.filter(r => Date.now() - new Date(r.updated_at ?? r.created_at ?? Date.now()).getTime() > 24 * 60 * 60 * 1000);
       if (stale.length === 0) {
         banner.classList.add('hidden');
@@ -694,6 +699,62 @@ const tabs = [
     } catch { /* aggregate fetch failures shouldn't break the list */ }
   }
 
+  /** "N observations from another account are waiting on this device." */
+  async function paintOtherAccount(uid: string) {
+    const el = document.getElementById('mo-other-account');
+    if (!el) return;
+    try {
+      const { countOtherAccount } = await import('../lib/unsynced');
+      const n = await countOtherAccount(uid);
+      el.textContent = n === 1
+        ? (root?.dataset.labelOtherAccountOne ?? '')
+        : (root?.dataset.labelOtherAccountOther ?? '').replace('{n}', String(n));
+      el.classList.toggle('hidden', n === 0);
+    } catch (err) {
+      logLoadFailure('other account count', err);
+    }
+  }
+
+  /**
+   * A file the server refused stays only on this device: say so in the
+   * observation's row, with a button that saves it to the device.
+   */
+  async function paintFilesOnlyHere(ids: string[]) {
+    const { refusedFilesFor, fileExtension } = await import('../lib/unsynced');
+    const byObs = await refusedFilesFor(ids);
+    for (const [obsId, files] of byObs) {
+      const li = document.querySelector<HTMLElement>(`#mo-list li[data-obs-id="${CSS.escape(obsId)}"]`);
+      if (!li || li.querySelector('[data-files-only-here]')) continue;
+      const text = files.length === 1
+        ? (root?.dataset.labelFileOnlyOne ?? '')
+        : (root?.dataset.labelFileOnlyOther ?? '').replace('{n}', String(files.length));
+      const box = document.createElement('div');
+      box.dataset.filesOnlyHere = '';
+      box.className = 'px-3 pb-3 flex flex-wrap items-center gap-2 text-xs text-amber-900 dark:text-amber-200';
+      const p = document.createElement('span');
+      p.textContent = text;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'underline font-semibold';
+      btn.textContent = root?.dataset.labelSaveFile ?? '';
+      btn.addEventListener('click', () => {
+        files.forEach((f, i) => {
+          const ext = fileExtension(f.mime_type);
+          const url = URL.createObjectURL(f.blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `rastrum-${obsId.slice(0, 8)}-${i + 1}.${ext}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        });
+      });
+      box.append(p, btn);
+      li.appendChild(box);
+    }
+  }
+
   async function loadMore() {
     if (busy || exhausted) return;
     busy = true;
@@ -733,6 +794,7 @@ const tabs = [
         });
         const syncedIds = page.filter(r => r.sync_status === 'synced').map(r => r.id);
         paintReactionCountsMo(syncedIds).catch(() => { /* silent */ });
+        paintFilesOnlyHere(syncedIds).catch((err) => logLoadFailure('files only on this device', err));
         // Wire freshly-rendered share buttons.
         list.querySelectorAll<HTMLButtonElement>('button.mo-share-btn:not([data-bound])').forEach((btn) => {
           btn.dataset.bound = '1';
@@ -936,6 +998,7 @@ const tabs = [
       return;
     }
     userId = verifiedUser.id;
+    void paintOtherAccount(userId);
     document.getElementById('mo-content')?.classList.remove('hidden');
     wireTabs();
     applyImpactFilterFromUrl();
@@ -953,9 +1016,8 @@ const tabs = [
     const syncNowLabel = document.getElementById('mo-sync-now-label');
     async function refreshSyncNowBtn() {
       if (!syncNowBtn) return;
-      const { getDB } = await import('../lib/db');
-      const db = getDB();
-      const count = await db.observations.where('sync_status').anyOf('pending', 'error').count();
+      const { countWaitingToUpload } = await import('../lib/unsynced');
+      const count = await countWaitingToUpload(userId);
       if (count > 0) {
         syncNowBtn.classList.remove('hidden');
         if (syncNowLabel) syncNowLabel.textContent = lang === 'es' ? `Subir ${count} pendiente${count === 1 ? '' : 's'}` : `Upload ${count} pending`;

@@ -15,11 +15,14 @@
  */
 import { t } from '../i18n/utils';
 
+/** Shared, translated placeholders for the text filters. */
+type Placeholder = 'user' | 'id' | 'taxon' | 'contains';
+
 interface FilterDef {
   key: string;
   kind: 'text' | 'select' | 'date' | 'autocomplete' | 'segmented';
   label: string;
-  placeholder?: string;
+  placeholder?: Placeholder;
   options?: Array<{ value: string; label: string }>;
 }
 
@@ -52,6 +55,12 @@ const labelPrev = (eb?.prev as string) ?? 'Prev';
 const labelNext = (eb?.next as string) ?? 'Next';
 const labelDrill = (eb?.expand as string) ?? 'Expand row';
 const labelAny = (eb?.anyOption as string) ?? '— any —';
+const placeholders: Record<Placeholder, string> = {
+  user: eb?.placeholderUser ?? '',
+  id: eb?.placeholderId ?? '',
+  taxon: eb?.placeholderTaxon ?? '',
+  contains: eb?.placeholderContains ?? '',
+};
 ---
 
 <section class="max-w-6xl space-y-4">
@@ -66,6 +75,9 @@ const labelAny = (eb?.anyOption as string) ?? '— any —';
     {tr.console.not_authorized}
   </div>
 
+  <!-- Outside the shell: a setup that failed before the shell shows still says so. -->
+  <p id={`${prefix}-error`} data-load-error={tr.common.load_error} data-retry={tr.common.retry} class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
+
   <div id={`${prefix}-shell`} class="hidden space-y-4">
     <form id={`${prefix}-filters`} class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end rounded border border-zinc-200 dark:border-zinc-800 p-3 bg-white dark:bg-zinc-950" role="search" onsubmit="return false">
       {filters.map(f => (
@@ -79,21 +91,20 @@ const labelAny = (eb?.anyOption as string) ?? '— any —';
           ) : f.kind === 'date' ? (
             <input id={`${prefix}-f-${f.key}`} type="date" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
           ) : (
-            <input id={`${prefix}-f-${f.key}`} type="search" placeholder={f.placeholder ?? ''} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+            <input id={`${prefix}-f-${f.key}`} type="search" placeholder={f.placeholder ? placeholders[f.placeholder] : ''} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
           )}
         </label>
       ))}
       <div class="sm:col-span-2 lg:col-span-4 flex items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
         <button id={`${prefix}-clear`} type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{labelClear}</button>
         <div class="flex items-center gap-2">
-          <span id={`${prefix}-pagination-summary`} class="text-xs text-zinc-600 dark:text-zinc-400" aria-live="polite"></span>
+          <span id={`${prefix}-pagination-summary`} class="text-xs text-zinc-600 dark:text-zinc-400" aria-live="polite" data-page={eb?.pageOnly} data-none={eb?.noResults} data-range={eb?.range}></span>
           <button id={`${prefix}-prev`} type="button" class="px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelPrev}</button>
           <button id={`${prefix}-next`} type="button" class="px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelNext}</button>
         </div>
       </div>
     </form>
 
-    <p id={`${prefix}-error`} class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
 
     <div id={`${prefix}-skeleton`} class="space-y-2" aria-busy="true" aria-label={labelLoading}>
       <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
@@ -117,7 +128,7 @@ const labelAny = (eb?.anyOption as string) ?? '— any —';
             {hasDrilldown && <th class="px-3 py-2 text-right" aria-label={labelDrill}>·</th>}
           </tr>
         </thead>
-        <tbody id={`${prefix}-tbody`} class="divide-y divide-zinc-100 dark:divide-zinc-800"></tbody>
+        <tbody id={`${prefix}-tbody`} data-label-expand={labelDrill} class="divide-y divide-zinc-100 dark:divide-zinc-800"></tbody>
       </table>
     </div>
   </div>

@@ -1,5 +1,6 @@
 ---
 import { t } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
@@ -53,8 +54,13 @@ const i18nBag = {
   <section>
     <div class="flex items-center justify-between mb-2">
       <h2 class="text-lg font-semibold">{tr.sponsoring.my_requests_section}</h2>
-      <button id="request-btn" type="button" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-sm font-medium">{tr.sponsoring.request_btn}</button>
+      {!isHidden('thirdPartySponsorship') && (
+        <button id="request-btn" type="button" class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-sm font-medium">{tr.sponsoring.request_btn}</button>
+      )}
     </div>
+    {isHidden('thirdPartySponsorship') && (
+      <p id="requests-closed" class="mb-2 text-sm text-zinc-600 dark:text-zinc-300">{tr.hidden_features.donations_closed}</p>
+    )}
     <ul id="my-requests-list" class="space-y-2 text-sm"></ul>
   </section>
 
@@ -95,6 +101,8 @@ const i18nBag = {
 <script>
   import { listSponsorships, getUsage, patchSponsorship, revokeSponsorship } from '../lib/sponsorships';
   import { showToast } from '../lib/toast';
+  import { logLoadFailure } from '../lib/load-error';
+  import { withMemberNames } from '../lib/member-name';
 
   const escHtml = (s: string): string => s
     .replace(/&/g, '&amp;')
@@ -250,8 +258,11 @@ const i18nBag = {
     const ids = Array.from(new Set(requests.map(r => r.target_sponsor_id)));
     let usersMap: Record<string, { username: string; display_name?: string }> = {};
     if (ids.length > 0) {
-      const { data: users } = await supabase.from('users').select('id,username,display_name').in('id', ids);
+      const { data: users, error: usersError } = await supabase.from('users').select('id,username').in('id', ids);
+      // Without names the requests still list, with a short id.
+      if (usersError) logLoadFailure('sponsor usernames', usersError);
       const userRows = (users ?? []) as Array<{ id: string; username: string; display_name?: string }>;
+      await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
       usersMap = Object.fromEntries(userRows.map(u => [u.id, u]));
     }
     const statusLabel: Record<string, string> = {

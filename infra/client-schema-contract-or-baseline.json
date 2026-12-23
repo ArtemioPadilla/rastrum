@@ -1,0 +1,5 @@
+{
+  "src/components/ConsoleObservationsView.astro": 1,
+  "supabase/functions/enrich-taxon/index.ts": 2,
+  "supabase/functions/refresh-conservation-status/index.ts": 1
+}

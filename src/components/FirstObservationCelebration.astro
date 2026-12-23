@@ -1,185 +1,146 @@
 ---
 /**
- * FirstObservationCelebration — confetti + welcome banner on the
- * user's literal first synced observation.
+ * The welcome after a person's first observation, inside the app.
  *
- * Listens for the global DOM event `rastrum:first-observation-synced`
- * (dispatched from ObservationForm on save). On receipt, fires a 3s
- * canvas-confetti burst and shows a banner. Sets
- * `localStorage.rastrum.firstObservationCelebrated = 'true'` so it
- * never repeats.
+ * Mounted once in BaseLayout (never in the console). It shows when this
+ * account's first observation has reached the server: sync.ts records it
+ * in onboarding-state (firstObsWelcomes, per account) and dispatches
+ * `rastrum:first-observation-synced`. If that moment passed while the page
+ * was closed, or the screen was busy (a running identification card, a
+ * field with unsaved text), the next page shows it, within 7 days, once.
  *
- * Vanilla canvas — no `canvas-confetti` dep.
+ * Before showing it asks the server whether that observation is really the
+ * account's first, and reads the facts its two sentences state (see
+ * src/lib/first-observation-welcome.ts). It sits at the top, never over the
+ * mobile bottom bar, below modal layers, and does not move or animate.
  */
-import { t } from '../i18n/utils';
+import { t, routes, getLocalizedPath } from '../i18n/utils';
 
 interface Props {
   lang: 'en' | 'es';
 }
 const { lang } = Astro.props;
 const tr = t(lang);
-const onb = (tr as unknown as { onboarding: Record<string, string> }).onboarding;
+const w = (tr as unknown as { onboarding: { welcome: Record<string, string> } }).onboarding.welcome;
+const observeHref = getLocalizedPath(lang, routes.observe[lang] + '/');
 ---
 
 <div
-  id="first-obs-celebration"
-  class="hidden pointer-events-none fixed inset-0 z-[55]"
-  aria-hidden="true"
-  data-celebrated-key="rastrum.firstObservationCelebrated"
+  id="first-obs-welcome"
+  class="hidden fixed inset-x-0 top-20 z-[45] flex justify-center px-3 pointer-events-none"
+  data-lang={lang}
+  data-id-known={w.id_known}
+  data-id-unknown={w.id_unknown}
+  data-location-hidden={w.location_hidden}
+  data-license-default={w.license_default}
+  data-license-own={w.license_own}
 >
-  <canvas
-    id="first-obs-canvas"
-    class="absolute inset-0 w-full h-full"
-  ></canvas>
-
-  <div
-    id="first-obs-banner"
-    role="status"
-    aria-live="polite"
-    class="pointer-events-auto absolute left-1/2 -translate-x-1/2 top-6 sm:top-10 max-w-[90vw] sm:max-w-md w-fit rounded-xl bg-emerald-700 text-white shadow-2xl px-5 py-4 text-center transition-all duration-300 opacity-0 -translate-y-4"
+  <section
+    role="dialog"
+    aria-modal="false"
+    aria-labelledby="first-obs-welcome-title"
+    class="pointer-events-auto w-full max-w-md rounded-xl border border-emerald-200 dark:border-emerald-800 bg-white dark:bg-zinc-900 shadow-xl px-5 py-4"
   >
-    <p class="text-base font-bold">{onb.first_obs_title}</p>
-    <p class="mt-1 text-sm text-emerald-50/90">{onb.first_obs_body}</p>
-    <button
-      type="button"
-      id="first-obs-close"
-      class="mt-3 inline-flex min-h-[40px] items-center rounded-lg bg-white/20 hover:bg-white/30 px-3 py-1.5 text-sm font-semibold text-white"
-    >
-      {onb.first_obs_close}
-    </button>
-  </div>
+    <h2 id="first-obs-welcome-title" class="text-base font-bold text-zinc-900 dark:text-zinc-100">{w.title}</h2>
+    <ul id="first-obs-welcome-lines" class="mt-2 space-y-1 text-sm text-zinc-700 dark:text-zinc-300"></ul>
+    <div class="mt-4 flex flex-wrap gap-2">
+      <a
+        id="first-obs-welcome-see"
+        href="/share/obs/"
+        class="inline-flex min-h-[40px] items-center rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-sm font-semibold text-white"
+      >{w.see}</a>
+      <a
+        id="first-obs-welcome-another"
+        href={observeHref}
+        class="inline-flex min-h-[40px] items-center rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-semibold text-zinc-800 dark:text-zinc-100 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+      >{w.another}</a>
+      <button
+        id="first-obs-welcome-close"
+        type="button"
+        class="inline-flex min-h-[40px] items-center rounded-lg px-3 py-1.5 text-sm font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+      >{w.close}</button>
+    </div>
+  </section>
 </div>
 
 <script>
-  const root = document.getElementById('first-obs-celebration') as HTMLDivElement | null;
-  const canvas = document.getElementById('first-obs-canvas') as HTMLCanvasElement | null;
-  const banner = document.getElementById('first-obs-banner') as HTMLDivElement | null;
-  const closeBtn = document.getElementById('first-obs-close') as HTMLButtonElement | null;
+  import { getSupabase, getCachedUser } from '../lib/supabase';
+  import { getMyProfile } from '../lib/my-profile';
+  import { firstObsWelcomeFor, markFirstObsWelcomeDone } from '../lib/onboarding-state';
+  import { firstIsRecent, welcomeBlocked, welcomeDue, welcomeLines } from '../lib/first-observation-welcome';
 
-  if (root && canvas && banner) {
-    const CELEBRATED_KEY = root.dataset.celebratedKey ?? 'rastrum.firstObservationCelebrated';
-    const COLORS = ['#10b981', '#059669', '#34d399', '#fbbf24', '#f59e0b', '#3b82f6'];
-    const DURATION_MS = 3000;
-    const PARTICLE_COUNT = 120;
+  const root = document.getElementById('first-obs-welcome');
+  let running = false;
 
-    interface Particle {
-      x: number;
-      y: number;
-      vx: number;
-      vy: number;
-      gravity: number;
-      size: number;
-      color: string;
-      rotation: number;
-      vRotation: number;
-      life: number;
-    }
+  async function maybeWelcome(): Promise<void> {
+    if (!root || running || !root.classList.contains('hidden')) return;
+    running = true;
+    try {
+      const user = await getCachedUser();
+      if (!user) return;
+      const entry = firstObsWelcomeFor(user.id);
+      const due = welcomeDue(entry, new Date());
+      if (due === 'expired') { markFirstObsWelcomeDone(user.id); return; }
+      if (due !== 'show' || !entry) return;
+      if (welcomeBlocked(document, root)) return; // the next page tries again
 
-    function alreadyCelebrated(): boolean {
-      try { return localStorage.getItem(CELEBRATED_KEY) === 'true'; }
-      catch { return false; }
-    }
+      const sb = getSupabase();
+      // The account's first synced observation, by the server: a new device
+      // or a second account on this one must not make an old one "first".
+      const first = await sb.from('observations')
+        .select('id, created_at, license, obscure_level, primary_taxon_id')
+        .eq('observer_id', user.id)
+        .eq('sync_status', 'synced')
+        .order('created_at', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (first.error) return; // unread: try on a later page
+      const row = first.data as { id: string; created_at: string | null; license: string | null; obscure_level: string | null; primary_taxon_id: string | null } | null;
+      if (!row || row.id !== entry.obs || !firstIsRecent(row.created_at, new Date())) { markFirstObsWelcomeDone(user.id); return; }
 
-    function markCelebrated(): void {
-      try { localStorage.setItem(CELEBRATED_KEY, 'true'); } catch { /* ignore */ }
-    }
-
-    function hide(): void {
-      root.classList.add('hidden');
-      banner.classList.add('opacity-0', '-translate-y-4');
-      banner.classList.remove('opacity-100', 'translate-y-0');
-    }
-
-    function showBanner(): void {
-      banner.classList.remove('hidden');
-      requestAnimationFrame(() => {
-        banner.classList.remove('opacity-0', '-translate-y-4');
-        banner.classList.add('opacity-100', 'translate-y-0');
+      const ids = await sb.from('identifications').select('id').eq('observation_id', row.id).limit(1);
+      const profile = row.license === null ? await getMyProfile() : null;
+      const d = root.dataset;
+      const lines = welcomeLines({
+        hasIdentification: ids.error ? (row.primary_taxon_id ? true : null) : (ids.data?.length ?? 0) > 0 || !!row.primary_taxon_id,
+        obscureLevel: row.obscure_level,
+        ownLicense: row.license,
+        defaultLicense: profile?.observer_license ?? null,
+      }, {
+        id_known: d.idKnown ?? '', id_unknown: d.idUnknown ?? '', location_hidden: d.locationHidden ?? '',
+        license_default: d.licenseDefault ?? '', license_own: d.licenseOwn ?? '',
       });
-    }
+      if (welcomeBlocked(document, root)) return;
 
-    function fireConfetti(): void {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const dpr = window.devicePixelRatio || 1;
-      const width = window.innerWidth;
-      const height = window.innerHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.scale(dpr, dpr);
-
-      const particles: Particle[] = [];
-      const originX = width / 2;
-      const originY = height / 3;
-
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const speed = 4 + Math.random() * 8;
-        particles.push({
-          x: originX,
-          y: originY,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 4,
-          gravity: 0.18,
-          size: 5 + Math.random() * 5,
-          color: COLORS[Math.floor(Math.random() * COLORS.length)],
-          rotation: Math.random() * Math.PI,
-          vRotation: (Math.random() - 0.5) * 0.3,
-          life: 1,
-        });
-      }
-
-      const startTime = performance.now();
-      let raf = 0;
-
-      function step(now: number): void {
-        const elapsed = now - startTime;
-        const remaining = Math.max(0, 1 - elapsed / DURATION_MS);
-        if (!ctx) return;
-        ctx.clearRect(0, 0, width, height);
-        for (const p of particles) {
-          p.vy += p.gravity;
-          p.x += p.vx;
-          p.y += p.vy;
-          p.rotation += p.vRotation;
-          p.life = remaining;
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rotation);
-          ctx.globalAlpha = Math.max(0, p.life);
-          ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.4);
-          ctx.restore();
-        }
-        if (elapsed < DURATION_MS) {
-          raf = requestAnimationFrame(step);
-        } else {
-          ctx.clearRect(0, 0, width, height);
-          cancelAnimationFrame(raf);
-        }
-      }
-
-      raf = requestAnimationFrame(step);
-    }
-
-    function celebrate(): void {
-      if (alreadyCelebrated()) return;
-      markCelebrated();
+      const list = document.getElementById('first-obs-welcome-lines');
+      if (list) list.replaceChildren(...lines.map((text) => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        return li;
+      }));
+      const see = document.getElementById('first-obs-welcome-see') as HTMLAnchorElement | null;
+      // The one address every link uses; the page picks the reader's language.
+      if (see) see.href = `/share/obs/?id=${encodeURIComponent(row.id)}`;
       root.classList.remove('hidden');
-      showBanner();
-      fireConfetti();
-      window.setTimeout(() => {
-        banner.classList.add('opacity-0', '-translate-y-4');
-        window.setTimeout(hide, 400);
-      }, 5000);
+      // Shown once: a reload or another tab does not bring it back.
+      markFirstObsWelcomeDone(user.id);
+    } catch {
+      /* the welcome is optional: any failure leaves the page as it was */
+    } finally {
+      running = false;
     }
+  }
 
-    closeBtn?.addEventListener('click', hide);
+  function close(): void {
+    root?.classList.add('hidden');
+  }
 
-    document.addEventListener('rastrum:first-observation-synced', () => {
-      celebrate();
+  if (root) {
+    document.getElementById('first-obs-welcome-close')?.addEventListener('click', close);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !root.classList.contains('hidden')) close();
     });
+    window.addEventListener('rastrum:first-observation-synced', () => { void maybeWelcome(); });
+    void maybeWelcome();
   }
 </script>

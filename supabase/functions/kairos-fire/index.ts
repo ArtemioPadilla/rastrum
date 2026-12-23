@@ -7,7 +7,14 @@
  * kairos subscription, picks the best trigger and sends one Web Push.
  *
  * Triggers (in priority order for 1/day cap):
- *   after_rain   — ≥ 5 mm in last 12 h at user's last-obs geohash5
+ *   after_rain   — ≥ 5 mm in last 12 h in the coarse cell of the user's last
+ *                  observation (Open-Meteo, cached in weather_snapshots for
+ *                  1 h; _shared/weather.ts). Only cells of after_rain
+ *                  subscribers who can still be prompted today are asked,
+ *                  at most MAX_RAIN_CELLS_PER_RUN per run. A cell Open-Meteo
+ *                  does not answer, after one retry, is unknown, not dry:
+ *                  nothing is cached, no rain prompt goes out, and the run
+ *                  answers 502.
  *   golden_hour  — now() ∈ [sunset - 30 min, sunset - 15 min]
  *   lunar_event  — full moon / new moon / eclipse today in user's timezone
  *
@@ -31,36 +38,11 @@ import { requireCronSecret } from '../_shared/cron-auth.ts';
 import { computeSunset, inGoldenHourPromptWindow, tzLocalDate } from '../_shared/sun.ts';
 import { importVapidPrivateKey, sendPushNoPayload, sendPushWithPayload } from '../_shared/web-push.ts';
 import { isLunarEventToday } from '../_shared/moon.ts';
-import { getRecentRainfallMm } from '../_shared/weather.ts';
+import { rainCellKey, rainfallForCells } from '../_shared/weather.ts';
+import { readPoint, type LngLat } from '../_shared/geo.ts';
 import { recordFunctionError, withErrorReporting } from '../_shared/error-reporter.ts';
-import { countVerdict, newConsentCounts, pushVerdict, type ConsentRow } from '../_shared/push-consent.ts';
-
-// Ngeohash-compatible 5-char encode (pure, no deps).
-function encodeGeohash5(lat: number, lng: number): string {
-  const BASE32 = '0123456789bcdefghjkmnpqrstuvwxyz';
-  let minLat = -90, maxLat = 90, minLng = -180, maxLng = 180;
-  let result = '';
-  let bits = 0, numBits = 0, isEven = true;
-  while (result.length < 5) {
-    if (isEven) {
-      const mid = (minLng + maxLng) / 2;
-      if (lng >= mid) { bits = (bits << 1) | 1; minLng = mid; }
-      else             { bits = (bits << 1);     maxLng = mid; }
-    } else {
-      const mid = (minLat + maxLat) / 2;
-      if (lat >= mid) { bits = (bits << 1) | 1; minLat = mid; }
-      else            { bits = (bits << 1);     maxLat = mid; }
-    }
-    isEven = !isEven;
-    numBits++;
-    if (numBits === 5) {
-      result += BASE32[bits];
-      bits = 0;
-      numBits = 0;
-    }
-  }
-  return result;
-}
+import { buildDay3Nudge, day3SignupWindow, pickAfterRain, sentToday } from './picks.ts';
+import { countVerdict, newConsentCounts, pushVerdict, triggerAllowed, type ConsentRow } from '../_shared/push-consent.ts';
 
 interface KairosRow {
   user_id: string;
@@ -92,30 +74,15 @@ interface PushSub {
   tz: string;
 }
 
-interface ObsRow {
+interface LastPointRow {
   observer_id: string;
-  location: { coordinates?: [number, number] } | null;
-  observed_at: string;
+  /** EWKB hex, as PostgREST returns a geography (read with readPoint) */
+  location: unknown;
 }
 
 const FALLBACK_LAT = 19.4326;
 const FALLBACK_LNG = -99.1332;
 const FALLBACK_TZ  = 'America/Mexico_City';
-const AFTER_RAIN_THRESHOLD_MM = 5;
-
-// ── Day-3 nudge push payloads ────────────────────────────────────────
-function buildDay3Nudge(lang: 'en' | 'es', weatherContext?: string | null): { title: string; body: string } {
-  const weatherLine = weatherContext ? `\n${weatherContext}` : '';
-  return lang === 'es'
-    ? {
-        title: '¡Sal a explorar! 🌿',
-        body: `Ya llevas 3 días en Rastrum y aún no has registrado tu primera observación.${weatherLine} ¿Qué hay afuera hoy?`,
-      }
-    : {
-        title: 'Go explore! 🌿',
-        body: `You've been on Rastrum for 3 days but haven't logged your first observation yet.${weatherLine} What's out there today?`,
-      };
-}
 
 // ── Golden-hour pick ─────────────────────────────────────────────────
 
@@ -137,31 +104,6 @@ function pickGoldenHour(params: {
   return true;
 }
 
-// ── After-rain pick ──────────────────────────────────────────────────
-
-async function pickAfterRain(params: {
-  db: ReturnType<typeof createClient>;
-  lat: number;
-  lng: number;
-  tz: string;
-  lastSentAt: string | null;
-  now: Date;
-}): Promise<boolean> {
-  const { db, lat, lng, tz, lastSentAt, now } = params;
-
-  // 1/day cap shared with golden_hour — if already sent today, skip.
-  if (lastSentAt) {
-    const sentDate = tzLocalDate(tz, new Date(lastSentAt));
-    if (sentDate === tzLocalDate(tz, now)) return false;
-  }
-
-  const geohash5 = encodeGeohash5(lat, lng);
-  const since = new Date(now.getTime() - 12 * 60 * 60 * 1_000);
-  const rainfall = await getRecentRainfallMm(db, geohash5, since);
-  if (rainfall === null) return false;
-  return rainfall >= AFTER_RAIN_THRESHOLD_MM;
-}
-
 // ── Lunar event pick ─────────────────────────────────────────────────
 
 function pickLunarEvent(params: {
@@ -175,7 +117,7 @@ function pickLunarEvent(params: {
 
 export async function handler(
   req: Request,
-  deps: { send?: PayloadSender; now?: () => Date } = {},
+  deps: { send?: PayloadSender; now?: () => Date; weatherFetch?: typeof fetch; maxCells?: number; retryDelayMs?: number } = {},
 ): Promise<Response> {
   const sendWithPayload = deps.send ?? sendPushWithPayload;
   const denied = requireCronSecret(req);
@@ -188,9 +130,11 @@ export async function handler(
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:owner@rastrum.org';
 
   if (!url || !role) return new Response('Function not configured', { status: 500 });
+  // 503, not 200: a run that cannot send anything must show up in the ops
+  // heartbeat (it alerts on non-2xx) instead of looking like "0 to send".
   if (!vapidPub || !vapidPriv) {
     return new Response(JSON.stringify({ error: 'vapid_unconfigured', sent: 0 }), {
-      status: 200, headers: { 'content-type': 'application/json' },
+      status: 503, headers: { 'content-type': 'application/json' },
     });
   }
 
@@ -202,17 +146,23 @@ export async function handler(
   let day3Sent = 0;
   let day3Candidates = 0;
   let day3RecordErrors = 0;
+  // Reads that failed (the run did less than it says) and writes of the
+  // per-user cap that failed (the next run could send again): both make the
+  // run answer 500, so the ops heartbeat sees it.
+  let readErrors = 0;
+  let capWriteErrors = 0;
+  let cleanupErrors = 0;
   {
-    const since4d = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1_000).toISOString();
-    const since3d = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1_000).toISOString();
+    const day3 = day3SignupWindow(now);
 
-    const { data: day3Users } = await db
+    const { data: day3Users, error: day3UsersErr } = await db
       .from('users')
       .select('id, created_at, observation_count, notification_prefs, timezone')
-      .gte('created_at', since4d)
-      .lte('created_at', since3d)
+      .gte('created_at', day3.from)
+      .lte('created_at', day3.to)
       .eq('observation_count', 0)
       .returns<Day3NudgeUser[]>();
+    if (day3UsersErr) readErrors++;
 
     if (day3Users?.length) {
       const day3UserIds = day3Users.map(u => u.id);
@@ -230,11 +180,12 @@ export async function handler(
       const sentBefore = new Set<string>((alreadySent ?? []).map((row) => row.user_id));
       if (alreadySentErr) day3RecordErrors++;
 
-      const { data: day3Pushes } = await db
+      const { data: day3Pushes, error: day3PushesErr } = await db
         .from('push_subscriptions')
         .select('id, user_id, endpoint, p256dh, auth, tz')
         .in('user_id', day3UserIds)
         .returns<PushSub[]>();
+      if (day3PushesErr) readErrors++;
 
       const day3PushesByUser = new Map<string, PushSub[]>();
       for (const p of day3Pushes ?? []) {
@@ -282,11 +233,12 @@ export async function handler(
           try {
             const r = await sendWithPayload(
               p.endpoint, privateKey, vapidPub, vapidSubject,
-              p.p256dh, p.auth, { title: payload.title, body: payload.body },
+              p.p256dh, p.auth, payload,
             );
             if (r.ok) day3Sent++;
             else if (r.status === 404 || r.status === 410) {
-              await db.from('push_subscriptions').delete().eq('id', p.id);
+              const { error: goneErr } = await db.from('push_subscriptions').delete().eq('id', p.id);
+              if (goneErr) cleanupErrors++;
             }
           } catch { /* best effort */ }
         }
@@ -300,6 +252,15 @@ export async function handler(
     }
     if (day3RecordErrors > 0) {
       await recordFunctionError('kairos-fire', 'day3_record_failed', { severity: 'error', context: { count: day3RecordErrors } });
+    }
+    if (readErrors > 0) {
+      await recordFunctionError('kairos-fire', 'read_failed', { severity: 'error', context: { count: readErrors } });
+    }
+    if (capWriteErrors > 0) {
+      await recordFunctionError('kairos-fire', 'last_sent_write_failed', { severity: 'error', context: { count: capWriteErrors } });
+    }
+    if (cleanupErrors > 0) {
+      await recordFunctionError('kairos-fire', 'stale_push_delete_failed', { severity: 'warn', context: { count: cleanupErrors } });
     }
   }
 
@@ -317,7 +278,8 @@ export async function handler(
   }
   if (!subs?.length) {
     await reportUnknown();
-    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
+    return new Response(JSON.stringify({ sent: 0, candidates: 0, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, read_errors: readErrors, ...consent }), {
+      status: readErrors > 0 ? 500 : 200,
       headers: { 'content-type': 'application/json' },
     });
   }
@@ -326,18 +288,20 @@ export async function handler(
 
   // Preferences for the consent check. A failed read leaves rows missing,
   // which pushVerdict treats as unknown: no push.
-  const { data: consentRows } = await db
+  const { data: consentRows, error: consentErr } = await db
     .from('users')
     .select('id, notification_prefs, timezone')
     .in('id', userIds)
     .returns<Array<{ id: string } & ConsentRow>>();
+  if (consentErr) readErrors++;
   const consentByUser = new Map<string, ConsentRow>((consentRows ?? []).map(u => [u.id, u]));
 
-  const { data: pushes } = await db
+  const { data: pushes, error: pushesErr } = await db
     .from('push_subscriptions')
     .select('id, user_id, endpoint, p256dh, auth, tz')
     .in('user_id', userIds)
     .returns<PushSub[]>();
+  if (pushesErr) readErrors++;
   const pushesByUser = new Map<string, PushSub[]>();
   (pushes ?? []).forEach(p => {
     const list = pushesByUser.get(p.user_id) ?? [];
@@ -345,20 +309,50 @@ export async function handler(
     pushesByUser.set(p.user_id, list);
   });
 
-  const { data: lastObs } = await db
-    .from('observations')
-    .select('observer_id, location, observed_at')
-    .in('observer_id', userIds)
-    .not('location', 'is', null)
-    .order('observed_at', { ascending: false })
-    .limit(500)
-    .returns<ObsRow[]>();
-  const lastObsByUser = new Map<string, ObsRow>();
-  (lastObs ?? []).forEach(o => {
-    if (!lastObsByUser.has(o.observer_id)) lastObsByUser.set(o.observer_id, o);
-  });
+  // One latest located observation per subscriber, however many there are.
+  const { data: lastPoints, error: lastPointsErr } = await db
+    .rpc('kairos_last_points', { p_user_ids: userIds })
+    .returns<LastPointRow[]>();
+  const lastPointByUser = new Map<string, LngLat>();
+  for (const row of lastPoints ?? []) {
+    const p = readPoint(row.location);
+    if (p) lastPointByUser.set(row.observer_id, p);
+  }
 
   const privateKey = await importVapidPrivateKey(vapidPriv, vapidPub);
+
+  const lastSentByUser = new Map<string, string | null>();
+  // The latest send across a user's kinds: the 1/day cap is shared.
+  for (const sub of subs) {
+    const prev = lastSentByUser.get(sub.user_id) ?? null;
+    lastSentByUser.set(sub.user_id, sub.last_sent_at && (!prev || sub.last_sent_at > prev) ? sub.last_sent_at : prev);
+  }
+  const cellOf = (userId: string): string | null => {
+    const p = lastPointByUser.get(userId);
+    return p ? rainCellKey(p) : null;
+  };
+  // Rain is asked only for cells where an answer could produce a prompt today.
+  // Nor for people who turned the after-rain push off: their toggle is read
+  // here once and handed to pushVerdict below.
+  const rainCandidates = subs.filter((sub) => {
+    if (sub.kind !== 'after_rain') return false;
+    const userPushes = pushesByUser.get(sub.user_id);
+    if (!userPushes?.length || !cellOf(sub.user_id)) return false;
+    return !sentToday(userPushes[0].tz || FALLBACK_TZ, lastSentByUser.get(sub.user_id) ?? null, now);
+  });
+  // 10 reads at a time: one per candidate, not one round trip after another.
+  const afterRainAllowed = new Map<string, boolean | null>();
+  for (let i = 0; i < rainCandidates.length; i += 10) {
+    const chunk = rainCandidates.slice(i, i + 10);
+    const answers = await Promise.all(chunk.map((s) => triggerAllowed(db, s.user_id, KAIROS_TRIGGER.after_rain)));
+    chunk.forEach((s, j) => afterRainAllowed.set(s.user_id, answers[j]));
+  }
+  const rainCells = new Set<string>();
+  for (const sub of rainCandidates) {
+    if (afterRainAllowed.get(sub.user_id) === false) { consent.pref_off++; continue; }
+    rainCells.add(cellOf(sub.user_id)!);
+  }
+  const rain = await rainfallForCells(db, [...rainCells], now, { fetchImpl: deps.weatherFetch, maxCells: deps.maxCells, retryDelayMs: deps.retryDelayMs });
 
   // Group by user_id: after_rain has priority over golden_hour in 1/day cap.
   const subsByUser = new Map<string, KairosRow[]>();
@@ -368,35 +362,34 @@ export async function handler(
     subsByUser.set(sub.user_id, list);
   }
 
-  let sent = 0, candidates = 0, errored = 0;
+  let sent = 0, candidates = 0, errored = 0, rainUnknown = 0;
 
   for (const [userId, userSubs] of subsByUser) {
     const userPushes = pushesByUser.get(userId);
     if (!userPushes?.length) continue;
 
-    const obs = lastObsByUser.get(userId);
-    const coords = obs?.location?.coordinates;
-    const lat = coords ? coords[1] : FALLBACK_LAT;
-    const lng = coords ? coords[0] : FALLBACK_LNG;
+    const point = lastPointByUser.get(userId);
+    const lat = point ? point.lat : FALLBACK_LAT;
+    const lng = point ? point.lng : FALLBACK_LNG;
     const tz = userPushes[0].tz || FALLBACK_TZ;
 
-    // Find last_sent_at across all kinds (shared 1/day cap).
-    const lastSentAt = userSubs.reduce<string | null>((best, s) => {
-      if (!s.last_sent_at) return best;
-      if (!best) return s.last_sent_at;
-      return s.last_sent_at > best ? s.last_sent_at : best;
-    }, null);
+    const lastSentAt = lastSentByUser.get(userId) ?? null;
 
     // After_rain takes priority over golden_hour.
-    const afterRainSub = userSubs.find(s => s.kind === 'after_rain');
+    const afterRainSub = afterRainAllowed.get(userId) === false ? undefined : userSubs.find(s => s.kind === 'after_rain');
     const lunarSub = userSubs.find(s => s.kind === 'lunar_event');
     const goldenHourSub = userSubs.find(s => s.kind === 'golden_hour');
 
+    // Rain that could not be read is counted and reported, never cached as
+    // dry; the lower kinds still go ahead (golden hour has one run a day).
+    if (afterRainSub && pickAfterRain({ cell: cellOf(userId), rain, tz, lastSentAt, now }) === 'unknown') {
+      rainUnknown++;
+    }
     // Highest-priority kind whose conditions hold AND whose toggle is on: a
     // kind turned off in Profile → Notifications falls through to the next.
     // Quiet hours and an unreadable preference stop the user's push.
     const order: Array<[string, KairosRow | undefined, () => Promise<boolean> | boolean]> = [
-      ['after_rain', afterRainSub, () => pickAfterRain({ db, lat, lng, tz, lastSentAt, now })],
+      ['after_rain', afterRainSub, () => pickAfterRain({ cell: cellOf(userId), rain, tz, lastSentAt, now }) === true],
       ['lunar_event', lunarSub, () => pickLunarEvent({ tz, lastSentAt, now }) !== null],
       ['golden_hour', goldenHourSub, () => pickGoldenHour({ lat, lng, tz, lastSentAt, now })],
     ];
@@ -406,7 +399,8 @@ export async function handler(
       if (!sub || !(await pick())) continue;
       due = true;
       // The raw device tz: pushVerdict falls back to users.timezone itself.
-      const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[kind], consentByUser.get(userId), userPushes[0].tz, now);
+      const verdict = await pushVerdict(db, userId, KAIROS_TRIGGER[kind], consentByUser.get(userId), userPushes[0].tz, now,
+        kind === 'after_rain' ? afterRainAllowed.get(userId) : undefined);
       if (verdict === 'send') { firedKind = kind; break; }
       countVerdict(consent, verdict);
       if (verdict !== 'off') break;
@@ -437,7 +431,8 @@ export async function handler(
         );
         if (r.ok) { sent++; anySuccess = true; }
         else if (r.status === 404 || r.status === 410) {
-          await db.from('push_subscriptions').delete().eq('id', p.id);
+          const { error: goneErr } = await db.from('push_subscriptions').delete().eq('id', p.id);
+          if (goneErr) cleanupErrors++;
         } else { errored++; }
       } catch { errored++; }
     }
@@ -446,17 +441,38 @@ export async function handler(
       const iso = now.toISOString();
       // Update last_sent_at on all opted-in kinds for this user (shared cap).
       for (const s of userSubs) {
-        await db.from('kairos_subscriptions')
+        const { error: capErr } = await db.from('kairos_subscriptions')
           .update({ last_sent_at: iso, updated_at: iso })
           .eq('user_id', userId)
           .eq('kind', s.kind);
+        if (capErr) capWriteErrors++;
       }
     }
   }
 
   await reportUnknown();
+  if (rain.failed > 0) {
+    await recordFunctionError('kairos-fire', 'weather_fetch_failed', { severity: 'error', context: { cells: rain.failed } });
+  }
+  if (rain.capped > 0) {
+    await recordFunctionError('kairos-fire', 'rain_cells_capped', { severity: 'warn', context: { cells: rain.capped } });
+  }
+  if (lastPointsErr) {
+    await recordFunctionError('kairos-fire', 'last_points_failed', { severity: 'error', context: { users: userIds.length } });
+  }
+  if (rain.cacheErrors > 0) {
+    await recordFunctionError('kairos-fire', 'weather_cache_failed', { severity: 'warn', context: { count: rain.cacheErrors } });
+  }
 
-  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, ...consent }), {
+  const weather = {
+    rain_cells: rainCells.size, rain_cached: rain.cached, rain_fetched: rain.fetched,
+    rain_failed: rain.failed, rain_capped: rain.capped, rain_unknown: rainUnknown,
+    weather_cache_errors: rain.cacheErrors,
+  };
+  // 502 when Open-Meteo failed: the ops heartbeat alerts on non-2xx, and a
+  // failed read must not pass for a dry day.
+  return new Response(JSON.stringify({ sent, candidates, errored, total: subs.length, day3_sent: day3Sent, day3_candidates: day3Candidates, day3_record_errors: day3RecordErrors, read_errors: readErrors, last_sent_write_errors: capWriteErrors, ...weather, ...consent }), {
+    status: rain.failed > 0 ? 502 : readErrors > 0 || capWriteErrors > 0 ? 500 : 200,
     headers: { 'content-type': 'application/json' },
   });
 }

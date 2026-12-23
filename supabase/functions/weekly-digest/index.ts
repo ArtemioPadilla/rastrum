@@ -75,25 +75,13 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
   const denied = requireCronSecret(req);
   if (denied) return denied;
 
-  // Every digest must carry a working unsubscribe link: without the secret,
-  // send nothing (before any query). 200, not an error: the hourly cron
-  // would otherwise raise an ops alert every hour while the digest is off
-  // on purpose.
-  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
-  if (!unsubscribeSecret) {
-    return new Response(JSON.stringify({ sent: 0, disabled: 'unsubscribe_secret_missing' }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-
   const url = Deno.env.get('SUPABASE_URL');
   const role = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !role) {
     return new Response(JSON.stringify({ error: 'Function not configured' }), { status: 500 });
   }
 
-  const db = createClient(url, role);
+  const db = createClient(url, role, { auth: { persistSession: false, autoRefreshToken: false } });
 
   // Off until the owner turns it on (Console → Feature flags → weeklyDigest).
   // Checked before any recipient query or send.
@@ -104,6 +92,23 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
     return new Response(JSON.stringify({ error: 'flag_read_failed' }), { status: 500 });
   }
   if ((flag as { value?: boolean } | null)?.value !== true) return ok({ sent: 0, disabled: 'flag_off' });
+
+  // On, but unable to send: every digest must carry a working unsubscribe
+  // link, and without the Resend key every send is skipped. Send nothing,
+  // before any recipient query, and answer 503 so the ops heartbeat (which
+  // alerts on non-2xx) sees it. Off by the flag stays 200 above: the hourly
+  // cron must not alert while the digest is off on purpose.
+  const unsubscribeSecret = Deno.env.get('UNSUBSCRIBE_SECRET') ?? '';
+  const missing = [
+    ...(unsubscribeSecret ? [] : ['UNSUBSCRIBE_SECRET']),
+    ...(Deno.env.get('RESEND_API_KEY') ? [] : ['RESEND_API_KEY']),
+  ];
+  if (missing.length > 0) {
+    return new Response(JSON.stringify({ sent: 0, error: 'not_configured', missing }), {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
 
   // Recipients: email on, the digest toggle in notification settings on,
   // inactive for 7 days (digest_recipients). Due now: Monday 14:00 their
@@ -182,10 +187,11 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
       // ── A common species they have not recorded yet ─────────────────────
       let missing_species: DigestData['missing_species'] = [];
       if (topIds.length > 0) {
-        const { data: mine } = await db
+        const { data: mine, error: mineErr } = await db
           .from('observations').select('primary_taxon_id').eq('observer_id', u.id).in('primary_taxon_id', topIds);
         const seen = new Set(((mine ?? []) as Array<{ primary_taxon_id: string }>).map((r) => r.primary_taxon_id));
-        const pick = topIds.find((id) => !seen.has(id) && taxonNames.has(id));
+        // Unknown records would suggest a species they already have: suggest none.
+        const pick = mineErr ? undefined : topIds.find((id) => !seen.has(id) && taxonNames.has(id));
         if (pick) {
           const t = taxonNames.get(pick)!;
           missing_species = [{
@@ -252,8 +258,10 @@ export async function runDigest(req: Request, now: Date): Promise<Response> {
         // certainly was not sent. After a network error or a 5xx it may have
         // gone out: keep the claim, a missed digest beats a duplicate.
         if (certainlyNotSent(result)) {
-          await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
+          const { error: releaseErr } = await db.from('users').update({ last_digest_sent_at: u.last_digest_sent_at })
             .eq('id', u.id).eq('last_digest_sent_at', claimAt);
+          // Kept claim: this person misses this week's digest. Counted, not hidden.
+          if (releaseErr) failureCodes.claim_release_failed = (failureCodes.claim_release_failed ?? 0) + 1;
         }
         if (!result.skipped) {
           failed++;

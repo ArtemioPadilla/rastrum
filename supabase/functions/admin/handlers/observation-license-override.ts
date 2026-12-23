@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { ActionHandler } from './role-grant.ts';
+import { assertBeforeRead, afterSnapshot } from '../_shared/snapshot.ts';
 
 const Payload = z.object({
   observation_id: z.string().uuid(),
@@ -12,11 +13,12 @@ export const observationLicenseOverrideHandler: ActionHandler<Payload> = {
   requiredRole: 'admin',
   payloadSchema: Payload,
   async execute(admin, payload, _actor, _reason) {
-    const { data: before } = await admin
+    const { data: before, error: beforeErr } = await admin
       .from('observations')
       .select('id, license')
       .eq('id', payload.observation_id)
       .single();
+    assertBeforeRead('observation.license_override', beforeErr);
 
     const { error } = await admin
       .from('observations')
@@ -24,11 +26,12 @@ export const observationLicenseOverrideHandler: ActionHandler<Payload> = {
       .eq('id', payload.observation_id);
     if (error) throw new Error(`observation.license_override: ${error.message}`);
 
-    const { data: after } = await admin
+    const { data: afterRow, error: afterErr } = await admin
       .from('observations')
       .select('id, license')
       .eq('id', payload.observation_id)
       .single();
+    const after = afterSnapshot(afterRow, afterErr);
 
     return {
       before,
