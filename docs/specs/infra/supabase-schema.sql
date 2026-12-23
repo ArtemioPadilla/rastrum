@@ -655,7 +655,8 @@ AS $$
      AND NOT (v.answerable AND EXISTS (
        SELECT 1 FROM public.follows f
         WHERE f.follower_id = v.id AND f.followee_id = u.id AND f.status = 'accepted')
-       -- A block either way ends it (blocking keeps the follow row).
+       -- A block either way ends it (a new block also deletes the follow;
+       -- this covers blocks made before that).
        AND NOT EXISTS (
        SELECT 1 FROM public.blocks b
         WHERE (b.blocker_id = u.id AND b.blocked_id = v.id)
@@ -4018,6 +4019,16 @@ BEGIN
     RETURN NEW;
   END IF;
 
+  -- No new follow while a block stands either way (a block ends the follow;
+  -- a person removed that way cannot come straight back).
+  IF TG_OP = 'INSERT' AND EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = NEW.follower_id AND b.blocked_id = NEW.followee_id)
+           OR (b.blocker_id = NEW.followee_id AND b.blocked_id = NEW.follower_id)) THEN
+    RAISE EXCEPTION 'follows: blocked'
+      USING ERRCODE = '42501';
+  END IF;
+
   IF TG_OP = 'UPDATE' AND (NEW.follower_id IS DISTINCT FROM OLD.follower_id
                            OR NEW.followee_id IS DISTINCT FROM OLD.followee_id) THEN
     RAISE EXCEPTION 'follows: an edge cannot be moved to other users'
@@ -4172,6 +4183,31 @@ CREATE POLICY blocks_owner_write ON public.blocks FOR INSERT
 DROP POLICY IF EXISTS blocks_owner_delete ON public.blocks;
 CREATE POLICY blocks_owner_delete ON public.blocks FOR DELETE
   USING (blocker_id = auth.uid());
+
+-- A block ends the follow both ways, so unblocking brings no one back
+-- (a private profile's followers are removed by blocking them), and
+-- follows_approval_guard refuses a new follow while the block stands. The
+-- follower counters follow the delete. Follows kept by blocks made before
+-- this trigger are left as they are: the private-profile rule closes on
+-- any block while it stands.
+CREATE OR REPLACE FUNCTION public.blocks_end_follows()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  DELETE FROM public.follows
+   WHERE (follower_id = NEW.blocker_id AND followee_id = NEW.blocked_id)
+      OR (follower_id = NEW.blocked_id AND followee_id = NEW.blocker_id);
+  RETURN NULL;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.blocks_end_follows() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS blocks_end_follows_trigger ON public.blocks;
+CREATE TRIGGER blocks_end_follows_trigger
+  AFTER INSERT ON public.blocks
+  FOR EACH ROW EXECUTE FUNCTION public.blocks_end_follows();
 
 -- 7) observation_reactions
 CREATE TABLE IF NOT EXISTS public.observation_reactions (
@@ -13585,7 +13621,8 @@ AS $$
      AND f.status = 'accepted'
      AND public.can_see_facet(f.followee_id, 'observations', p_uid)
      AND public.can_see_facet(f.followee_id, 'activity_feed', p_uid)
-     -- A block either way hides them (blocking keeps the follow row).
+     -- A block either way hides them (blocks made before blocks deleted
+     -- follows may still have one).
      AND NOT EXISTS (
        SELECT 1 FROM public.blocks b
         WHERE (b.blocker_id = f.followee_id AND b.blocked_id = p_uid)

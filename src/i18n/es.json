@@ -1784,7 +1784,7 @@
     },
     "cards": {
       "more_actions": "Más acciones",
-      "block_user_confirm": "¿Bloquear a @{{handle}}? Desaparecerá de tus feeds y no verán sus reacciones mutuas. Puedes deshacerlo en Ajustes → Privacidad.",
+      "block_user_confirm": "¿Bloquear a @{{handle}}? Desaparecerá de tus feeds y no verán sus reacciones mutuas. Cualquier seguimiento entre ustedes termina, y desbloquear no lo restaura. Puedes desbloquear en Ajustes → Privacidad.",
       "block_user_confirm_title": "¿Bloquear a este usuario?",
       "block_user_success": "Usuario bloqueado.",
       "block_user_error": "No se pudo bloquear. Intenta de nuevo.",

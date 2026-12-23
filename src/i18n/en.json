@@ -1784,7 +1784,7 @@
     },
     "cards": {
       "more_actions": "More actions",
-      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. You can undo this in Settings → Privacy.",
+      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. Any follow between you ends, and unblocking does not restore it. You can unblock in Settings → Privacy.",
       "block_user_confirm_title": "Block this user?",
       "block_user_success": "User blocked.",
       "block_user_error": "Could not block. Try again.",

@@ -5841,10 +5841,11 @@ BEGIN
   INSERT INTO public.follows (follower_id, followee_id, status) VALUES
     (f, p, 'accepted'), (q, p, 'pending'), (p, u, 'accepted')
   ON CONFLICT DO NOTHING;
-  -- C was P's collaborator until P blocked them (the follow row stays).
+  -- C was P's collaborator until P blocked them. The block was made before
+  -- blocks deleted follows, so the row is still there: the rule closes it.
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (p, c);
   INSERT INTO public.follows (follower_id, followee_id, status, tier) VALUES (c, p, 'accepted', 'collaborator')
   ON CONFLICT DO NOTHING;
-  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (p, c);
   -- A ranking leaves private profiles out.
   INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES
     ('a7000000-0000-0000-0000-0000000000f1', 'Testus rankus', 'Plantae')
@@ -6122,9 +6123,31 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- Blocking an accepted follower closes the profile to them (the follow row stays).
+-- Blocking an accepted follower removes them: the follow is deleted both
+-- ways, so unblocking does not bring them back.
 INSERT INTO public.blocks (blocker_id, blocked_id)
 VALUES ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2');
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a2'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a block left the blocked person''s follow';
+  END IF;
+END $$;
+-- And the other way: P blocks U, whom P follows; P's own follow ends too.
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a7');
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a block left the blocker''s follow';
+  END IF;
+END $$;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a7000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a7000000-0000-0000-0000-0000000000a7';
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
 SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
@@ -6136,10 +6159,27 @@ BEGIN
   IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a2') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a blocked follower still opens the profile';
   END IF;
+  BEGIN
+    INSERT INTO public.follows (follower_id, followee_id, status)
+    VALUES ('a7000000-0000-0000-0000-0000000000a2', 'a7000000-0000-0000-0000-0000000000a1', 'pending');
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked person followed again while the block stands';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
 END $$;
 RESET ROLE;
+-- Unblocked: still no follow, still closed.
 DELETE FROM public.blocks
  WHERE blocker_id = 'a7000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a7000000-0000-0000-0000-0000000000a2';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: unblocking brought a removed follower back';
+  END IF;
+END $$;
+RESET ROLE;
 
 -- A collaborator the private owner blocked reads nothing of theirs.
 SET LOCAL ROLE authenticated;
@@ -6200,8 +6240,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: the owner cannot read their own observation';
   END IF;
-  IF (SELECT count(*) FROM public.follows WHERE followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 3 THEN
-    RAISE EXCEPTION 'FAIL [private-profile]: the owner does not see their followers and the request';
+  -- F was removed by the block; C's edge (blocked earlier) and Q's request remain.
+  IF (SELECT count(*) FROM public.follows WHERE followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 2 THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner does not see their remaining follower and the request';
   END IF;
   IF NOT public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'stats_counts', 'a7000000-0000-0000-0000-0000000000a1') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: the owner cannot see their own stats facet';
