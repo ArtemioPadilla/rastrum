@@ -53,3 +53,11 @@ describe('karma-audit.yml', () => {
     expect(wf).toMatch(/top5_karma/);
   });
 });
+
+describe('community-backfill.yml', () => {
+  it('prints the status, the error code and per-view words, never the body', () => {
+    const wf = read('.github/workflows/community-backfill.yml');
+    expect(wf).not.toMatch(/echo\s+"\$body"\s*$/m);
+    expect(wf).not.toMatch(/(cat|printf\s+'%s\\n'?)\s+"?\$body"?\s*$/m);
+  });
+});
