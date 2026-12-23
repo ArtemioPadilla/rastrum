@@ -111,6 +111,10 @@ export default defineConfig({
     // Species pages have per-locale slugs (/en/species/ ↔ /es/especies/).
     // The header/footer language switchers swap only the locale prefix
     // (getAlternateUrl), so the cross-locale spellings must resolve too.
+    // The PIT landing page was removed (the pits table never had a row); a
+    // QR code made for one still lands somewhere useful.
+    '/en/explore/pits':           { status: 301, destination: '/en/explore/' },
+    '/es/explorar/pits':          { status: 301, destination: '/es/explorar/' },
     '/es/species':                { status: 301, destination: '/es/especies/' },
     '/en/especies':               { status: 301, destination: '/en/species/' },
     '/es/species/[slug]':         { status: 301, destination: '/es/especies/[slug]' },
