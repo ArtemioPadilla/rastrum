@@ -1,0 +1,91 @@
+---
+/**
+ * What the service worker shows, offline, in place of a page it has no copy
+ * of (public/sw.js). The address stays the one the person asked for: the
+ * page says it needs a connection, what works now, offers to try again, and
+ * reloads by itself when the connection returns.
+ */
+import type { Locale } from '../i18n/utils';
+import { t, getLocalizedPath, routes } from '../i18n/utils';
+
+interface Props { lang: Locale }
+const { lang } = Astro.props;
+const tr = t(lang).offline_page;
+const observeHref = getLocalizedPath(lang, routes.observe[lang] + '/');
+---
+<section id="offline-view" class="mx-auto max-w-xl px-4 py-10 space-y-6" data-lang={lang}>
+  <div class="space-y-2">
+    <h1 class="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{tr.title}</h1>
+    <p class="text-zinc-700 dark:text-zinc-300">{tr.body}</p>
+  </div>
+
+  <button id="offline-retry" type="button"
+    class="min-h-[44px] inline-flex items-center rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white">
+    {tr.retry}
+  </button>
+  <p class="text-sm text-zinc-600 dark:text-zinc-300">{tr.auto}</p>
+
+  <div class="space-y-3">
+    <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{tr.works_heading}</h2>
+    <p class="text-zinc-700 dark:text-zinc-300">{tr.observe}</p>
+    <a href={observeHref}
+      class="min-h-[44px] inline-flex items-center rounded-lg border border-emerald-700 dark:border-emerald-500 px-4 py-2 text-sm font-semibold text-emerald-800 dark:text-emerald-300">
+      {tr.observe_link}
+    </a>
+  </div>
+
+  <div id="offline-opened" class="hidden space-y-2">
+    <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{tr.opened_heading}</h2>
+    <ul id="offline-opened-list" class="space-y-1"></ul>
+  </div>
+</section>
+
+<script>
+  const view = document.getElementById('offline-view');
+  const lang = view?.dataset.lang === 'es' ? 'es' : 'en';
+
+  document.getElementById('offline-retry')?.addEventListener('click', () => window.location.reload());
+  // Reload into the real page when the connection returns, but not while
+  // leaving: a reload then would cancel the navigation the person started.
+  let leaving = false;
+  window.addEventListener('beforeunload', () => { leaving = true; });
+  window.addEventListener('pagehide', () => { leaving = true; });
+  window.addEventListener('online', () => { if (navigator.onLine && !leaving) window.location.reload(); });
+
+  /** Pages of this language the worker keeps a copy of, with their titles. */
+  async function listOpened(): Promise<void> {
+    if (!('caches' in self)) return;
+    const here = window.location.pathname;
+    const seen = new Set<string>();
+    const items: Array<{ path: string; title: string }> = [];
+    for (const name of (await caches.keys()).filter((n) => n.startsWith('rastrum-shell-'))) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const url = new URL(req.url);
+        const path = url.pathname;
+        if (!path.startsWith(`/${lang}/`) || path === here || seen.has(path)) continue;
+        if (/\/(offline|sin-conexion)\/$/.test(path)) continue;
+        const res = await cache.match(req);
+        if (!res || !(res.headers.get('content-type') ?? '').includes('text/html')) continue;
+        const title = /<title>([^<]*)<\/title>/i.exec(await res.text())?.[1]?.trim();
+        if (!title) continue;
+        seen.add(path);
+        items.push({ path, title: title.replace(/\s*[—|-]\s*Rastrum\s*$/, '') });
+        if (items.length >= 12) break;
+      }
+    }
+    const list = document.getElementById('offline-opened-list');
+    if (!items.length || !list) return;
+    for (const { path, title } of items) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = path;
+      a.textContent = title;
+      a.className = 'inline-flex min-h-[44px] items-center text-emerald-800 dark:text-emerald-300 underline';
+      li.append(a);
+      list.append(li);
+    }
+    document.getElementById('offline-opened')?.classList.remove('hidden');
+  }
+  void listOpened().catch(() => { /* the list is a convenience */ });
+</script>

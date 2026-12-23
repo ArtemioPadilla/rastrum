@@ -4,7 +4,8 @@
 // Cache strategy:
 //   - HTML pages: network-first (so users always get the latest JS hashes
 //     when they're online; falls back to cached HTML when offline, or when
-//     the network takes longer than NAV_TIMEOUT_MS and there is a copy).
+//     the network takes longer than NAV_TIMEOUT_MS and there is a copy;
+//     with no copy, the offline page for that language, as a 503).
 //   - Astro-hashed JS/CSS/assets (paths under /_astro/ or with a hash in
 //     the filename): cache-first (these are immutable per their URL), in
 //     a cache that survives updates.
@@ -199,6 +200,31 @@ async function cachedPage(url) {
     || (url.pathname.endsWith('/') ? undefined : await cache.match(pageKey(url) + '/'));
 }
 
+// The language for an address that has none (/share/obs/, /): the request's
+// Accept-Language when the browser passes it to the worker, else the
+// browser's own language.
+function requestLang(req, url) {
+  if (url.pathname.startsWith('/es/')) return 'es';
+  if (url.pathname.startsWith('/en/')) return 'en';
+  const accept = req.headers.get('accept-language') || (self.navigator && self.navigator.language) || '';
+  return /^es\b/i.test(accept) ? 'es' : 'en';
+}
+
+// Offline, a page with no copy here gets this one (precached, noindex),
+// under the address the person asked for: it says the page needs a
+// connection, what works now, and reloads when the connection returns.
+const OFFLINE_PAGES = { en: '/en/offline/', es: '/es/sin-conexion/' };
+
+async function offlinePage(req, url) {
+  const res = await caches.match(OFFLINE_PAGES[requestLang(req, url)]);
+  if (!res) return undefined;
+  return new Response(await res.blob(), {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': res.headers.get('Content-Type') || 'text/html; charset=utf-8' },
+  });
+}
+
 function handleNavigation(event, url) {
   const network = fetch(event.request);
   event.waitUntil(network.then((res) => {
@@ -215,8 +241,7 @@ function handleNavigation(event, url) {
     try {
       return await network;
     } catch (err) {
-      const home = url.pathname.startsWith('/es/') ? '/es/' : url.pathname.startsWith('/en/') ? '/en/' : '/';
-      const fallback = await caches.match(home);
+      const fallback = await offlinePage(event.request, url);
       if (fallback) return fallback;
       throw err;
     }
@@ -404,7 +429,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== location.origin) return;
 
   // HTML navigations: network-first — always pull the latest so new JS
-  // hashes land. Falls back to the cached page (or the home page) offline.
+  // hashes land. Falls back to the cached page (or the offline page) offline.
   if (isHtmlNavigation(req, url)) {
     handleNavigation(event, url);
     return;

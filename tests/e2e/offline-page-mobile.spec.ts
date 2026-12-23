@@ -1,0 +1,83 @@
+/**
+ * Offline, a page this device has never opened gets the offline page under
+ * the address that was asked for (not the home page): it says the page needs
+ * a connection, what works now, highlights nothing in the bottom bar, does
+ * not light the report button's badge, and reloads when the connection
+ * returns. Runs the real service worker against the local build
+ * (fixtures/dist-server.ts), in Spanish and English, on desktop and phone.
+ */
+import { test, expect, type Page } from '@playwright/test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { dismissConsent, collectPageErrors } from './fixtures/journey-helpers';
+import { serveDist, installWorker } from './fixtures/dist-server';
+
+test.skip(!!(process.env.PLAYWRIGHT_BASE_URL ?? process.env.BASE_URL), 'serves the local build');
+
+const COPY = {
+  es: { home: '/es/', title: 'Esta página necesita conexión', retry: 'Reintentar', pages: ['/es/explorar/mapa/', '/es/explorar/especies/'] },
+  en: { home: '/en/', title: 'This page needs a connection', retry: 'Try again', pages: ['/en/explore/map/', '/en/explore/species/'] },
+} as const;
+
+async function precached(page: Page, lang: 'es' | 'en') {
+  const path = lang === 'es' ? '/es/sin-conexion/' : '/en/offline/';
+  await expect.poll(() => page.evaluate(async (p) => !!(await caches.match(p)), path), { timeout: 15_000 }).toBe(true);
+}
+
+for (const lang of ['es', 'en'] as const) {
+  test.describe(lang === 'es' ? 'Español' : 'English', () => {
+    test.use({ locale: lang === 'es' ? 'es-MX' : 'en-US' });
+
+    test('a page never opened here says it needs a connection, under its own address, and comes back online', async ({ page, context }) => {
+      expect(existsSync(join(process.cwd(), 'dist', 'sw.js'))).toBe(true);
+      const c = COPY[lang];
+      const site = await serveDist();
+      await context.route((url) => url.origin !== site.origin, (route) => route.abort());
+      await dismissConsent(page);
+      const errors = collectPageErrors(page);
+      try {
+        await page.goto(`${site.origin}${c.home}`);
+        await installWorker(page);
+        await precached(page, lang);
+
+        await context.setOffline(true);
+        for (const path of [...c.pages, '/share/obs/?id=00000000-0000-4000-8000-000000000001']) {
+          const res = await page.goto(`${site.origin}${path}`);
+          expect(res?.status(), path).toBe(503);
+          expect(new URL(page.url()).pathname + new URL(page.url()).search, path).toBe(path);
+          await expect(page.locator('h1').first(), path).toHaveText(c.title);
+          await expect(page.getByRole('button', { name: c.retry })).toBeVisible();
+          // What works now: Observe, and the home page opened before.
+          await expect(page.locator('#offline-view a[href$="/observe/"], #offline-view a[href$="/observar/"]').first()).toBeVisible();
+          await expect(page.locator('#offline-opened-list a[href="' + c.home + '"]')).toBeVisible();
+          // Nothing in the bottom bar is marked as the current page.
+          // (The sign-in link is always green; it is not a "you are here" mark.)
+          expect(await page.locator('#mobile-bottom-bar a.text-emerald-700:not([href*="/sign-in/"]):not([href*="/ingresar/"])').count(), path).toBe(0);
+          // The failed requests do not light the report button's badge.
+          await expect(page.locator('#report-fab-badge')).toBeHidden();
+        }
+
+        // A page that is here (home) still loads offline; its failed reads
+        // (recent observations and the like) do not light the badge either.
+        await page.goto(`${site.origin}${c.home}`);
+        await expect.poll(() => page.evaluate(() => (window as unknown as { __rastrum_diag?: { network: unknown[] } }).__rastrum_diag?.network.length ?? 0)).toBeGreaterThan(0);
+        await expect(page.locator('#report-fab-badge')).toBeHidden();
+        await page.goto(`${site.origin}${c.pages[0]}`);
+
+        // Back online: the page reloads by itself into the real one.
+        await context.setOffline(false);
+        await expect(page.locator('h1').first()).not.toHaveText(c.title, { timeout: 15_000 });
+        expect(errors).toEqual([]);
+      } finally {
+        await site.close();
+      }
+    });
+  });
+}
+
+test('the badge still counts a real failure while online', async ({ page }) => {
+  await dismissConsent(page);
+  await page.goto('/en/');
+  await page.evaluate(() => fetch('/__no_such_endpoint__.json').catch(() => {}));
+  await expect(page.locator('#report-fab-badge')).toBeVisible();
+});
