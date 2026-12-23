@@ -303,7 +303,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     return `
       <div class="${align} max-w-[85%] sm:max-w-[75%]" data-bubble="${idx}">
         <p class="text-[10px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400 mb-0.5 ${isUser ? 'text-right' : ''}">${escapeHtml(role)}</p>
-        <div data-bubble-body class="${bg} rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words">
+        <div data-bubble-body class="${bg} rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap wrap-break-word">
           ${attachmentHtml}
           <span data-bubble-text>${bodyContent}</span>
         </div>
@@ -1700,6 +1700,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 </script>
 
 <style>
+  @reference "../styles/tailwind.css";
   .chat-chip {
     @apply min-h-11 inline-flex items-center justify-center rounded-full border px-2.5 py-1 leading-none;
   }

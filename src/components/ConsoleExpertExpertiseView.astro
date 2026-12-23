@@ -11,7 +11,7 @@ const tr = t(lang);
 ---
 
 <section class="max-w-5xl space-y-4">
-  <div id="exp-skill-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="exp-skill-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -24,10 +24,10 @@ const tr = t(lang);
         id="exp-skill-search"
         type="search"
         placeholder={tr.console.exp_skill_filter_search}
-        class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-sm text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500 w-64"
+        class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-sm text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 w-64"
       />
       <label class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-400 cursor-pointer">
-        <input id="exp-skill-verified-only" type="checkbox" class="rounded border-zinc-300 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
+        <input id="exp-skill-verified-only" type="checkbox" class="rounded-sm border-zinc-300 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
         {tr.console.exp_skill_filter_verified}
       </label>
     </div>
@@ -88,9 +88,9 @@ const tr = t(lang);
   let allRows: ExpertiseRow[] = [];
 
   function scoreBadgeClass(score: number): string {
-    if (score > 100) return 'inline-block rounded px-1.5 py-0.5 text-xs font-semibold bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300';
-    if (score >= 30) return 'inline-block rounded px-1.5 py-0.5 text-xs font-semibold bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300';
-    return 'inline-block rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400';
+    if (score > 100) return 'inline-block rounded-sm px-1.5 py-0.5 text-xs font-semibold bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300';
+    if (score >= 30) return 'inline-block rounded-sm px-1.5 py-0.5 text-xs font-semibold bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300';
+    return 'inline-block rounded-sm px-1.5 py-0.5 text-xs font-semibold bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400';
   }
 
   function renderChart(rows: ExpertiseRow[]) {
@@ -109,8 +109,8 @@ const tr = t(lang);
       const pct = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
       return `<div class="flex items-center gap-2 text-xs">
         <span class="w-24 text-right text-zinc-600 dark:text-zinc-400 truncate">${escapeHtml(kingdom)}</span>
-        <div class="flex-1 bg-zinc-100 dark:bg-zinc-800 rounded h-4 overflow-hidden">
-          <div class="h-full bg-emerald-500 rounded" style="width:${pct}%"></div>
+        <div class="flex-1 bg-zinc-100 dark:bg-zinc-800 rounded-sm h-4 overflow-hidden">
+          <div class="h-full bg-emerald-500 rounded-sm" style="width:${pct}%"></div>
         </div>
         <span class="w-10 text-zinc-600 dark:text-zinc-400">${Math.round(score)}</span>
       </div>`;

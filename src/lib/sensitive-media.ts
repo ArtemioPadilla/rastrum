@@ -100,8 +100,8 @@ export function sensitivePlaceholderHtml(opts: PlaceholderOpts): string {
     EYE_OFF +
     `<p class="text-xs font-medium leading-tight">${ESC(l.title)}</p>` +
     `<div class="flex items-center gap-2">` +
-    `<button type="button" data-sensitive-reveal class="inline-flex items-center min-h-[40px] rounded-md bg-white/90 text-zinc-900 px-3 py-1.5 text-xs font-medium hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${ESC(l.show)}</button>` +
-    `<button type="button" data-sensitive-info aria-label="${ESC(l.info)}" title="${ESC(l.info)}" class="inline-flex items-center justify-center w-10 h-10 rounded-full border border-white/70 text-xs font-semibold hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">i</button>` +
+    `<button type="button" data-sensitive-reveal class="inline-flex items-center min-h-[40px] rounded-md bg-white/90 text-zinc-900 px-3 py-1.5 text-xs font-medium hover:bg-white focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-400">${ESC(l.show)}</button>` +
+    `<button type="button" data-sensitive-info aria-label="${ESC(l.info)}" title="${ESC(l.info)}" class="inline-flex items-center justify-center w-10 h-10 rounded-full border border-white/70 text-xs font-semibold hover:bg-white/10 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-400">i</button>` +
     `</div></div>`
   );
 }

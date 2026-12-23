@@ -22,7 +22,7 @@ const tr = t(lang);
   <h1 class="text-xl font-semibold mb-1">{tr.console.sync_heading}</h1>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.sync_intro}</p>
 
-  <div id="sync-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="sync-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -32,7 +32,7 @@ const tr = t(lang);
     <div class="flex flex-wrap gap-3 items-center">
       <label class="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
         <span>{tr.console.sync_filter_days}:</span>
-        <select id="sync-days-filter" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-sm">
+        <select id="sync-days-filter" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-sm">
           <option value="7" selected>7</option>
           <option value="14">14</option>
           <option value="30">30</option>
@@ -42,13 +42,13 @@ const tr = t(lang);
         id="sync-error-filter"
         type="search"
         placeholder={tr.console.sync_filter_error_placeholder}
-        class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-sm w-64"
+        class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-sm w-64"
       />
     </div>
 
     <div id="sync-loading" class="text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.loading}</div>
 
-    <div id="sync-empty" class="hidden rounded border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">
+    <div id="sync-empty" class="hidden rounded-sm border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">
       {tr.console.sync_empty}
     </div>
 
@@ -184,7 +184,7 @@ const tr = t(lang);
           <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-400">${r.blob_count ?? 0}</td>
           <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300 font-mono">${r.last_seen_at ? escHtml(new Date(r.last_seen_at).toISOString().replace('T', ' ').slice(0, 19)) : '—'}</td>
           <td class="px-3 py-2">
-            <button disabled title="${escHtml(retryLabel)}" class="rounded px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">${escHtml(retryLabel)}</button>
+            <button disabled title="${escHtml(retryLabel)}" class="rounded-sm px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">${escHtml(retryLabel)}</button>
           </td>
         </tr>
       `).join('');

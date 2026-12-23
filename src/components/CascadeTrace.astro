@@ -67,6 +67,7 @@ const labels = {
 </div>
 
 <style>
+  @reference "../styles/tailwind.css";
   .cascade-trace--inline {
     @apply rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-3 space-y-2;
   }
@@ -77,7 +78,7 @@ const labels = {
     @apply flex items-center gap-2 text-xs py-1;
   }
   .ct-row .ct-icon {
-    @apply inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] flex-shrink-0;
+    @apply inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] shrink-0;
   }
   .ct-row.ct-accepted .ct-icon { @apply bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300; }
   .ct-row.ct-rejected .ct-icon { @apply bg-amber-100   text-amber-700   dark:bg-amber-900/40   dark:text-amber-300; }
@@ -85,7 +86,7 @@ const labels = {
   .ct-row.ct-skipped  .ct-icon { @apply bg-zinc-100    text-zinc-600    dark:bg-zinc-800       dark:text-zinc-400; }
   .ct-row.ct-aborted  .ct-icon { @apply bg-indigo-100  text-indigo-700  dark:bg-indigo-900/40  dark:text-indigo-300; }
   .ct-row.ct-not_run  .ct-icon { @apply bg-zinc-100    text-zinc-600    dark:bg-zinc-800       dark:text-zinc-300; }
-  .ct-bar { @apply flex-1 h-1.5 rounded bg-zinc-100 dark:bg-zinc-800 overflow-hidden; }
+  .ct-bar { @apply flex-1 h-1.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 overflow-hidden; }
   .ct-bar > span { @apply block h-full; }
   .ct-row.ct-accepted .ct-bar > span { @apply bg-emerald-500; }
   .ct-row.ct-rejected .ct-bar > span { @apply bg-amber-500; }

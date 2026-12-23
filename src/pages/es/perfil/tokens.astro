@@ -29,8 +29,8 @@ const tr = t(lang) as any;
         {tr.tokens.copy_now}
       </p>
       <div class="flex items-center gap-2">
-        <code id="new-token-value" class="flex-1 rounded bg-white dark:bg-zinc-800 dark:text-zinc-100 border dark:border-zinc-600 px-3 py-2 text-sm font-mono break-all"></code>
-        <button id="copy-btn" class="shrink-0 rounded bg-green-600 px-3 py-2 text-sm text-white hover:bg-green-700">
+        <code id="new-token-value" class="flex-1 rounded-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 border dark:border-zinc-600 px-3 py-2 text-sm font-mono break-all"></code>
+        <button id="copy-btn" class="shrink-0 rounded-sm bg-green-600 px-3 py-2 text-sm text-white hover:bg-green-700">
           {tr.tokens.copy}
         </button>
       </div>
@@ -53,7 +53,7 @@ const tr = t(lang) as any;
           id="token-name"
           type="text"
           placeholder={tr.tokens.name_placeholder}
-          class="w-full rounded border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white dark:placeholder-zinc-400"
+          class="w-full rounded-sm border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white dark:placeholder-zinc-400"
           maxlength="64"
           required
         />
@@ -73,7 +73,7 @@ const tr = t(lang) as any;
                 value={scope}
                 checked={['observe', 'identify', 'export'].includes(scope)}
               />
-              <code class="text-xs bg-gray-100 dark:bg-zinc-700 dark:text-zinc-200 px-1 rounded">{scope}</code>
+              <code class="text-xs bg-gray-100 dark:bg-zinc-700 dark:text-zinc-200 px-1 rounded-sm">{scope}</code>
             </label>
           ))}
         </div>
@@ -83,7 +83,7 @@ const tr = t(lang) as any;
         <label class="block text-sm font-medium mb-1" for="token-expires">
           {tr.tokens.expires_label}
         </label>
-        <select id="token-expires" class="rounded border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white">
+        <select id="token-expires" class="rounded-sm border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white">
           <option value="">{tr.tokens.no_expiry}</option>
           <option value="30">30 {tr.tokens.days}</option>
           <option value="90">90 {tr.tokens.days}</option>
@@ -155,7 +155,7 @@ const tr = t(lang) as any;
 
     const btn = document.createElement('button');
     btn.dataset.id = t.id ?? '';
-    btn.className = 'revoke-btn shrink-0 rounded border px-3 py-1.5 text-xs text-red-600 dark:text-red-400 border-red-200 hover:bg-red-50';
+    btn.className = 'revoke-btn shrink-0 rounded-sm border px-3 py-1.5 text-xs text-red-600 dark:text-red-400 border-red-200 hover:bg-red-50';
     btn.textContent = L.revoke;
     btn.addEventListener('click', async () => {
       if (!(await openConfirmDialog({

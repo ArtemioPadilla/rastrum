@@ -71,56 +71,56 @@ const placeholders: Record<Placeholder, string> = {
     </div>
   </header>
 
-  <div id={`${prefix}-not-auth`} class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id={`${prefix}-not-auth`} class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <!-- Outside the shell: a setup that failed before the shell shows still says so. -->
-  <p id={`${prefix}-error`} data-load-error={tr.common.load_error} data-retry={tr.common.retry} class="hidden rounded border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
+  <p id={`${prefix}-error`} data-load-error={tr.common.load_error} data-retry={tr.common.retry} class="hidden rounded-sm border border-red-300 dark:border-red-700/60 bg-red-50 dark:bg-red-900/20 p-2 text-sm text-red-700 dark:text-red-300" role="alert"></p>
 
   <div id={`${prefix}-shell`} class="hidden space-y-4">
-    <form id={`${prefix}-filters`} class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end rounded border border-zinc-200 dark:border-zinc-800 p-3 bg-white dark:bg-zinc-950" role="search" onsubmit="return false">
+    <form id={`${prefix}-filters`} class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end rounded-sm border border-zinc-200 dark:border-zinc-800 p-3 bg-white dark:bg-zinc-950" role="search" onsubmit="return false">
       {filters.map(f => (
         <label class="block text-sm">
           <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{f.label}</span>
           {f.kind === 'select' ? (
-            <select id={`${prefix}-f-${f.key}`} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+            <select id={`${prefix}-f-${f.key}`} class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
               <option value="">{labelAny}</option>
               {(f.options ?? []).map(o => <option value={o.value}>{o.label}</option>)}
             </select>
           ) : f.kind === 'date' ? (
-            <input id={`${prefix}-f-${f.key}`} type="date" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+            <input id={`${prefix}-f-${f.key}`} type="date" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
           ) : (
-            <input id={`${prefix}-f-${f.key}`} type="search" placeholder={f.placeholder ? placeholders[f.placeholder] : ''} class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+            <input id={`${prefix}-f-${f.key}`} type="search" placeholder={f.placeholder ? placeholders[f.placeholder] : ''} class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
           )}
         </label>
       ))}
       <div class="sm:col-span-2 lg:col-span-4 flex items-center justify-between gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-        <button id={`${prefix}-clear`} type="reset" class="px-2.5 py-1 rounded text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{labelClear}</button>
+        <button id={`${prefix}-clear`} type="reset" class="px-2.5 py-1 rounded-sm text-xs text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">{labelClear}</button>
         <div class="flex items-center gap-2">
           <span id={`${prefix}-pagination-summary`} class="text-xs text-zinc-600 dark:text-zinc-400" aria-live="polite" data-page={eb?.pageOnly} data-none={eb?.noResults} data-range={eb?.range}></span>
-          <button id={`${prefix}-prev`} type="button" class="px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelPrev}</button>
-          <button id={`${prefix}-next`} type="button" class="px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelNext}</button>
+          <button id={`${prefix}-prev`} type="button" class="px-2.5 py-1 rounded-sm text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelPrev}</button>
+          <button id={`${prefix}-next`} type="button" class="px-2.5 py-1 rounded-sm text-xs border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 disabled:cursor-not-allowed" disabled>{labelNext}</button>
         </div>
       </div>
     </form>
 
 
     <div id={`${prefix}-skeleton`} class="space-y-2" aria-busy="true" aria-label={labelLoading}>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
-      <div class="h-9 rounded bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
+      <div class="h-9 rounded-sm bg-zinc-100 dark:bg-zinc-900 animate-pulse"></div>
     </div>
 
     <div id={`${prefix}-empty`} class="hidden rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700/60 bg-zinc-50/40 dark:bg-zinc-900/10 p-8 text-center">
       <p class="text-sm text-zinc-700 dark:text-zinc-200">{labelEmpty}</p>
     </div>
 
-    <div id={`${prefix}-rows`} class="hidden overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+    <div id={`${prefix}-rows`} class="hidden overflow-x-auto rounded-sm border border-zinc-200 dark:border-zinc-800">
       <table class="min-w-full text-sm">
-        <thead class="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900/40 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300 backdrop-blur">
+        <thead class="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900/40 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300 backdrop-blur-sm">
           <tr>
             {columns.map(c => (
               <th class={`px-3 py-2 ${c.align === 'right' ? 'text-right' : ''}`}>{c.label}</th>

@@ -61,7 +61,7 @@ const labels = {
         <!-- Step circle button (tap for detail) -->
         <button
           type="button"
-          class="step-circle relative z-10 w-8 h-8 rounded-full border-2 flex items-center justify-center text-sm font-bold transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+          class="step-circle relative z-10 w-8 h-8 rounded-full border-2 flex items-center justify-center text-sm font-bold transition-all focus:outline-hidden focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
           data-step-btn={stepId}
           aria-label={`${labels[stepId as keyof typeof labels] as string} — ${labels.status.pending}`}
           aria-expanded="false"

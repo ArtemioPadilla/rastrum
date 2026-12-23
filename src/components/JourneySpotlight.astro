@@ -24,7 +24,7 @@ const l = labels[lang] ?? labels.en;
 
 <div
   id="journey-spotlight"
-  class="hidden fixed inset-0 z-[65]"
+  class="hidden fixed inset-0 z-65"
   data-label-next={l.next}
   data-label-done={l.done}
   data-label-skip={l.skip}
@@ -45,7 +45,7 @@ const l = labels[lang] ?? labels.en;
     role="dialog"
     aria-modal="true"
     aria-labelledby="js-title"
-    class="absolute w-[calc(100vw-2rem)] max-w-xs sm:max-w-sm bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-5 focus:outline-none"
+    class="absolute w-[calc(100vw-2rem)] max-w-xs sm:max-w-sm bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-200 dark:border-zinc-800 p-5 focus:outline-hidden"
     tabindex="-1"
     style="left: 50%; top: 50%; transform: translate(-50%, -50%);"
   >

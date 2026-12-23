@@ -166,7 +166,7 @@ const labels = {
         if (!r.payload) return '<span class="text-zinc-600 dark:text-zinc-400">—</span>';
         const json = JSON.stringify(r.payload);
         const trimmed = json.length > 80 ? json.slice(0, 78) + '…' : json;
-        return `<code class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 break-words">${escapeHtml(trimmed)}</code>`;
+        return `<code class="text-[10px] font-mono text-zinc-600 dark:text-zinc-400 wrap-break-word">${escapeHtml(trimmed)}</code>`;
       },
     },
     {
@@ -180,7 +180,7 @@ const labels = {
 
   function renderDrilldown(r: Row): string {
     const json = JSON.stringify(r, null, 2);
-    return `<pre class="whitespace-pre-wrap break-all rounded bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-80 overflow-y-auto">${escapeHtml(json)}</pre>`;
+    return `<pre class="whitespace-pre-wrap break-all rounded-sm bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-80 overflow-y-auto">${escapeHtml(json)}</pre>`;
   }
 
   async function init(): Promise<void> {

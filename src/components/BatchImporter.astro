@@ -250,7 +250,7 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
       const dt = r.datetime ? new Date(r.datetime).toLocaleString(isEs ? 'es-MX' : 'en-US') : '—';
       const loc = r.lat != null && r.lng != null
         ? `<span class="font-mono text-xs">${r.lat.toFixed(4)}, ${r.lng.toFixed(4)}</span>`
-        : `<span class="rounded bg-amber-100 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">${isEs ? 'Sin GPS' : 'No GPS'}</span>`;
+        : `<span class="rounded-sm bg-amber-100 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">${isEs ? 'Sin GPS' : 'No GPS'}</span>`;
       const evLabel = (() => {
         const map: Record<string,{en:string;es:string}> = {
           direct_sighting: { en: 'Direct sighting', es: 'Avistamiento directo' },
@@ -273,9 +273,9 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
       return `
         <tr class="border-t border-zinc-200 dark:border-zinc-800 ${excludedClass}" data-row-id="${r.id}">
           <td class="px-3 py-2">
-            <img src="${r.thumbUrl}" alt="" class="w-12 h-12 sm:w-14 sm:h-14 object-cover rounded border border-zinc-200 dark:border-zinc-800" loading="lazy" />
+            <img src="${r.thumbUrl}" alt="" class="w-12 h-12 sm:w-14 sm:h-14 object-cover rounded-sm border border-zinc-200 dark:border-zinc-800" loading="lazy" />
           </td>
-          <td class="px-3 py-2 max-w-[12rem] truncate text-xs text-zinc-700 dark:text-zinc-300">${escapeHtml(r.fileName)}</td>
+          <td class="px-3 py-2 max-w-48 truncate text-xs text-zinc-700 dark:text-zinc-300">${escapeHtml(r.fileName)}</td>
           <td class="px-3 py-2">${loc} ${noGps ? '' : readyDot}</td>
           <td class="px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">${dt}</td>
           <td class="px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">${evLabel}</td>
@@ -305,12 +305,12 @@ const ctText = (key: string, fallback: string): string => trapTr?.[key] ?? fallb
       const noGps = r.lat == null || r.lng == null;
       const dt = r.datetime ? new Date(r.datetime).toLocaleString(isEs ? 'es-MX' : 'en-US') : '—';
       const loc = noGps
-        ? `<span class="rounded bg-amber-100 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">${isEs ? 'Sin GPS' : 'No GPS'}</span>`
+        ? `<span class="rounded-sm bg-amber-100 dark:bg-amber-900/30 px-1.5 py-0.5 text-[10px] text-amber-800 dark:text-amber-300">${isEs ? 'Sin GPS' : 'No GPS'}</span>`
         : `<span class="font-mono text-[10px]">${r.lat!.toFixed(4)}, ${r.lng!.toFixed(4)}</span>`;
       const excludedClass = r.excluded ? 'opacity-50' : '';
       return `
         <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3 flex gap-3 ${excludedClass}" data-card-id="${r.id}">
-          <img src="${r.thumbUrl}" alt="" class="w-16 h-16 object-cover rounded shrink-0" loading="lazy" />
+          <img src="${r.thumbUrl}" alt="" class="w-16 h-16 object-cover rounded-sm shrink-0" loading="lazy" />
           <div class="min-w-0 flex-1">
             <p class="text-xs text-zinc-700 dark:text-zinc-300 truncate">${escapeHtml(r.fileName)}</p>
             <p class="mt-1 text-[11px] text-zinc-600 dark:text-zinc-300">${loc} · ${dt}</p>

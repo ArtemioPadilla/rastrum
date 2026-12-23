@@ -17,14 +17,14 @@ const tr = t(lang);
   <h1 class="text-xl font-semibold mb-1">{tr.console.cron_heading}</h1>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.cron_intro}</p>
 
-  <div id="cron-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="cron-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="cron-shell" class="hidden space-y-4">
     <div id="cron-loading" class="text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.loading}</div>
 
-    <div id="cron-empty" class="hidden rounded border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">
+    <div id="cron-empty" class="hidden rounded-sm border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">
       {tr.console.cron_empty}
     </div>
 
@@ -151,7 +151,7 @@ const tr = t(lang);
         <td class="px-3 py-2 text-xs text-right">${r.runs_today}</td>
         <td class="px-3 py-2 text-xs text-right">${r.runs_today > 0 ? (r.success_rate_24h * 100).toFixed(0) + '%' : '—'}</td>
         <td class="px-3 py-2">
-          <button disabled title="${escHtml(cronLabels.forceRunSoon ?? '')}" class="rounded px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">${escHtml(cronLabels.forceRun ?? '')}</button>
+          <button disabled title="${escHtml(cronLabels.forceRunSoon ?? '')}" class="rounded-sm px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">${escHtml(cronLabels.forceRun ?? '')}</button>
         </td>
       </tr>
     `).join('');

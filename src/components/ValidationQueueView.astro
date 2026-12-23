@@ -170,13 +170,13 @@ const sharePathBase = '/share/obs/';
         : '';
 
       const reviewBadge = r.review_requested
-        ? `<span class="inline-block rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelReviewRequested)}</span>`
+        ? `<span class="inline-block rounded-sm bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelReviewRequested)}</span>`
         : '';
       const expertiseBadge = inMyExpertise(r)
-        ? `<span class="inline-block rounded bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelExpertise)}</span>`
+        ? `<span class="inline-block rounded-sm bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelExpertise)}</span>`
         : '';
       const sourceBadge = r.current_source
-        ? `<span class="inline-block rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(r.current_source)}</span>`
+        ? `<span class="inline-block rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(r.current_source)}</span>`
         : '';
 
       let cta = '';

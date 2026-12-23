@@ -270,7 +270,7 @@ const weathers = WEATHERS;
             {isEs ? 'Etapa de vida' : 'Life stage'} <span class="text-zinc-600 dark:text-zinc-400 text-xs">{isEs ? '(opcional)' : '(optional)'}</span>
           </label>
           <select id="obs2-life-stage"
-            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
             <option value="">{isEs ? 'Desconocida' : 'Unknown'}</option>
             <option value="adult">{isEs ? 'Adulto' : 'Adult'}</option>
             <option value="juvenile">{isEs ? 'Juvenil' : 'Juvenile'}</option>
@@ -287,7 +287,7 @@ const weathers = WEATHERS;
             {isEs ? 'Estado vital' : 'Vital status'} <span class="text-zinc-600 dark:text-zinc-400 text-xs">{isEs ? '(opcional)' : '(optional)'}</span>
           </label>
           <select id="obs2-vital-status"
-            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
             <option value="">{isEs ? 'Desconocido' : 'Unknown'}</option>
             <option value="alive">{isEs ? 'Vivo' : 'Alive'}</option>
             <option value="dead">{isEs ? 'Muerto' : 'Dead'}</option>
@@ -296,7 +296,7 @@ const weathers = WEATHERS;
         </div>
         <!-- Content sensitivity -->
         <div class="flex items-start gap-3">
-          <input id="obs2-sensitive" type="checkbox" class="mt-1 rounded border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
+          <input id="obs2-sensitive" type="checkbox" class="mt-1 rounded-sm border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
           <div>
             <label for="obs2-sensitive" class="text-sm font-medium text-zinc-700 dark:text-zinc-300">
               {observeStr.content_sensitive_label ?? (isEs ? "Contiene contenido gráfico" : "Contains graphic content")}

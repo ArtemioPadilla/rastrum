@@ -187,7 +187,7 @@ const communityHref = `/${lang}/${lang === 'es' ? 'comunidad/observadores' : 'co
     card.className = 'flex items-center gap-3 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-100 dark:border-zinc-800 p-3 hover:border-emerald-300 transition-colors';
 
     const thumb = document.createElement('div');
-    thumb.className = 'w-14 h-14 rounded-lg bg-zinc-100 dark:bg-zinc-800 flex-shrink-0 overflow-hidden';
+    thumb.className = 'w-14 h-14 rounded-lg bg-zinc-100 dark:bg-zinc-800 shrink-0 overflow-hidden';
     // #1221: the card is a link, so sensitive photos get the compact placeholder.
     const blurred = obs.photo_url
       ? blurredImageHtml(obs, sensitiveViewer, { src: obs.photo_url, alt: obs.scientific_name ?? '', imgClass: 'w-full h-full', variant: 'compact' })

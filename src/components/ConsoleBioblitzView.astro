@@ -9,7 +9,7 @@ const tr = t(lang);
 <section class="max-w-6xl">
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.bioblitz_intro}</p>
 
-  <div id="bioblitz-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="bioblitz-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -19,28 +19,28 @@ const tr = t(lang);
         <button
           id="bioblitz-filter-upcoming"
           data-filter="upcoming"
-          class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-300"
+          class="px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-300"
         >
           {tr.console.bioblitz_filter_upcoming}
         </button>
         <button
           id="bioblitz-filter-active"
           data-filter="active"
-          class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400"
+          class="px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400"
         >
           {tr.console.bioblitz_filter_active}
         </button>
         <button
           id="bioblitz-filter-past"
           data-filter="past"
-          class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400"
+          class="px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400"
         >
           {tr.console.bioblitz_filter_past}
         </button>
         <button
           id="bioblitz-filter-all"
           data-filter="all"
-          class="px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400"
+          class="px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400"
         >
           {tr.console.bioblitz_filter_all}
         </button>
@@ -48,7 +48,7 @@ const tr = t(lang);
       <button
         disabled
         title={tr.console.bioblitz_create_coming}
-        class="opacity-40 cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-700 text-white text-sm font-medium"
+        class="opacity-40 cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-emerald-700 text-white text-sm font-medium"
       >
         {tr.console.bioblitz_create_btn}
       </button>
@@ -99,7 +99,7 @@ const tr = t(lang);
           <button
             disabled
             title={tr.console.bioblitz_edit_coming}
-            class="opacity-40 cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-700 dark:text-zinc-300"
+            class="opacity-40 cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-700 dark:text-zinc-300"
           >
             {tr.console.bioblitz_edit_btn}
           </button>
@@ -207,7 +207,7 @@ const tr = t(lang);
     ul.innerHTML = filtered.map(ev => {
       const status = eventStatus(ev);
       const isSelected = ev.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
-      const statusBadge = `<span class="text-[10px] rounded px-1.5 py-0.5 ${STATUS_COLORS[status]}">${status}</span>`;
+      const statusBadge = `<span class="text-[10px] rounded-sm px-1.5 py-0.5 ${STATUS_COLORS[status]}">${status}</span>`;
       return `<li data-bioblitz-id="${escHtml(ev.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="font-medium text-sm text-zinc-900 dark:text-zinc-100 truncate">${escHtml(ev.name)}</div>
         <div class="text-xs text-zinc-600 dark:text-zinc-300">${fmtDate(ev.starts_at)} – ${fmtDate(ev.ends_at)}</div>

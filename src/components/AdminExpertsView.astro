@@ -156,7 +156,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
   function rowHtml(row: AppRow, profile: UserLite | undefined): string {
     const name = profile?.display_name || profile?.username || row.user_id.slice(0, 8);
     const submitted = new Date(row.created_at).toLocaleDateString();
-    const taxaHtml = row.taxa.map(t => `<span class="inline-block rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-700 dark:text-zinc-300 mr-1">${escapeHtml(t)}</span>`).join('');
+    const taxaHtml = row.taxa.map(t => `<span class="inline-block rounded-sm bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-700 dark:text-zinc-300 mr-1">${escapeHtml(t)}</span>`).join('');
     return `
       <tr data-row="${escapeHtml(row.id)}" class="align-top">
         <td class="px-3 py-2 text-zinc-900 dark:text-zinc-100">${escapeHtml(name)}</td>
@@ -174,7 +174,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
           <label class="mt-2 block text-left text-xs text-zinc-600 dark:text-zinc-300">
             ${escapeHtml(labels.note)}
             <input type="text" data-note="${escapeHtml(row.id)}" maxlength="500"
-              class="mt-1 block w-48 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs" />
+              class="mt-1 block w-48 rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs" />
           </label>
         </td>
       </tr>

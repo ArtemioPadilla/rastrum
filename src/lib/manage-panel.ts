@@ -477,7 +477,7 @@ export async function wireManagePanelPhotos(obsId: string): Promise<void> {
       const idAt  = escAttr(p.id);
       const srcAt = escAttr(src);
       const cascadeBadge = p.is_primary
-        ? '<span class="absolute top-1 left-1 rounded bg-emerald-700/85 text-white text-[10px] font-semibold px-1.5 py-0.5 uppercase tracking-wide">★</span>'
+        ? '<span class="absolute top-1 left-1 rounded-sm bg-emerald-700/85 text-white text-[10px] font-semibold px-1.5 py-0.5 uppercase tracking-wide">★</span>'
         : '';
       return `<div class="relative group overflow-hidden rounded-md">
         <img src="${srcAt}" alt="" class="aspect-square w-full object-cover border border-zinc-200 dark:border-zinc-800" loading="lazy" decoding="async" />
