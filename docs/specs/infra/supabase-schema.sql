@@ -597,6 +597,91 @@ CREATE POLICY "users_self_update" ON public.users FOR UPDATE
 DROP POLICY IF EXISTS "taxa_public_read" ON public.taxa;
 CREATE POLICY "taxa_public_read" ON public.taxa FOR SELECT USING (true);
 
+-- ── Private profiles: approved followers only ───────────────────────────
+-- A profile set to private (profile_privacy.profile = 'private') shows its
+-- observations, stats and connections only to its owner, their accepted
+-- followers and console staff. profiles_closed_to(viewer) is the one rule:
+-- RLS policies read it as a set, and profile_closed_to(target, viewer), its
+-- one-member form, serves can_see_facet() and definer readers. The lookups
+-- RLS would hide or recurse on (the caller's follows, blocks and role) are
+-- all inside it. Defined before some of what it reads exists, so body
+-- checks are off around it.
+SET check_function_bodies = off;
+
+-- Whether p_viewer follows p_target, accepted. can_see_facet() uses it to
+-- open a private profile's page to followers (not to staff). It answers
+-- for the caller only (any other viewer gets false, so it reveals nobody
+-- else's follows), except to the service role, whose jobs (the digest,
+-- sponsorship mail) ask on a member's behalf.
+CREATE OR REPLACE FUNCTION public.accepted_follower_of(p_target uuid, p_viewer uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p_viewer IS NOT NULL
+     AND (p_viewer = (SELECT auth.uid()) OR (SELECT auth.role()) = 'service_role')
+     AND EXISTS (SELECT 1 FROM public.follows f
+                  WHERE f.follower_id = p_viewer AND f.followee_id = p_target AND f.status = 'accepted');
+$$;
+REVOKE EXECUTE ON FUNCTION public.accepted_follower_of(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.accepted_follower_of(uuid, uuid) TO anon, authenticated, service_role;
+
+-- The private profiles that do not open to p_viewer. Policies use it as
+-- `<column> NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))`:
+-- an uncorrelated subquery, so it runs once per query and is hashed. One
+-- query: the viewer's role and accepted follows are read once, not per
+-- profile. Definer, because RLS hides others' follows; it answers about the
+-- caller only (for any other viewer every private profile is closed, so it
+-- reveals nobody's follows or roles), except to the service role. Which
+-- profiles are private is public already (users.profile_privacy).
+CREATE OR REPLACE FUNCTION public.profiles_closed_to(p_viewer uuid)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH v AS (
+    SELECT p_viewer AS id,
+           p_viewer IS NOT NULL
+             AND (p_viewer = (SELECT auth.uid()) OR (SELECT auth.role()) = 'service_role') AS answerable
+  ), staff AS (
+    SELECT v.answerable AND (public.has_role(v.id, 'moderator') OR public.has_role(v.id, 'admin')) AS yes
+      FROM v
+  )
+  SELECT u.id
+    FROM public.users u, v, staff
+   WHERE u.profile_privacy ->> 'profile' = 'private'
+     AND u.id IS DISTINCT FROM v.id
+     AND NOT staff.yes
+     AND NOT (v.answerable AND EXISTS (
+       SELECT 1 FROM public.follows f
+        WHERE f.follower_id = v.id AND f.followee_id = u.id AND f.status = 'accepted')
+       -- A block either way ends it (blocking keeps the follow row).
+       AND NOT EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = u.id AND b.blocked_id = v.id)
+           OR (b.blocker_id = v.id AND b.blocked_id = u.id)));
+$$;
+REVOKE EXECUTE ON FUNCTION public.profiles_closed_to(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.profiles_closed_to(uuid) TO anon, authenticated, service_role;
+
+-- The same answer for one member, for can_see_facet() and definer readers
+-- that look at a few rows: a public profile is answered from its own row,
+-- without building the set.
+CREATE OR REPLACE FUNCTION public.profile_closed_to(p_target uuid, p_viewer uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE
+    WHEN NOT EXISTS (SELECT 1 FROM public.users u
+                      WHERE u.id = p_target AND u.profile_privacy ->> 'profile' = 'private') THEN false
+    ELSE coalesce(p_target IN (SELECT public.profiles_closed_to(p_viewer)), false)
+  END;
+$$;
+GRANT EXECUTE ON FUNCTION public.profile_closed_to(uuid, uuid) TO anon, authenticated, service_role;
+
+RESET check_function_bodies;
+
 -- Observations: owner full access, public read for synced non-sensitive rows.
 -- obscure_level is denormalized onto observations (see trigger below) so the
 -- policy can stay single-table and inexpensive.
@@ -3185,6 +3270,10 @@ SET profile_privacy = jsonb_set(
 WHERE profile_privacy ->> 'profile' IS DISTINCT FROM
       CASE WHEN profile_public THEN 'public' ELSE 'signed_in' END;
 
+-- The private profiles, for profile_closed_to(): a few rows, read once per query.
+CREATE INDEX IF NOT EXISTS idx_users_private_profile
+  ON public.users (id) WHERE profile_privacy ->> 'profile' = 'private';
+
 -- Single source of truth for facet visibility. Owner always passes;
 -- anyone else gets the matrix's per-facet level. Missing key →
 -- 'signed_in' (forward-compat: new facets shipped before a migration
@@ -3197,11 +3286,17 @@ CREATE OR REPLACE FUNCTION public.can_see_facet(
 LANGUAGE sql STABLE SECURITY INVOKER AS $$
   SELECT CASE
     WHEN viewer IS NOT NULL AND viewer = target THEN true
+    -- A private profile: nothing for anyone but followers and staff.
+    WHEN public.profile_closed_to(target, viewer) THEN false
     ELSE (
       SELECT CASE COALESCE(profile_privacy ->> facet, 'signed_in')
         WHEN 'public'    THEN true
         WHEN 'signed_in' THEN viewer IS NOT NULL
-        WHEN 'private'   THEN false
+        -- 'profile' set to private is the private-profile switch: the page
+        -- opens to accepted followers (reached only when the profile is not
+        -- closed to the viewer, so a block has already closed it). Every
+        -- other private facet stays the owner's alone.
+        WHEN 'private'   THEN facet = 'profile' AND public.accepted_follower_of(target, viewer)
         ELSE false
       END
       FROM public.users
@@ -3428,6 +3523,7 @@ CREATE POLICY user_badges_public_read ON public.user_badges FOR SELECT
           OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
         )
     )
+    AND user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
   );
 
 DROP POLICY IF EXISTS streaks_public_read ON public.user_streaks;
@@ -3441,21 +3537,7 @@ CREATE POLICY streaks_public_read ON public.user_streaks FOR SELECT
           OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
         )
     )
-  );
-
-DROP POLICY IF EXISTS follows_public_read ON public.follows;
-CREATE POLICY follows_public_read ON public.follows FOR SELECT
-  USING (
-    follower_id IN (
-      SELECT id FROM public.users
-      WHERE profile_public = true
-         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
-    )
-    OR followee_id IN (
-      SELECT id FROM public.users
-      WHERE profile_public = true
-         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
-    )
+    AND user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
   );
 
 DROP POLICY IF EXISTS activity_public_read ON public.activity_events;
@@ -3467,6 +3549,7 @@ CREATE POLICY activity_public_read ON public.activity_events FOR SELECT
       WHERE profile_public = true
          OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
     )
+    AND actor_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
   );
 -- ============ Module 25 v1.2.1 — richer profile views ============
 -- Depends on v1.2.0 (sister PR): users.profile_privacy, can_see_facet(),
@@ -3869,11 +3952,37 @@ ALTER TABLE public.follows ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS follows_read ON public.follows;
 CREATE POLICY follows_read ON public.follows FOR SELECT USING (
-  -- Owners always see their edges; everyone else sees only accepted edges
+  -- Owners always see their edges; everyone else sees accepted edges
+  -- between members whose connections they may see (not a private profile
+  -- they do not follow).
   follower_id = auth.uid()
   OR followee_id = auth.uid()
-  OR status = 'accepted'
+  OR (status = 'accepted'
+      AND follower_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
+      AND followee_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))))
 );
+
+DROP POLICY IF EXISTS follows_public_read ON public.follows;
+CREATE POLICY follows_public_read ON public.follows FOR SELECT
+  USING (
+    (follower_id IN (
+      SELECT id FROM public.users
+      WHERE profile_public = true
+         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
+    )
+    OR followee_id IN (
+      SELECT id FROM public.users
+      WHERE profile_public = true
+         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
+    ))
+    -- Accepted edges only (a request is its two people's business), and
+    -- never an edge of a private profile the reader does not follow. Kept
+    -- after follows.status exists; with this filter it reads no more than
+    -- follows_read does.
+    AND status = 'accepted'
+    AND follower_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
+    AND followee_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
+  );
 
 DROP POLICY IF EXISTS follows_owner_write ON public.follows;
 CREATE POLICY follows_owner_write ON public.follows FOR INSERT
@@ -4367,7 +4476,9 @@ LEFT JOIN LATERAL (
 JOIN public.users u ON u.id = ue.user_id
 WHERE u.profile_public = true
   AND u.gamification_opt_in = true
-  AND ue.score > 0;
+  AND ue.score > 0
+  -- A ranking: private profiles are in none, for anyone.
+  AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private';
 
 GRANT SELECT ON public.user_expertise_regional TO anon, authenticated;
 
@@ -4732,6 +4843,15 @@ CREATE POLICY "obs_public_read" ON public.observations
       OR location_obscured IS NOT NULL
     )
   );
+
+-- A private profile's observations open to its owner, accepted followers and
+-- staff only. Restrictive, so it binds every read policy above and below
+-- (public, credentialed researcher, collaborator, admin), and the closed
+-- set is built once per query, not once per policy.
+DROP POLICY IF EXISTS obs_private_profile_gate ON public.observations;
+CREATE POLICY obs_private_profile_gate ON public.observations
+  AS RESTRICTIVE FOR SELECT
+  USING (observer_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))));
 
 -- Owner can read all of their own observations regardless of hidden state.
 -- The existing obs_owner policy covers FOR ALL (SELECT + write), but we
@@ -5598,7 +5718,9 @@ SELECT
   last_observation_at, joined_at,
   karma_total
 FROM public.users
-WHERE hide_from_leaderboards = false;
+WHERE hide_from_leaderboards = false
+  -- Private profiles are in no list or search, for anyone.
+  AND coalesce(profile_privacy ->> 'profile', '') <> 'private';
 -- 2026-04-30: dropped `profile_public = true AND` — M28 visibility is now
 -- governed solely by its dedicated opt-out (hide_from_leaderboards). The
 -- belt-and-suspenders gate on profile_public was inherited from the M08
@@ -5632,7 +5754,8 @@ SELECT
   ST_X(centroid_geog::geometry) AS centroid_lng,
   karma_total
 FROM public.users
-WHERE hide_from_leaderboards = false;
+WHERE hide_from_leaderboards = false
+  AND coalesce(profile_privacy ->> 'profile', '') <> 'private';
 -- 2026-04-30: same change as community_observers above — M28-only opt-out.
 
 GRANT SELECT ON public.community_observers_with_centroid TO authenticated;
@@ -8698,6 +8821,7 @@ AS $$
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
     AND NOT o.hidden AND o.obscure_level <> 'full'
     AND NOT u.hide_from_leaderboards
+    AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private'
   GROUP BY u.id, u.username, u.avatar_url
   ORDER BY obs_count DESC
   LIMIT p_limit;
@@ -9278,6 +9402,16 @@ GRANT EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_rol
 -- (non-concurrent, fine on an empty MV) runs at apply time so the view is
 -- queryable immediately. Subsequent refreshes use CONCURRENTLY thanks to
 -- the unique index on user_id.
+-- Private profiles are left out too. A view built before that rule is
+-- rebuilt once (no other object depends on it).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_matviews
+              WHERE schemaname = 'public' AND matviewname = 'karma_leaderboard_30d'
+                AND position('private' IN definition) = 0) THEN
+    DROP MATERIALIZED VIEW public.karma_leaderboard_30d;
+  END IF;
+END $$;
+
 CREATE MATERIALIZED VIEW IF NOT EXISTS public.karma_leaderboard_30d AS
 SELECT
   u.id                                                                AS user_id,
@@ -9294,6 +9428,7 @@ LEFT JOIN public.karma_events ke
   ON ke.user_id = u.id
  AND ke.created_at >= now() - interval '30 days'
 WHERE u.hide_from_leaderboards = false
+  AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private'
 GROUP BY u.id;
 
 CREATE UNIQUE INDEX IF NOT EXISTS karma_leaderboard_30d_user_id_uidx
@@ -12724,6 +12859,7 @@ BEGIN
            AND mo.obscure_level <> 'full'
            AND mo.content_sensitive = false
            AND mo.vital_status IS DISTINCT FROM 'dead'
+           AND NOT public.profile_closed_to(mo.observer_id, (SELECT auth.uid()))
          LIMIT 1) AS thumbnail_url,
       CASE t.kingdom
         WHEN 'Animalia' THEN COALESCE(t.common_name_es, t.scientific_name) || ' — animal de la región'
@@ -14855,6 +14991,7 @@ AS $$
       o.sync_status = 'synced'
       AND NOT o.hidden
       AND o.location_public IS NOT NULL
+      AND NOT public.profile_closed_to(o.observer_id, (SELECT auth.uid()))
       AND ST_DWithin(
             o.location_public,
             ref.pt,

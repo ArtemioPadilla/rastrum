@@ -5761,3 +5761,397 @@ BEGIN
   END IF;
 END $$;
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Private profiles (profile_privacy.profile = 'private'): approved followers
+-- only. profile_closed_to() is the one predicate; every reader below must
+-- agree with it. P is private; F follows P (accepted); Q asked (pending);
+-- S is a stranger; R a credentialed researcher; M a moderator; U public.
+-- policy:public.observations.obs_public_read
+-- policy:public.observations.obs_credentialed_read
+-- policy:public.observations.obs_collaborator_read
+-- policy:public.observations.obs_private_profile_gate
+-- policy:public.follows.follows_read
+-- policy:public.follows.follows_public_read
+-- policy:public.user_badges.user_badges_public_read
+-- policy:public.user_streaks.streaks_public_read
+-- policy:public.activity_events.activity_public_read
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  p uuid := 'a7000000-0000-0000-0000-0000000000a1';
+  f uuid := 'a7000000-0000-0000-0000-0000000000a2';
+  q uuid := 'a7000000-0000-0000-0000-0000000000a3';
+  s uuid := 'a7000000-0000-0000-0000-0000000000a4';
+  r uuid := 'a7000000-0000-0000-0000-0000000000a5';
+  m uuid := 'a7000000-0000-0000-0000-0000000000a6';
+  u uuid := 'a7000000-0000-0000-0000-0000000000a7';
+  c uuid := 'a7000000-0000-0000-0000-0000000000a8';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (p, 'pp-p@test.rastrum'), (f, 'pp-f@test.rastrum'), (q, 'pp-q@test.rastrum'),
+    (s, 'pp-s@test.rastrum'), (r, 'pp-r@test.rastrum'), (m, 'pp-m@test.rastrum'),
+    (u, 'pp-u@test.rastrum'), (c, 'pp-c@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (p, 'pp_private', 'Private Person'), (f, 'pp_follower', 'F'), (q, 'pp_pending', 'Q'),
+    (s, 'pp_stranger', 'S'), (r, 'pp_researcher', 'R'), (m, 'pp_moderator', 'M'),
+    (u, 'pp_public', 'U'), (c, 'pp_collab', 'C')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users
+     SET profile_privacy = jsonb_set(coalesce(profile_privacy, '{}'::jsonb), '{profile}', '"private"')
+   WHERE id = p;
+  UPDATE public.users
+     SET profile_privacy = jsonb_set(coalesce(profile_privacy, '{}'::jsonb), '{profile}', '"public"')
+   WHERE id = u;
+  UPDATE public.users SET credentialed_researcher = true WHERE id = r;
+  -- The legacy flag still says public (a write that set only the matrix):
+  -- the private setting wins anyway.
+  UPDATE public.users SET profile_public = true, gamification_opt_in = true WHERE id IN (p, u);
+  INSERT INTO public.user_badges (user_id, badge_key) VALUES (p, 'first_plant');
+  INSERT INTO public.user_streaks (user_id, current_days, longest_days) VALUES (p, 3, 5)
+  ON CONFLICT (user_id) DO NOTHING;
+  INSERT INTO public.activity_events (actor_id, kind, visibility) VALUES (p, 'observation_created', 'public');
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES (m, 'moderator', now(), m)
+  ON CONFLICT DO NOTHING;
+
+  -- Seeded as the superuser (no auth.uid()), so the approval guard keeps the
+  -- statuses as written.
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES
+    (f, p, 'accepted'), (q, p, 'pending'), (p, u, 'accepted')
+  ON CONFLICT DO NOTHING;
+  -- C was P's collaborator until P blocked them (the follow row stays).
+  INSERT INTO public.follows (follower_id, followee_id, status, tier) VALUES (c, p, 'accepted', 'collaborator')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (p, c);
+  -- A ranking leaves private profiles out.
+  INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES
+    ('a7000000-0000-0000-0000-0000000000f1', 'Testus rankus', 'Plantae')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.user_expertise (user_id, taxon_id, score) VALUES
+    (p, 'a7000000-0000-0000-0000-0000000000f1', 5), (u, 'a7000000-0000-0000-0000-0000000000f1', 5)
+  ON CONFLICT DO NOTHING;
+  -- S is U's collaborator: collaborators read rows the public cannot.
+  INSERT INTO public.follows (follower_id, followee_id, status, tier) VALUES (s, u, 'accepted', 'collaborator')
+  ON CONFLICT DO NOTHING;
+  IF (SELECT status FROM public.follows WHERE follower_id = f AND followee_id = p) <> 'accepted' THEN
+    RAISE EXCEPTION 'SETUP [private-profile]: F''s follow is not accepted';
+  END IF;
+
+  INSERT INTO public.places (id, slug, name, place_type, geometry, source, country_code) VALUES
+    ('a7000000-0000-0000-0000-0000000000e1', 'pp-test-place', 'Private profile test place', 'protected_area',
+     ST_GeogFromText('POLYGON((-99.7 19.4, -99.4 19.4, -99.4 19.7, -99.7 19.7, -99.7 19.4))'), 'wdpa', 'MX');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a7000000-0000-0000-0000-0000000000d1', p, now(), 'SRID=4326;POINT(-99.5 19.5)', 'synced', 'none'),
+    ('a7000000-0000-0000-0000-0000000000d2', u, now(), 'SRID=4326;POINT(-99.6 19.6)', 'synced', 'none'),
+    ('a7000000-0000-0000-0000-0000000000d3', u, now(), 'SRID=4326;POINT(-99.6 19.6)', 'synced', 'none');
+  UPDATE public.observations SET hidden = true WHERE id = 'a7000000-0000-0000-0000-0000000000d3';
+  UPDATE public.observations SET place_id = 'a7000000-0000-0000-0000-0000000000e1'
+   WHERE id IN ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000d2');
+  -- P's identification and comment on U's public observation (D-ids).
+  INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a7000000-0000-0000-0000-0000000000d2', 'Testus privatus', 0.8, 'human', false, p, now());
+  INSERT INTO public.observation_comments (id, observation_id, author_id, body) VALUES
+    ('a7000000-0000-0000-0000-0000000000c1', 'a7000000-0000-0000-0000-0000000000d1', f, 'follower comment'),
+    ('a7000000-0000-0000-0000-0000000000c2', 'a7000000-0000-0000-0000-0000000000d2', p, 'private person comment');
+
+  REFRESH MATERIALIZED VIEW public.karma_leaderboard_30d;
+  IF EXISTS (SELECT 1 FROM public.karma_leaderboard_30d WHERE user_id = p) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is on the karma leaderboard';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.karma_leaderboard_30d WHERE user_id = u) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from the karma leaderboard';
+  END IF;
+END $$;
+
+-- Signed out.
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a private profile''s observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out misses a public observation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                 OR followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a private profile''s connections';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is listed in community_observers';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'stats_counts', NULL) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out sees a private profile''s stats facet';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.nearby_observations(19.5, -99.5, 5, 50) n
+              WHERE n.id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: nearby_observations returns a private profile''s observation to signed out';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.place_top_observers('a7000000-0000-0000-0000-0000000000e1', 50) t
+              WHERE t.user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in a place''s top observers';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.place_top_observers('a7000000-0000-0000-0000-0000000000e1', 50) t
+                  WHERE t.user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from a place''s top observers';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in the expertise ranking';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from the expertise ranking';
+  END IF;
+  -- Identifications and comments the private person gave others stay, under their account.
+  IF NOT EXISTS (SELECT 1 FROM public.identifications
+                  WHERE observation_id = 'a7000000-0000-0000-0000-0000000000d2'
+                    AND validated_by = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private person''s identification on a public observation is gone';
+  END IF;
+  -- Nothing hangs off the hidden observation either.
+  IF EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a comment on a private profile''s observation';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Stranger, signed in.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a4';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s observation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                 OR followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s connections';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers_with_centroid WHERE id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is listed in community_observers_with_centroid';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private person''s comment on a public observation is gone for a stranger';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_badges WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR EXISTS (SELECT 1 FROM public.user_streaks WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR EXISTS (SELECT 1 FROM public.activity_events WHERE actor_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s badges, streak or activity';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a4') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger opens a private profile';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a collaborator cannot read the hidden observation of the member they collaborate with';
+  END IF;
+  -- Probing someone else's follow tells nothing.
+  IF public.accepted_follower_of('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: accepted_follower_of answers about another member''s follow';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.profiles_closed_to('a7000000-0000-0000-0000-0000000000a6') c
+              WHERE c = 'a7000000-0000-0000-0000-0000000000a1') IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: profiles_closed_to answers about another member''s role';
+  END IF;
+  IF NOT public.profile_closed_to('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: profile_closed_to answers about another viewer''s follow';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.nearby_observations(19.5, -99.5, 5, 50) n
+              WHERE n.id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: nearby_observations returns a private profile''s observation to a stranger';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.validation_queue WHERE observation_id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile''s observation is in a stranger''s validation queue';
+  END IF;
+  -- Writes on the observation are refused.
+  BEGIN
+    INSERT INTO public.observation_comments (observation_id, author_id, body)
+    VALUES ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000a4', 'stranger comment');
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger commented on a private profile''s observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+    VALUES ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000a4', 'fave');
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reacted to a private profile''s observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+    VALUES ('a7000000-0000-0000-0000-0000000000d1', 'Testus intrusus', 0.6, 'human', false, 'a7000000-0000-0000-0000-0000000000a4', now());
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger identified a private profile''s observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- A report to moderators still goes through.
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason)
+  VALUES ('a7000000-0000-0000-0000-0000000000a4', 'observation', 'a7000000-0000-0000-0000-0000000000d1', 'other');
+END $$;
+RESET ROLE;
+
+-- Pending follower: sees their own request, nothing else.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a3';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending follower reads a private profile''s observation';
+  END IF;
+  IF (SELECT count(*) FROM public.follows WHERE followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending follower sees other than their own request';
+  END IF;
+  IF public.accepted_follower_of('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending request counts as an accepted follow';
+  END IF;
+  -- Accepting their own request does nothing: it stays pending.
+  UPDATE public.follows SET status = 'accepted'
+   WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3' AND followee_id = 'a7000000-0000-0000-0000-0000000000a1';
+  IF (SELECT status FROM public.follows
+       WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3' AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending follower accepted their own request';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Accepted follower: sees the observation, its comments and the connections.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the comments';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.follows
+                  WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                    AND followee_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read whom the profile follows';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower reads someone else''s pending request';
+  END IF;
+  IF NOT public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot open the profile';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.nearby_observations(19.5, -99.5, 5, 50) n
+                  WHERE n.id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: nearby_observations misses the observation for an accepted follower';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.user_badges WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR NOT EXISTS (SELECT 1 FROM public.user_streaks WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR NOT EXISTS (SELECT 1 FROM public.activity_events WHERE actor_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the badges, streak or activity';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a non-collaborator reads a hidden observation';
+  END IF;
+  -- Still out of lists, even for a follower.
+  IF EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in the expertise ranking for a follower';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is listed for a follower';
+  END IF;
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000a2', 'fave');
+END $$;
+RESET ROLE;
+
+-- Blocking an accepted follower closes the profile to them (the follow row stays).
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked follower still reads the observation';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked follower still opens the profile';
+  END IF;
+END $$;
+RESET ROLE;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a7000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a7000000-0000-0000-0000-0000000000a2';
+
+-- A collaborator the private owner blocked reads nothing of theirs.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a8';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked collaborator still reads the observation';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Credentialed researcher without a follow: no exception for research.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a5';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a credentialed researcher reads a private profile''s observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a credentialed researcher misses a public observation';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Moderator: access unchanged (reads the observation and its comments, and
+-- the reports filed on it); the profile page itself stays as before.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a6';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator cannot read a private profile''s observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator cannot read the comments';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.reports
+                  WHERE target_id = 'a7000000-0000-0000-0000-0000000000d1' AND target_type = 'observation') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator cannot read a report on a private profile''s observation';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a6') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator now opens a private profile page (access changed)';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Owner: everything of their own.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner cannot read their own observation';
+  END IF;
+  IF (SELECT count(*) FROM public.follows WHERE followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 3 THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner does not see their followers and the request';
+  END IF;
+  IF NOT public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'stats_counts', 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner cannot see their own stats facet';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;

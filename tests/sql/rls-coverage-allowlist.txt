@@ -23,7 +23,6 @@
 #
 # Initial seed: 2026-05-24 — see PR closing #1172.
 
-public.activity_events.activity_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.activity_events.activity_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.activity_events.activity_self_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.admin_action_proposals.admin_action_proposals_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -81,7 +80,6 @@ public.events.events_public_read  # justification: initial seed 2026-05-24; back
 public.expert_applications.expert_apps_read_admin  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.expert_applications.expert_apps_read_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.featured_observers.featured_observers_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.follows.follows_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.function_errors.function_errors_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.function_errors.function_errors_no_client_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.gc_orphan_media_log.gc_orphan_media_log_admin_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -107,7 +105,6 @@ public.notifications.notif_owner_delete  # justification: initial seed 2026-05-2
 public.notifications.notif_owner_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.notifications.notif_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.observation_reactions.obsreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.observations.obs_collaborator_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.photo_reactions.photoreact_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.pits.pits_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.places.places_owner_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -146,7 +143,6 @@ public.trails.trails_owner_write  # justification: initial seed 2026-05-24; back
 public.trails.trails_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_api_tokens.tokens_delete_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_api_tokens.tokens_select_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.user_badges.user_badges_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_badges.user_badges_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_bans.user_bans_mod_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_bans.user_bans_no_client_delete  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
@@ -157,7 +153,6 @@ public.user_expertise.user_expertise_public_read  # justification: initial seed 
 public.user_expertise.user_expertise_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_roles.user_roles_admin_or_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_roles.user_roles_no_self_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.user_streaks.streaks_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_streaks.streaks_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.users.users_self_update  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.users.users_update_self_privacy  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
