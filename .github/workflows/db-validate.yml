@@ -676,6 +676,18 @@ jobs:
         # database and removes it after.
         run: bash tests/sql/account-delete-admins.sh "$DATABASE_URL"
 
+      - name: A sign-in leaves the profile as it is
+        # What a provider sends never brings back a name or photo the person
+        # removed. Rolled back.
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/sql/sign-in-keeps-profile.sql
+
+      - name: A deploy leaves people's settings as they are
+        # Fills a copy of this database with choices that differ from every
+        # default, runs what db-apply.yml runs, and fails if a row changed.
+        # The copy is dropped after.
+        run: bash tests/sql/replay-keeps-data.sh "$DATABASE_URL"
+
       - name: Run consensus regression suite
         # Runs recompute_consensus() on fixtures (two validators, tie, expert
         # weight on an ancestor, research-grade floor). Rolled back.

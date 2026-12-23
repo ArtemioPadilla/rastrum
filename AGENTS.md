@@ -205,6 +205,12 @@ const item = map[key];
 - Seed data: `INSERT … ON CONFLICT (key) DO UPDATE SET …`.
 - Cron schedules: `cron.unschedule()` then `cron.schedule()` by name.
 - Migrations: replay-safe so `make db-apply` is callable any time.
+- **Idempotent is not enough: a replay must not undo what a person chose.**
+  `supabase-schema.sql` runs on every deploy, so a "one-shot" `UPDATE` in it
+  is not one-shot. Backfill only where the value is missing, never where it
+  differs from the default. `tests/sql/replay-keeps-data.sh` (db-validate)
+  runs a deploy over non-default data and fails on any changed row; a new
+  member-writable `users` column needs a value in its fixture.
 
 ### RLS and privacy invariants
 - **Every public table has RLS enabled.** No exceptions.
