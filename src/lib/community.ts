@@ -210,8 +210,8 @@ export async function loadViewerRegion(): Promise<ViewerRegion> {
     // No region means no banner, which is the right fallback here.
     if (error) logLoadFailure('home region', error);
     return {
-      countryCode: profile?.country_code ?? null,
-      regionPrimary: (data?.region_primary as string | null | undefined) ?? null,
+      countryCode: data?.country_code ?? null,
+      regionPrimary: data?.region_primary ?? null,
     };
   } catch {
     return { countryCode: null, regionPrimary: null };

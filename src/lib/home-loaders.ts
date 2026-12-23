@@ -104,25 +104,23 @@ export async function loadRecent(
   lang: 'en' | 'es',
   country: string | null,
 ): Promise<{ rows: RecentObs[]; usedLocalScope: boolean }> {
-  // "Near you" is the observation's public place in the reader's country
-  // (place_id is assigned at public precision), not the observer's own
-  // country, which is a member's profile field. !inner turns the implicit
-  // LEFT JOIN into an INNER JOIN, so .eq('place.country_code', country)
-  // filters parent rows; without it PostgREST silently ignores the filter.
-  const fields = `
+  // !inner turns the implicit LEFT JOIN into INNER JOIN, which means the
+  // .eq('observer.country_code', country) actually filters parent rows.
+  // Without !inner, PostgREST silently no-ops the embedded-resource filter.
+  const select = `
     id, observed_at, state_province,
+    observer:users!observer_id!inner(country_code),
     identifications(scientific_name, is_primary, confidence,
                     taxa(common_name_es, common_name_en)),
     media_files(url, thumbnail_url, is_primary, media_type, deleted_at)
   `;
-  const localSelect = `${fields}, place:places!place_id!inner(country_code)`;
   let usedLocalScope = false;
   let rows: RecentObs[] = [];
   if (country) {
     try {
-      const { data, error } = await c.from('observations').select(localSelect)
+      const { data, error } = await c.from('observations').select(select)
         .eq('sync_status', 'synced')
-        .eq('place.country_code', country)
+        .eq('observer.country_code', country)
         .order('observed_at', { ascending: false }).limit(3);
       // The global strip below still answers; only the local scope is lost.
       if (error) logLoadFailure('recent nearby', error);
@@ -137,7 +135,7 @@ export async function loadRecent(
   }
   if (rows.length < 3) {
     // A failed read throws: the caller says it failed rather than "nothing yet".
-    const { data, error } = await c.from('observations').select(fields)
+    const { data, error } = await c.from('observations').select(select)
       .eq('sync_status', 'synced')
       .order('observed_at', { ascending: false }).limit(3);
     if (error) throw error;
