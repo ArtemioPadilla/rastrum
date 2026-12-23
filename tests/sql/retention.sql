@@ -8,8 +8,9 @@
 -- call it. Then the nightly job, retention_sweep_nightly(): a row one day
 -- inside each limit stays and one day past goes; member content is never in
 -- scope; a table the guard holds (over the absolute cap, or more than 100
--- rows and more than a quarter of the table) keeps every row and is
--- reported as held in the heartbeat; a person can release a table for one
+-- rows a week past their limit making up more than a quarter of the table)
+-- keeps every row and is reported as held in the heartbeat, while a burst
+-- that expires together passes; a person can release a table for one
 -- session. Run in db-validate after schema apply, rolled back.
 
 \set ON_ERROR_STOP on
@@ -365,18 +366,18 @@ ON CONFLICT (id) DO NOTHING;
 DELETE FROM public.gc_orphan_media_log;
 DELETE FROM public.surprise_events;
 DELETE FROM public.activity_events;
--- A small table where everything looks old (a wrong clock): 101 rows, all
--- past the limit.
+-- A small table where everything looks long past its limit (a wrong clock,
+-- a long pause): 101 rows, 8 days past.
 INSERT INTO public.gc_orphan_media_log (prefix, scanned, run_at)
-SELECT 'ret-guard', 0, now() - interval '91 days' - g * interval '1 minute' FROM generate_series(1, 101) g;
--- 100 rows, all past the limit: not more than 100, so swept.
+SELECT 'ret-guard', 0, now() - interval '98 days' - g * interval '1 minute' FROM generate_series(1, 101) g;
+-- 100 rows, all long past the limit: not more than 100, so swept.
 INSERT INTO public.surprise_events (user_id, kind, shown_at)
-SELECT 'a9000000-0000-0000-0000-0000000000d3', 'rarito', now() - interval '31 days' - g * interval '1 minute'
+SELECT 'a9000000-0000-0000-0000-0000000000d3', 'rarito', now() - interval '38 days' - g * interval '1 minute'
   FROM generate_series(1, 100) g;
--- A normal night on a large table: 150 of 1000 rows past the limit (15 %).
+-- A large table with 150 of 1000 rows long past the limit (15 %): swept.
 INSERT INTO public.activity_events (actor_id, kind, created_at)
 SELECT 'a9000000-0000-0000-0000-0000000000d3', 'badge_earned',
-       CASE WHEN g <= 150 THEN now() - interval '1 year' - interval '1 day' ELSE now() - interval '1 day' END
+       CASE WHEN g <= 150 THEN now() - interval '1 year' - interval '8 days' ELSE now() - interval '1 day' END
   FROM generate_series(1, 1000) g;
 
 DO $t$
@@ -422,6 +423,73 @@ BEGIN
   IF n <> 0 OR d->'held' IS DISTINCT FROM '[]'::jsonb THEN
     RAISE EXCEPTION 'release: % rows left, held = %', n, d->'held';
   END IF;
+END
+$t$;
+ROLLBACK;
+
+-- ── A burst that expires together passes; found late, it is held ──────────
+BEGIN;
+SET LOCAL timezone = 'UTC';
+DELETE FROM public.function_errors;
+DELETE FROM public.ai_usage;
+INSERT INTO auth.users (id, email) VALUES
+  ('a9000000-0000-0000-0000-0000000000d4', 'ret-burst@example.test')
+ON CONFLICT (id) DO NOTHING;
+-- One incident's 600 errors, in a 1400-row table, the night they expire.
+INSERT INTO public.function_errors (function_name, code, acknowledged_at, created_at)
+SELECT 'ret-burst', 'b', now(),
+       CASE WHEN g <= 600 THEN now() - interval '90 days' - interval '1 hour' ELSE now() - interval '1 day' END
+  FROM generate_series(1, 1400) g;
+-- AI usage: a normal month change, the whole month just past at once
+-- (150 calls), with 10 recent ones.
+INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+  ('a9000000-0000-0000-0000-00000000d0c4', 'a9000000-0000-0000-0000-0000000000d4',
+   'anthropic', 'api_key', 'ret-burst', gen_random_uuid());
+INSERT INTO public.sponsorships (id, sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap) VALUES
+  ('a9000000-0000-0000-0000-00000000d5c4', 'a9000000-0000-0000-0000-0000000000d4',
+   'a9000000-0000-0000-0000-0000000000d4', 'a9000000-0000-0000-0000-00000000d0c4', 'anthropic', 1000);
+INSERT INTO public.ai_usage (sponsorship_id, sponsor_id, beneficiary_id, provider, tokens_in, tokens_out, occurred_at)
+SELECT 'a9000000-0000-0000-0000-00000000d5c4', 'a9000000-0000-0000-0000-0000000000d4',
+       'a9000000-0000-0000-0000-0000000000d4', 'anthropic', 1, 1,
+       CASE WHEN g <= 150 THEN date_trunc('month', now() - interval '13 months') - interval '1 month' + (g % 28) * interval '1 day'
+            ELSE now() - interval '1 day' END
+  FROM generate_series(1, 160) g;
+
+DO $t$
+DECLARE
+  d jsonb := public.retention_sweep_nightly();
+  n bigint;
+BEGIN
+  IF d->'held' IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'burst: held = %, want none', d->'held'; END IF;
+  SELECT count(*) INTO n FROM public.function_errors WHERE function_name = 'ret-burst';
+  IF n <> 800 THEN RAISE EXCEPTION 'burst: % function_errors left, want 800 (the 600 swept the night they expire)', n; END IF;
+  SELECT count(*) INTO n FROM public.ai_usage WHERE sponsorship_id = 'a9000000-0000-0000-0000-00000000d5c4';
+  IF n <> 10 THEN RAISE EXCEPTION 'burst: % ai_usage rows left, want 10 (a normal month change is swept)', n; END IF;
+END
+$t$;
+
+-- The same burst found 8 days late, and a month of AI usage found more than
+-- a month and 7 days past its boundary: both held.
+INSERT INTO public.function_errors (function_name, code, acknowledged_at, created_at)
+SELECT 'ret-burst', 'late', now(), now() - interval '98 days' FROM generate_series(1, 600);
+INSERT INTO public.ai_usage (sponsorship_id, sponsor_id, beneficiary_id, provider, tokens_in, tokens_out, occurred_at)
+SELECT 'a9000000-0000-0000-0000-00000000d5c4', 'a9000000-0000-0000-0000-0000000000d4',
+       'a9000000-0000-0000-0000-0000000000d4', 'anthropic', 1, 1,
+       date_trunc('month', now() - interval '13 months') - interval '1 month' - interval '8 days'
+  FROM generate_series(1, 150);
+
+DO $t$
+DECLARE
+  d jsonb := public.retention_sweep_nightly();
+  n bigint;
+BEGIN
+  IF d->'held' IS DISTINCT FROM '["function_errors", "ai_usage"]'::jsonb THEN
+    RAISE EXCEPTION 'late: held = %, want ["function_errors", "ai_usage"]', d->'held';
+  END IF;
+  SELECT count(*) INTO n FROM public.function_errors WHERE function_name = 'ret-burst';
+  IF n <> 1400 THEN RAISE EXCEPTION 'late: % function_errors left, want 1400', n; END IF;
+  SELECT count(*) INTO n FROM public.ai_usage WHERE sponsorship_id = 'a9000000-0000-0000-0000-00000000d5c4';
+  IF n <> 160 THEN RAISE EXCEPTION 'late: % ai_usage rows left, want 160', n; END IF;
 END
 $t$;
 ROLLBACK;

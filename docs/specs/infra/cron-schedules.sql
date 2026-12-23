@@ -390,10 +390,10 @@ BEGIN
 
   -- 21. retention-sweep-nightly — 03:39 UTC
   --     Plain SQL: deletes technical records, activity, AI usage and admin
-  --     audit rows past their limits, never member content; a table that
-  --     would lose more than 100 rows and a quarter of itself (or 100 000)
-  --     loses nothing and turns the heartbeat red (retention_sweep_nightly,
-  --     docs/runbooks/data-retention.md).
+  --     audit rows past their limits, never member content; a table with
+  --     over 100 rows a week past their limit making up over a quarter of
+  --     it (or over 100 000 to delete) loses nothing and turns the
+  --     heartbeat red (retention_sweep_nightly, docs/runbooks/data-retention.md).
   PERFORM cron.unschedule('retention-sweep-nightly')
     FROM cron.job WHERE jobname = 'retention-sweep-nightly';
   PERFORM cron.schedule(

@@ -22477,12 +22477,16 @@ SELECT public.refresh_taxon_ranges();
 -- caller that passes it is retention_sweep_nightly() below, run daily by
 -- pg_cron ('retention-sweep-nightly', cron-schedules.sql). Member content
 -- (observations, photos, identifications, comments) is never in scope.
--- A guard against a bad run (a wrong clock, a wrong limit): a table that
--- would lose more than 100 rows and more than a quarter of its rows, or more
--- than retention_max_rows() rows, loses none (deleted is NULL for it), and
--- the nightly job reports it as held, which turns its heartbeat red. A
--- normal night removes a few percent of a table. After a long pause a
--- person may release named tables for one session
+-- A guard against a bad run (a wrong clock, a wrong limit, a long pause): a
+-- table loses none of its rows (deleted is NULL for it), and the nightly
+-- job reports it as held, which turns its heartbeat red, when it has more
+-- than 100 rows more than 7 days past their limit and those are more than a
+-- quarter of the table, or when the run would delete more than
+-- retention_max_rows() rows. A nightly run never leaves rows a week past
+-- their limit, so a burst that expires together passes; many such rows
+-- mean something is wrong. ai_usage goes by whole months: there it is rows
+-- more than one month and 7 days past the month boundary. After a long
+-- pause a person may release named tables for one session
 -- (rastrum.retention_release, docs/runbooks/data-retention.md); the
 -- absolute ceiling still applies to them.
 -- Not swept, on purpose: karma_events (recompute_consensus
@@ -22522,6 +22526,7 @@ DECLARE
   r record;
   v_where text;
   v_n bigint;
+  v_far bigint;
   v_total bigint;
   v_max bigint := public.retention_max_rows();
   v_release text[] := string_to_array(nullif(current_setting('rastrum.retention_release', true), ''), ',');
@@ -22550,13 +22555,20 @@ BEGIN
     keep_for   := r.keep;
     older_rows := v_n;
     deleted    := 0;
-    IF p_apply AND v_n > 0 THEN
+    v_far := 0;
+    IF p_apply AND v_n > 100 THEN
+      EXECUTE format('SELECT count(*) FROM public.%I t WHERE %s', r.tbl,
+        CASE WHEN r.tbl = 'ai_usage'
+             THEN format('t.occurred_at < date_trunc(''month'', now() - %L::interval) - interval ''1 month 7 days''', r.keep)
+             ELSE format('t.%I < now() - %L::interval - interval ''7 days''', r.col, r.keep)
+                  || COALESCE(' AND ' || r.extra, '')
+        END) INTO v_far;
       EXECUTE format('SELECT count(*) FROM public.%I', r.tbl) INTO v_total;
     END IF;
     -- Held: this table keeps every row, and deleted is NULL.
     IF p_apply AND v_n > 0 AND (
          v_n > v_max
-         OR (v_n > 100 AND v_n * 4 > v_total AND NOT r.tbl = ANY (coalesce(v_release, '{}')))) THEN
+         OR (v_far > 100 AND v_far * 4 > v_total AND NOT r.tbl = ANY (coalesce(v_release, '{}')))) THEN
       deleted := NULL;
     ELSIF p_apply AND v_n > 0 THEN
       IF r.tbl = 'ai_usage' THEN
