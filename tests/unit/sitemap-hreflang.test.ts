@@ -28,9 +28,9 @@ describe('injectHreflang', () => {
   });
 
   it('covers the asymmetric pairs flagged by the audit', () => {
-    const { xml: out } = injectHreflang(wrap(entry('/en/community/leaderboard/') + entry('/es/explorar/senderos/guia-de-campo/')));
+    const { xml: out } = injectHreflang(wrap(entry('/en/community/leaderboard/') + entry('/es/explorar/lugares/comparar/')));
     expect(out).toContain(`hreflang="es-MX" href="${S}/es/comunidad/tabla-de-lideres/"`);
-    expect(out).toContain(`hreflang="en-US" href="${S}/en/explore/trails/field-guide/"`);
+    expect(out).toContain(`hreflang="en-US" href="${S}/en/explore/places/compare/"`);
   });
 
   it('leaves unknown and already-paired URLs alone', () => {

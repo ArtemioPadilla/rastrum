@@ -133,8 +133,6 @@ export const routes: Record<string, Record<Locale, string>> = {
   explorePlaces:  { en: '/explore/places',  es: '/explorar/lugares' },
   explorePlacesCompare: { en: '/explore/places/compare', es: '/explorar/lugares/comparar' },
   exploreSpeciesDetail: { en: '/explore/species', es: '/explorar/especies' },
-  exploreTrails:    { en: '/explore/trails', es: '/explorar/senderos' },
-  fieldGuide:       { en: '/explore/trails/field-guide', es: '/explorar/senderos/guia-de-campo' },
   exploreValidate: { en: '/explore/validate', es: '/explorar/validar' },
   observe: { en: '/observe', es: '/observar' },
   // Static GBIF species pages: /en/species/<slug>/ ↔ /es/especies/<slug>/
@@ -299,8 +297,6 @@ export const routeTree: Record<string, RouteNode> = {
   exploreSpeciesDetail: { labels: { en: 'Species profile', es: 'Perfil de especie' }, parent: 'exploreSpecies' },
   explorePlaces:     { labels: { en: 'Places',    es: 'Lugares' },      parent: 'explore' },
   explorePlacesCompare: { labels: { en: 'Compare', es: 'Comparar' },  parent: 'explorePlaces' },
-  exploreTrails:     { labels: { en: 'Trails',    es: 'Senderos' },     parent: 'explore' },
-  fieldGuide:        { labels: { en: 'Field guide', es: 'Guía de campo' }, parent: 'exploreTrails' },
   exploreValidate:   { labels: { en: 'Validate',  es: 'Validar' },      parent: 'explore' },
   chat:        { labels: { en: 'Chat',          es: 'Chat' } },
   // Community discovery (M28)

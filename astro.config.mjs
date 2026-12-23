@@ -111,6 +111,11 @@ export default defineConfig({
     // The classic observation form was removed; Observe replaces it.
     '/en/observe/classic':        { status: 301, destination: '/en/observe/' },
     '/es/observar/clasico':       { status: 301, destination: '/es/observar/' },
+    // The trail pages were removed; old links land on Explore.
+    '/en/explore/trails':         { status: 301, destination: '/en/explore/' },
+    '/es/explorar/senderos':      { status: 301, destination: '/es/explorar/' },
+    '/en/explore/trails/field-guide':          { status: 301, destination: '/en/explore/' },
+    '/es/explorar/senderos/guia-de-campo':     { status: 301, destination: '/es/explorar/' },
     // The PIT landing page was removed (the pits table never had a row); a
     // QR code made for one still lands somewhere useful.
     '/en/explore/pits':           { status: 301, destination: '/en/explore/' },

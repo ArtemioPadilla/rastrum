@@ -14,7 +14,12 @@ The actions in `_shared/irreversible.ts`:
 | `user.ban` | The user's session is destroyed and they receive a notification; even a quick unban leaves a permanent paper trail. |
 | `observation.hide` | The observation disappears from public surfaces immediately; until unhidden, downstream syncs (GBIF, watchlist alerts) treat it as missing. |
 | `badge.revoke` | Badges are a public reputation signal; revocation is visible. |
-| `user.merge` | Two accounts become one; there is no un-merge. |
+
+Merging two accounts (`user.merge`) was retired: the dispatcher no longer
+has the action and the schema drops `merge_user_accounts()`. Audit rows
+with op `user.merge` stay and read as before. A `user.merge` proposal still
+pending cannot be approved (approval fails with "no action for op"); reject
+it or let it expire.
 
 A handler that declares `irreversible: true` must be in this list (and
 the console's mirror in `ConsoleSlideOver.astro`), and each needs an
@@ -88,7 +93,7 @@ A feature flag `enforce_two_person_irreversible` (in
 `app_feature_flags`, default OFF) tightens this from "opt-in" to
 "required" for the irreversible ops. When the flag is ON the
 admin Edge Function dispatcher rejects any direct call to
-`role.revoke`, `user.ban`, `observation.hide`, `badge.revoke` or `user.merge`
+`role.revoke`, `user.ban`, `observation.hide` or `badge.revoke`
 with HTTP 403 and the error code
 `direct_irreversible_call_forbidden`.
 

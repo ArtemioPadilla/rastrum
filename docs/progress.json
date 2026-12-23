@@ -461,7 +461,9 @@
           "id": "speciesnet-distilled",
           "label": "Distilled SpeciesNet for on-device animal classification (~100 MB ONNX, iWildCam categories) so common camera-trap species don't need cloud LLMs",
           "label_es": "SpeciesNet destilado para clasificación animal en el dispositivo (~100 MB ONNX, categorías iWildCam) para que las especies comunes de cámara trampa no requieran LLMs en la nube",
-          "done": false
+          "done": false,
+          "note": "The on-device stub was retired on 2026-12-23: its model was never published. Camera-trap photos use the normal identification.",
+          "note_es": "El complemento en el dispositivo se retiró el 2026-12-23: su modelo nunca se publicó. Las fotos de cámara trampa usan la identificación normal."
         },
         {
           "id": "ci-smoke-model-assets",
@@ -1111,8 +1113,8 @@
         },
         {
           "id": "fogg-about-humanized",
-          "label": "Reputed Credibility — humanized About page replaces auto-generated copy with team / funding / governance transparency sections. Build-time live stats from Supabase REST + publishable anon key (graceful placeholder when env missing); funding section explicit about cost line items (Supabase free, R2 single-digit $/mo, BYO/sponsored AI); governance section links to MIT/AGPL-3.0/CC, GitHub Issues, /docs/contribute. Closes the Fogg credibility loop on who's behind the project",
-          "label_es": "Credibilidad reputada — página Acerca humanizada reemplaza copy auto-generado con secciones de equipo / financiación / gobernanza transparente. Estadísticas en vivo en build-time desde Supabase REST + anon key publicable (placeholder gracioso cuando falta env); sección de financiación explícita sobre los costos (Supabase free, R2 unidades de $/mes, AI BYO/patrocinado); gobernanza enlaza MIT/AGPL-3.0/CC, GitHub Issues, /docs/contribute. Cierra el lazo de credibilidad Fogg sobre quién está detrás",
+          "label": "Reputed Credibility — humanized About page replaces auto-generated copy with team / funding / governance transparency sections. Build-time live stats from Supabase REST + publishable anon key (graceful placeholder when env missing); funding section explicit about cost line items (Supabase free, R2 single-digit $/mo, BYO/sponsored AI); governance section links to MIT/CC, GitHub Issues, /docs/contribute. Closes the Fogg credibility loop on who's behind the project",
+          "label_es": "Credibilidad reputada — página Acerca humanizada reemplaza copy auto-generado con secciones de equipo / financiación / gobernanza transparente. Estadísticas en vivo en build-time desde Supabase REST + anon key publicable (placeholder gracioso cuando falta env); sección de financiación explícita sobre los costos (Supabase free, R2 unidades de $/mes, AI BYO/patrocinado); gobernanza enlaza MIT/CC, GitHub Issues, /docs/contribute. Cierra el lazo de credibilidad Fogg sobre quién está detrás",
           "done": true,
           "done_at": "2026-05-08",
           "note": "shipped — PR #770 (closes #739)",
@@ -1217,15 +1219,17 @@
           "id": "biodiversity-trails",
           "label": "Biodiversity Trails with GPS waypoints + diversity metrics",
           "label_es": "Senderos de Biodiversidad con waypoints GPS + métricas de diversidad",
-          "done": false
+          "done": false,
+          "note": "The trail pages were retired on 2026-12-23: no trail was ever created. The trails table stays.",
+          "note_es": "Las páginas de senderos se retiraron el 2026-12-23: nunca se creó un sendero. La tabla trails se queda."
         },
         {
           "id": "pits-qr",
           "label": "PITs + QR/NFC anchors (Puntos de Información Territorial)",
           "label_es": "PITs + anclas QR/NFC (Puntos de Información Territorial)",
-          "done": true,
-          "note": "pits table and /explore/pits/ landing page with a printable QR. NFC write-up and visit stats remain.",
-          "note_es": "Tabla pits y página /explorar/pits/ con QR imprimible. Faltan la guía NFC y estadísticas de visitas."
+          "done": false,
+          "note": "The PIT page was retired on 2026-12-23: no PIT was ever created. The pits table stays.",
+          "note_es": "La página de PIT se retiró el 2026-12-23: nunca se creó un PIT. La tabla pits se queda."
         },
         {
           "id": "spatial-analysis",
@@ -1243,9 +1247,9 @@
           "id": "trail-pdf-export",
           "label": "Trail PDF export (field guide style)",
           "label_es": "Exportación PDF de senderos (estilo guía de campo)",
-          "done": true,
-          "note": "Printable field guide per trail (/explore/trails/field-guide/, print to PDF). A server-made PDF is on hold.",
-          "note_es": "Guía de campo imprimible por sendero (/explorar/senderos/guia-de-campo/, imprimir a PDF). Un PDF hecho en el servidor está en pausa."
+          "done": false,
+          "note": "The field guide was retired on 2026-12-23 with the trail pages.",
+          "note_es": "La guía de campo se retiró el 2026-12-23 junto con las páginas de senderos."
         }
       ]
     },

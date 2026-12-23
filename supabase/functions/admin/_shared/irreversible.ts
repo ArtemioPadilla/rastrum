@@ -15,7 +15,6 @@ export const IRREVERSIBLE_OPS = [
   'user.ban',
   'observation.hide',
   'badge.revoke',
-  'user.merge',
 ] as const;
 
 export type IrreversibleOp = (typeof IRREVERSIBLE_OPS)[number];

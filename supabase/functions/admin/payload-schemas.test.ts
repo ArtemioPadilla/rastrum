@@ -104,7 +104,7 @@ const CASES: Record<string, Case> = {
   },
   'proposal.create': {
     ok: [
-      { targetOp: 'user.merge', targetType: 'user', targetId: ID, payload: { keep_user_id: ID, discard_user_id: ID2, confirmed_same_person: true }, reason: 'same person, verified' },
+      { targetOp: 'user.ban', targetType: 'user', targetId: ID, payload: { target_user_id: ID, duration_hours: null }, reason: 'repeated spam, verified' },
       { targetOp: 'x', targetType: 'y', targetId: 'z', payload: {}, reason: '12345' },
     ],
     bad: [
@@ -160,10 +160,6 @@ const CASES: Record<string, Case> = {
   'user.detail': {
     ok: [{ user_id: ID }, { email: 'ana.lopez+rastrum@example.org' }, { email: 'user@sub.example.com.mx' }, { user_id: ID, email: 'a@b.co' }],
     bad: [{}, { email: 'not-an-email' }, { user_id: 'u' }, { email: '' }],
-  },
-  'user.merge': {
-    ok: [{ keep_user_id: ID, discard_user_id: ID2, confirmed_same_person: true }],
-    bad: [{ keep_user_id: ID, discard_user_id: ID2, confirmed_same_person: false }, { keep_user_id: ID, discard_user_id: ID2 }, { keep_user_id: ID, discard_user_id: ID2, confirmed_same_person: 'true' }],
   },
   'expert_app.approve': idOnly('application_id'),
   'expert_app.reject': {

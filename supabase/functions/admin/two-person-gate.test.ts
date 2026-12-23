@@ -39,34 +39,34 @@ function stubSupabase(flagOn: boolean | 'error') {
 }
 
 const loose = { sanitizeOps: false, sanitizeResources: false };
-const MERGE = { keep_user_id: '11111111-1111-4111-8111-111111111111', discard_user_id: '22222222-2222-4222-8222-222222222222', confirmed_same_person: true };
+const BAN = { target_user_id: '11111111-1111-4111-8111-111111111111', duration_hours: null };
 const post = (payload: unknown) => new Request(ENDPOINT, {
   method: 'POST',
   headers: { 'content-type': 'application/json', authorization: `Bearer ${ADMIN_JWT}` },
-  body: JSON.stringify({ action: 'user.merge', reason: 'same person, two sign-ins', payload }),
+  body: JSON.stringify({ action: 'user.ban', reason: 'repeated spam, verified', payload }),
 });
 
 for (const [label, payload] of [
-  ['a direct merge', MERGE],
-  ['a merge that claims to come from a proposal', { ...MERGE, _via_proposal: true }],
+  ['a direct ban', BAN],
+  ['a ban that claims to come from a proposal', { ...BAN, _via_proposal: true }],
 ] as const) {
-  Deno.test({ name: `admin two-person rule: flag on, ${label} → 403, the merge never runs`, ...loose, fn: async () => {
+  Deno.test({ name: `admin two-person rule: flag on, ${label} → 403, the ban never runs`, ...loose, fn: async () => {
     const stub = stubSupabase(true);
     try {
       const res = await handler(post(payload));
       assertEquals(res.status, 403);
       assertEquals((await res.json()).code, 'direct_irreversible_call_forbidden');
-      assertEquals(stub.seen.some((p) => p.includes('merge_user_accounts') || p === '/rest/v1/users'), false);
+      assertEquals(stub.seen.includes('/rest/v1/user_bans'), false);
     } finally {
       stub.restore();
     }
   } });
 }
 
-Deno.test({ name: 'admin two-person rule: flag off, the gate lets the merge through', ...loose, fn: async () => {
+Deno.test({ name: 'admin two-person rule: flag off, the gate lets the ban through', ...loose, fn: async () => {
   const stub = stubSupabase(false);
   try {
-    const res = await handler(post(MERGE));
+    const res = await handler(post(BAN));
     await res.body?.cancel();
     assertEquals(res.status === 403, false);
     assertEquals(stub.seen.includes('/rest/v1/app_feature_flags'), true);
@@ -75,13 +75,13 @@ Deno.test({ name: 'admin two-person rule: flag off, the gate lets the merge thro
   }
 } });
 
-Deno.test({ name: 'admin two-person rule: an unreadable flag is not an off flag → 503, the merge never runs', ...loose, fn: async () => {
+Deno.test({ name: 'admin two-person rule: an unreadable flag is not an off flag → 503, the ban never runs', ...loose, fn: async () => {
   const stub = stubSupabase('error');
   try {
-    const res = await handler(post(MERGE));
+    const res = await handler(post(BAN));
     assertEquals(res.status, 503);
     await res.body?.cancel();
-    assertEquals(stub.seen.some((p) => p.includes('merge_user_accounts') || p === '/rest/v1/users'), false);
+    assertEquals(stub.seen.includes('/rest/v1/user_bans'), false);
   } finally {
     stub.restore();
   }
