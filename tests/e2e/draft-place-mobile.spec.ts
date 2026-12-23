@@ -37,7 +37,13 @@ async function mockServer(page: Page): Promise<Sent[]> {
     return route.fulfill({ headers: cors, contentType: 'application/json', body: '[]' });
   });
   await page.route('**/storage/v1/**', (route) => route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ Key: 'media/x.jpg' }) }));
-  await page.route('**/functions/v1/!(identify)**', (route) => route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{}' }));
+  // A build with R2 asks for a presigned URL and PUTs the file there.
+  await page.route('**/functions/v1/get-upload-url', (route) => route.request().method() === 'OPTIONS'
+    ? route.fulfill({ status: 204, headers: cors })
+    : route.fulfill({ status: 200, headers: cors, contentType: 'application/json',
+      body: JSON.stringify({ uploadUrl: 'https://r2-upload.e2e.invalid/put', publicUrl: 'https://media.rastrum.org/e2e/flor.jpg', key: 'e2e/flor.jpg' }) }));
+  await page.route('https://r2-upload.e2e.invalid/**', (route) => route.fulfill({ status: 200, headers: cors, body: '' }));
+  await page.route(/\/functions\/v1\/(?!identify|get-upload-url)/, (route) => route.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{}' }));
   return sent;
 }
 
