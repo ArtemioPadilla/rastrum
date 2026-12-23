@@ -12,13 +12,14 @@ only to:
 Everyone else (signed out, signed in, pending followers, credentialed
 researchers) sees none of it. People who already followed the member stay
 followers; new follows are requests the member accepts or rejects from the
-inbox (`follows_approval_guard` stores them as `pending`). To remove an
-existing follower, the member blocks them: a block made from now on deletes
-the follow both ways (`blocks_end_follows`), no new follow is accepted while
-it stands (`follows_approval_guard`), and unblocking brings no one back.
-Follows kept by older blocks stay until either person ends them; the rule
-closes them while the block stands. A "Remove follower" action is the
-follow-up.
+inbox (`follows_approval_guard` stores them as `pending`). The member
+removes an existing follower from their followers page ("Remove": the
+`follow` function's `remove` action deletes the follow; the person is not
+told and may ask again). Blocking also ends it: a block made from now on
+deletes the follow both ways (`blocks_end_follows`), no new follow is
+accepted while it stands (`follows_approval_guard`), and unblocking brings
+no one back. Follows kept by older blocks stay until either person ends
+them; the rule closes them while the block stands.
 
 ## The rule
 
