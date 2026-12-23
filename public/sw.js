@@ -200,14 +200,16 @@ async function cachedPage(url) {
     || (url.pathname.endsWith('/') ? undefined : await cache.match(pageKey(url) + '/'));
 }
 
-// The language for an address that has none (/share/obs/, /): the request's
-// Accept-Language when the browser passes it to the worker, else the
-// browser's own language.
+// The language for an address: its prefix (/share/obs/en/ is English);
+// with none (/share/obs/, /), the request's Accept-Language when the browser
+// passes it to the worker, else the browser's own language. As elsewhere on
+// the site, Spanish unless that says English (a saved choice lives in the
+// page's storage, which the worker cannot read).
 function requestLang(req, url) {
   if (url.pathname.startsWith('/es/')) return 'es';
-  if (url.pathname.startsWith('/en/')) return 'en';
+  if (url.pathname.startsWith('/en/') || url.pathname.startsWith('/share/obs/en/')) return 'en';
   const accept = req.headers.get('accept-language') || (self.navigator && self.navigator.language) || '';
-  return /^es\b/i.test(accept) ? 'es' : 'en';
+  return /^en\b/i.test(accept) ? 'en' : 'es';
 }
 
 // Offline, a page with no copy here gets this one (precached, noindex),

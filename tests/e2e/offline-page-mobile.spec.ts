@@ -130,9 +130,8 @@ test('no request answered (a phone on Wi-Fi with no data) is the connection; whe
   await page.waitForTimeout(500);
   await answer(page);
   await expect(page.locator('#report-fab-badge')).toBeHidden();
-  // A failure just before an answer was the app, not the connection.
+  // Data is back: a failure right after an answer is the app, not the connection.
   await page.evaluate(async () => { await fetch('/__nowhere__/late.json').catch(() => {}); });
-  await answer(page);
   await expect(page.locator('#report-fab-badge')).toBeVisible();
 });
 

@@ -41,7 +41,10 @@ describe('offline, a page with no copy here', () => {
   it('an address with no language follows the request\'s language', async () => {
     expect(await (await navigate('/share/obs/?id=x', 'es-MX,es;q=0.9')).text()).toContain('Esta página necesita conexión');
     expect(await (await navigate('/share/obs/?id=x', 'en-GB')).text()).toContain('This page needs a connection');
-    expect(await (await navigate('/share/obs/?id=x')).text()).toContain('This page needs a connection');
+    // As on the site: Spanish unless the browser says English.
+    expect(await (await navigate('/share/obs/?id=x', 'pt-BR')).text()).toContain('Esta página necesita conexión');
+    expect(await (await navigate('/share/obs/?id=x')).text()).toContain('Esta página necesita conexión');
+    expect(await (await navigate('/share/obs/en/?id=x', 'es-MX')).text()).toContain('This page needs a connection');
   });
 
   it('a page with a copy here is still served from it', async () => {

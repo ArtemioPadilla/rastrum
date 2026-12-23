@@ -78,7 +78,7 @@ const observeHref = getLocalizedPath(lang, routes.observe[lang] + '/');
     const here = window.location.pathname;
     const seen = new Set<string>();
     const items: Array<{ path: string; title: string }> = [];
-    for (const name of (await caches.keys()).filter((n) => n.startsWith('rastrum-shell-'))) {
+    scan: for (const name of (await caches.keys()).filter((n) => n.startsWith('rastrum-shell-'))) {
       const cache = await caches.open(name);
       for (const req of await cache.keys()) {
         const url = new URL(req.url);
@@ -87,11 +87,11 @@ const observeHref = getLocalizedPath(lang, routes.observe[lang] + '/');
         if (/\/(offline|sin-conexion)\/$/.test(path)) continue;
         const res = await cache.match(req);
         if (!res || !(res.headers.get('content-type') ?? '').includes('text/html')) continue;
-        const title = /<title>([^<]*)<\/title>/i.exec(await res.text())?.[1]?.trim();
+        const title = new DOMParser().parseFromString(await res.text(), 'text/html').title.trim();
         if (!title) continue;
         seen.add(path);
         items.push({ path, title: title.replace(/\s*[—|-]\s*Rastrum\s*$/, '') });
-        if (items.length >= 12) break;
+        if (items.length >= 12) break scan;
       }
     }
     const list = document.getElementById('offline-opened-list');
