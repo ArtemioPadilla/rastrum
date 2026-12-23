@@ -475,7 +475,7 @@
     "or_with_email": "or with email",
     "send_code": "Send code",
     "code_sent_title": "Check your inbox",
-    "code_sent_body": "We sent a 6-digit code to {email}. Paste it below — or click the magic link in the email.",
+    "code_sent_body": "We sent an email to {email}. Open its link in this same browser or, if it has a 6-digit code, type it here.",
     "verification_code": "Verification code",
     "code_placeholder": "123456",
     "verify": "Verify",
@@ -561,7 +561,8 @@
     },
     "guest_waiting_one": "You have 1 observation saved in this browser that is not uploaded yet.",
     "guest_waiting_many": "You have {n} observations saved in this browser that are not uploaded yet.",
-    "guest_waiting_how": "To keep them, sign in right here, in this browser: with Google, GitHub or a passkey, or by typing on this page the code from the email if it has one. The link in the email also works if it opens in this same browser; in another browser or app, they are not there."
+    "guest_waiting_how": "To keep them, sign in right here, in this browser: with Google, GitHub or a passkey, or by typing on this page the code from the email if it has one. The link in the email also works if it opens in this same browser; in another browser or app, they are not there.",
+    "code_sent_spam": "It should arrive in about 30 seconds; check spam if not."
   },
   "signin": {
     "confirm": {

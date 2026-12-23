@@ -53,6 +53,14 @@ test('the Spanish sign-in subtitle does not say an email was already sent', asyn
   await expect(page.getByText('Te enviaremos un enlace mágico por correo.')).toBeVisible();
 });
 
+test('after sending, the text holds whether or not the email carries a code', async ({ page }) => {
+  await page.route(/\/auth\/v1\/otp/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+  await page.goto('/es/ingresar/');
+  await page.locator('#email').fill('ana@example.org');
+  await page.locator('#send-btn').click();
+  await expect(page.locator('#sent-body')).toHaveText('Te enviamos un correo a ana@example.org. Abre el enlace en este mismo navegador o, si trae un código de 6 dígitos, escríbelo aquí. Debería llegar en unos 30 segundos; revisa tu spam si no aparece.');
+});
+
 test.describe('species page', () => {
   async function taxon(page: Page) {
     await page.route(/\/rest\/v1\/taxa\?/, (route) => route.fulfill({

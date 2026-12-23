@@ -76,8 +76,7 @@ const tr = t(lang);
     <div
       id="rastrum-signin-confirmation"
       class="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-900/20 p-4"
-      data-template-en="📩 Code sent to <strong>{email}</strong>. Should arrive in ~30s. Check spam if not."
-      data-template-es="📩 Código enviado a <strong>{email}</strong>. Debería llegar en ~30s. Revisa tu spam si no aparece."
+      data-sent={`${tr.auth.code_sent_body} ${tr.auth.code_sent_spam}`}
     >
       <h2 class="text-sm font-semibold text-emerald-900 dark:text-emerald-200">{tr.auth.code_sent_title}</h2>
       <p id="sent-body" class="mt-1 text-sm text-emerald-800 dark:text-emerald-300" aria-live="polite"></p>
@@ -201,11 +200,12 @@ const tr = t(lang);
     }
   }
 
+  // True whether or not the email carries a code (the template is the
+  // Supabase dashboard's, not this repo's). Text, not HTML: it holds what
+  // the person typed.
   function renderConfirmation(email: string) {
     if (!confirmBox || !sentBody) return;
-    const tplAttr = isEs ? 'data-template-es' : 'data-template-en';
-    const tpl = confirmBox.getAttribute(tplAttr) ?? '';
-    sentBody.innerHTML = tpl.replace('{email}', email);
+    sentBody.textContent = (confirmBox.dataset.sent ?? '').replace('{email}', () => email);
   }
 
   function startResendCooldown() {
