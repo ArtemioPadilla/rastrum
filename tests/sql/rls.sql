@@ -5773,6 +5773,9 @@ ROLLBACK;
 -- policy:public.observations.obs_private_profile_gate
 -- policy:public.featured_observers.featured_observers_public_read
 -- policy:public.institutional_affiliations.affiliations_public_read
+-- policy:public.species_lists.species_lists_public_read
+-- policy:public.species_list_items.species_list_items_read
+-- policy:public.trails.trails_public_read
 -- policy:public.follows.follows_read
 -- policy:public.follows.follows_public_read
 -- policy:public.user_badges.user_badges_public_read
@@ -5823,6 +5826,10 @@ BEGIN
     (p, 'a7000000-0000-0000-0000-0000000000b1', 'Investigador'),
     (u, 'a7000000-0000-0000-0000-0000000000b1', 'Investigador')
   ON CONFLICT DO NOTHING;
+  INSERT INTO public.species_lists (id, user_id, slug, visibility) VALUES
+    ('a7000000-0000-0000-0000-0000000000b2', p, 'pp-private-list', 'public');
+  INSERT INTO public.trails (id, creator_id, name, visibility) VALUES
+    ('a7000000-0000-0000-0000-0000000000b3', p, 'pp private trail', 'public');
   INSERT INTO public.featured_observers (month_date, user_id) VALUES
     ('2099-01-01', p), ('2099-02-01', u)
   ON CONFLICT (month_date) DO NOTHING;
@@ -5842,6 +5849,8 @@ BEGIN
   INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES
     ('a7000000-0000-0000-0000-0000000000f1', 'Testus rankus', 'Plantae')
   ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.species_list_items (list_id, taxon_id) VALUES
+    ('a7000000-0000-0000-0000-0000000000b2', 'a7000000-0000-0000-0000-0000000000f1');
   INSERT INTO public.user_expertise (user_id, taxon_id, score) VALUES
     (p, 'a7000000-0000-0000-0000-0000000000f1', 5), (u, 'a7000000-0000-0000-0000-0000000000f1', 5)
   ON CONFLICT DO NOTHING;
@@ -5925,6 +5934,11 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a public observer of the month is missing';
   END IF;
+  IF EXISTS (SELECT 1 FROM public.species_lists WHERE id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.species_list_items WHERE list_id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.trails WHERE id = 'a7000000-0000-0000-0000-0000000000b3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a private profile''s public list or trail';
+  END IF;
   -- Identifications and comments the private person gave others stay, under their account.
   IF NOT EXISTS (SELECT 1 FROM public.identifications
                   WHERE observation_id = 'a7000000-0000-0000-0000-0000000000d2'
@@ -5974,6 +5988,11 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a stranger misses a public profile''s affiliations';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.species_lists WHERE id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.species_list_items WHERE list_id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.trails WHERE id = 'a7000000-0000-0000-0000-0000000000b3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s public list or trail';
   END IF;
   -- Probing someone else's follow tells nothing.
   IF public.accepted_follower_of('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2') THEN
@@ -6082,6 +6101,11 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the affiliations';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.species_lists WHERE id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR NOT EXISTS (SELECT 1 FROM public.species_list_items WHERE list_id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR NOT EXISTS (SELECT 1 FROM public.trails WHERE id = 'a7000000-0000-0000-0000-0000000000b3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the public list or trail';
   END IF;
   -- Still out of lists, even for a follower.
   IF EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN

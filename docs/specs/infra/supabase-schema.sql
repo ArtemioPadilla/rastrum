@@ -13367,8 +13367,12 @@ ALTER TABLE public.species_lists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.species_list_items ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS species_lists_public_read ON public.species_lists;
+-- A private profile's public lists open to its followers and staff only;
+-- species_list_items reads the list under RLS, so its items follow.
 CREATE POLICY species_lists_public_read ON public.species_lists FOR SELECT
-  USING (visibility = 'public' OR (SELECT auth.uid()) = user_id);
+  USING ((visibility = 'public'
+          AND user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))))
+         OR (SELECT auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS species_lists_owner_write ON public.species_lists;
 CREATE POLICY species_lists_owner_write ON public.species_lists FOR ALL
@@ -14462,9 +14466,13 @@ ALTER TABLE public.trails ENABLE ROW LEVEL SECURITY;
 
 -- Public trails are readable by anyone; owner can always read their own
 DROP POLICY IF EXISTS trails_public_read ON public.trails;
+-- A private profile's public trails (waypoints can be a GPS track) open to
+-- its followers and staff only.
 CREATE POLICY trails_public_read ON public.trails
   FOR SELECT
-  USING (visibility = 'public' OR (SELECT auth.uid()) = creator_id);
+  USING ((visibility = 'public'
+          AND creator_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))))
+         OR (SELECT auth.uid()) = creator_id);
 
 -- Owners can insert/update/delete their own trails
 DROP POLICY IF EXISTS trails_owner_write ON public.trails;

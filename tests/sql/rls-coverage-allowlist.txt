@@ -138,7 +138,6 @@ public.taxon_rarity.taxon_rarity_public_read  # justification: initial seed 2026
 public.taxon_traits.taxon_traits_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.taxon_usage_history.taxon_usage_history_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.trails.trails_owner_write  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
-public.trails.trails_public_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_api_tokens.tokens_delete_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_api_tokens.tokens_select_own  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
 public.user_badges.user_badges_self_read  # justification: initial seed 2026-05-24; backfill per-PR as policies are touched
