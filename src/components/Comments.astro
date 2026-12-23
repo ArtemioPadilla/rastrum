@@ -170,15 +170,15 @@ const sgReportLabel = sgTree.socialgraph.report.button;
     const isOwner = currentUserId && currentUserId === node.author_id;
     const indent = isReply ? 'ml-4 sm:ml-6' : '';
     const ownerActions = isOwner
-      ? `<div class="comment-actions mt-1 flex flex-wrap gap-3 text-xs text-zinc-600 dark:text-zinc-300"><button type="button" class="action-edit underline-offset-2 hover:underline" data-id="${node.id}">${labels.edit}</button><button type="button" class="action-delete underline-offset-2 hover:underline text-red-600 dark:text-red-400" data-id="${node.id}">${labels.delete}</button></div>`
+      ? `<button type="button" class="action-edit tap-target underline-offset-2 hover:underline text-zinc-600 dark:text-zinc-300" data-id="${node.id}">${labels.edit}</button><button type="button" class="action-delete tap-target underline-offset-2 hover:underline text-red-600 dark:text-red-400" data-id="${node.id}">${labels.delete}</button>`
       : '';
     const replyAction = !isReply && currentUserId
-      ? `<button type="button" class="action-reply text-xs text-emerald-700 dark:text-emerald-400 underline-offset-2 hover:underline mt-1" data-id="${node.id}">${labels.reply}</button>`
+      ? `<button type="button" class="action-reply tap-target text-emerald-700 dark:text-emerald-400 underline-offset-2 hover:underline" data-id="${node.id}">${labels.reply}</button>`
       : '';
     // Overflow ⋮ — only for signed-in viewers, not on their own comments.
     const overflowHtml = (currentUserId && !isOwner)
       ? `<div class="comment-overflow relative shrink-0" data-author-id="${escapeText(node.author_id)}" data-author-handle="${escapeText(handle)}" data-comment-id="${escapeText(node.id)}">
-          <button type="button" class="comment-overflow-trigger inline-flex h-7 w-7 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors" aria-label="${escapeText(labels.moreActions)}" aria-haspopup="menu" aria-expanded="false">
+          <button type="button" class="comment-overflow-trigger tap-target inline-flex h-7 w-7 items-center justify-center rounded-full text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors" aria-label="${escapeText(labels.moreActions)}" aria-haspopup="menu" aria-expanded="false">
             <svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
           </button>
           <div class="comment-overflow-menu hidden absolute right-0 top-8 z-30 min-w-[180px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-lg overflow-hidden" role="menu">
@@ -210,8 +210,7 @@ const sgReportLabel = sgTree.socialgraph.report.button;
               ${overflowHtml}
             </header>
             <div class="comment-body mt-1 text-sm text-zinc-800 dark:text-zinc-200 wrap-break-word"></div>
-            ${replyAction}
-            ${ownerActions}
+            ${replyAction || ownerActions ? `<div class="comment-actions mt-1 flex flex-wrap gap-x-6 gap-y-7 text-xs">${replyAction}${ownerActions}</div>` : ''}
             <div class="comment-edit-area hidden mt-2"></div>
             <div class="comment-reply-area hidden mt-2"></div>
           </div>

@@ -107,3 +107,36 @@ describe('PBI 3.3 — link-in-text-block (WCAG 1.4.1)', () => {
     expect(src).not.toMatch(/text-emerald-700 dark:text-emerald-400 hover:underline"/);
   });
 });
+
+function classOf(src: string, marker: string): string {
+  const m = new RegExp(`class="([^"]*\\b${marker}\\b[^"]*)"`).exec(src);
+  expect(m, `no element with class ${marker}`).not.toBeNull();
+  return m![1];
+}
+
+describe('tap-target on controls that scripts build (the rest: tests/e2e/a11y.spec.ts)', () => {
+  it('My observations row actions', () => {
+    const src = read('src/components/MyObservationsView.astro');
+    for (const c of ['mo-share-btn', 'mo-retry-btn', 'mo-share-when-btn']) {
+      expect(classOf(src, c).split(/\s+/), c).toContain('tap-target');
+    }
+  });
+
+  it('comment actions, far enough apart that their areas do not overlap', () => {
+    const src = read('src/components/Comments.astro');
+    for (const c of ['action-reply', 'action-edit', 'action-delete', 'comment-overflow-trigger']) {
+      expect(classOf(src, c).split(/\s+/), c).toContain('tap-target');
+    }
+    // Each 16 px tall word grows to 44 × 44: a 22 px "Edit" by 11 px on each
+    // side, a 32 px "Reply" by 6, so neighbours need about 17 px between them.
+    // gap-y-7 keeps a wrapped row's areas apart (16 + 28 = 44).
+    const row = classOf(src, 'comment-actions').split(/\s+/);
+    expect(row).toContain('gap-x-6');
+    expect(row).toContain('gap-y-7');
+  });
+
+  it('the hit area is 44 px, centred, without changing the layout', () => {
+    const css = read('src/styles/tailwind.css');
+    expect(css).toMatch(/\.tap-target::after \{[^}]*position: absolute;[^}]*width: max\(100%, 44px\);[^}]*height: max\(100%, 44px\);[^}]*transform: translate\(-50%, -50%\);/);
+  });
+});

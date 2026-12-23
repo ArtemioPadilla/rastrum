@@ -332,16 +332,16 @@ const tabs = [
     const retryable = r.sync_status === 'pending' || r.sync_status === 'error';
     let actionBtn = '';
     if (isSynced) {
-      actionBtn = `<button type="button" data-share-id="${r.id}" data-share-name="${escapeText(name)}" class="mo-share-btn shrink-0 inline-flex items-center gap-1 rounded-lg border border-emerald-600/60 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20" aria-label="${shareLabelText}">
+      actionBtn = `<button type="button" data-share-id="${r.id}" data-share-name="${escapeText(name)}" class="mo-share-btn tap-target shrink-0 inline-flex items-center gap-1 rounded-lg border border-emerald-600/60 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20" aria-label="${shareLabelText}">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v14"/></svg>
           ${shareLabelText}
         </button>`;
     } else if (retryable) {
-      actionBtn = `<button type="button" data-retry-id="${r.id}" class="mo-retry-btn shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-500/60 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20" aria-label="${retryLabelText}">
+      actionBtn = `<button type="button" data-retry-id="${r.id}" class="mo-retry-btn tap-target shrink-0 inline-flex items-center gap-1 rounded-lg border border-amber-500/60 px-2 py-1 text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20" aria-label="${retryLabelText}">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h5M20 20v-5h-5M4 9a8 8 0 0114-3M20 15a8 8 0 01-14 3"/></svg>
           ${retryLabelText}
         </button>
-        <button type="button" data-share-when-id="${r.id}" data-share-when-name="${escapeText(name)}" class="mo-share-when-btn shrink-0 inline-flex items-center gap-1 rounded-lg border border-emerald-600/40 px-2 py-1 text-xs font-medium text-emerald-700/70 dark:text-emerald-400/70 hover:bg-emerald-50 dark:hover:bg-emerald-900/20" title="${shareLabelText}">
+        <button type="button" data-share-when-id="${r.id}" data-share-when-name="${escapeText(name)}" class="mo-share-when-btn tap-target shrink-0 inline-flex items-center gap-1 rounded-lg border border-emerald-600/40 px-2 py-1 text-xs font-medium text-emerald-700/70 dark:text-emerald-400/70 hover:bg-emerald-50 dark:hover:bg-emerald-900/20" title="${shareLabelText}">
           <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
           ${shareLabelText}
         </button>`;
@@ -351,7 +351,7 @@ const tabs = [
     const askRastrumLabel = lang === 'es' ? 'Preguntar a Rastrum' : 'Ask Rastrum';
     const askRastrumHref = `/${lang}/chat/?attach=observation:${encodeURIComponent(r.id)}`;
     const askRastrumBtn = isSynced
-      ? `<a href="${askRastrumHref}" class="shrink-0 inline-flex items-center gap-1 min-h-9 rounded-lg border border-emerald-600/60 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/10" aria-label="${askRastrumLabel}" title="${askRastrumLabel}" data-ask-rastrum-btn data-obs-id="${escapeText(r.id)}"><span aria-hidden="true">💬</span></a>`
+      ? `<a href="${askRastrumHref}" class="tap-target shrink-0 inline-flex items-center gap-1 min-h-9 rounded-lg border border-emerald-600/60 px-2 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/10" aria-label="${askRastrumLabel}" title="${askRastrumLabel}" data-ask-rastrum-btn data-obs-id="${escapeText(r.id)}"><span aria-hidden="true">💬</span></a>`
       : '';
     // Reaction-count chip — only on synced rows; populated client-side
     // via batched fetch on observation_reaction_summary view.

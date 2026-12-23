@@ -372,6 +372,25 @@
  */
 @layer components {
   /*
+   * A hit area of at least 44 × 44 px around a small control, centred on it,
+   * without changing how it looks. Keep neighbouring controls far enough
+   * apart that the areas do not overlap (tests/e2e/a11y.spec.ts measures
+   * them), and do not use it inside overflow-hidden, which clips the area.
+   */
+  .tap-target {
+    position: relative;
+  }
+  .tap-target::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+
+  /*
    * Where a bottom toast sits. On a phone the bottom bar's camera button
    * rises 1.75rem above the 4rem bar, with a 4px ring, so a toast starts
    * above it, and is narrow enough (centred) to clear the round buttons in
