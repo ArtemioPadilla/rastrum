@@ -105,7 +105,6 @@ const customLabel = tr.console.quick_reason_custom;
     'user.ban',
     'observation.hide',
     'badge.revoke',
-    'user.merge',
   ]);
 
   document.addEventListener('console:slideover-open', (ev) => {
@@ -281,7 +280,6 @@ const customLabel = tr.console.quick_reason_custom;
     switch (action) {
       case 'role.revoke':      return 'user';
       case 'user.ban':         return 'user';
-      case 'user.merge':       return 'user';
       case 'observation.hide': return 'observation';
       case 'badge.revoke':     return 'badge';
       default:                 return 'unknown';

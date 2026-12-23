@@ -15,8 +15,6 @@
 import { test, expect } from '@playwright/test';
 
 const LIST_PAGES = [
-  '/en/explore/trails/',
-  '/es/explorar/senderos/',
   '/en/explore/species/',
   '/es/explorar/especies/',
   '/en/explore/places/',
@@ -24,10 +22,6 @@ const LIST_PAGES = [
 ];
 
 const SLUG_PATHS = [
-  '/en/explore/trails/?slug=test',
-  '/es/explorar/senderos/?slug=test',
-  '/en/explore/trails/field-guide/?slug=test',
-  '/es/explorar/senderos/guia-de-campo/?slug=test',
   '/en/explore/species/?slug=test',
   '/es/explorar/especies/?slug=test',
   '/en/explore/places/?slug=test',

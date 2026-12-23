@@ -7702,10 +7702,9 @@ DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'webhook_replay';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- Admin dispatcher ops that had no enum value, so their audit insert could
--- never succeed. 'user.merge' keeps the dotted spelling both writers use
--- (the handler and merge_user_accounts()). merge_user_accounts() still
--- references missing tables and a missing admin_audit.payload column (owner
--- follow-up). Guarded by tests/unit/admin-audit-op-enum.test.ts.
+-- never succeed. 'user.merge' keeps its dotted spelling; the action is
+-- retired but the value stays for the audit rows that carry it. Guarded by
+-- tests/unit/admin-audit-op-enum.test.ts.
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -8316,96 +8315,11 @@ CREATE POLICY gc_orphan_media_log_admin_read ON public.gc_orphan_media_log
   USING (public.has_role(auth.uid(), 'admin'));
 
 GRANT SELECT, INSERT ON public.gc_orphan_media_log TO service_role;
--- ── merge_user_accounts RPC (#284) ──────────────────────────────────────────
--- Rewrites all FK references from discard_user to keep_user in a single
--- transaction. Called only from the user-merge admin handler.
--- SECURITY DEFINER so it can write to auth.users (soft-delete discard).
-
-CREATE OR REPLACE FUNCTION public.merge_user_accounts(
-  p_keep    uuid,
-  p_discard uuid,
-  p_actor   uuid,
-  p_reason  text
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, auth, pg_temp
-AS $$
-DECLARE
-  v_summary jsonb := '{}'::jsonb;
-  v_count   int;
-BEGIN
-  IF p_keep = p_discard THEN
-    RAISE EXCEPTION 'keep and discard must differ';
-  END IF;
-
-  -- Verify both users exist
-  IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_keep) THEN
-    RAISE EXCEPTION 'keep user not found: %', p_keep;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_discard) THEN
-    RAISE EXCEPTION 'discard user not found: %', p_discard;
-  END IF;
-
-  -- Rewrite FK references table by table
-  UPDATE public.observations    SET observer_id  = p_keep WHERE observer_id  = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('observations', v_count);
-
-  UPDATE public.identifications SET validated_by = p_keep WHERE validated_by = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('identifications_validated', v_count);
-
-  UPDATE public.comments        SET user_id      = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('comments', v_count);
-
-  UPDATE public.follows         SET follower_id  = p_keep WHERE follower_id  = p_discard;
-  UPDATE public.follows         SET followee_id  = p_keep WHERE followee_id  = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('follows', v_count);
-
-  UPDATE public.reactions       SET user_id      = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('reactions', v_count);
-
-  -- For badges: delete duplicates in the discard user first, then update
-  DELETE FROM public.user_badges
-  WHERE user_id = p_discard
-    AND badge_key IN (SELECT badge_key FROM public.user_badges WHERE user_id = p_keep);
-  UPDATE public.user_badges SET user_id = p_keep WHERE user_id = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('badges', v_count);
-
-  UPDATE public.watchlist_entries SET user_id    = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('watchlist', v_count);
-
-  UPDATE public.projects        SET owner_id     = p_keep WHERE owner_id     = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('projects', v_count);
-
-  -- Soft-delete the discarded account
-  UPDATE public.users SET
-    username     = 'deleted_merged_' || left(p_discard::text, 8),
-    display_name = '[Merged account]',
-    deleted_at   = now()
-  WHERE id = p_discard;
-
-  -- Audit log
-  INSERT INTO public.admin_audit (actor_id, op, payload, reason)
-  VALUES (p_actor, 'user.merge', jsonb_build_object(
-    'keep_user_id',    p_keep,
-    'discard_user_id', p_discard,
-    'summary',         v_summary
-  ), p_reason);
-
-  RETURN v_summary;
-END;
-$$;
-
-GRANT EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
+-- ── merge_user_accounts (retired) ───────────────────────────────────────────
+-- Merging two accounts is no longer offered: no console screen used it and
+-- the function referenced tables that do not exist. Its 'user.merge'
+-- audit_op value stays, so audit rows it wrote remain readable.
+DROP FUNCTION IF EXISTS public.merge_user_accounts(uuid, uuid, uuid, text);
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Migration: extend identifications.source CHECK to cover client-side
@@ -12596,11 +12510,6 @@ $$;
 -- Per-function grants on them would be defensive noise.
 REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM authenticated;
 GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
-
--- merge_user_accounts() rewrites any two users' data and trusts its p_actor
--- argument, so only the admin dispatcher (service_role) may call it.
-REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
 
 -- recheck_pending_research_grade() is the daily research-grade catch-up
 -- (cron-only).
@@ -23374,3 +23283,94 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.delete_account(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_account(uuid, text) TO service_role;
+
+-- ============================================================
+-- Names and emails copied into old rows
+-- ============================================================
+-- Two kinds of old row held a copy of a person's name or email:
+--   1. notifications.payload: actor_display_name and actor_handle, read by an
+--      earlier inbox. Nothing writes them now; the inbox shows the actor's
+--      current name through member_names() (tests/unit/no-copied-names.test.ts).
+--   2. admin_audit rows of user_pii_read written before the audit kept field
+--      names only: after (or before) held the email values read. Those values
+--      go; who looked (actor_id), at whom (target_type, target_id), when
+--      (created_at), why (reason) and which fields were seen stay, the last as
+--      fields_read, the list the rows written today carry.
+-- Only those keys and those rows change: read_at, created_at and every other
+-- key or column stay as they are. A row without them is not touched, so a
+-- replay changes nothing. admin_audit has no client write grant and no trigger
+-- on UPDATE; this runs as the table owner and changes no grant or policy.
+-- Returns counts only. tests/sql/copied-names.sql.
+CREATE OR REPLACE FUNCTION public.pii_read_without_values(snap jsonb)
+RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH k(pii) AS (SELECT ARRAY['email', 'display_name', 'full_name', 'name', 'username']),
+  ids AS (
+    SELECT CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN snap -> 'identities' ELSE '[]'::jsonb END AS a
+     WHERE jsonb_typeof(snap) = 'object'
+  )
+  SELECT CASE
+    WHEN snap IS NULL OR jsonb_typeof(snap) <> 'object' OR snap ? 'fields_read' THEN snap
+    WHEN NOT (snap ?| k.pii OR EXISTS (
+           SELECT 1 FROM jsonb_array_elements(ids.a) e
+            WHERE jsonb_typeof(e) = 'object' AND e ?| k.pii)) THEN snap
+    ELSE (snap - k.pii)
+      || CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN jsonb_build_object('identities', (
+           SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(e) = 'object' THEN e - k.pii ELSE e END ORDER BY o), '[]'::jsonb)
+             FROM jsonb_array_elements(ids.a) WITH ORDINALITY AS x(e, o))) ELSE '{}'::jsonb END
+      || jsonb_build_object('fields_read', coalesce((
+           SELECT jsonb_agg(f ORDER BY coalesce(array_position(ARRAY[
+                    'email', 'email_confirmed_at', 'created_at', 'last_sign_in_at',
+                    'identities.provider', 'identities.email', 'identities.created_at',
+                    'identities.last_sign_in_at'], f), 1000), f)
+             FROM (
+               SELECT key AS f FROM jsonb_object_keys(snap) key WHERE key NOT IN ('id', 'identities')
+               UNION
+               SELECT 'identities.' || key
+                 FROM jsonb_array_elements(ids.a) e,
+                      jsonb_object_keys(CASE WHEN jsonb_typeof(e) = 'object' THEN e ELSE '{}'::jsonb END) key
+             ) fields), '[]'::jsonb))
+  END
+  FROM k LEFT JOIN ids ON true
+$$;
+
+CREATE OR REPLACE FUNCTION public.remove_copied_names()
+RETURNS jsonb
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  copied_keys CONSTANT text[] := ARRAY['actor_display_name', 'actor_handle'];
+  n_notifications int;
+  n_audit int;
+BEGIN
+  UPDATE public.notifications
+     SET payload = payload - copied_keys
+   WHERE jsonb_typeof(payload) = 'object' AND payload ?| copied_keys;
+  GET DIAGNOSTICS n_notifications = ROW_COUNT;
+
+  UPDATE public.admin_audit
+     SET before = public.pii_read_without_values(before),
+         after  = public.pii_read_without_values(after)
+   WHERE op = 'user_pii_read'
+     AND (public.pii_read_without_values(before) IS DISTINCT FROM before
+          OR public.pii_read_without_values(after) IS DISTINCT FROM after);
+  GET DIAGNOSTICS n_audit = ROW_COUNT;
+
+  RETURN jsonb_build_object('notifications', n_notifications, 'admin_audit', n_audit);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pii_read_without_values(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.remove_copied_names() FROM PUBLIC, anon, authenticated;
+
+DO $copied_names$
+DECLARE r jsonb;
+BEGIN
+  r := public.remove_copied_names();
+  RAISE NOTICE 'copied names removed: % notification(s), % audit row(s)',
+    r ->> 'notifications', r ->> 'admin_audit';
+END
+$copied_names$;
