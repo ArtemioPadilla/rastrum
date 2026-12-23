@@ -284,17 +284,22 @@ See the [privacy page](/en/privacy/) for the full breakdown.
 
 ### Can I delete my account?
 
-Yes. Sign in → `/profile/edit/` → **Delete account**. After confirmation:
+Yes. Sign in → Settings → Data → **Delete my account**
+(`/en/profile/settings/data/`). You choose what happens to your observations:
 
-- Your auth identity is removed.
-- Your observations are anonymised (the link to your user id is severed).
-- Photos in R2 are queued for purge within 30 days.
-- Audio is deleted immediately.
-- Identifications and comments are retained but anonymised.
+- **Delete them**, with their photos and the identifications and comments
+  other people left on them; or
+- **Keep them without your name**, under "former member", at their public
+  location, without notes or device details.
 
-If you want a full export first, use `/profile/export/`. If you need
-observations removed entirely (rather than anonymised), open an issue and
-we'll work it out.
+Either way your profile, sign-in, tokens, saved keys, sponsorships, follows,
+comments, reactions and notifications go, and your identifications on other
+people's observations are deleted. Moderation and admin records stay, without
+your name. It can't be undone; download your data first at `/profile/export/`
+if you want a copy.
+
+If you can no longer sign in, the by-hand route is on the
+[privacy page](/en/privacy/#delete).
 
 ### What if I want my observation to be private?
 

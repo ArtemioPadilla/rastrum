@@ -8,6 +8,7 @@ const isEs = lang === 'es';
 const nom059 = (t(lang).nom059_lists as Record<string, { short: string }>)[nom059ListInForce().id];
 const docsHome = getDocPath(lang);
 const privacyHref = getLocalizedPath(lang, routes.privacy[lang] + '/');
+const deleteHref = getLocalizedPath(lang, routes.profileSettingsData[lang] + '/') + '#delete-account';
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-3xl">
@@ -121,7 +122,7 @@ const privacyHref = getLocalizedPath(lang, routes.privacy[lang] + '/');
   </p>
 
   <h3>{isEs ? '¿Puedo eliminar mi cuenta?' : 'Can I delete my account?'}</h3>
-  <p>{isEs ? 'Sí, pero todavía no hay un botón: se hace a mano, a petición tuya. Los pasos están en ' : 'Yes, but there is no button yet: it is done by hand, when you ask. The steps are in '}<a href={`${privacyHref}#delete`}>{isEs ? 'Privacidad' : 'Privacy'}</a>{isEs ? '. Las observaciones y fotos sí puedes eliminarlas tú, una por una, desde la página de cada observación.' : '. You can delete observations and photos yourself, one by one, from each observation\'s page.'}</p>
+  <p>{isEs ? 'Sí: en ' : 'Yes: in '}<a href={deleteHref}>{isEs ? 'Ajustes → Datos → Eliminar mi cuenta' : 'Settings → Data → Delete my account'}</a>{isEs ? '. Eliges si tus observaciones se eliminan o se quedan como “exmiembro”, sin tu nombre. Los registros de moderación y administración se quedan, sin tu nombre. Si ya no puedes iniciar sesión, los pasos para pedirlo a mano están en ' : '. You choose whether your observations are deleted or kept under “former member”, without your name. Moderation and admin records stay, without your name. If you can no longer sign in, the steps to ask for it by hand are in '}<a href={`${privacyHref}#delete`}>{isEs ? 'Privacidad' : 'Privacy'}</a>.</p>
 
   <h3>{isEs ? '¿Y si quiero que mi observación sea privada?' : 'What if I want my observation to be private?'}</h3>
   <p>{isEs ? 'Dos caminos:' : 'Two paths:'}</p>

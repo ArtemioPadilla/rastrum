@@ -108,29 +108,30 @@ forms and partner communities define what they need.
 
 ## Right to delete
 
-You can delete your account at any time:
+You can delete your account at any time: sign in, then Settings → Data →
+**Delete my account** (`/en/profile/settings/data/`). You type your username
+to confirm, and you choose what happens to your observations:
 
-1. Sign in.
-2. Go to `/profile/edit/`.
-3. Click **Delete account**.
+- **Delete them**, with their photos and the identifications and comments
+  other people left on them; or
+- **Keep them without your name**: they stay public under "former member", at
+  their public location, without notes, device details or photo EXIF. Their
+  licence stays as you chose it (people may have reused them under CC BY /
+  CC BY-NC / CC0). For now, each kept photo's address still contains your old
+  account's internal number.
 
-When you do:
+Either way your profile, sign-in, API tokens, saved keys, sponsorships,
+follows, comments, reactions and notifications are removed, and so are your
+identifications on other people's observations. What stays: moderation and
+admin records, without your name, and the observations you chose to keep.
+Backup copies, where any are kept, age out within 90 days. It can't be undone.
 
-- Your `auth.users` row is removed.
-- Your observations are anonymised — the link from observation rows to your
-  user id is severed, but the observations themselves remain (because they
-  may have been licensed to others under CC-BY-4.0 / CC0 / CC-BY-NC and
-  citing them depends on the data continuing to exist).
-- Your photos in R2 are queued for deletion within 30 days. Audio clips are
-  deleted immediately.
-- Identifications and comments you made are kept but anonymised.
+If you want a copy first, use `/profile/export/` (Darwin Core CSV or ZIP).
 
-If you want a **full export before deleting**, use `/profile/export/` first —
-that hands you a Darwin Core CSV plus a ZIP of your media.
-
-If you need observations that you have already published completely removed
-(not just anonymised), [open an issue](https://github.com/ArtemioPadilla/rastrum/issues)
-and we will work with you on the right scope.
+If you can no longer sign in, [open an issue](https://github.com/ArtemioPadilla/rastrum/issues)
+with your Rastrum username and nothing else (issues are public), and say
+whether your observations should be deleted or kept without your name; we
+check the account is yours before deleting.
 
 ---
 
