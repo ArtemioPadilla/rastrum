@@ -22558,42 +22558,84 @@ AS $$
     FROM (SELECT substring(p_url FROM '^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/media/([^?#]+)') AS k) s;
 $$;
 
--- Whether a value (text, or json as text) names a person: their id, their
--- email, their username as a json string or as @username.
-CREATE OR REPLACE FUNCTION public.account_deletion_mentions(p_text text, p_id text, p_email text, p_name text)
+-- Matching a deleted person in other people's records. Each pattern has
+-- whole-word boundaries for its kind, so a longer name or address that
+-- contains theirs is never taken for theirs:
+--   email     not after [alnum . _ % + -], not before [alnum -] or ".letter"
+--             (case-insensitive);
+--   @username the username charset ([A-Za-z0-9_]) on both sides, and not
+--             inside an address;
+--   name      a display name as a whole word (exact case).
+-- Group 1 is the character before the match, kept by the replacement.
+CREATE OR REPLACE FUNCTION public.account_deletion_rx(p_kind text, p_term text)
+RETURNS text LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE
+    WHEN coalesce(p_term, '') = '' THEN NULL
+    WHEN p_kind = 'email' THEN
+      '(^|[^[:alnum:]._%+-])' || regexp_replace(p_term, '([^[:alnum:][:space:]])', '\\\1', 'g')
+        || '(?=$|[^[:alnum:].-]|\.(?![[:alpha:]]))'
+    WHEN p_kind = 'at' THEN
+      '(^|[^[:alnum:]._%+@-])@' || regexp_replace(p_term, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?![[:alnum:]_])'
+    WHEN p_kind = 'name' THEN
+      '(^|[^[:alnum:]_])' || regexp_replace(p_term, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?![[:alnum:]_])'
+  END;
+$$;
+REVOKE ALL ON FUNCTION public.account_deletion_rx(text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_rx(text, text) TO service_role;
+
+-- Whether free text names them: their id, their email or their @username.
+CREATE OR REPLACE FUNCTION public.account_deletion_names_text(p_text text, p_id text, p_email text, p_name text)
 RETURNS boolean LANGUAGE sql IMMUTABLE
 SET search_path = public, extensions, pg_temp
 AS $$
   SELECT p_text IS NOT NULL AND (
     strpos(p_text, p_id) > 0
-    OR (coalesce(p_email, '') <> '' AND strpos(lower(p_text), lower(p_email)) > 0)
-    OR (coalesce(p_name, '') <> '' AND (strpos(p_text, '"' || p_name || '"') > 0
-                                        OR strpos(lower(p_text), '@' || lower(p_name)) > 0)));
+    OR coalesce(p_text ~* public.account_deletion_rx('email', p_email), false)
+    OR coalesce(p_text ~* public.account_deletion_rx('at', p_name), false));
 $$;
-REVOKE ALL ON FUNCTION public.account_deletion_mentions(text, text, text, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.account_deletion_mentions(text, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.account_deletion_names_text(text, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_names_text(text, text, text, text) TO service_role;
 
--- Free text with each term (an email, an @username, a display name) as a
--- whole word replaced by "former member".
-CREATE OR REPLACE FUNCTION public.account_deletion_scrub(p_text text, p_terms text[])
+-- Whether a json value names them: as free text above, or their username
+-- as the value of a key that carries one (username, *_username, handle).
+-- Never by a bare string anywhere: a username can equal a key or a word.
+CREATE OR REPLACE FUNCTION public.account_deletion_names_json(p jsonb, p_id text, p_email text, p_name text)
+RETURNS boolean LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p IS NOT NULL AND (
+    public.account_deletion_names_text(p::text, p_id, p_email, p_name)
+    OR (coalesce(p_name, '') <> '' AND jsonb_path_exists(p,
+          '$.** ? (@.type() == "object").keyvalue() ? (@.key like_regex "(^|_)(username|handle)$" && @.value == $u)',
+          jsonb_build_object('u', p_name))));
+$$;
+REVOKE ALL ON FUNCTION public.account_deletion_names_json(jsonb, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_names_json(jsonb, text, text, text) TO service_role;
+
+-- Free text with their email and @username, and (p_shown, only for a
+-- record already tied to them) their display name, read "former member".
+CREATE OR REPLACE FUNCTION public.account_deletion_scrub(p_text text, p_email text, p_name text, p_shown text)
 RETURNS text LANGUAGE plpgsql IMMUTABLE
 SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
-  v_out  text := p_text;
-  v_term text;
+  v_out text := p_text;
+  v_rx  text;
 BEGIN
-  IF p_text IS NULL THEN RETURN NULL; END IF;
-  FOREACH v_term IN ARRAY coalesce(p_terms, '{}') LOOP
-    CONTINUE WHEN v_term IS NULL OR length(v_term) < 3;
-    v_out := regexp_replace(v_out,
-      '(^|[^[:alnum:]_])' || regexp_replace(v_term, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?=$|[^[:alnum:]_])',
-      '\1former member', 'gi');
-  END LOOP;
+  IF v_out IS NULL THEN RETURN NULL; END IF;
+  v_rx := public.account_deletion_rx('email', p_email);
+  IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'gi'); END IF;
+  v_rx := public.account_deletion_rx('at', p_name);
+  IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'gi'); END IF;
+  IF length(coalesce(p_shown, '')) >= 3 THEN
+    v_out := regexp_replace(v_out, public.account_deletion_rx('name', p_shown), '\1former member', 'g');
+  END IF;
   RETURN v_out;
 END $$;
-REVOKE ALL ON FUNCTION public.account_deletion_scrub(text, text[]) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.account_deletion_scrub(text, text[]) TO service_role;
+REVOKE ALL ON FUNCTION public.account_deletion_scrub(text, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_scrub(text, text, text, text) TO service_role;
 
 -- delete_account(user, mode): the database step of deleting an account, in
 -- one transaction. mode 'delete' removes their observations; 'anonymous'
@@ -22631,7 +22673,6 @@ DECLARE
   v_name    text;
   v_shown   text;
   v_email   text;
-  v_terms   text[];
 BEGIN
   IF p_mode NOT IN ('delete', 'anonymous') THEN
     RAISE EXCEPTION 'invalid_mode' USING ERRCODE = '22023';
@@ -22657,7 +22698,6 @@ BEGIN
   SELECT observer_license, username, display_name INTO v_license, v_name, v_shown
     FROM public.users WHERE id = p_user_id;
   SELECT email INTO v_email FROM auth.users WHERE id = p_user_id;
-  v_terms := array_remove(ARRAY[v_email, '@' || v_name, v_shown], NULL);
   SELECT coalesce(array_agg(id), '{}') INTO v_obs FROM public.observations WHERE observer_id = p_user_id;
   n_obs := cardinality(v_obs);
 
@@ -22812,11 +22852,10 @@ BEGIN
 
   -- Other people's notifications, feed items, surprises and cached
   -- summaries that name them go (they would point at nobody).
-  DELETE FROM public.notifications WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
-  DELETE FROM public.activity_events
-   WHERE subject_id = p_user_id OR public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
-  DELETE FROM public.surprise_events WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
-  DELETE FROM public.wrapped_cache WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
+  DELETE FROM public.notifications WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.activity_events WHERE subject_id = p_user_id OR public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.surprise_events WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.wrapped_cache WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name);
   DELETE FROM public.rate_limit_buckets WHERE actor_id = p_user_id;
   DELETE FROM public.sync_failures WHERE user_id = p_user_id;
   DELETE FROM public.ai_errors_log WHERE beneficiary_id = p_user_id;
@@ -22824,52 +22863,46 @@ BEGIN
   UPDATE public.admin_action_proposals SET status = 'expired'
    WHERE status = 'pending' AND target_id = v_id;
 
-  -- Moderation and admin records about them stay, without them: their id
-  -- reads former member, snapshots and payloads that name them are
-  -- cleared, and their email, @username and display name in free text read
-  -- "former member". Op, time, actor and the rest of the reason stay.
+  -- Moderation and admin records about them stay, without them. Only a
+  -- record tied to them (they are its target, or it holds their id, email,
+  -- @username or their username under a username key) is touched: their id
+  -- reads former member, snapshots and payloads about them are cleared, and
+  -- their email, @username and display name in its staff-written text read
+  -- "former member". Op, time, actor and the rest of the text stay. Other
+  -- people's own words (an appeal's message) stay as written.
   UPDATE public.admin_audit
-     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END, before = NULL, after = NULL
-   WHERE target_id = v_id
-      OR public.account_deletion_mentions(before::text, v_id, v_email, v_name)
-      OR public.account_deletion_mentions(after::text, v_id, v_email, v_name);
-  UPDATE public.admin_audit SET reason = public.account_deletion_scrub(reason, v_terms)
-   WHERE reason IS DISTINCT FROM public.account_deletion_scrub(reason, v_terms);
+     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END,
+         before = CASE WHEN target_id = v_id OR public.account_deletion_names_json(before, v_id, v_email, v_name) OR public.account_deletion_names_json(after, v_id, v_email, v_name) THEN NULL ELSE before END,
+         after  = CASE WHEN target_id = v_id OR public.account_deletion_names_json(before, v_id, v_email, v_name) OR public.account_deletion_names_json(after, v_id, v_email, v_name) THEN NULL ELSE after END,
+         reason = public.account_deletion_scrub(reason, v_email, v_name, v_shown)
+   WHERE target_id = v_id OR public.account_deletion_names_json(before, v_id, v_email, v_name) OR public.account_deletion_names_json(after, v_id, v_email, v_name) OR public.account_deletion_names_text(reason, v_id, v_email, v_name);
   UPDATE public.admin_action_proposals
-     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END, payload = '{}'::jsonb
-   WHERE target_id = v_id OR public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
-  UPDATE public.admin_action_proposals SET reason = public.account_deletion_scrub(reason, v_terms)
-   WHERE reason IS DISTINCT FROM public.account_deletion_scrub(reason, v_terms);
-  UPDATE public.admin_anomalies SET details = '{}'::jsonb
-   WHERE public.account_deletion_mentions(details::text, v_id, v_email, v_name);
-  UPDATE public.admin_anomalies SET ack_notes = public.account_deletion_scrub(ack_notes, v_terms)
-   WHERE ack_notes IS DISTINCT FROM public.account_deletion_scrub(ack_notes, v_terms);
-  UPDATE public.admin_webhook_deliveries SET payload = '{}'::jsonb
-   WHERE public.account_deletion_mentions(payload::text, v_id, v_email, v_name);
-  UPDATE public.admin_webhook_deliveries SET error = public.account_deletion_scrub(error, v_terms)
-   WHERE error IS DISTINCT FROM public.account_deletion_scrub(error, v_terms);
-  UPDATE public.function_errors SET context = '{}'::jsonb
-   WHERE public.account_deletion_mentions(context::text, v_id, v_email, v_name);
+     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END,
+         payload = CASE WHEN target_id = v_id OR public.account_deletion_names_json(payload, v_id, v_email, v_name) THEN '{}'::jsonb ELSE payload END,
+         reason = public.account_deletion_scrub(reason, v_email, v_name, v_shown)
+   WHERE target_id = v_id OR public.account_deletion_names_json(payload, v_id, v_email, v_name) OR public.account_deletion_names_text(reason, v_id, v_email, v_name);
+  UPDATE public.admin_anomalies
+     SET details = CASE WHEN public.account_deletion_names_json(details, v_id, v_email, v_name) THEN '{}'::jsonb ELSE details END,
+         ack_notes = public.account_deletion_scrub(ack_notes, v_email, v_name, v_shown)
+   WHERE public.account_deletion_names_json(details, v_id, v_email, v_name) OR public.account_deletion_names_text(ack_notes, v_id, v_email, v_name);
+  UPDATE public.admin_webhook_deliveries
+     SET payload = CASE WHEN public.account_deletion_names_json(payload, v_id, v_email, v_name) THEN '{}'::jsonb ELSE payload END,
+         error = public.account_deletion_scrub(error, v_email, v_name, v_shown)
+   WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name) OR public.account_deletion_names_text(error, v_id, v_email, v_name);
   UPDATE public.function_errors
-     SET error_message = public.account_deletion_scrub(error_message, v_terms),
-         ack_notes = public.account_deletion_scrub(ack_notes, v_terms)
-   WHERE error_message IS DISTINCT FROM public.account_deletion_scrub(error_message, v_terms)
-      OR ack_notes IS DISTINCT FROM public.account_deletion_scrub(ack_notes, v_terms);
-  UPDATE public.reports SET target_id = fm WHERE target_type = 'user' AND target_id = p_user_id;
-  UPDATE public.reports SET note = public.account_deletion_scrub(note, v_terms)
-   WHERE note IS DISTINCT FROM public.account_deletion_scrub(note, v_terms);
-  UPDATE public.ban_appeals
-     SET message = public.account_deletion_scrub(message, v_terms),
-         reviewer_note = public.account_deletion_scrub(reviewer_note, v_terms)
-   WHERE appellant_id <> p_user_id
-     AND (message IS DISTINCT FROM public.account_deletion_scrub(message, v_terms)
-          OR reviewer_note IS DISTINCT FROM public.account_deletion_scrub(reviewer_note, v_terms));
+     SET context = CASE WHEN public.account_deletion_names_json(context, v_id, v_email, v_name) THEN '{}'::jsonb ELSE context END,
+         error_message = public.account_deletion_scrub(error_message, v_email, v_name, v_shown),
+         ack_notes = public.account_deletion_scrub(ack_notes, v_email, v_name, v_shown)
+   WHERE public.account_deletion_names_json(context, v_id, v_email, v_name) OR public.account_deletion_names_text(error_message, v_id, v_email, v_name) OR public.account_deletion_names_text(ack_notes, v_id, v_email, v_name);
+  UPDATE public.reports
+     SET target_id = CASE WHEN target_type = 'user' AND target_id = p_user_id THEN fm ELSE target_id END,
+         note = public.account_deletion_scrub(note, v_email, v_name, v_shown)
+   WHERE (target_type = 'user' AND target_id = p_user_id) OR public.account_deletion_names_text(note, v_id, v_email, v_name);
+  UPDATE public.ban_appeals SET reviewer_note = public.account_deletion_scrub(reviewer_note, v_email, v_name, v_shown)
+   WHERE appellant_id <> p_user_id AND public.account_deletion_names_text(reviewer_note, v_id, v_email, v_name);
   UPDATE public.user_bans
-     SET reason = public.account_deletion_scrub(reason, v_terms),
-         revoke_reason = public.account_deletion_scrub(revoke_reason, v_terms)
-   WHERE user_id <> p_user_id
-     AND (reason IS DISTINCT FROM public.account_deletion_scrub(reason, v_terms)
-          OR revoke_reason IS DISTINCT FROM public.account_deletion_scrub(revoke_reason, v_terms));
+     SET reason = public.account_deletion_scrub(reason, v_email, v_name, v_shown), revoke_reason = public.account_deletion_scrub(revoke_reason, v_email, v_name, v_shown)
+   WHERE user_id <> p_user_id AND (public.account_deletion_names_text(reason, v_id, v_email, v_name) OR public.account_deletion_names_text(revoke_reason, v_id, v_email, v_name));
 
   -- Who did this, in moderation and admin history: former member.
   UPDATE public.observations SET hidden_by = fm WHERE hidden_by = p_user_id;

@@ -12,6 +12,11 @@
 \set ON_ERROR_STOP on
 \timing off
 
+-- A's username: 'del_a', and on the second run 'status' (a word that is
+-- also a JSON key and a common value in other people's records).
+CREATE OR REPLACE FUNCTION pg_temp.a_name() RETURNS text
+LANGUAGE sql AS $$ SELECT coalesce(nullif(current_setting('test.a_name', true), ''), 'del_a') $$;
+
 CREATE OR REPLACE FUNCTION pg_temp.account_delete_fixture() RETURNS void
 LANGUAGE plpgsql AS $fx$
 DECLARE
@@ -22,12 +27,15 @@ DECLARE
   t1 CONSTANT uuid := 'ad000000-0000-4000-8000-0000000000e1';
   t2 CONSTANT uuid := 'ad000000-0000-4000-8000-0000000000e2';
   poly CONSTANT text := 'SRID=4326;MULTIPOLYGON(((-100 19,-98 19,-98 21,-100 21,-100 19)))';
+  n  CONSTANT text := pg_temp.a_name();
+  e  CONSTANT text := 'del-a@test.rastrum';
+  sn CONSTANT text := 'Alice Leaving';
 BEGIN
   INSERT INTO auth.users (id, email) VALUES
     (a, 'del-a@test.rastrum'), (b, 'del-b@test.rastrum'), (c, 'del-c@test.rastrum'), (d, 'del-d@test.rastrum')
     ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.users (id, username, display_name) VALUES
-    (a, 'del_a', 'Alice Leaving'), (b, 'del_b', 'Bea'), (c, 'del_c', 'Cy'), (d, 'del_d', 'Dee')
+    (a, n, sn), (b, 'del_b', 'Bea'), (c, 'del_c', 'Cy'), (d, 'del_d', 'Dee')
     ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, display_name = EXCLUDED.display_name;
   INSERT INTO public.taxa (id, scientific_name) VALUES (t1, 'Quercus rugosa'), (t2, 'Quercus laurina')
     ON CONFLICT (id) DO NOTHING;
@@ -166,29 +174,61 @@ BEGIN
   -- surprise_events and wrapped_cache that name A go.
   INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, before, after, reason)
   VALUES (d, 'role_grant', 'user', a::text,
-          jsonb_build_object('email', 'del-a@test.rastrum', 'username', 'del_a'),
-          jsonb_build_object('user_id', a), 'asked by @del_a, Alice Leaving (del-a@test.rastrum)');
+          jsonb_build_object('email', e, 'username', n),
+          jsonb_build_object('user_id', a), 'asked by @' || n || ', ' || sn || ' (' || e || ')');
   INSERT INTO public.admin_action_proposals (proposer_id, op, target_type, target_id, payload, reason)
-  VALUES (d, 'role_grant', 'user', a::text, jsonb_build_object('user_id', a), 'grant Alice Leaving a role');
+  VALUES (d, 'role_grant', 'user', a::text, jsonb_build_object('user_id', a), 'grant ' || sn || ' a role');
   INSERT INTO public.admin_anomalies (kind, window_start, window_end, event_count, details, ack_notes)
-  VALUES ('bulk_hide', now() - interval '1 hour', now(), 3, jsonb_build_object('user_id', a), 'seen, @del_a');
+  VALUES ('bulk_hide', now() - interval '1 hour', now(), 3, jsonb_build_object('user_id', a), 'seen, @' || n);
   INSERT INTO public.admin_webhooks (id, url, events, secret, created_by)
   VALUES ('ad000000-0000-4000-8000-0000000000d7', 'https://hooks.test/x', ARRAY['role_grant'], gen_random_uuid()::text, d);
   INSERT INTO public.admin_webhook_deliveries (webhook_id, event, payload, error)
-  VALUES ('ad000000-0000-4000-8000-0000000000d7', 'role_grant', jsonb_build_object('target_id', a), 'timeout for del-a@test.rastrum');
+  VALUES ('ad000000-0000-4000-8000-0000000000d7', 'role_grant', jsonb_build_object('target_id', a), 'timeout for ' || e);
   INSERT INTO public.function_errors (function_name, code, context, error_message, ack_notes)
-  VALUES ('test', 'x', jsonb_build_object('user', a), 'failed for del-a@test.rastrum', 'Alice Leaving again');
+  VALUES ('test', 'x', jsonb_build_object('user', a), 'failed for ' || e, sn || ' again');
   INSERT INTO public.reports (reporter_id, target_type, target_id, reason, note)
-  VALUES (b, 'user', a, 'spam', 'user @del_a keeps posting this');
+  VALUES (b, 'user', a, 'spam', 'user @' || n || ' keeps posting this');
   INSERT INTO public.user_bans (id, user_id, reason, banned_by)
-  VALUES ('ad000000-0000-4000-8000-0000000000d8', c, 'spam, like @del_a', d);
+  VALUES ('ad000000-0000-4000-8000-0000000000d8', c, 'spam, like @' || n, d);
   INSERT INTO public.ban_appeals (ban_id, appellant_id, message, reviewer_note)
-  VALUES ('ad000000-0000-4000-8000-0000000000d8', c, 'I am not the same as Alice Leaving, please lift it', 'checked against @del_a');
+  VALUES ('ad000000-0000-4000-8000-0000000000d8', c, 'I am not the same as ' || sn || ', please lift it', 'checked against @' || n);
   INSERT INTO public.notifications (user_id, kind, payload) VALUES (b, 'reaction', jsonb_build_object('follower_id', a));
   INSERT INTO public.activity_events (actor_id, kind, payload, visibility)
   VALUES (b, 'badge_earned', jsonb_build_object('with', a), 'public');
-  INSERT INTO public.surprise_events (user_id, kind, payload) VALUES (b, 'rarito', jsonb_build_object('from', 'del_a'));
-  INSERT INTO public.wrapped_cache (user_id, year, payload) VALUES (b, 2026, jsonb_build_object('top_identifier', 'del_a'));
+  INSERT INTO public.surprise_events (user_id, kind, payload) VALUES (b, 'rarito', jsonb_build_object('observer_id', a));
+  INSERT INTO public.wrapped_cache (user_id, year, payload)
+  VALUES (b, 2026, jsonb_build_object('top_identifiers', jsonb_build_array(jsonb_build_object('username', n))));
+
+  -- Near misses: other people's records that only look like A's. Each holds
+  -- 'near-miss' and must stay byte for byte (others_snapshot): A's username
+  -- as a JSON key and as a value under other keys, @ + A's username + more,
+  -- a longer address ending in A's email, A's email followed by more
+  -- domain, and A's display name in a record not about A.
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, before, after, reason)
+  VALUES (d, 'role_grant', 'user', c::text,
+          jsonb_build_object(n, 'x', 'kind', n, 'username', 'del_c', 'tag', 'near-miss'),
+          jsonb_build_object('email', 'x' || e, 'note', '@' || n || 'b'),
+          'near-miss: ' || sn || ', @' || n || 'b, x.' || e || ', ' || e || '.org');
+  INSERT INTO public.admin_action_proposals (proposer_id, op, target_type, target_id, payload, reason)
+  VALUES (d, 'role_grant', 'user', c::text, jsonb_build_object(n, 1, 'status', n, 'tag', 'near-miss'), 'near-miss ' || sn);
+  INSERT INTO public.admin_anomalies (kind, window_start, window_end, event_count, details, ack_notes)
+  VALUES ('bulk_hide', now() - interval '2 hours', now(), 1, jsonb_build_object(n, n, 'tag', 'near-miss'), 'near-miss @' || n || 'x');
+  INSERT INTO public.admin_webhook_deliveries (webhook_id, event, payload, error)
+  VALUES ('ad000000-0000-4000-8000-0000000000d7', 'role_grant', jsonb_build_object('event', n, 'tag', 'near-miss'), 'near-miss to x' || e);
+  INSERT INTO public.function_errors (function_name, code, context, error_message, ack_notes)
+  VALUES ('test', 'y', jsonb_build_object('kind', n, 'tag', 'near-miss'), 'near-miss ' || e || 'x', 'near-miss ' || sn);
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason, note)
+  VALUES (c, 'user', d, 'spam', 'near-miss ' || sn || ' @' || n || '_2');
+  INSERT INTO public.user_bans (id, user_id, reason, banned_by)
+  VALUES ('ad000000-0000-4000-8000-0000000000d9', d, 'near-miss ' || sn || ' x' || e, b);
+  INSERT INTO public.ban_appeals (ban_id, appellant_id, message, reviewer_note)
+  VALUES ('ad000000-0000-4000-8000-0000000000d9', d, 'near-miss: I am ' || sn || ', not @' || n || 'b, ok', 'near-miss ' || sn);
+  INSERT INTO public.notifications (user_id, kind, payload)
+  VALUES (c, 'reaction', jsonb_build_object(n, 'x', 'kind', n, 'tag', 'near-miss'));
+  INSERT INTO public.activity_events (actor_id, kind, payload, visibility)
+  VALUES (c, 'badge_earned', jsonb_build_object('status', n, 'tag', 'near-miss'), 'public');
+  INSERT INTO public.surprise_events (user_id, kind, payload) VALUES (c, 'rarito', jsonb_build_object(n, n, 'tag', 'near-miss'));
+  INSERT INTO public.wrapped_cache (user_id, year, payload) VALUES (c, 2025, jsonb_build_object('top', n, 'tag', 'near-miss'));
 
   -- The archived leftover, where this database has it (production; CI after
   -- its drift step): A last changed a row.
@@ -198,16 +238,21 @@ BEGIN
 END;
 $fx$;
 
--- Every column of every base table in public that still holds A's id,
--- username, display name or email after the deletion, less what is allowed
--- (with the reason). A table added later that keeps a person shows up here.
+-- Every column of every base table in public that still names A, less what
+-- is allowed (with the reason). Names A: A's id anywhere; A's email or
+-- @username as whole words (account_deletion_rx); A's username as the whole
+-- value of a username column, or under a username key in json. A bare
+-- username elsewhere, and a display name, are not unique to A and are not
+-- taken for A (common-10 checks the records tied to A). A table added
+-- later that keeps a person shows up here.
 CREATE OR REPLACE FUNCTION pg_temp.leftovers(p_mode text) RETURNS text[]
 LANGUAGE plpgsql AS $lo$
 DECLARE
   a_id    CONSTANT text := 'ad000000-0000-4000-8000-00000000000a';
-  a_name  CONSTANT text := 'del_a';
-  a_shown CONSTANT text := 'Alice Leaving';
+  a_name  CONSTANT text := pg_temp.a_name();
   a_mail  CONSTANT text := 'del-a@test.rastrum';
+  rx_mail CONSTANT text := public.account_deletion_rx('email', a_mail);
+  rx_at   CONSTANT text := public.account_deletion_rx('at', a_name);
   allowed text[] := ARRAY[
     -- The queue holds the keys and the auth account still to remove.
     'account_deletion_queue.value'
@@ -230,14 +275,15 @@ BEGIN
     IF col.ty = 'uuid' THEN
       EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $1::uuid)', col.t, col.k) INTO hit USING a_id;
     ELSIF col.ty IN ('text', 'character varying', 'character') THEN
-      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE %I = $2 OR strpos(%I, $1) > 0 OR strpos(%I, $3) > 0'
-                     ' OR strpos(lower(%I), $4) > 0 OR strpos(lower(%I), ''@'' || $2) > 0)',
-                     col.t, col.k, col.k, col.k, col.k, col.k)
-        INTO hit USING a_id, a_name, a_shown, a_mail;
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I, $1) > 0 OR %I ~* $2 OR %I ~* $3'
+                     ' OR ($5 AND %I = $4))', col.t, col.k, col.k, col.k, col.k)
+        INTO hit USING a_id, rx_mail, rx_at, a_name, col.k LIKE '%username%';
     ELSE
-      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I::text, $1) > 0 OR strpos(%I::text, $2) > 0 OR strpos(%I::text, $3) > 0 OR strpos(%I::text, $4) > 0)',
-                     col.t, col.k, col.k, col.k, col.k)
-        INTO hit USING a_id, '"' || a_name || '"', a_shown, a_mail;
+      EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I WHERE strpos(%I::text, $1) > 0 OR %I::text ~* $2 OR %I::text ~* $3'
+                     ' OR (jsonb_typeof(to_jsonb(%I)) IN (''object'', ''array'') AND jsonb_path_exists(to_jsonb(%I),'
+                     ' ''$.** ? (@.type() == "object").keyvalue() ? (@.key like_regex "(^|_)(username|handle)$" && @.value == $u)'','
+                     ' jsonb_build_object(''u'', $4::text))))', col.t, col.k, col.k, col.k, col.k, col.k)
+        INTO hit USING a_id, rx_mail, rx_at, a_name;
     END IF;
     IF hit AND NOT (col.t || '.' || col.k) = ANY (allowed) THEN
       found := found || (col.t || '.' || col.k);
@@ -285,6 +331,22 @@ LANGUAGE sql AS $snap$
        AND strpos(n.payload::text, 'ad000000-0000-4000-8000-00000000000a') = 0
     UNION ALL
     SELECT 'r ' || (to_jsonb(r) - 'granted_by')::text FROM public.user_roles r WHERE r.user_id IN (SELECT id FROM others)
+    UNION ALL
+    -- Other people's records that only look like A's: untouched.
+    SELECT 'nm ' || x FROM (
+      SELECT to_jsonb(t)::text AS x FROM public.admin_audit t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.admin_action_proposals t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.admin_anomalies t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.admin_webhook_deliveries t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.function_errors t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.reports t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.user_bans t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.ban_appeals t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.notifications t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.activity_events t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.surprise_events t
+      UNION ALL SELECT to_jsonb(t)::text FROM public.wrapped_cache t
+    ) nm WHERE x LIKE '%near-miss%'
   ) s;
 $snap$;
 
@@ -373,7 +435,7 @@ BEGIN
   SELECT * INTO aud FROM public.admin_audit WHERE op = 'account_delete' ORDER BY created_at DESC LIMIT 1;
   IF aud.actor_id IS DISTINCT FROM fm OR aud.target_id IS NOT NULL OR aud.after->>'mode' <> p_mode
      OR to_jsonb(aud)::text LIKE '%' || a || '%' OR to_jsonb(aud)::text ILIKE '%alice%'
-     OR to_jsonb(aud)::text ILIKE '%del_a%' THEN
+     OR public.account_deletion_names_json(to_jsonb(aud), a::text, 'del-a@test.rastrum', pg_temp.a_name()) THEN
     RAISE EXCEPTION 'FAIL [common-6 %]: the audit row is missing or holds personal data: %', p_mode, to_jsonb(aud);
   END IF;
 
@@ -398,8 +460,10 @@ BEGIN
                      AND note = 'user former member keeps posting this')
      OR NOT EXISTS (SELECT 1 FROM public.admin_action_proposals WHERE target_id = fm::text
                      AND reason = 'grant former member a role' AND payload = '{}'::jsonb)
+     -- C's own words stay as written; the reviewer's note is scrubbed.
      OR NOT EXISTS (SELECT 1 FROM public.ban_appeals
-                     WHERE message = 'I am not the same as former member, please lift it') THEN
+                     WHERE message = 'I am not the same as Alice Leaving, please lift it'
+                       AND reviewer_note = 'checked against former member') THEN
     RAISE EXCEPTION 'FAIL [common-10 %]: a record about A was lost or still names A', p_mode;
   END IF;
 
@@ -410,189 +474,12 @@ BEGIN
 END;
 $chk$;
 
--- CI's Postgres has no Supabase Vault: a stand-in table, created in each
--- transaction below and rolled back with it.
-
--- ────────────────────────────────────────────────────────────────────────────
--- Mode 'anonymous'
--- ────────────────────────────────────────────────────────────────────────────
-BEGIN;
-CREATE SCHEMA IF NOT EXISTS vault;
-CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
-SELECT pg_temp.account_delete_fixture();
-CREATE TEMP TABLE before_snap AS SELECT pg_temp.others_snapshot() AS s;
-CREATE TEMP TABLE before_pub AS
-  SELECT id, location_public FROM public.observations WHERE observer_id = 'ad000000-0000-4000-8000-00000000000a';
-CREATE TEMP TABLE result AS
-  SELECT public.delete_account('ad000000-0000-4000-8000-00000000000a', 'anonymous') AS r;
-
-DO $$
-DECLARE
-  a   CONSTANT uuid := 'ad000000-0000-4000-8000-00000000000a';
-  fm  CONSTANT uuid := public.former_member_id();
-  res jsonb := (SELECT r FROM result);
-  n   int;
-  obs record;
-  v_batch uuid := (res->>'batch')::uuid;
-BEGIN
-  IF res->>'status' <> 'deleted' THEN RAISE EXCEPTION 'FAIL [anon-0]: %', res; END IF;
-
-  -- Test anon-1: nothing of A's is left under A.
-  IF EXISTS (SELECT 1 FROM public.users WHERE id = a)
-     OR EXISTS (SELECT 1 FROM public.observations WHERE observer_id = a)
-     OR EXISTS (SELECT 1 FROM public.identifications WHERE validated_by = a)
-     OR EXISTS (SELECT 1 FROM public.observation_comments WHERE author_id = a)
-     OR EXISTS (SELECT 1 FROM public.follows WHERE a IN (follower_id, followee_id))
-     OR EXISTS (SELECT 1 FROM public.blocks WHERE a IN (blocker_id, blocked_id))
-     OR EXISTS (SELECT 1 FROM public.user_api_tokens WHERE user_id = a)
-     OR EXISTS (SELECT 1 FROM public.push_subscriptions WHERE user_id = a)
-     OR EXISTS (SELECT 1 FROM public.sponsor_credentials WHERE user_id = a)
-     OR EXISTS (SELECT 1 FROM public.sponsorships WHERE a IN (sponsor_id, beneficiary_id))
-     OR EXISTS (SELECT 1 FROM public.sponsor_pools WHERE sponsor_id = a)
-     OR EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = a OR granted_by = a)
-     OR EXISTS (SELECT 1 FROM public.notifications WHERE payload->>'actor_id' = a::text)
-     OR EXISTS (SELECT 1 FROM public.admin_audit WHERE actor_id = a)
-     OR EXISTS (SELECT 1 FROM vault.secrets WHERE id = 'ad000000-0000-4000-8000-0000000000d1') THEN
-    RAISE EXCEPTION 'FAIL [anon-1]: a row of A''s is left';
-  END IF;
-
-  -- Test anon-2: their observations stay, under former member, at the public
-  -- point (none for 'full'), without notes or device data.
-  SELECT count(*) INTO n FROM public.observations WHERE observer_id = fm
-     AND id IN (SELECT id FROM before_pub);
-  IF n <> 4 THEN RAISE EXCEPTION 'FAIL [anon-2]: % of 4 observations kept under former member', n; END IF;
-  FOR obs IN SELECT o.*, b.location_public AS was_public FROM public.observations o JOIN before_pub b USING (id) LOOP
-    IF obs.location IS DISTINCT FROM obs.was_public THEN
-      RAISE EXCEPTION 'FAIL [anon-2]: observation % kept a location other than its public point', obs.id;
-    END IF;
-    IF obs.notes IS NOT NULL OR obs.device_make IS NOT NULL OR obs.device_model IS NOT NULL THEN
-      RAISE EXCEPTION 'FAIL [anon-2]: observation % kept notes or device data', obs.id;
-    END IF;
-    IF obs.obscure_level <> 'none' AND (obs.accuracy_m IS NOT NULL OR obs.altitude_m IS NOT NULL) THEN
-      RAISE EXCEPTION 'FAIL [anon-2]: obscured observation % kept accuracy or altitude', obs.id;
-    END IF;
-  END LOOP;
-  IF (SELECT location FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a3') IS NOT NULL THEN
-    RAISE EXCEPTION 'FAIL [anon-2]: a ''full'' observation kept a point';
-  END IF;
-  -- Their licence and their projects stay with the observations; a place
-  -- name only where the point is public.
-  IF EXISTS (SELECT 1 FROM public.observations WHERE id IN (SELECT id FROM before_pub)
-              AND license IS DISTINCT FROM 'CC BY-NC 4.0') THEN
-    RAISE EXCEPTION 'FAIL [anon-5]: a kept observation changed licence';
-  END IF;
-  IF (SELECT project_id FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a2')
-       IS DISTINCT FROM 'ad000000-0000-4000-8000-000000000094'
-     OR (SELECT project_id FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a1')
-       IS DISTINCT FROM 'ad000000-0000-4000-8000-000000000093' THEN
-    RAISE EXCEPTION 'FAIL [anon-6]: a kept observation left its project';
-  END IF;
-  IF (SELECT project_id FROM public.observations WHERE id = 'ad000000-0000-4000-8000-00000000000c') IS NOT NULL THEN
-    RAISE EXCEPTION 'FAIL [anon-8]: a kept observation joined a project it was not in';
-  END IF;
-  IF (SELECT locality FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a2') IS NOT NULL
-     OR (SELECT locality FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a1') IS DISTINCT FROM 'Centro' THEN
-    RAISE EXCEPTION 'FAIL [anon-7]: place names not as expected';
-  END IF;
-  -- Moving to the public point is not an edit.
-  IF EXISTS (SELECT 1 FROM public.observations WHERE id IN (SELECT id FROM before_pub) AND last_material_edit_at IS NOT NULL) THEN
-    RAISE EXCEPTION 'FAIL [anon-2]: anonymising marked an observation as edited';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.media_files WHERE observation_id = 'ad000000-0000-4000-8000-0000000000a1'
-              AND (exif_data IS NOT NULL OR gps_lat IS NOT NULL OR device_make IS NOT NULL OR original_filename IS NOT NULL)) THEN
-    RAISE EXCEPTION 'FAIL [anon-2]: a photo kept EXIF, GPS, device or file name';
-  END IF;
-  -- B's identification on an anonymised observation stays.
-  IF NOT EXISTS (SELECT 1 FROM public.identifications
-                  WHERE observation_id = 'ad000000-0000-4000-8000-0000000000a1'
-                    AND validated_by = 'ad000000-0000-4000-8000-00000000000b') THEN
-    RAISE EXCEPTION 'FAIL [anon-2]: another person''s identification on an anonymised observation went';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.observation_comments
-                  WHERE id = 'ad000000-0000-4000-8000-0000000000f4' AND body = 'B on A') THEN
-    RAISE EXCEPTION 'FAIL [anon-2]: another person''s comment on an anonymised observation went';
-  END IF;
-
-  -- Test anon-3: R2 work queued: the avatar, the share cards, the photo
-  -- they had already deleted (its row goes too), the auth account; no photo
-  -- that stays.
-  IF (SELECT count(*) FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'r2_object') <> 6
-     OR NOT EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch
-                     AND value = 'observations/ad000000-0000-4000-8000-0000000000a2/old.jpg')
-     OR EXISTS (SELECT 1 FROM public.media_files WHERE id = 'ad000000-0000-4000-8000-0000000000e9')
-     OR EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'storage_object')
-     OR NOT EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'r2_object' AND value = 'avatars/' || a || '/me.jpg')
-     OR NOT EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'auth_user' AND value = a::text)
-     OR EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND value LIKE 'observations/%'
-                 AND value <> 'observations/ad000000-0000-4000-8000-0000000000a2/old.jpg') THEN
-    RAISE EXCEPTION 'FAIL [anon-3]: the queue for this deletion is not as expected';
-  END IF;
-END $$;
-SELECT pg_temp.check_common('anonymous');
-
--- Test anon-4: an anonymised observation stays visible to someone signed out.
-SET LOCAL ROLE anon;
-DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'ad000000-0000-4000-8000-0000000000a1') THEN
-    RAISE EXCEPTION 'FAIL [anon-4]: an anonymised observation is not visible signed out';
-  END IF;
-END $$;
-RESET ROLE;
-
-ROLLBACK;
-
--- ────────────────────────────────────────────────────────────────────────────
--- Mode 'delete'
--- ────────────────────────────────────────────────────────────────────────────
-BEGIN;
-CREATE SCHEMA IF NOT EXISTS vault;
-CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
-SELECT pg_temp.account_delete_fixture();
-CREATE TEMP TABLE before_snap AS SELECT pg_temp.others_snapshot() AS s;
-CREATE TEMP TABLE result AS
-  SELECT public.delete_account('ad000000-0000-4000-8000-00000000000a', 'delete') AS r;
-
-DO $$
-DECLARE
-  a  CONSTANT uuid := 'ad000000-0000-4000-8000-00000000000a';
-  c  CONSTANT uuid := 'ad000000-0000-4000-8000-00000000000c';
-  fm CONSTANT uuid := public.former_member_id();
-  res jsonb := (SELECT r FROM result);
-  v_batch uuid := (res->>'batch')::uuid;
-BEGIN
-  IF res->>'status' <> 'deleted' THEN RAISE EXCEPTION 'FAIL [delete-0]: %', res; END IF;
-
-  -- Test delete-1: their observations are gone, with B's identification
-  -- and comment on them; nothing went to former member.
-  IF EXISTS (SELECT 1 FROM public.observations WHERE id IN ('ad000000-0000-4000-8000-0000000000a1',
-               'ad000000-0000-4000-8000-0000000000a2', 'ad000000-0000-4000-8000-0000000000a3', c))
-     OR EXISTS (SELECT 1 FROM public.observations WHERE observer_id IN (a, fm))
-     OR EXISTS (SELECT 1 FROM public.media_files WHERE observation_id = 'ad000000-0000-4000-8000-0000000000a1')
-     OR EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'ad000000-0000-4000-8000-0000000000f4') THEN
-    RAISE EXCEPTION 'FAIL [delete-1]: an observation of A''s, or what was on it, is left';
-  END IF;
-
-  -- Test delete-2: their photos are queued (their observation's folder and
-  -- their own folder); not one on another host, and not one in the folder
-  -- of the observation whose id is C's user id (C's folder).
-  IF NOT EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'r2_object'
-                  AND value = 'observations/ad000000-0000-4000-8000-0000000000a1/1.jpg')
-     OR NOT EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'r2_object'
-                  AND value = 'observations/' || a || '/2.jpg')
-     OR EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND value LIKE '%' || c || '/%')
-     OR EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND value LIKE '%elsewhere%')
-     OR (SELECT count(*) FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'r2_object') <> 8
-     OR NOT EXISTS (SELECT 1 FROM public.account_deletion_queue WHERE batch = v_batch AND kind = 'storage_object'
-                     AND value = 'observations/ad000000-0000-4000-8000-0000000000a1/s.jpg') THEN
-    RAISE EXCEPTION 'FAIL [delete-2]: the photos queued are not as expected';
-  END IF;
-END $$;
-
-SELECT pg_temp.check_common('delete');
-
-ROLLBACK;
+-- Both modes, as 'del_a' and again as 'status': a username that is also a
+-- JSON key and a common value must not reach anyone else's records.
+\ir account-delete-modes.sql
+SELECT set_config('test.a_name', 'status', false);
+\ir account-delete-modes.sql
+SELECT set_config('test.a_name', '', false);
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- Refusals and the former-member account
