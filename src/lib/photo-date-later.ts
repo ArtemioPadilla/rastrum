@@ -12,6 +12,7 @@
 import { getDB, type ObservationRecord } from './db';
 import { askWhereTaken, combinePhotoMeta } from './photo-meta';
 import type { Observation } from './types';
+import { hasPlace } from './draft-place';
 
 const NO_PLACE: Observation['location'] = { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' };
 
@@ -40,6 +41,9 @@ export async function readPhotosLater(record: ObservationRecord): Promise<{ rec:
 
     // Applied to the row as it is now: the person may have changed it while the photos were read.
     let out = record;
+    // Set here, from the row as it is now: only the call that drops a real
+    // position tells the person, so it is said once.
+    let dropped = false;
     await db.transaction('rw', db.observations, async () => {
       const cur = await db.observations.get(record.id);
       if (!cur) return;
@@ -48,9 +52,12 @@ export async function readPhotosLater(record: ObservationRecord): Promise<{ rec:
       const data: Observation = { ...cur.data, observedAtPending: false };
       if (meta.takenAt && !data.observedAt) data.observedAt = meta.takenAt;
       let sync_status = cur.sync_status;
-      if (data.location.capturedFrom !== 'manual') {
+      if (data.location.capturedFrom !== 'manual' && !data.placeFromPerson) {
         if (meta.place) data.location = { ...meta.place, capturedFrom: 'exif' };
         else if (askWhereTaken(meta, savedAt)) {
+          // Only a position that was there and is not used now is "elsewhere";
+          // a save that never had one is still "no location when saved".
+          if (hasPlace(data.location)) { data.placeMissing = 'photo_elsewhere'; dropped = true; }
           data.location = NO_PLACE;
           sync_status = 'draft';
           data.syncStatus = 'draft';
@@ -59,6 +66,10 @@ export async function readPhotosLater(record: ObservationRecord): Promise<{ rec:
       out = { ...cur, data, sync_status };
       await db.observations.update(record.id, { data, sync_status });
     });
+    // It was going to upload with that position and now needs the person: say so.
+    if (dropped) {
+      void import('./sync-notices').then((m) => m.notifyNeedsPlace(out.id)).catch(() => {});
+    }
     return { rec: out, read: true };
   } catch {
     return { rec: record, read: false };

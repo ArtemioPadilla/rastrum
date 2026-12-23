@@ -10,6 +10,7 @@
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
 import LoadError from './LoadError.astro';
+import MapPicker from './MapPicker.astro';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
@@ -18,6 +19,7 @@ const profileStrings = tr.profile as unknown as Record<string, string>;
 const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 const obsListPath  = getLocalizedPath(lang, (lang === 'es' ? '/perfil/observaciones' : '/profile/observations') + '/');
 const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'Reintentar' : 'Retry');
+const o = tr.observe;
 ---
 
 <div
@@ -25,6 +27,17 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
   data-lang={lang}
   data-obs-list={obsListPath}
   data-retry-label={retryLabel}
+  data-place-no-fix={o.draft_place_missing_no_fix}
+  data-place-photo={o.draft_place_missing_photo}
+  data-place-locating={o.draft_place_locating}
+  data-place-no-gps={o.draft_place_no_gps}
+  data-place-invalid={o.draft_place_typed_invalid}
+  data-place-uploading={o.draft_place_uploading}
+  data-place-uploaded={o.draft_place_uploaded}
+  data-place-offline={o.draft_place_offline}
+  data-place-guest={o.draft_place_guest}
+  data-place-waiting={o.draft_place_waiting}
+  data-place-save-failed={o.draft_place_save_failed}
 >
   <a href={obsListPath} class="text-sm text-zinc-600 dark:text-zinc-400 hover:underline">← {tr.profile.my_observations_title}</a>
 
@@ -51,6 +64,26 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
         <p id="local-obs-error" class="text-red-800 dark:text-red-300 wrap-break-word"></p>
       </div>
 
+      <p id="local-obs-reading" class="hidden text-sm text-zinc-700 dark:text-zinc-200">{o.draft_place_reading}</p>
+
+      <section id="local-obs-place" class="hidden rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 space-y-3" aria-labelledby="local-obs-place-heading">
+        <h2 id="local-obs-place-heading" class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{o.draft_place_heading}</h2>
+        <p id="local-obs-place-why" class="text-sm text-zinc-700 dark:text-zinc-200"></p>
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="local-obs-place-here" type="button" class="min-h-11 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">{o.draft_place_here}</button>
+          <MapPicker mode="edit" lang={lang} pickerId="local-place" openLabel={o.draft_place_map} />
+        </div>
+        <form id="local-obs-place-typed" class="space-y-1" novalidate>
+          <label for="local-obs-place-input" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300">{o.draft_place_typed_label}</label>
+          <div class="flex flex-wrap gap-2">
+            <input id="local-obs-place-input" type="text" inputmode="text" autocomplete="off" spellcheck="false" placeholder="17.0650, -96.7236"
+              class="min-h-11 flex-1 min-w-[12rem] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 text-sm text-zinc-900 dark:text-zinc-100" />
+            <button type="submit" class="min-h-11 rounded-lg border border-emerald-700 px-4 text-sm font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-900/20">{o.draft_place_typed_save}</button>
+          </div>
+        </form>
+        <p id="local-obs-place-status" class="hidden text-sm text-zinc-800 dark:text-zinc-100" role="status" aria-live="polite"></p>
+      </section>
+
       <div class="flex flex-wrap gap-2 pt-2">
         <button id="local-obs-retry" type="button" class="min-h-11 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white">{retryLabel}</button>
         <a id="local-obs-edit" href={observePath} class="min-h-11 inline-flex items-center rounded-lg border border-zinc-300 dark:border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">{lang === 'es' ? 'Nueva observación' : 'New observation'}</a>
@@ -66,6 +99,7 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
   import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { actionFailedMessage, savedNotUploadedMessage } from '../lib/sync-notices';
   import { openConfirmDialog } from '../lib/confirm-dialog';
+  import { errorMessage } from '../lib/error-message';
   type Lang = 'en' | 'es';
   const root = document.querySelector<HTMLElement>('.rastrum-local-obs');
   if (!root) throw new Error('Local observation root missing');
@@ -131,15 +165,17 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
       pill.className = `inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${s.classes}`;
     }
 
-    // Meta line: date · location · habitat
-    const metaEl = document.getElementById('local-obs-meta');
-    if (metaEl) {
-      const date = new Date(rec.data?.observedAt || rec.created_at).toLocaleString(lang === 'es' ? 'es' : 'en');
-      const loc = rec.data?.location;
+    // Meta line: date · location
+    const paintMeta = (r: typeof rec) => {
+      const metaEl = document.getElementById('local-obs-meta');
+      if (!metaEl) return;
+      const date = new Date(r.data?.observedAt || r.created_at).toLocaleString(lang === 'es' ? 'es' : 'en');
+      const loc = r.data?.location;
       const locStr = loc && Number.isFinite(loc.lat) && Number.isFinite(loc.lng) && !(loc.lat === 0 && loc.lng === 0)
         ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : (isEs ? 'sin ubicación' : 'no location');
       metaEl.textContent = `${date} · ${locStr}`;
-    }
+    };
+    paintMeta(rec);
 
     // Notes
     const notesEl = document.getElementById('local-obs-notes');
@@ -158,15 +194,62 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
       errWrap.classList.remove('hidden');
     }
 
+    // A draft says what it waits for; one with no place asks for it here.
+    const { draftNeed, hasPlace, placeMissingReason } = await import('../lib/draft-place');
+    const placeBox = document.getElementById('local-obs-place');
+    let need = draftNeed(rec);
+    if (need === 'photos') {
+      // Its photos may carry the place: read them now, before asking.
+      const { readPhotosLater } = await import('../lib/photo-date-later');
+      const later = await readPhotosLater(rec).catch(() => ({ rec, read: false }));
+      if (later.read) {
+        need = draftNeed(later.rec);
+        if (need === null) {
+          const { promoteDraftsWithGps } = await import('../lib/sync');
+          await promoteDraftsWithGps().catch(() => 0);
+          location.reload();
+          return;
+        }
+        rec.data = later.rec.data;
+        // The photos' own date, or a position they showed was not theirs.
+        paintMeta(rec);
+      }
+    }
+    // The person may give a place whenever there is none, also while the
+    // photos' reader cannot load (theirs then wins over the photos').
+    const asksPlace = need === 'place' || (need === 'photos' && !hasPlace(rec.data?.location));
+    if (need === 'photos') document.getElementById('local-obs-reading')?.classList.remove('hidden');
+    if (asksPlace && placeBox) {
+      const why = document.getElementById('local-obs-place-why');
+      if (why) why.textContent = (placeMissingReason(rec) === 'photo_elsewhere' ? root!.dataset.placePhoto : root!.dataset.placeNoFix) ?? '';
+      placeBox.classList.remove('hidden');
+      document.getElementById('local-obs-retry')?.classList.add('hidden');
+      wirePlace(id!);
+      if (params.get('place') === '1') {
+        placeBox.scrollIntoView({ block: 'center' });
+        document.getElementById('local-obs-place-here')?.focus({ preventScroll: true });
+      }
+    }
+
     // Retry → flush outbox; if it succeeds the row gets removed from
     // Dexie's pending set, syncOutbox dispatches rastrum:sync-row-done,
     // we redirect back to the list.
     const retryBtn = document.getElementById('local-obs-retry') as HTMLButtonElement | null;
     retryBtn?.addEventListener('click', async () => {
+      // Never a silent no-op: a draft with no place opens the place step instead.
+      const cur = await db.observations.get(id);
+      if (cur && cur.sync_status === 'draft' && !hasPlace(cur.data?.location) && placeBox) {
+        placeBox.classList.remove('hidden');
+        placeBox.scrollIntoView({ block: 'center' });
+        document.getElementById('local-obs-place-here')?.focus({ preventScroll: true });
+        return;
+      }
       retryBtn.disabled = true;
       retryBtn.textContent = isEs ? 'Sincronizando…' : 'Syncing…';
       try {
-        const { syncOutbox } = await import('../lib/sync');
+        const { promoteDraftsWithGps, syncOutbox } = await import('../lib/sync');
+        // A draft that has its place now goes to the outbox first.
+        await promoteDraftsWithGps().catch(() => 0);
         const res = await syncOutbox();
         if (res.synced > 0) {
           showToast(isEs ? '¡Listo! Sincronizada.' : 'Synced.', 'ok');
@@ -207,6 +290,101 @@ const retryLabel   = profileStrings.my_observations_retry ?? (lang === 'es' ? 'R
         // Nothing was deleted (one transaction); say so plainly.
         showToast(actionFailedMessage(err), 'err');
       }
+    });
+  }
+
+  function placeStatus(text: string) {
+    const el = document.getElementById('local-obs-place-status');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('hidden', !text);
+  }
+
+  let placeWired = false;
+  function wirePlace(obsId: string) {
+    if (placeWired) return;
+    placeWired = true;
+    const d = root!.dataset;
+    let saving = false;
+
+    async function save(pick: import('../lib/draft-place').PlacePick) {
+      if (saving) return;
+      saving = true;
+      try {
+        const { addPlace } = await import('../lib/draft-place');
+        let rec;
+        try {
+          rec = await addPlace(obsId, pick);
+        } catch (err) {
+          logLoadFailure('save place', err);
+          placeStatus(d.placeSaveFailed ?? '');
+          return;
+        }
+        if (!rec) { location.reload(); return; }
+        // It waits to upload now: the place controls go, Retry and the pill say so.
+        for (const sel of ['#local-obs-place-here', '[data-mappicker-open="local-place"]', '#local-obs-place-typed']) {
+          document.querySelector(sel)?.classList.add('hidden');
+        }
+        document.getElementById('local-obs-retry')?.classList.remove('hidden');
+        const pill = document.getElementById('local-obs-status-pill');
+        if (pill) {
+          const sp = statusPill('pending');
+          pill.textContent = sp.html;
+          pill.className = `inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${sp.classes}`;
+        }
+        const meta = document.getElementById('local-obs-meta');
+        if (meta) meta.textContent = meta.textContent?.replace(/·[^·]*$/, `· ${pick.lat.toFixed(5)}, ${pick.lng.toFixed(5)}`) ?? '';
+        const { getCachedSession } = await import('../lib/supabase');
+        const signedIn = !!(await getCachedSession().catch(() => null))?.user;
+        if (!signedIn) { placeStatus(d.placeGuest ?? ''); return; }
+        if (!navigator.onLine) { placeStatus(d.placeOffline ?? ''); return; }
+        placeStatus(d.placeUploading ?? '');
+        const { syncOutbox } = await import('../lib/sync');
+        const res = await syncOutbox().catch((err: unknown) => ({ synced: 0, last_error: errorMessage(err) }));
+        const { getDB } = await import('../lib/db');
+        const after = await getDB().observations.get(obsId);
+        if (!after || after.sync_status === 'synced') {
+          placeStatus(d.placeUploaded ?? '');
+          setTimeout(() => { location.href = d.obsList!; }, 1500);
+        } else if (after.sync_status === 'error' || res.last_error) {
+          placeStatus(savedNotUploadedMessage(after.sync_error ?? res.last_error ?? ''));
+        } else {
+          placeStatus(d.placeWaiting ?? '');
+        }
+      } finally {
+        saving = false;
+      }
+    }
+
+    const here = document.getElementById('local-obs-place-here') as HTMLButtonElement | null;
+    here?.addEventListener('click', () => {
+      if (!navigator.geolocation) { placeStatus(d.placeNoGps ?? ''); return; }
+      here.disabled = true;
+      placeStatus(d.placeLocating ?? '');
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          here.disabled = false;
+          void save({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracyM: pos.coords.accuracy, source: 'gps' });
+        },
+        () => { here.disabled = false; placeStatus(d.placeNoGps ?? ''); },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+      );
+    });
+
+    window.addEventListener('rastrum:mappicker-save', (ev) => {
+      const e = ev as CustomEvent<{ id: string; coords: { lat: number; lng: number } }>;
+      if (e.detail?.id !== 'local-place') return;
+      void save({ lat: e.detail.coords.lat, lng: e.detail.coords.lng, source: 'map' });
+    });
+
+    const form = document.getElementById('local-obs-place-typed') as HTMLFormElement | null;
+    form?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('local-obs-place-input') as HTMLInputElement | null;
+      const { parseTypedPlace } = await import('../lib/draft-place');
+      const point = parseTypedPlace(input?.value ?? '');
+      if (!point) { placeStatus(d.placeInvalid ?? ''); input?.focus(); return; }
+      void save({ ...point, source: 'typed' });
     });
   }
 

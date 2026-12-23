@@ -453,6 +453,72 @@ describe('syncOutbox retries work that already reached the server', () => {
       expect(rec?.data.observedAt).toBe('2026-12-03T13:15:00.000Z');
     });
 
+    it('a row that becomes a draft for lack of a place says why, once', async () => {
+      const notices = await import('../../src/lib/sync-notices');
+      const told = vi.spyOn(notices, 'notifyNeedsPlace').mockResolvedValue();
+      const id = await put('pending', 'old-no-gps.jpg', { location: HERE });
+      await sync.syncOutbox();
+      await sync.syncOutbox();
+      await sync.promoteDraftsWithGps();
+      await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+      expect(told).toHaveBeenCalledWith(id);
+      expect((await db.observations.get(id))?.data.placeMissing).toBe('photo_elsewhere');
+      told.mockRestore();
+    });
+
+    it('a draft saved with no position at all is not told its position was dropped', async () => {
+      const notices = await import('../../src/lib/sync-notices');
+      const told = vi.spyOn(notices, 'notifyNeedsPlace').mockResolvedValue();
+      const { placeMissingReason } = await import('../../src/lib/draft-place');
+      const id = await put('draft', 'old-no-gps.jpg', { location: { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' } });
+      await sync.promoteDraftsWithGps();
+      const rec = (await db.observations.get(id))!;
+      expect(rec.data.observedAtPending).toBe(false);
+      expect(placeMissingReason(rec)).toBe('no_fix');
+      expect(told).not.toHaveBeenCalled();
+      told.mockRestore();
+    });
+
+    it('a place is not written over a row that no longer needs one', async () => {
+      const { addPlace } = await import('../../src/lib/draft-place');
+      const id = await queue();
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1 });
+      expect(await addPlace(id, { lat: 17.0651, lng: -96.7236, source: 'map' })).toBeNull();
+      expect((await db.observations.get(id))?.sync_status).toBe('synced');
+    });
+
+    it('once the person adds a place, the draft uploads with it', async () => {
+      const { addPlace, draftNeed } = await import('../../src/lib/draft-place');
+      const id = await put('pending', 'old-no-gps.jpg', { location: HERE });
+      await sync.syncOutbox();
+      expect(draftNeed((await db.observations.get(id))!)).toBe('place');
+      const saved = await addPlace(id, { lat: 17.0651, lng: -96.7236, source: 'map' });
+      expect(saved?.sync_status).toBe('pending');
+      expect(saved?.data.placeMissing).toBeUndefined();
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+      expect(sent(id)!.location).toBe('SRID=4326;POINT(-96.7236 17.0651)');
+      expect(sent(id)!.location_source).toBe('manual');
+      expect(sent(id)!.observed_at).toBe('2026-12-03T13:15:00.000Z');
+    });
+
+    it('a place given while the photos still wait to be read is kept when they are read', async () => {
+      const { addPlace } = await import('../../src/lib/draft-place');
+      const id = await put('draft', 'old-no-gps.jpg', { location: { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' } });
+      await addPlace(id, { lat: 17.0651, lng: -96.7236, accuracyM: 8, source: 'gps' });
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+      expect(sent(id)!.location).toBe('SRID=4326;POINT(-96.7236 17.0651)');
+      expect(sent(id)!.location_source).toBe('gps');
+    });
+
+    it("the person's own place, even from the device's GPS, wins over the photo's", async () => {
+      const { addPlace } = await import('../../src/lib/draft-place');
+      const id = await put('draft', 'old-gps.jpg', { location: { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' } });
+      await addPlace(id, { lat: 17.0651, lng: -96.7236, accuracyM: 8, source: 'gps' });
+      expect(await sync.syncOutbox()).toMatchObject({ synced: 1, failed: 0 });
+      expect(sent(id)!.location).toBe('SRID=4326;POINT(-96.7236 17.0651)');
+      expect(sent(id)!.location_source).toBe('gps');
+    });
+
     it('a place the person gives while the photos are read is kept', async () => {
       const { readPhotosLater } = await import('../../src/lib/photo-date-later');
       const id = await put('draft', 'old-gps.jpg', { location: HERE });
