@@ -73,17 +73,17 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
   </header>
 
   <!-- Presets -->
-  <div class="mb-6 flex flex-wrap items-center gap-2">
+  <div class="mb-6 flex flex-wrap items-center gap-x-2 gap-y-3">
     <button type="button" data-preset="open_scientist"
-      class="rastrum-preset-btn rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+      class="rastrum-preset-btn tap-target rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
       {pm.preset_open_scientist}
     </button>
     <button type="button" data-preset="researcher"
-      class="rastrum-preset-btn rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+      class="rastrum-preset-btn tap-target rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
       {pm.preset_researcher}
     </button>
     <button type="button" data-preset="private_observer"
-      class="rastrum-preset-btn rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+      class="rastrum-preset-btn tap-target rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
       {pm.preset_private}
     </button>
     <span data-custom-chip class="hidden ml-2 inline-flex items-center rounded-full bg-amber-100 dark:bg-amber-900/30 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
@@ -147,7 +147,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
                 )}
               </div>
               <div class="shrink-0 flex flex-col items-start sm:items-end gap-1.5">
-                <div role="radiogroup" aria-label={pm.facet[facet]?.label ?? facet} class="inline-flex rounded-lg border border-zinc-300 dark:border-zinc-700 overflow-hidden text-xs font-medium">
+                <div role="radiogroup" aria-label={pm.facet[facet]?.label ?? facet} class="inline-flex rounded-lg border border-zinc-300 dark:border-zinc-700 text-xs font-medium">
                   {levels.map(level => (
                     <button
                       type="button"
@@ -155,7 +155,7 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
                       aria-checked="false"
                       data-facet={facet}
                       data-level={level.key}
-                      class="px-2.5 py-1.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 border-r border-zinc-300 dark:border-zinc-700 last:border-r-0"
+                      class="tap-target px-2.5 py-1.5 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40 border-r border-zinc-300 dark:border-zinc-700 last:border-r-0 first:rounded-l-[7px] last:rounded-r-[7px]"
                     >
                       {level.label}
                     </button>
