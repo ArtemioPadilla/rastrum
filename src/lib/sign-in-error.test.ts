@@ -12,6 +12,7 @@ describe('signInFailure', () => {
     ['an expired code known only by its code', api(403, 'otp_expired', 'x'), 'bad_code'],
     ['a wrong code without a code field', { status: 403, message: 'Token has expired or is invalid' }, 'bad_code'],
     ['no network', { name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, 'offline'],
+    ['a server error auth-js marks retryable', { name: 'AuthRetryableFetchError', status: 500, message: 'x' }, 'other'],
     ['a fetch TypeError', new TypeError('Failed to fetch'), 'offline'],
     ['a bad address', api(400, 'email_address_invalid', 'Email address "x" is invalid'), 'bad_email'],
     ['no passkey', new Error('No passkey registered on this account.'), 'no_passkey'],

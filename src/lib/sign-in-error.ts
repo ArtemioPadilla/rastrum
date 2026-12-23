@@ -22,7 +22,9 @@ export function signInFailure(err: unknown, online = typeof navigator === 'undef
   const o = (err && typeof err === 'object' ? err : {}) as { status?: unknown; code?: unknown; name?: unknown; message?: unknown };
   const code = typeof o.code === 'string' ? o.code : '';
   const msg = typeof o.message === 'string' ? o.message : typeof err === 'string' ? err : '';
-  if (!online || o.name === 'AuthRetryableFetchError' || /failed to fetch|networkerror|load failed/i.test(msg)) return 'offline';
+  // auth-js also uses AuthRetryableFetchError for a 5xx; only status 0 is "no connection".
+  const unreachable = o.name === 'AuthRetryableFetchError' && (o.status === 0 || o.status === undefined);
+  if (!online || unreachable || /failed to fetch|networkerror|load failed/i.test(msg)) return 'offline';
   if (o.status === 429 || RATE_CODES.has(code) || /rate limit|too many/i.test(msg)) return 'rate_limited';
   if (CODE_CODES.has(code) || /token has expired|otp.*(expired|invalid)|invalid.*(token|otp)/i.test(msg)) return 'bad_code';
   if (EMAIL_CODES.has(code) || /invalid.*email|email.*invalid/i.test(msg)) return 'bad_email';

@@ -18,7 +18,7 @@ async function requestCode(page: Page, path: string) {
 test('too many attempts: wait, in English', async ({ page }) => {
   await page.route('**/auth/v1/otp*', (r) => r.fulfill({
     status: 429, contentType: 'application/json',
-    body: JSON.stringify({ code: 'over_email_send_rate_limit', msg: RAW }),
+    body: JSON.stringify({ error_code: 'over_email_send_rate_limit', msg: RAW }),
   }));
   await requestCode(page, '/en/sign-in/');
   const err = page.locator('#email-err');
@@ -36,7 +36,7 @@ test('no connection: check the internet, in Spanish', async ({ page }) => {
 test('anything else: a general sentence, never the server text', async ({ page }) => {
   await page.route('**/auth/v1/otp*', (r) => r.fulfill({
     status: 500, contentType: 'application/json',
-    body: JSON.stringify({ code: 'unexpected_failure', msg: RAW }),
+    body: JSON.stringify({ error_code: 'unexpected_failure', msg: RAW }),
   }));
   await requestCode(page, '/en/sign-in/');
   const err = page.locator('#email-err');
@@ -48,7 +48,7 @@ test('a wrong or expired code: check it or ask for a new one', async ({ page }) 
   await page.route('**/auth/v1/otp*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/auth/v1/verify*', (r) => r.fulfill({
     status: 403, contentType: 'application/json',
-    body: JSON.stringify({ code: 'otp_expired', msg: RAW }),
+    body: JSON.stringify({ error_code: 'otp_expired', msg: RAW }),
   }));
   await requestCode(page, '/en/sign-in/');
   await page.locator('#code').fill('123456');
