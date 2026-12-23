@@ -18,6 +18,7 @@ import { resolve } from 'node:path';
 
 const SRC = readFileSync(resolve(process.cwd(), 'src/components/OnboardingTour.astro'), 'utf-8');
 const MOD = readFileSync(resolve(process.cwd(), 'src/lib/onboarding-privacy.ts'), 'utf-8');
+const BANNER = readFileSync(resolve(process.cwd(), 'src/components/PrivacyIntroBanner.astro'), 'utf-8');
 
 describe('OnboardingTour — privacy step wiring', () => {
   it('offers the three documented presets', () => {
@@ -56,5 +57,9 @@ describe('OnboardingTour — privacy step visual affordance', () => {
 
   it('the researcher preset shows the ✓ recommendation glyph', () => {
     expect(SRC).toMatch(/check\.textContent = '✓'/);
+  });
+
+  it('the banner\'s recommended defaults keep profile_public in step with the profile facet', () => {
+    expect(BANNER).toMatch(/profile_privacy: PRESETS\.researcher,\s*profile_public: PRESETS\.researcher\.profile === 'public',/);
   });
 });

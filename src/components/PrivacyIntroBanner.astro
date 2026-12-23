@@ -75,6 +75,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
           .from('users')
           .update({
             profile_privacy: PRESETS.researcher,
+            profile_public: PRESETS.researcher.profile === 'public',
             dismissed_privacy_intro_at: new Date().toISOString(),
           })
           .eq('id', user.id);
