@@ -56,7 +56,7 @@ External services Rastrum depends on (none of which we self-host):
 - **Anthropic Claude Haiku** for vision fallback — server-side or BYO.
 - **OpenMeteo** for weather backfill — no key required.
 - **OpenFreeMap** for the base map style (until pmtiles loads).
-- **MegaDetector / SpeciesNet** — operator-hosted endpoint, optional.
+- **MegaDetector** — operator-hosted endpoint, optional.
 
 The MCP server (`/functions/v1/mcp`) sits inline with the REST API
 (`/functions/v1/api/*`) — same `rst_*` token, same scope strings, same
@@ -74,8 +74,8 @@ the right. On mobile, a bottom bar with a center camera FAB replaces the
 header actions; a right-side drawer handles reference links and account
 settings. Each top-level section has a named accent colour (Observe = emerald,
 Explore = teal, Chat = sky, About/Docs = stone) rendered via a dynamic
-`railClass()` in `Header.astro` — those classes are safelisted in
-`tailwind.config.mjs`. New explore subroutes `/explore/{recent,watchlist,species}`
+`railClass()` in `Header.astro` — those classes are safelisted with
+`@source inline(...)` in `src/styles/tailwind.css`. New explore subroutes `/explore/{recent,watchlist,species}`
 are placeholder pages as of this sync; `/profile/watchlist` issues a 301 to
 `/explore/watchlist`.
 
@@ -86,7 +86,7 @@ are placeholder pages as of this sync; `/profile/watchlist` issues a 301 to
 ### 1. Observation submit (online)
 
 ```
-ObservationForm.astro (browser)
+ObserveView2.astro / QuickObserveCapture.astro (browser)
     │ exifr extracts GPS + DateTimeOriginal
     │ navigator.geolocation refines (two-pass, fast → high-accuracy)
     ▼
@@ -146,7 +146,7 @@ server-side cascade via the `identify` Edge Function.
 ### 3. Audio identification (BirdNET)
 
 ```
-ObservationForm.astro
+ObserveView2.astro (src/lib/audio-recorder.ts)
     │ MediaRecorder ≤ 30 s WAV
     ▼
 sync.ts uploads .wav to R2 with media_type=audio

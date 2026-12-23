@@ -14,7 +14,7 @@
 
 Rastrum integrates many AI services for species ID:
 PlantNet (free quota), Claude Haiku (paid / BYO), Phi-3.5-vision (free
-on-device generalist), BirdNET-Lite (NC-licensed audio), Cornell SpeciesNet,
+on-device generalist), BirdNET-Lite (NC-licensed audio),
 MegaDetector for camera traps, plus future regional ONNX models.
 
 Hard-coding their cascade order in `sync.ts` and again in the Edge Function

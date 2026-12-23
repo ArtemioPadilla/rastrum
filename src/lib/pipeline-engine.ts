@@ -4,8 +4,8 @@
  * Provides types, file triage, graph construction, and IndexedDB persistence
  * for the Drop & Discover observation pipeline. All processing is client-side.
  *
- * The engine is intentionally separate from UI rendering so that
- * ObserveView2 (full) and QuickObserveSheet (quick) can share the same logic.
+ * The engine is intentionally separate from UI rendering (ObserveView2 and
+ * PipelineStepper).
  */
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -226,7 +226,19 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+let discarded = false;
+
+/**
+ * Stops every later save of pipeline state in this page, so a pipeline
+ * still running can't write back what the person just threw away. The
+ * page reloads right after, which resets it.
+ */
+export function discardPipelineState(): void {
+  discarded = true;
+}
+
 export async function savePipelineState(state: PipelineState): Promise<void> {
+  if (discarded) return;
   // Files contain File objects which can't be serialized to IDB directly.
   // Store a stripped version with just metadata.
   const serializable = {

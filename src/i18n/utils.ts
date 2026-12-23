@@ -133,12 +133,8 @@ export const routes: Record<string, Record<Locale, string>> = {
   explorePlaces:  { en: '/explore/places',  es: '/explorar/lugares' },
   explorePlacesCompare: { en: '/explore/places/compare', es: '/explorar/lugares/comparar' },
   exploreSpeciesDetail: { en: '/explore/species', es: '/explorar/especies' },
-  exploreTrails:    { en: '/explore/trails', es: '/explorar/senderos' },
-  explorePits:      { en: '/explore/pits',   es: '/explorar/pits' },
-  fieldGuide:       { en: '/explore/trails/field-guide', es: '/explorar/senderos/guia-de-campo' },
   exploreValidate: { en: '/explore/validate', es: '/explorar/validar' },
   observe: { en: '/observe', es: '/observar' },
-  observeClassic: { en: '/observe/classic', es: '/observar/clasico' },
   // Static GBIF species pages: /en/species/<slug>/ ↔ /es/especies/<slug>/
   // (dynamic children resolve through the prefix fallback in getAlternateUrl).
   species: { en: '/species', es: '/especies' },
@@ -147,6 +143,8 @@ export const routes: Record<string, Record<Locale, string>> = {
   about: { en: '/about', es: '/acerca' },
   docs: { en: '/docs', es: '/docs' },
   signIn: { en: '/sign-in', es: '/ingresar' },
+  // Served by the service worker in place of a page it has no copy of, offline.
+  offline: { en: '/offline', es: '/sin-conexion' },
   profile: { en: '/profile', es: '/perfil' },
   profileEdit: { en: '/profile/edit', es: '/perfil/editar' },
   profileExport: { en: '/profile/export', es: '/perfil/exportar' },
@@ -289,7 +287,6 @@ export const routeTree: Record<string, RouteNode> = {
   home:        { labels: { en: 'Home',         es: 'Inicio' } },
   identify:    { labels: { en: 'Identify',     es: 'Identificar' } },
   identifyLegacy: { labels: { en: 'Identify',  es: 'Identificar' } },
-  observeClassic: { labels: { en: 'Classic',   es: 'Clásico' },      parent: 'observe' },
   species:     { labels: { en: 'Species',      es: 'Especies' } },
   metrics:     { labels: { en: 'Metrics',      es: 'Métricas' } },
   docsSurprises: { labels: { en: 'Surprises',  es: 'Sorpresas' },    parent: 'docs' },
@@ -302,9 +299,6 @@ export const routeTree: Record<string, RouteNode> = {
   exploreSpeciesDetail: { labels: { en: 'Species profile', es: 'Perfil de especie' }, parent: 'exploreSpecies' },
   explorePlaces:     { labels: { en: 'Places',    es: 'Lugares' },      parent: 'explore' },
   explorePlacesCompare: { labels: { en: 'Compare', es: 'Comparar' },  parent: 'explorePlaces' },
-  exploreTrails:     { labels: { en: 'Trails',    es: 'Senderos' },     parent: 'explore' },
-  explorePits:       { labels: { en: 'PIT',       es: 'PIT' },          parent: 'explore' },
-  fieldGuide:        { labels: { en: 'Field guide', es: 'Guía de campo' }, parent: 'exploreTrails' },
   exploreValidate:   { labels: { en: 'Validate',  es: 'Validar' },      parent: 'explore' },
   chat:        { labels: { en: 'Chat',          es: 'Chat' } },
   // Community discovery (M28)
@@ -318,6 +312,7 @@ export const routeTree: Record<string, RouteNode> = {
   about:       { labels: { en: 'About',         es: 'Acerca' } },
   docs:        { labels: { en: 'Docs',          es: 'Docs' } },
   signIn:      { labels: { en: 'Sign in',       es: 'Ingresar' } },
+  offline:     { labels: { en: 'Offline',       es: 'Sin conexión' } },
   profile:     { labels: { en: 'Profile',       es: 'Perfil' } },
   profileEdit:               { labels: { en: 'Edit profile',     es: 'Editar perfil' },     parent: 'profile' },
   profileExport:             { labels: { en: 'Export',           es: 'Exportar' },          parent: 'profile' },
@@ -461,8 +456,8 @@ export const docPageMeta = {
     es: "Política de privacidad de Rastrum. Qué recopilamos, cómo lo almacenamos, y qué nunca registramos — tus claves API, consultas, ubicación precisa.",
   },
   terms: {
-    en: "Rastrum's terms of service. Open-source under MIT (code) and AGPL-3.0 (server). Per-observation Creative Commons licensing — BY, BY-NC, or CC0.",
-    es: "Términos de servicio de Rastrum. Open-source bajo MIT (código) y AGPL-3.0 (servidor). Licencias Creative Commons por observación — BY, BY-NC o CC0.",
+    en: "Rastrum's terms of service. Open-source under the MIT license. Per-observation Creative Commons licensing — BY, BY-NC, or CC0.",
+    es: "Términos de servicio de Rastrum. Open-source bajo licencia MIT. Licencias Creative Commons por observación — BY, BY-NC o CC0.",
   },
   console: {
     en: "Privileged-actions surface for admin, moderator, and expert roles. Role model, audit log, and per-action runbooks.",

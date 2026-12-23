@@ -1,0 +1,12 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import OfflineView from '../../components/OfflineView.astro';
+import { t } from '../../i18n/utils';
+
+const lang = 'es';
+const tr = t(lang);
+---
+
+<BaseLayout title={`${tr.offline_page.title} — Rastrum`} description={tr.offline_page.body} lang={lang} robots="noindex">
+  <OfflineView lang={lang} />
+</BaseLayout>

@@ -85,7 +85,15 @@ export async function hashFile(file: File): Promise<string> {
   if (typeof createImageBitmap !== 'function') {
     throw new Error('hashFile: createImageBitmap unavailable');
   }
-  const bitmap = await createImageBitmap(file);
+  // Ask for a small decode: the hash needs 9 × 8 pixels, and a full-size
+  // decode of a 48 MP photo is hundreds of MB. Browsers that ignore or
+  // reject the resize options fall back to a full decode.
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { resizeWidth: 64, resizeHeight: 64, resizeQuality: 'medium' });
+  } catch {
+    bitmap = await createImageBitmap(file);
+  }
   try {
     const gray = await rasterToGrayscale(bitmap, W, H);
     return dHashFromGrayscale(gray);

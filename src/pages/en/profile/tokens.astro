@@ -18,7 +18,7 @@ const tr = t(lang) as any;
     data-label-revoke-confirm={tr.tokens.revoke_confirm}
     data-label-cancel={tr.tokens.cancel}
     data-label-revoke-failed={tr.tokens.revoke_failed}
-    data-label-create-failed-tmpl={tr.tokens.create_failed_tmpl}
+    data-create-failed={JSON.stringify(tr.tokens.create_failed)}
   >
     <h1 class="text-2xl font-bold mb-1">{tr.tokens.title}</h1>
     <p class="text-sm text-zinc-600 dark:text-zinc-400 mb-8">{tr.tokens.desc}</p>
@@ -26,8 +26,8 @@ const tr = t(lang) as any;
     <div id="new-token-banner" class="hidden mb-6 rounded-lg border border-green-300 bg-green-50 p-4">
       <p class="text-sm font-semibold text-green-800 mb-2">{tr.tokens.copy_now}</p>
       <div class="flex items-center gap-2">
-        <code id="new-token-value" class="flex-1 rounded bg-white dark:bg-zinc-800 dark:text-zinc-100 border dark:border-zinc-600 px-3 py-2 text-sm font-mono break-all"></code>
-        <button id="copy-btn" class="shrink-0 rounded bg-green-600 px-3 py-2 text-sm text-white hover:bg-green-700">
+        <code id="new-token-value" class="flex-1 rounded-sm bg-white dark:bg-zinc-800 dark:text-zinc-100 border dark:border-zinc-600 px-3 py-2 text-sm font-mono break-all"></code>
+        <button id="copy-btn" class="shrink-0 rounded-sm bg-green-600 px-3 py-2 text-sm text-white hover:bg-green-700">
           {tr.tokens.copy}
         </button>
       </div>
@@ -42,7 +42,7 @@ const tr = t(lang) as any;
       <div>
         <label class="block text-sm font-medium mb-1" for="token-name">{tr.tokens.name_label}</label>
         <input id="token-name" type="text" placeholder={tr.tokens.name_placeholder}
-          class="w-full rounded border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white dark:placeholder-zinc-400" maxlength="64" required />
+          class="w-full rounded-sm border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white dark:placeholder-zinc-400" maxlength="64" required />
       </div>
       <div>
         <label class="block text-sm font-medium mb-1">{tr.tokens.scopes_label}</label>
@@ -54,14 +54,14 @@ const tr = t(lang) as any;
             >
               <input type="checkbox" name="scope" value={scope}
                 checked={['observe', 'identify', 'export'].includes(scope)} />
-              <code class="text-xs bg-gray-100 dark:bg-zinc-700 dark:text-zinc-200 px-1 rounded">{scope}</code>
+              <code class="text-xs bg-gray-100 dark:bg-zinc-700 dark:text-zinc-200 px-1 rounded-sm">{scope}</code>
             </label>
           ))}
         </div>
       </div>
       <div>
         <label class="block text-sm font-medium mb-1" for="token-expires">{tr.tokens.expires_label}</label>
-        <select id="token-expires" class="rounded border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white">
+        <select id="token-expires" class="rounded-sm border dark:border-zinc-600 px-3 py-2 text-sm bg-white dark:bg-zinc-800 dark:text-white">
           <option value="">{tr.tokens.no_expiry}</option>
           <option value="30">30 {tr.tokens.days}</option>
           <option value="90">90 {tr.tokens.days}</option>
@@ -77,7 +77,8 @@ const tr = t(lang) as any;
 </BaseLayout>
 
 <script>
-  import { errorMessage } from '../../../lib/error-message';
+  import { TokenCreateError, tokenCreateFailure } from '../../../lib/token-create-failure';
+  import { errorCode } from '../../../lib/load-error';
   import { getCachedSession, getCachedUser, getSupabase } from '../../../lib/supabase';
   import { openConfirmDialog } from '../../../lib/confirm-dialog';
   import { showToast } from '../../../lib/toast';
@@ -91,7 +92,6 @@ const tr = t(lang) as any;
     revokeConfirm: mainEl?.dataset.labelRevokeConfirm ?? 'Revoke this token? This cannot be undone.',
     cancel: mainEl?.dataset.labelCancel ?? 'Cancel',
     revokeFailed: mainEl?.dataset.labelRevokeFailed ?? 'Failed to revoke token.',
-    createFailedTmpl: mainEl?.dataset.labelCreateFailedTmpl ?? 'Failed to create token: {msg}',
   };
 
   async function getAuthHeader() {
@@ -121,7 +121,7 @@ const tr = t(lang) as any;
     content.append(name, prefix, meta);
     const btn = document.createElement('button');
     btn.dataset.id = t.id ?? '';
-    btn.className = 'revoke-btn shrink-0 rounded border px-3 py-1.5 text-xs text-red-600 dark:text-red-400 border-red-200 hover:bg-red-50';
+    btn.className = 'revoke-btn shrink-0 rounded-sm border px-3 py-1.5 text-xs text-red-600 dark:text-red-400 border-red-200 hover:bg-red-50';
     btn.textContent = L.revoke;
     btn.addEventListener('click', async () => {
       if (!(await openConfirmDialog({
@@ -174,8 +174,8 @@ const tr = t(lang) as any;
         headers: { Authorization: await getAuthHeader(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, scopes, expires_in_days }),
       });
+      if (!res.ok) throw new TokenCreateError(res.status);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `Error ${res.status}`);
       const banner = document.getElementById('new-token-banner')!;
       document.getElementById('new-token-value')!.textContent = data.token;
       banner.classList.remove('hidden');
@@ -187,7 +187,11 @@ const tr = t(lang) as any;
       (document.getElementById('token-name') as HTMLInputElement).value = '';
       loadTokens();
     } catch (err) {
-      showToast({ message: L.createFailedTmpl.replace('{msg}', errorMessage(err)), variant: 'error' });
+      const kind = tokenCreateFailure(err);
+      console.warn(`[rastrum] token create failed (${err instanceof TokenCreateError ? err.message : errorCode(err)})`);
+      let text: Record<string, string> = {};
+      try { text = JSON.parse(mainEl?.dataset.createFailed ?? '{}'); } catch { /* keep empty */ }
+      showToast({ message: text[kind] ?? text.other ?? '', variant: 'error' });
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Create token'; }
     }

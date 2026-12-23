@@ -3,11 +3,9 @@
 -- M-Loc-1: Idempotent backfill — assign place_id to synced observations that
 -- have a location but no place_id yet.
 --
--- Only matches named places (place_type != 'h3_cell'). H3 fallback cells are
--- not created here; the assign_observation_place trigger handles those for
--- new/updated rows. Historical observations without a named place match will
--- remain NULL until the trigger fires on their next location UPDATE, or until
--- a WDPA import adds a matching polygon.
+-- Uses observation_place_for(), the function behind the
+-- assign_observation_place trigger, so a row gets the place the trigger would
+-- give it, or none.
 --
 -- Safe to run multiple times (idempotent WHERE clause: place_id IS NULL).
 -- Run with: psql "$SUPABASE_DB_URL" -f scripts/backfill-place-id.sql
@@ -22,21 +20,16 @@ DECLARE
 BEGIN
   RAISE NOTICE 'M-Loc-1 backfill: assigning place_id to observations...';
 
-  -- Assign the smallest named place that contains each observation's location.
-  -- Using a correlated subquery + DISTINCT ON for correctness; the GIST index
-  -- on places.geometry makes the ST_Within scan fast.
+  -- observation_place_for() is the one rule for which place an observation
+  -- may name: the place that holds its whole public cell, none when the
+  -- location is hidden. Never match places on the exact point here.
   UPDATE public.observations o
-     SET place_id = (
-           SELECT id
-             FROM public.places p
-            WHERE p.place_type != 'h3_cell'
-              AND ST_Within(o.location::geometry, p.geometry::geometry)
-            ORDER BY ST_Area(p.geometry::geometry) ASC
-            LIMIT 1
-         )
-   WHERE o.location   IS NOT NULL
-     AND o.place_id   IS NULL
-     AND o.sync_status = 'synced';
+     SET place_id = p.place_id
+    FROM (SELECT id, public.observation_place_for(location, obscure_level) AS place_id
+            FROM public.observations
+           WHERE location IS NOT NULL AND place_id IS NULL AND sync_status = 'synced') p
+   WHERE o.id = p.id
+     AND p.place_id IS NOT NULL;
 
   GET DIAGNOSTICS v_updated = ROW_COUNT;
 

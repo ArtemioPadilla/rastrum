@@ -65,7 +65,7 @@ const labels = {
   ]}
 />
 
-<div id="prj-config" class="hidden" data-lang={lang} data-drill-view={labels.drillView} data-drill-obs={labels.drillObs}></div>
+<div id="prj-config" class="hidden" data-lang={lang} data-drill-view={labels.drillView} data-drill-obs={labels.drillObs} data-drill-species={v?.drillSpecies ?? ''}></div>
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
@@ -145,7 +145,7 @@ const labels = {
     },
     {
       key: 'slug',
-      render: r => `<code class="text-[10px] rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.slug)}</code>`,
+      render: r => `<code class="text-[10px] rounded-sm bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5">${escapeHtml(r.slug)}</code>`,
     },
     {
       key: 'name',
@@ -189,15 +189,15 @@ const labels = {
     return `<div class="space-y-2">
       ${desc ? `<p class="text-[11px] text-zinc-700 dark:text-zinc-300">${escapeHtml(desc)}</p>` : ''}
       <div class="flex flex-wrap gap-2">
-        <a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="inline-flex items-center rounded border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-900">${escapeHtml(labelDrillView)} →</a>
-        <span class="inline-flex items-center rounded border border-zinc-200 dark:border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-600 dark:text-zinc-300" data-prj-obs-count="${escapeHtml(r.id)}">${escapeHtml(labelDrillObs)}: …</span>
+        <a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="inline-flex items-center rounded-sm border border-zinc-300 dark:border-zinc-700 px-2 py-0.5 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-900">${escapeHtml(labelDrillView)} →</a>
+        <span class="inline-flex items-center rounded-sm border border-zinc-200 dark:border-zinc-800 px-2 py-0.5 text-[11px] text-zinc-600 dark:text-zinc-300" data-prj-obs-count="${escapeHtml(r.id)}">${escapeHtml(labelDrillObs)}: …</span>
       </div>
-      <details class="rounded border border-zinc-200 dark:border-zinc-800">
+      <details class="rounded-sm border border-zinc-200 dark:border-zinc-800">
         <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">GeoJSON</summary>
         <pre class="whitespace-pre-wrap break-all bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-60 overflow-y-auto">${escapeHtml(geojson)}</pre>
       </details>
-      <details class="rounded border border-zinc-200 dark:border-zinc-800">
-        <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">species_list</summary>
+      <details class="rounded-sm border border-zinc-200 dark:border-zinc-800">
+        <summary class="px-2 py-1 text-[11px] cursor-pointer text-zinc-700 dark:text-zinc-300">${escapeHtml(cfgEl?.dataset.drillSpecies ?? '')}</summary>
         <pre class="whitespace-pre-wrap break-all bg-white dark:bg-zinc-950 px-2 py-1 text-[10px] text-zinc-600 dark:text-zinc-400 max-h-40 overflow-y-auto">${escapeHtml(species)}</pre>
       </details>
     </div>`;

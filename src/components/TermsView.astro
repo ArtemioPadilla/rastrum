@@ -29,8 +29,8 @@ const appealHref = getLocalizedPath(lang, routes.profileAppeal[lang] + '/');
       : 'The service is operated by the Rastrum project (volunteers + maintainers listed at '}
     <a href="https://github.com/ArtemioPadilla/rastrum" target="_blank" rel="noopener">github.com/ArtemioPadilla/rastrum</a>
     {isEs
-      ? '). El código se publica bajo licencia MIT (cliente) y AGPL-3.0 (servidor). Los datos por observación los licencia el observador (tú) bajo una de las opciones Creative Commons descritas abajo.'
-      : '). The codebase is released under the MIT license (client) and AGPL-3.0 (server). Per-observation data is licensed by you, the observer, under one of the Creative Commons options described below.'}
+      ? '). El código se publica bajo licencia MIT. Los datos por observación los licencia el observador (tú) bajo una de las opciones Creative Commons descritas abajo.'
+      : '). The codebase is released under the MIT license. Per-observation data is licensed by you, the observer, under one of the Creative Commons options described below.'}
   </p>
 
   <h2>{isEs ? 'Cuenta y tokens' : 'Account and tokens'}</h2>
@@ -98,8 +98,8 @@ const appealHref = getLocalizedPath(lang, routes.profileAppeal[lang] + '/');
   <h2>{isEs ? 'Descargo de garantía' : 'Disclaimer of warranty'}</h2>
   <p>
     {isEs
-      ? 'Rastrum se proporciona "tal cual", con base en mejor esfuerzo. No hay acuerdo de nivel de servicio (SLA), no hay garantía de tiempo activo, no hay garantía de aptitud para un propósito particular. El servidor está licenciado bajo AGPL-3.0; el descargo de garantía de AGPL-3.0 aplica completamente.'
-      : 'Rastrum is provided "as is", on a best-effort basis. There is no service level agreement (SLA), no uptime guarantee, no warranty of fitness for a particular purpose. The server is licensed under AGPL-3.0; the AGPL-3.0 disclaimer of warranty applies in full.'}
+      ? 'Rastrum se proporciona "tal cual", con base en mejor esfuerzo. No hay acuerdo de nivel de servicio (SLA), no hay garantía de tiempo activo, no hay garantía de aptitud para un propósito particular. El código se publica bajo licencia MIT, cuyo descargo de garantía aplica por completo.'
+      : 'Rastrum is provided "as is", on a best-effort basis. There is no service level agreement (SLA), no uptime guarantee, no warranty of fitness for a particular purpose. The code is released under the MIT license, whose disclaimer of warranty applies in full.'}
   </p>
   <p>
     {isEs

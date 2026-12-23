@@ -71,30 +71,7 @@ BEGIN
   RAISE NOTICE 'Total policies on projects/project_members: %', v_count;
 END $$;
 
--- ── 4. Dry-run the trigger logic as service role (bypasses RLS) ───────────
--- Simulates what the trigger does: find a project covering the observation's location
-DO $$
-DECLARE
-  v_obs_id uuid := '1db35875-e7b8-4aab-b1c9-c0fb4b164d29';
-  v_location geography;
-  v_project_id uuid;
-BEGIN
-  SELECT location INTO v_location FROM public.observations WHERE id = v_obs_id;
-  RAISE NOTICE 'Observation location: %', v_location;
-
-  IF v_location IS NOT NULL THEN
-    SELECT id INTO v_project_id
-    FROM public.projects
-    WHERE ST_Covers(polygon, v_location)
-    ORDER BY created_at ASC
-    LIMIT 1;
-    RAISE NOTICE 'Matching project_id: %', COALESCE(v_project_id::text, 'none');
-  ELSE
-    RAISE NOTICE 'Location is NULL — trigger would early-return, no ST_Covers call';
-  END IF;
-END $$;
-
--- ── 5. Check for any OTHER triggers on observations.location ──────────────
+-- ── 4. Check for any OTHER triggers on observations.location ──────────────
 DO $$
 DECLARE
   r record;

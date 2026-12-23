@@ -30,6 +30,9 @@ const t = {
     cancel: 'Cancel',
     success: 'Theme submitted! It will appear after admin review.',
     error: 'Submission failed. Please try again.',
+    bad_color: 'Each colour must be a 6-digit hex code, like #ff6b00. Pick it again with the colour box.',
+    bad_slug: 'The slug can only have lowercase letters, digits and hyphens, like dia-de-muertos.',
+    sign_in: 'Sign in to submit a theme.',
     license_note: 'By submitting, you agree to license this theme under CC BY 4.0.',
   },
   es: {
@@ -46,6 +49,9 @@ const t = {
     cancel: 'Cancelar',
     success: '¡Tema enviado! Aparecerá tras revisión del administrador.',
     error: 'Error al enviar. Intenta de nuevo.',
+    bad_color: 'Cada color debe ser un código hexadecimal de 6 dígitos, como #ff6b00. Elígelo de nuevo con el selector de color.',
+    bad_slug: 'El slug solo puede tener minúsculas, dígitos y guiones, como dia-de-muertos.',
+    sign_in: 'Inicia sesión para enviar un tema.',
     license_note: 'Al enviar, aceptas licenciar este tema bajo CC BY 4.0.',
   },
 }[lang];
@@ -62,51 +68,51 @@ const t = {
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.name_en}
       <input type="text" name="name_en" required maxlength="60"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.name_es}
       <input type="text" name="name_es" required maxlength="60"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.slug}
       <input type="text" name="slug" required maxlength="40" pattern="[a-z0-9\-]+"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <div class="grid grid-cols-3 gap-3">
       <label class="flex flex-col gap-1 text-xs text-zinc-700 dark:text-zinc-300">
         {t.accent_color}
-        <input type="color" name="accent_color" value="#10b981" required class="h-10 w-full rounded cursor-pointer" />
+        <input type="color" name="accent_color" value="#10b981" required class="h-10 w-full rounded-sm cursor-pointer" />
       </label>
       <label class="flex flex-col gap-1 text-xs text-zinc-700 dark:text-zinc-300">
         {t.bg_from}
-        <input type="color" name="bg_gradient_from" value="#064e3b" required class="h-10 w-full rounded cursor-pointer" />
+        <input type="color" name="bg_gradient_from" value="#064e3b" required class="h-10 w-full rounded-sm cursor-pointer" />
       </label>
       <label class="flex flex-col gap-1 text-xs text-zinc-700 dark:text-zinc-300">
         {t.bg_to}
-        <input type="color" name="bg_gradient_to" value="#065f46" required class="h-10 w-full rounded cursor-pointer" />
+        <input type="color" name="bg_gradient_to" value="#065f46" required class="h-10 w-full rounded-sm cursor-pointer" />
       </label>
     </div>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.region}
       <input type="text" name="region" maxlength="20" placeholder="MX-OAX"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <label class="flex flex-col gap-1 text-sm text-zinc-700 dark:text-zinc-300">
       {t.active_months}
       <input type="text" name="active_months" placeholder="10,11,12,1,2,3" maxlength="30"
-        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-transparent px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
     </label>
 
     <p class="text-xs text-zinc-600 dark:text-zinc-300">{t.license_note}</p>
 
-    <div id="ct-status" class="text-sm hidden"></div>
+    <div id="ct-status" class="text-sm hidden" role="status" data-error={t.error} data-success={t.success} data-bad-color={t.bad_color} data-bad-slug={t.bad_slug} data-sign-in={t.sign_in}></div>
 
     <div class="flex gap-3 justify-end pt-2">
       <button type="button" id="ct-cancel-btn"
@@ -123,7 +129,8 @@ const t = {
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
-  import { sanitiseCommunityThemeInput } from '../lib/seasonal-theme';
+  import { sanitiseCommunityThemeInput, ThemeInputError } from '../lib/seasonal-theme';
+  import { errorCode } from '../lib/load-error';
 
   const modal = document.getElementById('community-theme-modal') as HTMLDialogElement | null;
   const form = document.getElementById('ct-submit-form') as HTMLFormElement | null;
@@ -160,7 +167,7 @@ const t = {
       });
     } catch (err) {
       if (statusEl) {
-        statusEl.textContent = (err as Error).message;
+        statusEl.textContent = (err instanceof ThemeInputError && err.field === 'slug' ? statusEl.dataset.badSlug : err instanceof ThemeInputError ? statusEl.dataset.badColor : statusEl.dataset.error) ?? '';
         statusEl.className = 'text-sm text-red-600 dark:text-red-400';
         statusEl.classList.remove('hidden');
       }
@@ -170,7 +177,7 @@ const t = {
     const user = await getCachedUser();
     if (!user) {
       if (statusEl) {
-        statusEl.textContent = 'You must be signed in to submit a theme.';
+        statusEl.textContent = statusEl.dataset.signIn ?? '';
         statusEl.className = 'text-sm text-red-600 dark:text-red-400';
         statusEl.classList.remove('hidden');
       }
@@ -187,10 +194,11 @@ const t = {
     if (statusEl) {
       statusEl.classList.remove('hidden');
       if (error) {
-        statusEl.textContent = 'Submission failed. Please try again.';
+        console.warn(`[rastrum] theme submit failed (${errorCode(error)})`);
+        statusEl.textContent = statusEl.dataset.error ?? '';
         statusEl.className = 'text-sm text-red-600 dark:text-red-400';
       } else {
-        statusEl.textContent = 'Theme submitted! It will appear after admin review.';
+        statusEl.textContent = statusEl.dataset.success ?? '';
         statusEl.className = 'text-sm text-emerald-700 dark:text-emerald-400';
         form.reset();
         setTimeout(() => modal?.close(), 2000);

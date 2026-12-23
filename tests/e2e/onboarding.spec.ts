@@ -1,4 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+
+const I18N = {
+  en: JSON.parse(readFileSync(new URL('../../src/i18n/en.json', import.meta.url), 'utf-8')),
+  es: JSON.parse(readFileSync(new URL('../../src/i18n/es.json', import.meta.url), 'utf-8')),
+};
 
 /**
  * Onboarding tour smoke + a11y. The tour mounts globally in BaseLayout,
@@ -10,8 +16,8 @@ import { test, expect, type Page } from '@playwright/test';
  * Steps: Welcome · FAB · Quick ID · First-obs demo · Explore · Privacy preset · Settings.
  */
 
-async function openTour(page: Page) {
-  await page.goto('/en/');
+async function openTour(page: Page, path = '/en/') {
+  await page.goto(path);
   await page.evaluate(() => {
     window.dispatchEvent(new CustomEvent('rastrum:replay-onboarding'));
   });
@@ -20,7 +26,50 @@ async function openTour(page: Page) {
   return dialog;
 }
 
+async function nextTimes(page: Page, n: number) {
+  for (let i = 0; i < n; i++) await page.locator('#onb-next').click();
+}
+
 test.describe('OnboardingTour', () => {
+  test('first-observation demo is step 4, in the language of the page', async ({ page }) => {
+    for (const lang of ['en', 'es'] as const) {
+      const dialog = await openTour(page, `/${lang}/`);
+      await nextTimes(page, 3);
+      await expect(dialog.locator('#onb-step-label')).toHaveText(lang === 'en' ? /Step 4 of 7/i : /4 de 7/i);
+      await expect(dialog.locator('#onb-tooltip-title')).toHaveText(I18N[lang].onboarding.steps.first_observation_demo.title);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#onboarding-tour')).toBeHidden();
+    }
+  });
+
+  test('privacy step: signed out, no preset is chosen for the person; a pick is still shown on going back', async ({ page }) => {
+    // Signed out here: there are no saved settings, so nothing is
+    // pre-selected and no "your settings stay" line is shown. Which preset
+    // is selected for a signed-in account, and what Next saves, is in
+    // onboarding-privacy-preset-mobile.spec.ts.
+    const dialog = await openTour(page);
+    await nextTimes(page, 5);
+    await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 6 of 7/i);
+    const buttons = dialog.locator('[data-preset]');
+    await expect(buttons).toHaveCount(3);
+    expect(await buttons.evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.preset)))
+      .toEqual(['open_scientist', 'researcher', 'private_observer']);
+    await expect(dialog.locator('[data-preset="researcher"]')).toHaveAttribute('aria-pressed', 'false');
+    await page.waitForTimeout(500);
+    await expect(dialog.locator('[data-preset-keep]')).toBeHidden();
+
+    await dialog.locator('[data-preset="open_scientist"]').click();
+    await expect(dialog.locator('[data-preset="open_scientist"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.locator('[data-preset-keep]')).toBeHidden();
+    await page.locator('#onb-next').click();
+    await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 7 of 7/i);
+
+    await page.locator('#onb-back').click();
+    await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 6 of 7/i);
+    await expect(dialog.locator('[data-preset="open_scientist"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.locator('[data-preset="researcher"]')).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('replay event opens the dialog and shows step 1 of 7', async ({ page }) => {
     const dialog = await openTour(page);
     await expect(dialog.locator('#onb-step-label')).toHaveText(/Step 1 of 7/i);

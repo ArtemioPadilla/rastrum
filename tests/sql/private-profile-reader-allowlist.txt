@@ -1,0 +1,27 @@
+# Client-reachable readers of members' data that do not apply the
+# private-profile rule (docs/runbooks/private-profiles.md).
+#
+# Checked by check 5 in infra/lint-schema-security.sql (db-validate): a
+# SECURITY DEFINER function anon/authenticated can EXECUTE, or a materialized
+# view they can SELECT, whose body reads observations, media_files, follows,
+# user_badges, user_streaks, activity_events or species_lists must mention the
+# rule (profiles_closed_to, profile_closed_to, can_see_facet, or a
+# `profile_privacy ->> 'profile'` filter) or be listed here with a reason.
+# Functions: `fn ` + regprocedure as Postgres prints it with search_path =
+# pg_catalog. Materialized views: `mv public.<name>`. This list only shrinks:
+# an entry that is gone or no longer matches fails too.
+fn public.accepted_follower_of(uuid,uuid)  # part of the rule itself: whether the caller follows a member
+fn public.compute_user_impact(uuid)  # the caller's own impact only (raises for anyone else)
+fn public.list_user_impact_obs(uuid,text,integer,integer)  # the caller's own observations only (raises for anyone else)
+fn public.get_own_observation_locations(uuid[])  # the caller's own observations only
+fn public.update_observation_location(uuid,double precision,double precision)  # writes the caller's own observation only
+fn public.is_first_in_sector(uuid)  # the caller's own observation, against an unattributed count of others
+fn public.place_top_species(uuid,integer)  # unattributed species counts for a place
+fn public.suggest_nearby_species(uuid,double precision,double precision,integer,integer,integer)  # unattributed taxa near a point; no photo, no observer
+fn public.recompute_consensus(uuid)  # returns nothing; recomputes one observation's consensus
+fn public.recompute_streak(uuid)  # returns nothing; recomputes one member's streak
+fn public.upsert_primary_identification(uuid,text,uuid,numeric,text,jsonb)  # writes the caller's own observation only (service role for the identify function)
+mv public.license_norm  # unattributed licence counts per country
+mv public.mv_platform_stats  # unattributed platform totals
+mv public.mv_taxon_obs_counts  # unattributed counts per taxon
+mv public.species_taxonomy_counts  # unattributed counts per taxon

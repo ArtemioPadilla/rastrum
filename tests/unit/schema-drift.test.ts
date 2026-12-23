@@ -263,7 +263,7 @@ describe('schema-drift-report.yml', () => {
     expect(select).toBeGreaterThan(guard);
     expect(sql.trimEnd().endsWith('ROLLBACK;')).toBe(true);
     expect(sql).not.toMatch(/^\s*SET (?!LOCAL)/m);
-    expect(wf).toContain('psql "$SUPABASE_DB_URL" -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql');
+    expect(wf).toContain('psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -X -At -v ON_ERROR_STOP=1 -f scripts/sql/schema-fingerprint.sql');
   });
 
   it('never prints a fingerprint file and uses no secret but the database URL', () => {

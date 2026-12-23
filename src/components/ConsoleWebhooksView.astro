@@ -81,6 +81,11 @@ const eventKeys: Array<keyof typeof wEvents> = [
   data-label-deliv-filter-failed={wDelivFilters.failed}
   data-label-deliv-filter-pending={wDelivFilters.pending}
   data-label-deliv-status-pending={wDelivStatusPending}
+  data-label-enabled-on={wNs?.enabledOn as string}
+  data-label-enabled-off={wNs?.enabledOff as string}
+  data-label-deliveries-loading={wNs?.deliveriesLoading as string}
+  data-label-select-event={wNs?.selectEvent as string}
+  data-label-in-flight={wNs?.inFlight as string}
   data-label-deliv-replay-last={wDelivReplayLast}
   data-label-deliv-replay-confirm={wDelivReplayConfirmReason}
   data-label-deliv-replay-done-tmpl={wDelivReplayDoneTmpl}
@@ -104,13 +109,13 @@ const eventKeys: Array<keyof typeof wEvents> = [
     <p class="text-sm text-zinc-600 dark:text-zinc-400">{wDesc}</p>
   </header>
 
-  <div id="webhooks-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="webhooks-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="webhooks-shell" class="hidden space-y-6">
     <!-- Create form -->
-    <div class="rounded border border-zinc-200 dark:border-zinc-800 p-4">
+    <div class="rounded-sm border border-zinc-200 dark:border-zinc-800 p-4">
       <h2 class="text-sm font-semibold mb-3">{wCreate.heading ?? 'New webhook'}</h2>
       <form id="webhook-create-form" class="space-y-3">
         <label class="block text-sm">
@@ -121,14 +126,14 @@ const eventKeys: Array<keyof typeof wEvents> = [
             required
             pattern="https://.*"
             placeholder="https://your-service.example.com/hook"
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
           />
         </label>
         <fieldset class="space-y-1">
           <legend class="text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{wCreate.events ?? 'Events'}</legend>
           {eventKeys.map(k => (
             <label class="flex items-center gap-2 text-xs">
-              <input type="checkbox" data-event-key={k} class="rounded" />
+              <input type="checkbox" data-event-key={k} class="rounded-sm" />
               <span>{wEvents[k] ?? k}</span>
             </label>
           ))}
@@ -140,23 +145,23 @@ const eventKeys: Array<keyof typeof wEvents> = [
             type="text"
             minlength="5"
             placeholder={tr.console.slideover_reason_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
           />
         </label>
-        <button type="submit" class="px-3 py-1.5 rounded bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium">
+        <button type="submit" class="px-3 py-1.5 rounded-sm bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium">
           {wCreate.submit ?? 'Create webhook'}
         </button>
       </form>
-      <div id="webhook-secret-banner" class="hidden mt-3 rounded border border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-900/20 p-2 text-xs text-amber-900 dark:text-amber-100">
+      <div id="webhook-secret-banner" class="hidden mt-3 rounded-sm border border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-900/20 p-2 text-xs text-amber-900 dark:text-amber-100">
         <div class="font-medium mb-1">{wCreate.secretShown ?? 'Secret (shown once):'}</div>
-        <code id="webhook-secret-value" class="block break-all bg-white dark:bg-zinc-950 px-2 py-1 rounded text-[11px] font-mono"></code>
+        <code id="webhook-secret-value" class="block break-all bg-white dark:bg-zinc-950 px-2 py-1 rounded-sm text-[11px] font-mono"></code>
       </div>
       <p id="webhook-create-error" class="hidden mt-2 text-sm text-red-600 dark:text-red-400"></p>
     </div>
 
     <!-- List -->
     <div>
-      <h2 class="text-sm font-semibold mb-2">Webhooks</h2>
+      <h2 class="text-sm font-semibold mb-2">{wNs?.listHeading as string}</h2>
       <div id="webhooks-loading" class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300 italic">
         <svg class="animate-spin h-4 w-4 text-zinc-600 dark:text-zinc-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden="true">
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -164,10 +169,10 @@ const eventKeys: Array<keyof typeof wEvents> = [
         </svg>
         <span>{c.loading}</span>
       </div>
-      <div id="webhooks-empty" class="hidden rounded border border-dashed border-zinc-200 dark:border-zinc-700 p-6 text-center text-sm text-zinc-600 dark:text-zinc-300">
+      <div id="webhooks-empty" class="hidden rounded-sm border border-dashed border-zinc-200 dark:border-zinc-700 p-6 text-center text-sm text-zinc-600 dark:text-zinc-300">
         {wEmpty}
       </div>
-      <div id="webhooks-rows" class="hidden overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+      <div id="webhooks-rows" class="hidden overflow-x-auto rounded-sm border border-zinc-200 dark:border-zinc-800">
         <table class="min-w-full text-sm">
           <thead class="bg-zinc-50 dark:bg-zinc-900/40 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
             <tr>
@@ -187,10 +192,10 @@ const eventKeys: Array<keyof typeof wEvents> = [
     <!-- Deliveries -->
     <div>
       <h2 class="text-sm font-semibold mb-2">{wDeliv.heading ?? 'Recent deliveries'}</h2>
-      <div id="deliveries-empty" class="hidden rounded border border-dashed border-zinc-200 dark:border-zinc-700 p-4 text-center text-xs text-zinc-600 dark:text-zinc-300">
+      <div id="deliveries-empty" class="hidden rounded-sm border border-dashed border-zinc-200 dark:border-zinc-700 p-4 text-center text-xs text-zinc-600 dark:text-zinc-300">
         {wDelivEmpty}
       </div>
-      <div id="deliveries-rows" class="hidden overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+      <div id="deliveries-rows" class="hidden overflow-x-auto rounded-sm border border-zinc-200 dark:border-zinc-800">
         <table class="min-w-full text-xs">
           <thead class="bg-zinc-50 dark:bg-zinc-900/40 text-left uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
             <tr>
@@ -246,6 +251,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
 />
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { getUserRoles } from '../lib/user-roles';
   import { adminClient, AdminClientError } from '../lib/admin-client';
@@ -332,7 +338,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
   }
 
   function statusPill(code: number | null): string {
-    if (code === null) return `<span class="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">${esc(labelDelivStatusPending)}</span>`;
+    if (code === null) return `<span class="inline-flex items-center rounded-sm px-1.5 py-0.5 text-[10px] bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">${esc(labelDelivStatusPending)}</span>`;
     let cls: string;
     if (code >= 200 && code < 300) {
       cls = 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300';
@@ -341,7 +347,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
     } else {
       cls = 'bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300';
     }
-    return `<span class="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-mono ${cls}">${code}</span>`;
+    return `<span class="inline-flex items-center rounded-sm px-1.5 py-0.5 text-[10px] font-mono ${cls}">${code}</span>`;
   }
 
   function deliveryMatchesFilter(d: DeliveryRow, f: DrillState['filter']): boolean {
@@ -355,7 +361,7 @@ const eventKeys: Array<keyof typeof wEvents> = [
   function renderDrilldown(webhookId: string): string {
     const state = drilldown.get(webhookId);
     if (!state) {
-      return `<tr id="drilldown-${esc(webhookId)}"><td colspan="6" class="px-3 py-3 bg-zinc-50/60 dark:bg-zinc-900/40 text-xs text-zinc-600 dark:text-zinc-300 italic">Loading deliveries…</td></tr>`;
+      return `<tr id="drilldown-${esc(webhookId)}"><td colspan="6" class="px-3 py-3 bg-zinc-50/60 dark:bg-zinc-900/40 text-xs text-zinc-600 dark:text-zinc-300 italic">${esc(sectionEl?.dataset.labelDeliveriesLoading ?? '')}</td></tr>`;
     }
     const filtered = state.perWebhookRows.filter(d => deliveryMatchesFilter(d, state.filter));
     const hasReplayable = state.perWebhookRows.length > 0;
@@ -393,9 +399,9 @@ const eventKeys: Array<keyof typeof wEvents> = [
 
     const pagerHtml = totalPages > 1
       ? `<div class="flex items-center justify-between mt-2">
-           <button type="button" data-deliv-prev="${esc(webhookId)}" class="px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50" ${state.page === 0 ? 'disabled' : ''}>${esc(labelDelivPrev)}</button>
+           <button type="button" data-deliv-prev="${esc(webhookId)}" class="px-2.5 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50" ${state.page === 0 ? 'disabled' : ''}>${esc(labelDelivPrev)}</button>
            <span class="text-[11px] text-zinc-600 dark:text-zinc-300">${esc(pageInfo)}</span>
-           <button type="button" data-deliv-next="${esc(webhookId)}" class="px-2.5 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50" ${state.page >= totalPages - 1 ? 'disabled' : ''}>${esc(labelDelivNext)}</button>
+           <button type="button" data-deliv-next="${esc(webhookId)}" class="px-2.5 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-[11px] hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50" ${state.page >= totalPages - 1 ? 'disabled' : ''}>${esc(labelDelivNext)}</button>
          </div>`
       : (pageInfo ? `<div class="mt-2 text-[11px] text-zinc-600 dark:text-zinc-300 text-center">${esc(pageInfo)}</div>` : '');
 
@@ -405,16 +411,16 @@ const eventKeys: Array<keyof typeof wEvents> = [
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
             <p class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">${esc(labelDelivHeading)}</p>
             <div class="flex flex-wrap items-center gap-2">
-              <div class="flex rounded border border-zinc-300 dark:border-zinc-700 overflow-hidden">
+              <div class="flex rounded-sm border border-zinc-300 dark:border-zinc-700 overflow-hidden">
                 ${filterButton('all', labelDelivFilterAll)}
                 ${filterButton('success', labelDelivFilterSuccess)}
                 ${filterButton('failed', labelDelivFilterFailed)}
                 ${filterButton('pending', labelDelivFilterPending)}
               </div>
-              <button type="button" data-replay-last="${esc(webhookId)}" class="px-2.5 py-1 rounded border border-emerald-500 text-[11px] text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 disabled:opacity-50" ${hasReplayable ? '' : 'disabled'}>${esc(labelDelivReplayLast)}</button>
+              <button type="button" data-replay-last="${esc(webhookId)}" class="px-2.5 py-1 rounded-sm border border-emerald-500 text-[11px] text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 disabled:opacity-50" ${hasReplayable ? '' : 'disabled'}>${esc(labelDelivReplayLast)}</button>
             </div>
           </div>
-          <div class="overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950">
+          <div class="overflow-x-auto rounded-sm border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950">
             <table class="min-w-full text-xs">
               <thead class="bg-zinc-50 dark:bg-zinc-900/40 text-left uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
                 <tr>
@@ -450,8 +456,8 @@ const eventKeys: Array<keyof typeof wEvents> = [
     tbody.innerHTML = allWebhooks.map(w => {
       const eventsTxt = w.events.join(', ');
       const enabledPill = w.enabled
-        ? '<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300">on</span>'
-        : '<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">off</span>';
+        ? `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300">${esc(sectionEl?.dataset.labelEnabledOn ?? '')}</span>`
+        : `<span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">${esc(sectionEl?.dataset.labelEnabledOff ?? '')}</span>`;
       const isExpanded = expanded.has(w.id);
       const deliveriesLabel = isExpanded ? labelHideDeliveries : labelDeliveries;
       const mainRow = `
@@ -462,10 +468,10 @@ const eventKeys: Array<keyof typeof wEvents> = [
           <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">${esc(fmtDate(w.last_delivery_at))}</td>
           <td class="px-3 py-2 text-right tabular-nums text-zinc-700 dark:text-zinc-300">${w.consecutive_failures}</td>
           <td class="px-3 py-2 text-right whitespace-nowrap">
-            <button data-test-id="${esc(w.id)}" class="px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 mr-1">${esc(labelTest)}</button>
-            <button data-toggle-id="${esc(w.id)}" data-toggle-to="${w.enabled ? 'false' : 'true'}" class="px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 mr-1">${esc(w.enabled ? labelDisable : labelEnable)}</button>
-            <button data-deliveries-id="${esc(w.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}" class="px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 mr-1 ${isExpanded ? 'bg-zinc-100 dark:bg-zinc-800' : ''}">${esc(deliveriesLabel)}</button>
-            <button data-delete-id="${esc(w.id)}" class="px-2 py-1 rounded border border-red-500 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">${esc(labelDelete)}</button>
+            <button data-test-id="${esc(w.id)}" class="px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 mr-1">${esc(labelTest)}</button>
+            <button data-toggle-id="${esc(w.id)}" data-toggle-to="${w.enabled ? 'false' : 'true'}" class="px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 mr-1">${esc(w.enabled ? labelDisable : labelEnable)}</button>
+            <button data-deliveries-id="${esc(w.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}" class="px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 mr-1 ${isExpanded ? 'bg-zinc-100 dark:bg-zinc-800' : ''}">${esc(deliveriesLabel)}</button>
+            <button data-delete-id="${esc(w.id)}" class="px-2 py-1 rounded-sm border border-red-500 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">${esc(labelDelete)}</button>
           </td>
         </tr>
       `;
@@ -574,11 +580,11 @@ const eventKeys: Array<keyof typeof wEvents> = [
     });
     const errEl = document.getElementById('webhook-create-error');
     if (events.length === 0) {
-      if (errEl) { errEl.textContent = 'Select at least one event.'; errEl.classList.remove('hidden'); }
+      if (errEl) { errEl.textContent = sectionEl?.dataset.labelSelectEvent ?? ''; errEl.classList.remove('hidden'); }
       return;
     }
     if (reasonEl.value.trim().length < 5) {
-      if (errEl) { errEl.textContent = 'Reason must be at least 5 characters.'; errEl.classList.remove('hidden'); }
+      if (errEl) { errEl.textContent = consoleText('reasonMinChars'); errEl.classList.remove('hidden'); }
       return;
     }
     if (errEl) errEl.classList.add('hidden');
@@ -765,11 +771,11 @@ const eventKeys: Array<keyof typeof wEvents> = [
     ) return;
 
     if (!jwt) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
     if (reconcileInFlight) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Another action is in flight.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: sectionEl?.dataset.labelInFlight ?? '' } }));
       return;
     }
 

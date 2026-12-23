@@ -466,8 +466,9 @@ kept in the address bar.
 grant stops, so they check the setting themselves: the sponsorship emails ask
 `can_see_facet(beneficiary, 'real_name', sponsor)`, and
 `digest_followee_observations` does the same in SQL. Notification payloads do
-not carry names (an old payload's `actor_display_name` is not shown: it was
-copied when the row was written).
+not carry names: the copies old payloads held (`actor_display_name`,
+`actor_handle`) were removed by `remove_copied_names()`, and
+`tests/unit/no-copied-names.test.ts` fails on a writer that adds one again.
 
 **Two steps.**
 

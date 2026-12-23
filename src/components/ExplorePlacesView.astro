@@ -39,6 +39,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
   data-label-filter-custom={page.filter_custom}
   data-label-filter-community={page.filter_community}
   data-label-empty={page.empty}
+  data-label-empty-zones={page.empty_zones}
   data-label-loading={page.loading}
   data-label-obs-count={page.obs_count}
   data-label-species-count={page.species_count}
@@ -66,7 +67,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
           type="search"
           autocomplete="off"
           placeholder={page.search_placeholder}
-          class="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-2 pl-9 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-2 pl-9 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         />
         <!-- Search icon -->
         <svg class="absolute left-2.5 top-2.5 h-4 w-4 text-zinc-600 dark:text-zinc-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -82,7 +83,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       <select
         id="places-type-filter"
         aria-label={page.filter_label}
-        class="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        class="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
       >
         <option value="">{page.filter_all}</option>
         <option value="protected_area">{page.filter_protected_area}</option>
@@ -121,6 +122,8 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
         class="px-4 py-2 text-sm rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
       >{page.next}</button>
     </div>
+
+    <p class="mt-6 text-xs text-zinc-600 dark:text-zinc-300">{page.credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{page.credit.source}</a></p>
   </div>
 
   <!-- DETAIL MODE (shown when ?slug= is present) -->
@@ -133,6 +136,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
 <script>
   import { getSupabase } from '../lib/supabase';
   import { placeSocialLayer } from '../lib/place-card';
+  import { placeLabel, placePattern } from '../lib/place-label';
   import { escapeHtml } from '../lib/escape';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
@@ -150,6 +154,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     obsCount:        root.dataset.labelObsCount!,
     speciesCount:    root.dataset.labelSpeciesCount!,
     empty:           root.dataset.labelEmpty!,
+    emptyZones:      root.dataset.labelEmptyZones!,
     prev:            root.dataset.labelPrev!,
     next:            root.dataset.labelNext!,
     pageOf:          root.dataset.labelPageOf!,
@@ -235,7 +240,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     >
       <div class="flex items-start justify-between gap-2 mb-2">
         <h2 class="text-sm font-semibold text-zinc-900 dark:text-zinc-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-400 transition-colors line-clamp-2">
-          ${escHtml(place.name)}
+          ${escHtml(placeLabel(place, lang === 'es'))}
         </h2>
         <span class="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full ${badgeClass}">${escHtml(typeName)}</span>
       </div>
@@ -269,10 +274,13 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       .from('places')
       .select('id,slug,name,place_type,obs_count,species_count,observer_count,last_obs_at', { count: 'exact' })
       .order('obs_count', { ascending: false })
+      // Most areas have no observations yet: a stable order for the pages.
+      .order('name')
+      .order('id')
       .range(offset, offset + PAGE_SIZE - 1);
 
     if (typeFilter)   query = query.eq('place_type', typeFilter);
-    if (searchQuery)  query = query.ilike('name', `%${searchQuery}%`);
+    if (searchQuery)  query = query.filter('name', 'imatch', placePattern(searchQuery));
 
     const { data, count, error } = await query;
     if (seq !== fetchSeq) return;
@@ -287,7 +295,8 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     }
     hideLoadError(loadErrEl);
     if (!data || data.length === 0) {
-      emptyEl.textContent = labels.empty;
+      // Zones come only from observations shared exact: say why there are few.
+      emptyEl.textContent = typeFilter === 'h3_cell' && !searchQuery ? labels.emptyZones : labels.empty;
       emptyEl.classList.remove('hidden');
       return;
     }
@@ -348,7 +357,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
     const placeBase = isEs ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     const typeLabelFn = (t: string) => ({
       protected_area: isEs ? 'Área Protegida' : 'Protected Area',
-      h3_cell: isEs ? 'Zona H3' : 'H3 Zone',
+      h3_cell: isEs ? 'Zona del mapa' : 'Map zone',
       custom: isEs ? 'Custom' : 'Custom',
       community: isEs ? 'Comunitario' : 'Community',
     }[t] ?? t);
@@ -357,7 +366,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       `<li role="option" data-slug="${escapeHtml(p.slug)}" data-idx="${i}"
         class="flex items-center justify-between px-4 py-2.5 cursor-pointer hover:bg-emerald-50 dark:hover:bg-emerald-900/20 border-b border-zinc-100 dark:border-zinc-800 last:border-0 text-sm">
         <span>
-          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
+          <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(placeLabel(p, isEs))}</span>
           <span class="ml-2 text-xs text-zinc-600 dark:text-zinc-400">${escapeHtml(typeLabelFn(p.place_type))}</span>
         </span>
         <span class="text-xs text-zinc-600 dark:text-zinc-400 shrink-0">${p.obs_count} obs</span>
@@ -391,7 +400,7 @@ const placesIndexBase = `/${lang}/${lang === 'es' ? 'explorar/lugares' : 'explor
       const { data, error } = await supabase
         .from('places')
         .select('slug, name, place_type, obs_count')
-        .ilike('name', `${val}%`)
+        .filter('name', 'imatch', placePattern(val))
         .order('obs_count', { ascending: false })
         .limit(6);
       // Suggestions only: the search itself still runs and reports its own failure.

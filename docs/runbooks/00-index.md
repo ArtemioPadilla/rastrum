@@ -29,6 +29,8 @@ high-level system view.
 | Runbook | Covers |
 |---|---|
 | [`auth.md`](auth.md) | Magic link, Google/GitHub OAuth, email OTP, passkey, sign-out-everywhere — supported methods table + load-bearing invariants (`flowType:'pkce'`, `resolveObserverRef()`, `onAuthChange`) + cross-refs to known pitfalls. |
+| [`account-deletion.md`](account-deletion.md) | "Delete my account": `delete-account` EF, `delete_account()` RPC, the R2/auth queue and its hourly drain, the former-member account, what happens to each kind of row. |
+| [`data-retention.md`](data-retention.md) | Nightly retention sweep: what is deleted after how long, the guard that holds a bad run back and how to release a table, the heartbeat, the dry run, pausing it. |
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails (also indexed under Operator hygiene). |
 
 ## Research workflow (Modules 28-32, v1.2)
@@ -37,7 +39,11 @@ high-level system view.
 |---|---|
 | [`community-discovery.md`](community-discovery.md) | M28 — `recompute-user-stats` cron, dual privacy-gated views, country picker. |
 | [`projects-anp.md`](projects-anp.md) | M29 — ANP polygons, auto-tag trigger, `upsert_project` SECURITY DEFINER. |
+| [`protected-areas.md`](protected-areas.md) | CONANP's official protected areas: source, terms, monthly import. |
 | [`cli-batch-import.md`](cli-batch-import.md) | M30 — `rastrum-import` CLI for camera-trap memory cards. |
+| [`private-profiles.md`](private-profiles.md) | A private profile opens to approved followers and staff only: the rule, every reader it covers, limits (photo addresses, caches), the read-only count. |
+| [`location-precision.md`](location-precision.md) | Approximate public location by default: who decides, who reads what, the one-time backfill and how to revert it. |
+| [`media-location.md`](media-location.md) | Camera position removed from published photos and videos; refused files; read-only sampling of served files. |
 | [`camera-stations.md`](camera-stations.md) | M31 — camera station schema + `station_trap_nights()` for sampling effort. |
 | [`multi-provider-vision.md`](multi-provider-vision.md) | M32 — six vision providers (Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex). |
 | [`sponsor-pools.md`](sponsor-pools.md) | M27/M32 — platform-wide call pool + `consume_pool_slot` RPC. |
@@ -117,6 +123,7 @@ high-level system view.
 | [`themes.md`](themes.md) | Seasonal + regional theme variants (`monarca` / `lluvias` / `secas` / `default`) — auto-resolution, manual override, and how to add a new season. |
 | [`species-guide.md`](species-guide.md) | The static species pages: refreshing `species-mx.json`, where names and NOM-059 marks come from, and how a species page hands its species to the observe page. |
 | [`ci-smoke-checks.md`](ci-smoke-checks.md) | `infra/smoke-model-assets.sh` post-deploy + nightly probe. |
+| [`postgrest-replay.md`](postgrest-replay.md) | Checking the queries the app and the Edge Functions send against a real PostgREST, by hand; what the contract check covers instead (`.or()` included). |
 | [`ops-alerts.md`](ops-alerts.md) | Keepalive for scheduled workflows, `ops-alert` issues on unattended-job failure, Dependabot + auto-merge setup. |
 | [`backups.md`](backups.md) | The weekly encrypted copy of the database, photos and audio: what it holds, the four settings that turn it on, and how to restore into a new project. |
 | [`rollback.md`](rollback.md) | Going back after a bad merge: site, Edge Functions (revert, or a branch deploy of one function), schema (forward-fix only; never replay an older schema file), with the rehearsals done and what was not run. |
@@ -130,8 +137,6 @@ high-level system view.
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails. |
 | [`rotate-secret.md`](rotate-secret.md) | Secret rotation playbook — Supabase, R2, sponsor pool credentials. |
 | [`post-launch-improvements.md`](post-launch-improvements.md) | Post-launch backlog of operational hardening items. |
-| [`stripe-pro-tier.md`](stripe-pro-tier.md) | (Future) Stripe pro tier — design notes, deferred to v2.0. |
-| [`tauri-android.md`](tauri-android.md) | Tauri v2 Android wrapper — local toolchain prereqs, dev/build workflow, signing keystore, Play Store internal-track upload. |
 | [`ux-backlog.md`](ux-backlog.md) | Per-item rationale for v1.1 UX polish items. |
 | [`weekly-validator-thanks.md`](weekly-validator-thanks.md) | Weekly thank-you draw among active validators: the rule, what is written, privacy, how a user or the operator turns it off. |
 | [`gc-orphan-media-trash.md`](gc-orphan-media-trash.md) | Weekly R2 garbage collection: what moves to `trash/`, the 30-day purge, restoring an object, pausing it. |

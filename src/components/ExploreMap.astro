@@ -33,7 +33,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
          tint, which would otherwise turn the button see-through. -->
     <button
       id="places-layer-toggle"
-      class="hidden flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg !bg-white dark:!bg-zinc-900 border border-zinc-200 dark:border-zinc-700 shadow-sm hover:border-emerald-400 transition-colors"
+      class="hidden flex min-h-[44px] min-w-[44px] items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-white! dark:bg-zinc-900! border border-zinc-200 dark:border-zinc-700 shadow-xs hover:border-emerald-400 transition-colors"
       data-active="false"
     >
       <span>🗺️</span>
@@ -64,6 +64,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { sensitiveReason, shouldBlur } from '../lib/sensitive-media';
   import { parseLocationToGeoJSON } from '../lib/geo';
+  import { placeLabel } from '../lib/place-label';
   import {
     matchesExploreFilters, localDay, EMPTY_EXPLORE_FILTERS, type ExploreFilters, type MapPointProps,
   } from '../lib/explore-filters';
@@ -334,7 +335,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
         const loc = rec.data?.location;
         if (!loc || !Number.isFinite(loc.lat) || !Number.isFinite(loc.lng)) continue;
         if (loc.lat === 0 && loc.lng === 0) continue;
-        const ts = rec.data?.createdAt;
+        const ts = rec.data ? (rec.data.observedAt || rec.data.createdAt) : undefined;
         const observedMonth = ts ? new Date(ts).getUTCMonth() : null;
         features.push({
           type: 'Feature',
@@ -593,7 +594,7 @@ const observersMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/
             if (!props?.slug) return;
             new maplibregl.Popup({ closeButton: true, maxWidth: '240px' })
               .setLngLat(e.lngLat)
-              .setHTML(`<div class="text-sm font-medium">${escapeHtml(props.name ?? props.slug)}</div><div class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${props.obs_count ?? 0} obs</div><a href="${placeBase}${encodeURIComponent(props.slug)}" class="text-xs text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 underline-offset-2 mt-1 block">${isEs ? 'Ver lugar →' : 'View place →'}</a>`)
+              .setHTML(`<div class="text-sm font-medium">${escapeHtml(placeLabel({ slug: props.slug, name: props.name ?? props.slug }, isEs))}</div><div class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">${props.obs_count ?? 0} obs</div><a href="${placeBase}${encodeURIComponent(props.slug)}" class="text-xs text-emerald-700 dark:text-emerald-400 underline decoration-emerald-300 underline-offset-2 mt-1 block">${isEs ? 'Ver lugar →' : 'View place →'}</a>`)
               .addTo(map);
           });
           map.on('mouseenter', 'places-fill', () => { map.getCanvas().style.cursor = 'pointer'; });

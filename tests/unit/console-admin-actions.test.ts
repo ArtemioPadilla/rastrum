@@ -21,7 +21,6 @@ const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
 /** Registered, with no console caller on purpose. Remove an entry once a caller exists. */
 const NO_CONSOLE_CALLER: Record<string, string> = {
   'pool.approve': 'pending platform pools have no console list yet (owner decision)',
-  'user.merge': 'no console surface; the merge function needs repair first (owner decision)',
   'sensitive_read.user_audit': 'no console surface for a user\'s audit trail yet (owner decision)',
 };
 
@@ -133,7 +132,7 @@ describe('console and admin dispatcher actions', () => {
     const declared = [...index.matchAll(/^\s+'([a-z_]+\.[a-z_]+)':\s*(\w+)/gm)]
       .filter(([, , v]) => /^\s*irreversible:\s*true\b/m.test(read(`supabase/functions/admin/handlers/${fileOf.get(v)}.ts`)))
       .map(([, action]) => action);
-    expect(declared).toContain('user.merge');
+    expect(gated.size).toBeGreaterThan(0);
     expect(declared.filter((a) => !gated.has(a))).toEqual([]);
 
     // proposal.create stores HANDLERS[action].op; proposal.approve maps it back.

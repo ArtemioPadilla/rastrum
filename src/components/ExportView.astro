@@ -25,14 +25,14 @@ const tr = t(lang);
     </select>
 
     <label class="flex items-start gap-2 text-sm mb-3 text-zinc-700 dark:text-zinc-300">
-      <input id="exact-locations" type="checkbox" class="mt-0.5 rounded border-zinc-300 dark:border-zinc-700" />
+      <input id="exact-locations" type="checkbox" class="mt-0.5 rounded-sm border-zinc-300 dark:border-zinc-700" />
       <span>{tr.export.exact_locations}</span>
     </label>
 
     <button id="download-btn" class="block rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
       <span data-label>{tr.export.download_csv}</span>
     </button>
-    <p id="err" class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+    <p id="err" data-sign-in={tr.export.error_sign_in} data-bad-filter={tr.export.error_bad_filter} data-offline={tr.export.error_offline} data-other={tr.export.error_other} class="hidden mt-3 text-sm text-red-600 dark:text-red-400" role="alert"></p>
   </div>
 
   <section class="mt-8 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/50 p-5">
@@ -75,22 +75,35 @@ const tr = t(lang);
     </label>
 
     <label class="inline-flex items-center gap-2 text-sm mb-4">
-      <input id="gbif-multimedia" type="checkbox" class="rounded border-zinc-300 dark:border-zinc-700" />
+      <input id="gbif-multimedia" type="checkbox" class="rounded-sm border-zinc-300 dark:border-zinc-700" />
       <span>{tr.export.gbif_include_multimedia}</span>
     </label>
 
     <button id="gbif-download-btn" class="block rounded-lg bg-emerald-700 hover:bg-emerald-800 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
       <span data-gbif-label>{tr.export.gbif_download}</span>
     </button>
-    <p id="gbif-err" data-empty={tr.export.gbif_empty} class="hidden mt-3 text-sm text-red-600 dark:text-red-400"></p>
+    <p id="gbif-err" data-empty={tr.export.gbif_empty} data-sign-in={tr.export.error_sign_in} data-bad-filter={tr.export.error_bad_filter} data-offline={tr.export.error_offline} data-other={tr.export.error_other} class="hidden mt-3 text-sm text-red-600 dark:text-red-400" role="alert"></p>
     <p class="mt-3 text-xs text-zinc-600 dark:text-zinc-400">{tr.export.gbif_footer}</p>
   </section>
 </div>
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { ExportError, exportFailure, exportFailureForStatus, type ExportFailure } from '../lib/export-failure';
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
-  import { logLoadFailure } from '../lib/load-error';
+  import { errorCode, logLoadFailure } from '../lib/load-error';
+
+  const FAILURE_KEY: Record<ExportFailure, string> = {
+    sign_in: 'signIn', bad_filter: 'badFilter', empty: 'empty', offline: 'offline', other: 'other',
+  };
+
+  /** A sentence for the kind of failure; the error's code goes to the console. */
+  function showExportFailure(el: HTMLElement | null, what: string, e: unknown) {
+    const kind = exportFailure(e);
+    if (kind !== 'empty') console.warn(`[rastrum] ${what} failed (${e instanceof ExportError ? e.message : errorCode(e)})`);
+    if (!el) return;
+    el.textContent = el.dataset[FAILURE_KEY[kind]] ?? el.dataset.other ?? '';
+    el.classList.remove('hidden');
+  }
   import { getMyProfile } from '../lib/my-profile';
   import { toDwCRecord, toCSV, toCsvSnib, toCsvConanp, downloadCSV, type DwCInput } from '../lib/darwin-core';
 
@@ -134,7 +147,7 @@ const tr = t(lang);
     try {
       const supabase = getSupabase();
       const user = await getCachedUser();
-      if (!user) throw new Error('Not signed in');
+      if (!user) throw new ExportError('sign_in');
 
       // observer_license is not a public users column.
       const profile = await getMyProfile();
@@ -189,10 +202,7 @@ const tr = t(lang);
       downloadCSV(csv, `rastrum-${suffix}-${today}${exactLocations ? '-exact-locations' : ''}.csv`);
       window.posthog?.capture('observations_exported', { format: fmt, row_count: rows.length, type: 'csv' });
     } catch (e) {
-      if (err) {
-        err.textContent = errorMessage(e);
-        err.classList.remove('hidden');
-      }
+      showExportFailure(err, 'csv export', e);
     } finally {
       btn.disabled = false;
       btnLabel.textContent = ORIGINAL;
@@ -217,7 +227,7 @@ const tr = t(lang);
     try {
       const supabase = getSupabase();
       const session = await getCachedSession();
-      if (!session) throw new Error('Not signed in');
+      if (!session) throw new ExportError('sign_in');
 
       const since = (document.getElementById('gbif-since') as HTMLInputElement | null)?.value;
       const until = (document.getElementById('gbif-until') as HTMLInputElement | null)?.value;
@@ -240,12 +250,12 @@ const tr = t(lang);
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (!res.ok) {
-        const txt = await res.text();
-        throw new Error(`HTTP ${res.status}: ${txt}`);
+        await res.body?.cancel();
+        throw new ExportError(exportFailureForStatus(res.status), `HTTP ${res.status}`);
       }
       if (res.headers.get('X-Rastrum-Records') === '0') {
         await res.body?.cancel();
-        throw new Error(gbifErr?.dataset.empty ?? 'No observations can go in this archive.');
+        throw new ExportError('empty');
       }
       const blob = await res.blob();
       const today = new Date().toISOString().slice(0, 10);
@@ -257,10 +267,7 @@ const tr = t(lang);
       URL.revokeObjectURL(url);
       window.posthog?.capture('observations_exported', { format: 'dwca', quality, license, type: 'gbif_zip' });
     } catch (e) {
-      if (gbifErr) {
-        gbifErr.textContent = errorMessage(e);
-        gbifErr.classList.remove('hidden');
-      }
+      showExportFailure(gbifErr, 'gbif export', e);
     } finally {
       gbifBtn.disabled = false;
       gbifBtnLabel.textContent = GBIF_ORIGINAL;

@@ -12,6 +12,7 @@
  */
 import {getCachedUser, getSupabase} from './supabase';
 import { logLoadFailure } from './load-error';
+import { memberProfileResult } from './member-profile';
 import type { CommunityFilters, CommunitySort } from './community-url';
 
 export interface CommunityObserver {
@@ -39,8 +40,8 @@ export const COMMUNITY_PAGE_SIZE = 20;
  * The canonical public profile route is `/{lang}/u/?username=<handle>`
  * (querystring), NOT `/{lang}/u/<handle>/` (path segment) — the
  * path-segment form 404s in production. See PR #72 for the prior
- * regression on PublicProfileViewV2; this regressed in CommunityCard
- * + CommunityView's renderRow before being caught by user feedback.
+ * regression on PublicProfileViewV2; this regressed in CommunityView's
+ * renderRow before being caught by user feedback.
  */
 export function publicProfileHref(profileBase: string, handle: string): string {
   return `${profileBase}/?username=${encodeURIComponent(handle)}`;
@@ -164,11 +165,11 @@ export async function loadViewerCommunityMeta(): Promise<ViewerCommunityMeta> {
     const user = await getCachedUser();
     if (!user) return { signedIn: false, profilePublic: null, countryCode: null };
     // TODO(#251): migrate to profile_privacy matrix check (v1.1)
-    const { data, error } = await supabase
-      .from('users')
-      .select('profile_public, country_code')
-      .eq('id', user.id)
-      .maybeSingle();
+    const [{ data, error: flagError }, { data: profile, error: profileError }] = await Promise.all([
+      supabase.from('users').select('profile_public').eq('id', user.id).maybeSingle(),
+      memberProfileResult(user.id),
+    ]);
+    const error = flagError ?? profileError;
     if (error) {
       // Unknown, not "private" or "no country": reported as signed out, which
       // keeps both the privacy explainer and the country hint hidden.
@@ -178,7 +179,7 @@ export async function loadViewerCommunityMeta(): Promise<ViewerCommunityMeta> {
     return {
       signedIn: true,
       profilePublic: (data?.profile_public as boolean | undefined) ?? null,
-      countryCode: (data?.country_code as string | null | undefined) ?? null,
+      countryCode: profile?.country_code ?? null,
     };
   } catch {
     return { signedIn: false, profilePublic: null, countryCode: null };
@@ -205,16 +206,12 @@ export async function loadViewerRegion(): Promise<ViewerRegion> {
     const supabase = getSupabase();
     const user = await getCachedUser();
     if (!user) return { countryCode: null, regionPrimary: null };
-    const { data, error } = await supabase
-      .from('users')
-      .select('country_code, region_primary')
-      .eq('id', user.id)
-      .maybeSingle();
+    const { data, error } = await memberProfileResult(user.id);
     // No region means no banner, which is the right fallback here.
     if (error) logLoadFailure('home region', error);
     return {
-      countryCode: (data?.country_code as string | null | undefined) ?? null,
-      regionPrimary: (data?.region_primary as string | null | undefined) ?? null,
+      countryCode: data?.country_code ?? null,
+      regionPrimary: data?.region_primary ?? null,
     };
   } catch {
     return { countryCode: null, regionPrimary: null };

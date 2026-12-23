@@ -16,6 +16,8 @@ export const PAGES = [
   '/', '/en/', '/es/',
   '/en/observe/', '/es/observar/',
   '/en/profile/observations/', '/es/perfil/observaciones/',
+  // Shown in place of a page with no copy here, offline (public/sw.js).
+  '/en/offline/', '/es/sin-conexion/',
 ];
 export const PLACEHOLDER = 'const PRECACHE = { pages: [], assets: [] };';
 const MAX_DYNAMIC_BYTES = 300_000;

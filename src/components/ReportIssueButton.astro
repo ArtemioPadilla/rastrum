@@ -20,7 +20,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     title={tr.report.button_label}
     data-label={tr.report.button_label}
     data-label-with-errors={tr.report.button_label_with_errors}
-    class="relative w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-white text-emerald-700 ring-1 ring-emerald-600/20 hover:bg-emerald-50 hover:ring-emerald-600/40 dark:bg-zinc-900 dark:text-emerald-400 dark:ring-emerald-500/30 dark:hover:bg-zinc-800 dark:hover:ring-emerald-500/50 transition-all hover:scale-105 hover:shadow-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+    class="relative w-14 h-14 rounded-full flex items-center justify-center shadow-lg bg-white text-emerald-700 ring-1 ring-emerald-600/20 hover:bg-emerald-50 hover:ring-emerald-600/40 dark:bg-zinc-900 dark:text-emerald-400 dark:ring-emerald-500/30 dark:hover:bg-zinc-800 dark:hover:ring-emerald-500/50 transition-all hover:scale-105 hover:shadow-xl focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
   >
     <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
       <path stroke-linecap="round" stroke-linejoin="round"
@@ -63,7 +63,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         type="button"
         id="report-close-btn"
         aria-label={tr.report.cancel}
-        class="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 min-w-[44px] min-h-[44px] flex items-center justify-center"
+        class="p-1.5 rounded-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 min-w-[44px] min-h-[44px] flex items-center justify-center"
       >
         <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
       </button>
@@ -74,7 +74,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         <label for="report-type" class="block text-sm font-medium mb-1">{tr.report.type_label}</label>
         <select
           id="report-type"
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           <option value="bug">{tr.report.type_bug}</option>
           <option value="feature">{tr.report.type_feature}</option>
@@ -90,7 +90,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           id="report-title"
           maxlength="120"
           placeholder={tr.report.title_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         />
       </div>
       <!-- Description -->
@@ -100,7 +100,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           id="report-description"
           rows="4"
           placeholder={tr.report.description_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         ></textarea>
       </div>
       <!-- Bug-only: steps + expected (shown/hidden by JS) -->
@@ -111,7 +111,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             id="report-steps"
             rows="3"
             placeholder={tr.report.steps_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
           ></textarea>
         </div>
         <div>
@@ -120,7 +120,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             id="report-expected"
             rows="2"
             placeholder={tr.report.expected_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm resize-y focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
           ></textarea>
         </div>
       </div>
@@ -137,7 +137,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             <p class="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wide mb-1">{tr.report.diagnostics_env}</p>
             <pre
               id="report-env-block"
-              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded p-2 whitespace-pre-wrap break-all max-h-28 overflow-auto"
+              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-sm p-2 whitespace-pre-wrap break-all max-h-28 overflow-auto"
             ></pre>
           </div>
           <!-- Console errors -->
@@ -145,7 +145,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             <p class="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wide mb-1">{tr.report.diagnostics_console}</p>
             <pre
               id="report-console-block"
-              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
+              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-sm p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
             ></pre>
           </div>
           <!-- Network errors -->
@@ -153,7 +153,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             <p class="text-[11px] font-semibold text-zinc-600 dark:text-zinc-400 uppercase tracking-wide mb-1">{tr.report.diagnostics_network}</p>
             <pre
               id="report-network-block"
-              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
+              class="text-xs bg-zinc-50 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 rounded-sm p-2 whitespace-pre-wrap break-all max-h-32 overflow-auto"
             ></pre>
           </div>
         </div>
@@ -163,7 +163,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
       <button
         type="button"
         id="report-copy-btn"
-        class="min-h-[44px] px-3 py-2 rounded text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 transition-colors"
+        class="min-h-[44px] px-3 py-2 rounded-sm text-sm font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 inline-flex items-center gap-1.5 transition-colors"
         title={tr.report.copy_diagnostics}
       >
         <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -173,14 +173,14 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         <button
           type="button"
           id="report-cancel-btn"
-          class="min-h-[44px] px-4 py-2 rounded text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          class="min-h-[44px] px-4 py-2 rounded-sm text-sm font-medium border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800"
         >
           {tr.report.cancel}
         </button>
         <button
           type="button"
           id="report-submit-btn"
-          class="min-h-[44px] px-4 py-2 rounded text-sm font-semibold bg-emerald-700 hover:bg-emerald-800 text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="min-h-[44px] px-4 py-2 rounded-sm text-sm font-semibold bg-emerald-700 hover:bg-emerald-800 text-white focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           {tr.report.open_on_github}
         </button>
@@ -201,6 +201,31 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     var MAX = 30;
     var diag = { console: [], network: [], errors: [] };
     W.__rastrum_diag = diag;
+    // Offline, requests fail by the dozen and nothing is broken: such items
+    // still go in the report, marked, but do not raise the badge.
+    // Only a failure of the network itself can be put down to being
+    // offline; any other error counts, connection or not. A network failure
+    // is decided when it happens, once: it counts if the network answered in
+    // the quietMs before it (others were getting through, so this one is the
+    // app: a broken function, a CORS error), and is offline otherwise (the
+    // browser says so, or nothing has been answered: a phone on Wi-Fi with
+    // no data still reports onLine). A module that fails to load (a stale
+    // chunk after a deploy) always counts. The cost: a real failure after a
+    // quiet spell of over quietMs is not counted; the report still lists it.
+    var NETWORK_FAILURE = /failed to fetch|networkerror|load failed|network request failed|internet_disconnected|network error/i;
+    var MODULE_FAILURE = /dynamically imported module|importing a module script|module script/i;
+    diag.quietMs = 15000;
+    diag.lastAnswerAt = 0;
+    function offlineItem(msg) {
+      var text = String(msg || '');
+      if (MODULE_FAILURE.test(text) || !NETWORK_FAILURE.test(text)) return false;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+      return !(diag.lastAnswerAt && Date.now() - diag.lastAnswerAt <= diag.quietMs);
+    }
+    /** Our own site and the media host can be answered from the worker's cache; any other host's answer came from the network. */
+    function fromNetwork(host) {
+      return !!host && host !== W.location.hostname && host !== 'media.rastrum.org';
+    }
 
     // 1. console.error + console.warn + console.log (filtered to [rastrum] prefix)
     var origError = console.error.bind(console);
@@ -222,7 +247,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         if (typeof a === 'object') { try { return JSON.stringify(a); } catch { return String(a); } }
         return String(a);
       }).join(' ');
-      diag.console.push({ ts: new Date().toISOString(), level: level, msg: msg.slice(0, 500) });
+      diag.console.push({ ts: new Date().toISOString(), at: Date.now(), level: level, msg: msg.slice(0, 500), offline: offlineItem(msg) });
       if (diag.console.length > MAX) diag.console.shift();
     }
     console.error = function () { capture('error', arguments); origError.apply(console, arguments); W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge(); };
@@ -233,8 +258,10 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     W.addEventListener('error', function (ev) {
       diag.errors.push({
         ts: new Date().toISOString(),
+        at: Date.now(),
         msg: (ev.message || 'Unknown error').slice(0, 300),
-        src: ev.filename ? (ev.filename + ':' + ev.lineno + ':' + ev.colno) : ''
+        src: ev.filename ? (ev.filename + ':' + ev.lineno + ':' + ev.colno) : '',
+        offline: offlineItem(ev.message)
       });
       if (diag.errors.length > MAX) diag.errors.shift();
       W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -248,7 +275,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         : (r && typeof r === 'object' && typeof r.message === 'string' && r.message)
           ? r.message
           : (typeof r === 'string' && r) ? r : 'Unhandled rejection';
-      diag.errors.push({ ts: new Date().toISOString(), msg: msg.slice(0, 300), src: 'promise' });
+      diag.errors.push({ ts: new Date().toISOString(), at: Date.now(), msg: msg.slice(0, 300), src: 'promise', offline: offlineItem(msg) });
       if (diag.errors.length > MAX) diag.errors.shift();
       W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
     });
@@ -263,6 +290,9 @@ const repoSlug = 'ArtemioPadilla/rastrum';
         if (arguments[1] && arguments[1].method) method = arguments[1].method;
         if (typeof url === 'object' && url.method) method = url.method;
         return origFetch.apply(W, arguments).then(function (res) {
+          var host = '';
+          try { host = new URL(urlStr, W.location.href).hostname; } catch (e) { /* not a URL */ }
+          if (fromNetwork(host)) diag.lastAnswerAt = Date.now();
           if (!res.ok) {
             // PlantNet 404 = "not a plant" or quota hint — expected, not a real error.
             var isPlantNetExpected = res.status === 404 && urlStr.indexOf('my-api.plantnet.org') !== -1;
@@ -271,10 +301,14 @@ const repoSlug = 'ArtemioPadilla/rastrum';
             if (!isPlantNetExpected && !isMissingProbe) {
               diag.network.push({
                 ts: new Date().toISOString(),
+                at: Date.now(),
                 method: method.toUpperCase(),
                 url: urlStr.slice(0, 200),
                 status: res.status,
-                statusText: res.statusText || ''
+                statusText: res.statusText || '',
+                // An answer while the browser says it is offline is the worker's
+                // stand-in (its offline page), not the app.
+                offline: typeof navigator !== 'undefined' && navigator.onLine === false
               });
               if (diag.network.length > MAX) diag.network.shift();
               W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -287,12 +321,15 @@ const repoSlug = 'ArtemioPadilla/rastrum';
           // surface as AbortError; logging them pollutes bug reports.
           var isAbort = err && (err.name === 'AbortError' || (typeof DOMException !== 'undefined' && err instanceof DOMException && err.name === 'AbortError'));
           if (!isAbort) {
+            // No answer at all is the network, not the app.
             diag.network.push({
               ts: new Date().toISOString(),
+              at: Date.now(),
               method: method.toUpperCase(),
               url: urlStr.slice(0, 200),
               status: 0,
-              statusText: err && err.message ? err.message.slice(0, 100) : 'Network error'
+              statusText: err && err.message ? err.message.slice(0, 100) : 'Network error',
+              offline: offlineItem(err && err.message ? err.message : 'network error')
             });
             if (diag.network.length > MAX) diag.network.shift();
             W.__rastrum_updateFabBadge && W.__rastrum_updateFabBadge();
@@ -374,7 +411,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     return recent.map(function (e) {
       var prefix = e.level ? '[' + e.level + ']' : '[error]';
       var src = e.src ? ' (' + e.src + ')' : '';
-      return e.ts + ' ' + prefix + ' ' + e.msg + src;
+      return e.ts + ' ' + prefix + (e.offline === true ? ' (offline)' : '') + ' ' + e.msg + src;
     }).join('\n---\n');
   }
 
@@ -384,7 +421,7 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     if (!diag || !diag.network.length) return noneLabel;
     var recent = diag.network.slice(-10);
     return recent.map(function (e) {
-      return e.ts + ' ' + e.method + ' ' + e.url + ' → ' + (e.status || 'ERR') + (e.statusText ? ' ' + e.statusText : '');
+      return e.ts + ' ' + e.method + ' ' + e.url + ' → ' + (e.status || 'ERR') + (e.statusText ? ' ' + e.statusText : '') + (e.offline === true ? ' (offline)' : '');
     }).join('\n');
   }
 
@@ -504,12 +541,16 @@ const repoSlug = 'ArtemioPadilla/rastrum';
     var diag = window.__rastrum_diag;
     // Count only 'error' level console items + unhandled errors + network failures
     // (warn/log are informational and don't warrant a badge)
+    // Items from being offline are in the report, marked, but not in the count.
+    function counts(item) {
+      return item.offline !== true;
+    }
     var errorCount = 0;
     if (diag) {
-      errorCount += diag.errors.length;
-      errorCount += diag.network.length;
+      for (var e = 0; e < diag.errors.length; e++) if (counts(diag.errors[e])) errorCount++;
+      for (var n = 0; n < diag.network.length; n++) if (counts(diag.network[n])) errorCount++;
       for (var i = 0; i < diag.console.length; i++) {
-        if (diag.console[i].level === 'error') errorCount++;
+        if (diag.console[i].level === 'error' && counts(diag.console[i])) errorCount++;
       }
     }
     var count = errorCount > 99 ? '99+' : String(errorCount);

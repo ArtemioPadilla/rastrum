@@ -6,6 +6,7 @@
  * and lists their previous appeals below.
  */
 import { t, getLocalizedPath, routes } from '../i18n/utils';
+import LoadError from './LoadError.astro';
 
 interface Props {
   lang: 'en' | 'es';
@@ -50,6 +51,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
   </div>
 
   <div id="appeal-shell" class="hidden space-y-6">
+    <LoadError id="appeal-load-error" lang={lang} />
     <!-- Current ban info -->
     <div id="appeal-no-ban" class="hidden rounded-lg border border-zinc-300 dark:border-zinc-700 p-5 text-sm text-zinc-600 dark:text-zinc-400">
       <p class="font-medium text-zinc-900 dark:text-zinc-100" id="appeal-no-ban-title"></p>
@@ -77,7 +79,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
             minlength="20"
             maxlength="2000"
             required
-            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-3 text-base text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-3 text-base text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-600 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
             placeholder={profileTree.appeal_message_placeholder}
           ></textarea>
           <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{profileTree.appeal_message_hint}</p>
@@ -113,7 +115,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { logLoadFailure } from '../lib/load-error';
+  import { logLoadFailure, waitForRetry } from '../lib/load-error';
   import { getActiveBanForUser } from '../lib/check-ban-status';
 
   const root = document.querySelector<HTMLElement>('.rastrum-appeal');
@@ -152,7 +154,12 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 
     document.getElementById('appeal-shell')?.classList.remove('hidden');
 
-    const ban = await getActiveBanForUser(user.id).catch(() => null);
+    // A ban that could not be read is not "no suspension": ask to try again.
+    let ban: Awaited<ReturnType<typeof getActiveBanForUser>> = null;
+    for (;;) {
+      try { ban = await getActiveBanForUser(user.id, { throwOnError: true }); break; }
+      catch { await waitForRetry(document.getElementById('appeal-load-error')); }
+    }
 
     if (!ban) {
       const noban = document.getElementById('appeal-no-ban');

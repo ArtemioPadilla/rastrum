@@ -1,6 +1,6 @@
 /**
  * EXIF extraction adapter — wraps `exifr` with the same property-name
- * fallback used by the browser pipeline (`ObservationForm.fillFromExif`)
+ * fallback used by the browser pipeline (`exifPlace` in src/lib/photo-meta.ts)
  * so the CLI and the PWA share the same matrix of edge cases.
  */
 import exifr from 'exifr';

@@ -68,6 +68,9 @@
 --                     stops running ops-heartbeat.
 --   v19 (2026-12-22): added 'nom059-lists-daily' (06:13 UTC), plain SQL: the
 --                     NOM-059 list in force by date (2027-06-19 switch).
+--   v20 (2026-12-23): added 'retention-sweep-nightly' (03:39 UTC), plain SQL:
+--                     deletes records past their retention limit
+--                     (docs/runbooks/data-retention.md).
 -- ════════════════════════════════════════════════════════════════════════
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -369,6 +372,36 @@ BEGIN
     $$ SELECT public.nom059_apply_lists(); $$
   );
 
+  -- 20. account-deletion-drain — hourly at :23
+  --     Removes what deleted accounts left in account_deletion_queue (R2
+  --     objects, auth accounts) when delete-account could not finish it, until
+  --     the queue is empty (docs/runbooks/account-deletion.md). Nothing to do
+  --     is a quick 200.
+  PERFORM cron.unschedule('account-deletion-drain')
+    FROM cron.job WHERE jobname = 'account-deletion-drain';
+  PERFORM cron.schedule('account-deletion-drain', '23 * * * *', format($body$
+    SELECT net.http_post(
+      url     := %L,
+      headers := ('{"Content-Type":"application/json","X-Cron-Secret":"' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'cron_secret') || '"}')::jsonb,
+      body    := '{}'::jsonb,
+      timeout_milliseconds := 120000
+    );
+  $body$, v_base || '/account-deletion-drain'));
+
+  -- 21. retention-sweep-nightly — 03:39 UTC
+  --     Plain SQL: deletes technical records, activity, AI usage and admin
+  --     audit rows past their limits, never member content; a table with
+  --     over 100 rows a week past their limit making up over a quarter of
+  --     it (or over 100 000 to delete) loses nothing and turns the
+  --     heartbeat red (retention_sweep_nightly, docs/runbooks/data-retention.md).
+  PERFORM cron.unschedule('retention-sweep-nightly')
+    FROM cron.job WHERE jobname = 'retention-sweep-nightly';
+  PERFORM cron.schedule(
+    'retention-sweep-nightly',
+    '39 3 * * *',
+    $$ SELECT public.retention_sweep_nightly(); $$
+  );
+
   RAISE NOTICE '✓ Cron schedules applied';
 END
 $migration$;
@@ -388,7 +421,7 @@ WHERE jobname IN ('streaks-nightly', 'badges-nightly', 'plantnet-quota-daily',
                   'sync-gbif-regional-baseline-nightly',
                   'weekly-validator-thanks', 'research-grade-recheck-daily',
                   'enrich-environment-nightly', 'github-scheduler-watch-daily',
-                  'nom059-lists-daily')
+                  'nom059-lists-daily', 'retention-sweep-nightly')
 ORDER BY jobname;
 
 -- m26: prune read notifications older than 90 days, daily at 04:30 UTC.
@@ -438,10 +471,6 @@ SELECT cron.unschedule('ai_notifications_monthly_reset')
 SELECT cron.schedule('ai_notifications_monthly_reset', '5 0 1 * *',
   $$DELETE FROM public.notifications_sent WHERE year_month < date_trunc('month', now())::date$$);
 
-SELECT cron.unschedule('ai_errors_log_cleanup')
-  WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'ai_errors_log_cleanup');
-SELECT cron.schedule('ai_errors_log_cleanup', '23 3 * * *',
-  $$DELETE FROM public.ai_errors_log WHERE occurred_at < now() - interval '30 days'$$);
 
 -- ─────────────────────────────────────────────────────────────────
 -- M32 — sponsor_pools.monthly_reset (#153)
@@ -469,38 +498,6 @@ SELECT cron.unschedule('pool_consumption_vacuum')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'pool_consumption_vacuum');
 SELECT cron.schedule('pool_consumption_vacuum', '30 3 * * *',
   $$DELETE FROM public.pool_consumption WHERE day < current_date - 90$$);
-
--- ─────────────────────────────────────────────────────────────────
--- M32 — Vertex AI access-token expiry monitor (#159)
--- Every 10 min: notify the sponsor if any vertex_ai credential's
--- stored access token expires within the next 5 minutes. A no-op if
--- the credential is already covered by the auto-rotation work
--- (#155); operator should disable this cron once #155 lands.
--- ─────────────────────────────────────────────────────────────────
-SELECT cron.unschedule('vertex_token_expiry_monitor')
-  WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'vertex_token_expiry_monitor');
-SELECT cron.schedule('vertex_token_expiry_monitor', '*/10 * * * *',
-  $$INSERT INTO public.notifications (user_id, kind, payload)
-    SELECT c.user_id, 'vertex_token_expiring',
-           jsonb_build_object(
-             'credential_id', c.id,
-             'label', c.label,
-             'expires_at', c.token_expires_at,
-             'minutes_left', EXTRACT(EPOCH FROM (c.token_expires_at - now())) / 60
-           )
-      FROM public.sponsor_credentials c
-     WHERE c.kind = 'vertex_ai'
-       AND c.revoked_at IS NULL
-       AND c.token_expires_at IS NOT NULL
-       AND c.token_expires_at < now() + interval '5 minutes'
-       AND c.token_expires_at > now()
-       AND NOT EXISTS (
-         SELECT 1 FROM public.notifications n
-          WHERE n.user_id = c.user_id
-            AND n.kind = 'vertex_token_expiring'
-            AND n.payload->>'credential_id' = c.id::text
-            AND n.created_at > now() - interval '15 minutes'
-       )$$);
 
 -- ─────────────────────────────────────────────────────────────────
 -- v9 (2026-04-30): added 'gc-orphan-media' (Sundays 04:30 UTC)
@@ -551,37 +548,15 @@ SELECT cron.schedule('retry-unidentified', '*/30 * * * *',
 
 -- ─────────────────────────────────────────────────────────────────
 -- v11 (2026-05-03): M-Loc-1 — 'refresh-place-stats' (every hour at :45)
---   Recomputes denormalized obs_count, species_count, observer_count,
---   first_obs_at, last_obs_at on public.places from synced observations
---   that have a place_id. Runs at :45 to avoid the :05/:25 cluster.
+--   Recomputes the denormalized counts and dates on public.places
+--   (public.refresh_place_stats). Runs at :45 to avoid the :05/:25 cluster.
 -- ─────────────────────────────────────────────────────────────────
 SELECT cron.unschedule('refresh-place-stats')
   WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'refresh-place-stats');
 SELECT cron.schedule(
   'refresh-place-stats',
   '45 * * * *',
-  $$
-  UPDATE public.places p
-     SET obs_count      = s.obs_count,
-         species_count  = s.species_count,
-         observer_count = s.observer_count,
-         first_obs_at   = s.first_obs_at,
-         last_obs_at    = s.last_obs_at,
-         updated_at     = now()
-    FROM (
-      SELECT place_id,
-             COUNT(*)                        AS obs_count,
-             COUNT(DISTINCT primary_taxon_id) AS species_count,
-             COUNT(DISTINCT observer_id)      AS observer_count,
-             MIN(observed_at)                 AS first_obs_at,
-             MAX(observed_at)                 AS last_obs_at
-        FROM public.observations
-       WHERE sync_status = 'synced'
-         AND place_id IS NOT NULL
-       GROUP BY place_id
-    ) s
-   WHERE p.id = s.place_id;
-  $$
+  $$ SELECT public.refresh_place_stats() $$
 );
 
 -- ─────────────────────────────────────────────────────────────────
@@ -612,9 +587,16 @@ BEGIN
   );
 END $$;
 
--- Recompute taxa rarity tiers (runs after recompute_user_stats)
-SELECT cron.schedule(
-  'recompute-taxa-rarity',
-  '45 3 * * *',  -- 3:45 AM UTC daily, after recompute_user_stats (3:30 AM)
-  $$SELECT public.recompute_taxa_rarity()$$
-);
+-- ─────────────────────────────────────────────────────────────────
+-- Retired jobs: unscheduled by name on every apply, functions and tables
+-- left in place. tests/unit/cron-retired-jobs.test.ts keeps them out.
+--   vertex_token_expiry_monitor  read sponsor_credentials.token_expires_at,
+--                                which nothing writes since Vertex tokens
+--                                are minted per call (#155).
+--   ai_errors_log_cleanup        deleted from ai_errors_log, which nothing
+--                                writes.
+--   recompute-taxa-rarity        recompute_user_stats() already calls
+--                                recompute_taxa_rarity() every night.
+-- ─────────────────────────────────────────────────────────────────
+SELECT cron.unschedule(jobname) FROM cron.job
+ WHERE jobname IN ('vertex_token_expiry_monitor', 'ai_errors_log_cleanup', 'recompute-taxa-rarity');

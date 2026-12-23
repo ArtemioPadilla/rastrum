@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { KARMA_REASONS } from './karma-config';
+import { memberProfileResult } from './member-profile';
 
 export interface KarmaToast {
   delta: number;
@@ -51,13 +52,27 @@ function detectLang(): 'en' | 'es' {
   return document.documentElement.lang === 'es' ? 'es' : 'en';
 }
 
+/**
+ * Karma toasts stack with the other toasts: their list lives in the global
+ * toast container (Toast.astro) when the page has one, else in a fixed
+ * container of its own at the same place.
+ */
+function karmaContainer(): HTMLElement {
+  if (toastContainer) return toastContainer;
+  // Toast.astro's container (TOAST_CONTAINER_ID in ./toast): not imported, as
+  // this module is on every page and ./toast is not.
+  const shared = document.getElementById('rastrum-toast-container');
+  toastContainer = document.createElement('div');
+  toastContainer.id = 'karma-toast-container';
+  toastContainer.className = shared
+    ? 'flex flex-col items-center gap-2'
+    : 'fixed toast-offset left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none';
+  (shared ?? document.body).appendChild(toastContainer);
+  return toastContainer;
+}
+
 export function showKarmaToast(toast: KarmaToast): void {
-  if (!toastContainer) {
-    toastContainer = document.createElement('div');
-    toastContainer.id = 'karma-toast-container';
-    toastContainer.className = 'fixed bottom-20 right-4 z-50 flex flex-col gap-2 pointer-events-none';
-    document.body.appendChild(toastContainer);
-  }
+  const container = karmaContainer();
 
   const el = document.createElement('div');
   const sign = toast.delta > 0 ? '+' : '';
@@ -69,7 +84,7 @@ export function showKarmaToast(toast: KarmaToast): void {
   el.textContent = `${sign}${Math.round(toast.delta)} karma — ${toast.label}`;
   el.style.opacity = '0';
   el.style.transform = 'translateY(10px)';
-  toastContainer.appendChild(el);
+  container.appendChild(el);
 
   requestAnimationFrame(() => {
     el.style.opacity = '1';
@@ -88,12 +103,7 @@ export function showKarmaToast(toast: KarmaToast): void {
  * larger size to differentiate from the regular delta toast.
  */
 export function showMilestoneToast(toast: MilestoneToast): void {
-  if (!toastContainer) {
-    toastContainer = document.createElement('div');
-    toastContainer.id = 'karma-toast-container';
-    toastContainer.className = 'fixed bottom-20 right-4 z-50 flex flex-col gap-2 pointer-events-none';
-    document.body.appendChild(toastContainer);
-  }
+  const container = karmaContainer();
 
   const el = document.createElement('div');
   el.dataset.milestone = String(toast.threshold);
@@ -103,7 +113,7 @@ export function showMilestoneToast(toast: MilestoneToast): void {
   el.textContent = `${toast.icon} ${toast.label}`;
   el.style.opacity = '0';
   el.style.transform = 'translateY(10px) scale(0.97)';
-  toastContainer.appendChild(el);
+  container.appendChild(el);
 
   requestAnimationFrame(() => {
     el.style.opacity = '1';
@@ -195,7 +205,7 @@ export function subscribeToKarmaEvents(
   void loadMilestones(supabase);
   void (async () => {
     try {
-      const { data, error } = await supabase.from('users').select('karma_total').eq('id', userId).maybeSingle();
+      const { data, error } = await memberProfileResult(userId, supabase);
       if (error) throw error;
       const v = (data as { karma_total?: number | null } | null)?.karma_total;
       if (typeof v === 'number') runningTotal = v;

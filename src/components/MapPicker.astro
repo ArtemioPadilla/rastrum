@@ -4,7 +4,7 @@ import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 interface Props {
   mode: 'view' | 'edit';
   initialCoords?: { lat: number; lng: number } | null;
-  obscureLevel?: 'none' | '5km' | '0.1deg' | '0.2deg' | 'full';
+  obscureLevel?: 'none' | '1km' | '5km' | '0.1deg' | '0.2deg' | 'full';
   lang: 'en' | 'es';
   /** Stable id suffix so multiple MapPicker instances on one page don't collide. */
   pickerId?: string;
@@ -71,7 +71,7 @@ const initialLng  = initialCoords?.lng ?? '';
       type="button"
       id={`map-picker-open-btn-${pickerId}`}
       data-mappicker-open={pickerId}
-      class="text-xs text-emerald-700 dark:text-emerald-400 underline"
+      class="inline-flex items-center min-h-[44px] text-xs text-emerald-700 dark:text-emerald-400 underline"
     >{labels.open}</button>
 
     <div
@@ -122,7 +122,7 @@ const initialLng  = initialCoords?.lng ?? '';
               id={`map-close-btn-${pickerId}`}
               data-mappicker-close={pickerId}
               type="button"
-              class="min-h-11 min-w-11 rounded text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300"
+              class="min-h-11 min-w-11 rounded-sm text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300"
               aria-label={labels.cancel}
             >
               <svg class="w-5 h-5 mx-auto" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -465,7 +465,7 @@ const initialLng  = initialCoords?.lng ?? '';
   document.querySelectorAll<HTMLElement>('[data-mappicker-mode="edit"]').forEach((el) => initEditPicker(el));
   document.querySelectorAll<HTMLElement>('[data-mappicker-mode="view"]').forEach((el) => { void initViewPicker(el); });
 
-  // Consumers (e.g. ObservationForm) can update the initial coords used by an
+  // A host page can update the initial coords used by an
   // edit-mode picker before the user re-opens the modal. Dispatch
   //   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
   //     detail: { id, coords: { lat, lng } | null }

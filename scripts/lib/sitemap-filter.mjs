@@ -30,6 +30,8 @@ export const NOINDEX_PATHS = [
   '/es/docs/surprises/',  // legacy ES slug kept alive for links; canonical is /es/docs/sorpresas/
   '/en/identify/',        // Astro.redirect → /en/observe/?mode=identify
   '/es/identificar/',     // Astro.redirect → /es/observar/?mode=identify
+  '/en/offline/',         // served by the service worker offline (noindex)
+  '/es/sin-conexion/',
 ];
 
 /** Path with trailing slash, or null when the URL is not on this site. */

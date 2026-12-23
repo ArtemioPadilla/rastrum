@@ -14,11 +14,11 @@
  *   birdnet_lite            → birdnet-{download,delete,status,progress}
  *   onnx_efficientnet_lite0 → onnx-base-{download,delete,status,progress}
  *   camera_trap_megadetector → megadetector-{download,delete,status,progress}
- *   speciesnet_distilled    → speciesnet-{download,delete,status,progress}
  */
 import type { Identifier } from './identifiers/types';
 import type { ModelCacheStatus } from './local-ai';
 import type { CardState } from './identifier-state';
+import { isHidden } from './hidden-features';
 
 /**
  * Registry plugin id → DOM id prefix for its download/delete/status/
@@ -34,7 +34,6 @@ export const ON_DEVICE_DL_PREFIX: Readonly<Record<string, string>> = {
   birdnet_lite: 'birdnet',
   onnx_efficientnet_lite0: 'onnx-base',
   camera_trap_megadetector: 'megadetector',
-  speciesnet_distilled: 'speciesnet',
 };
 
 export interface ActiveSponsorship {
@@ -119,7 +118,7 @@ const STRINGS: Record<'en' | 'es', Strings> = {
 
 function pillFor(state: CardState, t: Strings): string {
   // Tailwind classes match existing patterns at ProfileEditForm.astro:1708.
-  const baseClass = 'text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded';
+  const baseClass = 'text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm';
   switch (state.kind) {
     case 'active':
       return `<span class="${baseClass} bg-emerald-500/15 text-emerald-800 dark:text-emerald-400">${t.active}</span>`;
@@ -177,7 +176,9 @@ function actionsFor(p: PluginCardProps, t: Strings): string {
       return `${dangerBtn(t.delete, 'id', `${idBase}-delete`)} ${toggleBtn(t.enable)}`;
     }
     case 'no-key': {
-      if (p.plugin.id === 'claude_haiku') {
+      // Asking someone to sponsor you is taken out of the product
+      // (src/lib/hidden-features.ts): only "add key" is offered then.
+      if (p.plugin.id === 'claude_haiku' && !isHidden('thirdPartySponsorship')) {
         const sponsorshipSlug = p.lang === 'es' ? '/perfil/patrocinado-por/' : '/profile/sponsored-by/';
         const sponsorshipHref = `/${p.lang}${sponsorshipSlug}`;
         const sponsorshipLink = `<a href="${escape(sponsorshipHref)}" class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-2 py-1 text-[10px] font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800/40">${t.use_sponsorship}</a>`;
@@ -243,7 +244,7 @@ function keyForm(p: PluginCardProps, t: Strings, hasKey: boolean): string {
           value="${escape(current)}"
           placeholder="${escape(spec.placeholder ?? '')}"
           autocomplete="off"
-          class="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+          class="w-full rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/50"
         />
         ${hintHtml}
       </div>
@@ -257,7 +258,7 @@ function keyForm(p: PluginCardProps, t: Strings, hasKey: boolean): string {
   return `
     <details data-key-form="${id}" class="mt-2">
       <summary class="cursor-pointer text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 select-none list-none flex items-center gap-1">
-        <svg class="w-3 h-3 transition-transform [[open]_&]:rotate-90" viewBox="0 0 8 12" fill="currentColor" aria-hidden="true"><path d="M2 0L8 6L2 12V0Z"/></svg>
+        <svg class="w-3 h-3 transition-transform in-[[open]]:rotate-90" viewBox="0 0 8 12" fill="currentColor" aria-hidden="true"><path d="M2 0L8 6L2 12V0Z"/></svg>
         ${summaryLabel}
       </summary>
       <div class="mt-2 flex flex-col gap-2">
@@ -290,13 +291,13 @@ function sponsorshipLine(p: PluginCardProps, t: Strings): string {
   const usage = p.sponsorship.daily_limit !== null && p.sponsorship.used_today !== null
     ? ` · ${p.sponsorship.used_today} / ${p.sponsorship.daily_limit} ${t.ids_today}`
     : '';
-  return `<span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900/30 text-violet-800 dark:text-violet-300 ml-1">${t.via_sponsorship}</span><div class="text-[10px] text-zinc-600 dark:text-zinc-400 mt-0.5">${t.sponsored_by} ${handle}${usage}</div>`;
+  return `<span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-violet-100 dark:bg-violet-900/30 text-violet-800 dark:text-violet-300 ml-1">${t.via_sponsorship}</span><div class="text-[10px] text-zinc-600 dark:text-zinc-400 mt-0.5">${t.sponsored_by} ${handle}${usage}</div>`;
 }
 
 function plantnetQuotaChip(p: PluginCardProps, t: Strings): string {
   if (p.plugin.id !== 'plantnet' || !p.plantnetQuota) return '';
   const { used_today, daily_limit } = p.plantnetQuota;
-  return `<span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 ml-1">${used_today} / ${daily_limit} ${t.ids_today}</span>`;
+  return `<span class="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 ml-1">${used_today} / ${daily_limit} ${t.ids_today}</span>`;
 }
 
 export function renderPluginCard(p: PluginCardProps): string {

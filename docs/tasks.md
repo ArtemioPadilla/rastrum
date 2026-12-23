@@ -20,12 +20,12 @@
 | v1.1 | UX polish (post-launch brainstorm) | partial | 43 / 44 |
 | v1.2 | Profile privacy & public profile | shipped | 17 / 17 |
 | v1.1.5 | Persuasive Tech Audit (Fogg principles) | shipped | 16 / 16 |
-| v1.5 | Territory Layer | in progress | 2 / 6 |
+| v1.5 | Territory Layer | planned | 0 / 6 |
 | v2.0 | Institutional | planned | 0 / 6 |
 | v2.5 | AI + AR | planned | 0 / 4 |
 | **v0.1 → v1.0** | **Public launch** | **shipped 2026-04-26** | **54 / 59** |
 
-Phases v1.5, v2.0 and v2.5 are mostly planned scope; v1.5 already has shipped pieces (PIT landing pages, a printable trail field guide). Subtasks nobody is building now (no users or funding yet) are marked `on_hold`.
+Phases v1.5, v2.0 and v2.5 are planned scope. The first pieces of v1.5 (PIT landing pages, a printable trail field guide) were retired unused on 2026-12-23; their tables stay. Subtasks nobody is building now (no users or funding yet) are marked `on_hold`.
 
 Rationale for each v1.1 UX item lives in [`docs/runbooks/ux-backlog.md`](runbooks/ux-backlog.md).
 
@@ -70,7 +70,7 @@ Remaining:
 
 - `inapp-camera-secondary` — Re-introduce in-app getUserMedia camera as secondary 'preview' path with system camera staying primary  _(! blocked: Awaits feedback from real users — deferred from v1.0 because system camera is more reliable on test devices. GitHub issue #18)_
 - `megadetector-bbox-cascade-server` — Server-side bbox crop — extend the identify Edge Function with a crop_bbox body field so Claude and PlantNet also receive an animal-only crop  _(· planned)_
-- `speciesnet-distilled` — Distilled SpeciesNet for on-device animal classification (~100 MB ONNX, iWildCam categories) so common camera-trap species don't need cloud LLMs  _(· planned)_
+- `speciesnet-distilled` — Distilled SpeciesNet for on-device animal classification (~100 MB ONNX, iWildCam categories) so common camera-trap species don't need cloud LLMs  _(· on hold: the unused stub was retired on 2026-12-23)_
 - `bioblitz-events-ui-poll` — Bioblitz event detail UI — build when first community organizer requests one  _(! blocked: Speculative without a pilot event. Reshelved here from v1.0 alongside its schema sibling.)_
 - `oauth-logo-google` — Upload Rastrum logo + privacy/terms URLs at Google Cloud Console OAuth consent screen  _(! blocked: Manual operator action — see GitHub issue #3)_
 - `oauth-logo-github` — Upload Rastrum logo at GitHub Developer Settings OAuth app  _(! blocked: Manual operator action — see GitHub issue #3)_

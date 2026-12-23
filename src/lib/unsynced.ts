@@ -4,6 +4,7 @@
  * The decisions are pure (and unit-tested); the Dexie reads are thin.
  */
 import type { MediaBlobRecord, ObservationRecord } from './db';
+import { splitNotUploaded } from './draft-place';
 
 const NOT_UPLOADED = ['pending', 'error', 'draft'] as const;
 export const ORPHAN_BLOB_AGE_MS = 24 * 60 * 60 * 1000;
@@ -55,16 +56,35 @@ async function db() {
   return getDB();
 }
 
-/** This account's (and guest) observations on this device not uploaded yet, drafts included. */
-export async function countNotUploaded(uid: string | null | undefined): Promise<number> {
+/** This account's (and guest) rows not uploaded yet, split into those waiting for a place and the rest. */
+export async function countNotUploadedByNeed(uid: string | null | undefined): Promise<{ needsPlace: number; waiting: number }> {
   const rows = await (await db()).observations.where('sync_status').anyOf([...NOT_UPLOADED]).toArray();
-  return rows.filter((r) => !isOtherAccount(r, uid)).length;
+  return splitNotUploaded(rows.filter((r) => !isOtherAccount(r, uid)));
+}
+
+/** The sign-out warning's sentences: one for rows that only wait to upload, one for rows that need a place. */
+export function signOutWarning(o: Record<string, string>, counts: { needsPlace: number; waiting: number }): string {
+  const parts: string[] = [];
+  if (counts.waiting > 0) parts.push(counts.waiting === 1 ? o.signout_unsynced_body_one : o.signout_unsynced_body_other.replace('{n}', String(counts.waiting)));
+  if (counts.needsPlace > 0) parts.push(counts.needsPlace === 1 ? o.signout_unsynced_place_one : o.signout_unsynced_place_other.replace('{n}', String(counts.needsPlace)));
+  return parts.join(' ');
 }
 
 /** What a sync would try to upload for `uid`: pending or failed, not another account's. */
 export async function countWaitingToUpload(uid: string | null | undefined): Promise<number> {
   const rows = await (await db()).observations.where('sync_status').anyOf(['pending', 'error']).toArray();
   return rows.filter((r) => !isOtherAccount(r, uid)).length;
+}
+
+/** Saved here signed out and not uploaded yet: it reaches an account only from this browser. */
+export function isGuestNotUploaded(rec: Pick<ObservationRecord, 'observer_kind' | 'sync_status'>): boolean {
+  return rec.observer_kind === 'guest' && (NOT_UPLOADED as readonly string[]).includes(rec.sync_status);
+}
+
+/** How many observations saved signed out wait in this browser (the sign-in page says so). */
+export async function countGuestNotUploaded(): Promise<number> {
+  const rows = await (await db()).observations.where('sync_status').anyOf([...NOT_UPLOADED]).toArray();
+  return rows.filter(isGuestNotUploaded).length;
 }
 
 /** Observations waiting here for another account than `uid`. */
@@ -110,15 +130,15 @@ export async function confirmSignOutWithUnsynced(lang: 'en' | 'es'): Promise<boo
   try {
     const { getCachedSession } = await import('./supabase');
     const uid = (await getCachedSession())?.user?.id;
-    const n = await countNotUploaded(uid);
-    if (n === 0) return true;
+    const counts = await countNotUploadedByNeed(uid);
+    if (counts.needsPlace + counts.waiting === 0) return true;
     const [{ t, getLocalizedPath, routes }, { openConfirmDialog }] = await Promise.all([
       import('../i18n/utils'), import('./confirm-dialog'),
     ]);
     const o = t(lang).observe as unknown as Record<string, string>;
     return await openConfirmDialog({
       title: o.signout_unsynced_title,
-      message: n === 1 ? o.signout_unsynced_body_one : o.signout_unsynced_body_other.replace('{n}', String(n)),
+      message: signOutWarning(o, counts),
       confirmLabel: o.signout_unsynced_leave,
       cancelLabel: o.signout_unsynced_stay,
       variant: 'danger',

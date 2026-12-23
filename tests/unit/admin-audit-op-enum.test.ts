@@ -4,7 +4,8 @@
  * The admin dispatcher runs the handler first and inserts the audit row
  * after (supabase/functions/admin/index.ts), so an op missing from the enum
  * means the action takes effect but its audit row fails and the console
- * sees an error. expert_app.approve/reject and user.merge shipped that way.
+ * sees an error. expert_app.approve/reject and user.merge (since retired)
+ * shipped that way.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -45,11 +46,16 @@ describe('admin_audit ops are audit_op enum values', () => {
   it('parses the inputs (sanity)', () => {
     expect(values.size).toBeGreaterThanOrEqual(40);
     expect(ops.size).toBeGreaterThanOrEqual(35);
-    expect(sqlInsertOps()).toContain('user.merge');
+    expect(sqlInsertOps()).toContain('account_delete');
   });
 
   it('every admin dispatcher handler op is in the enum', () => {
     expect([...ops].filter(([op]) => !values.has(op)).map(([op, f]) => `${op} (${f})`)).toEqual([]);
+  });
+
+  it('a retired action keeps its value, so the audit rows it wrote stay readable', () => {
+    expect(values.has('user.merge')).toBe(true);
+    expect(ops.has('user.merge')).toBe(false);
   });
 
   it('every literal op inserted by the schema is in the enum', () => {

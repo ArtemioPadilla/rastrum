@@ -5,6 +5,7 @@
     "dist",
     "supabase/functions",
     "scripts/vision-providers-smoke.ts",
-    "scripts/functions-boot-one.ts"
+    "scripts/functions-boot-one.ts",
+    "scripts/postgrest-replay/record-function-requests.ts"
   ]
 }

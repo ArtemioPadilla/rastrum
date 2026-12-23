@@ -136,11 +136,10 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
   import { memberNames, withMemberNames } from '../lib/member-name';
-  import { getMyProfile } from '../lib/my-profile';
   import { buildGreeting } from '../lib/home-greeting';
   import { loadStreak } from '../lib/home-loaders';
   import { logLoadFailure } from '../lib/load-error';
-  import { startOfLocalDayUTC } from '../lib/home-hero';
+  import { observedOnMyDay } from '../lib/local-day';
   import { fetchSuggestions, type SpeciesSuggestion } from '../lib/suggestions';
 
   type Lang = 'en' | 'es';
@@ -386,8 +385,8 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
         const rankLabel = rankTpl.replace('{{rank}}', String(i + 1));
         const medal = rankMedals[i] ?? String(i + 1);
         const avatarHtml = r.avatar_url
-          ? `<img src="${escapeText(r.avatar_url)}" alt="${escapeText(name)}" class="w-8 h-8 rounded-full object-cover flex-shrink-0" loading="lazy" />`
-          : `<div class="w-8 h-8 rounded-full bg-zinc-200 dark:bg-zinc-700 flex-shrink-0 flex items-center justify-center text-sm">${medal}</div>`;
+          ? `<img src="${escapeText(r.avatar_url)}" alt="${escapeText(name)}" class="w-8 h-8 rounded-full object-cover shrink-0" loading="lazy" />`
+          : `<div class="w-8 h-8 rounded-full bg-zinc-200 dark:bg-zinc-700 shrink-0 flex items-center justify-center text-sm">${medal}</div>`;
         return `<li class="flex items-center gap-2">
           ${avatarHtml}
           <div class="flex-1 min-w-0">
@@ -490,7 +489,7 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
               <div class="flex-1 bg-zinc-200 dark:bg-zinc-700 rounded-full h-1.5 overflow-hidden">
                 <div class="${barColor} h-full rounded-full" style="width:${pct}%"></div>
               </div>
-              <span class="text-[11px] text-zinc-600 dark:text-zinc-400 flex-shrink-0">${escapeText(progressLabel)}</span>
+              <span class="text-[11px] text-zinc-600 dark:text-zinc-400 shrink-0">${escapeText(progressLabel)}</span>
             </div>
           </div>
         </div>`;
@@ -555,25 +554,15 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
       const observeBase = root.dataset.observeHref ?? (lang === 'es' ? '/es/observar/' : '/en/observe/');
       const ctaHref = `${observeBase}?taxon_id=${encodeURIComponent(ch.taxon_id)}`;
 
-      // The signed-in user's own timezone (not a public users column).
-      const tzRow = await getMyProfile();
-      const todayStart = startOfLocalDayUTC(new Date(), tzRow?.timezone ?? 'UTC');
-
-      const { data: doneRows, error: doneErr } = await supabase
-        .from('observations')
-        .select('id')
-        .eq('observer_id', userId)
-        .eq('sync_status', 'synced')
-        .gte('observed_at', todayStart.toISOString())
-        .limit(1);
-      // Unknown means the invitation stays; it is never shown as done.
-      if (doneErr) logLoadFailure('today\'s challenge', doneErr);
-
-      const completed = !!doneRows && doneRows.length > 0;
+      // Observed today on the member's own day, as their streak counts it;
+      // unknown means the invitation stays, never shown as done.
+      const done = await observedOnMyDay(supabase);
+      if (done === null) logLoadFailure('today\'s challenge', null);
+      const completed = done === true;
 
       const thumbHtml = ch.thumbnail_url
-        ? `<img src="${escapeText(ch.thumbnail_url)}" alt="${escapeText(ch.scientific_name)}" class="w-14 h-14 rounded-lg object-cover flex-shrink-0" loading="lazy" />`
-        : `<div class="w-14 h-14 rounded-lg bg-zinc-200 dark:bg-zinc-700 flex-shrink-0 flex items-center justify-center"><span class="text-2xl">🌿</span></div>`;
+        ? `<img src="${escapeText(ch.thumbnail_url)}" alt="${escapeText(ch.scientific_name)}" class="w-14 h-14 rounded-lg object-cover shrink-0" loading="lazy" />`
+        : `<div class="w-14 h-14 rounded-lg bg-zinc-200 dark:bg-zinc-700 shrink-0 flex items-center justify-center"><span class="text-2xl">🌿</span></div>`;
 
       const ctaHtml = completed
         ? `<span class="inline-block text-xs font-semibold text-emerald-700 dark:text-emerald-400">${escapeText(completedLabel)}</span>`
@@ -587,7 +576,7 @@ const profileHref = lang === 'es' ? '/es/perfil/' : '/en/profile/';
             <div class="flex-1 min-w-0">
               <div class="flex items-center gap-2 mb-0.5">
                 <p class="text-sm italic font-semibold text-zinc-900 dark:text-zinc-100 truncate">${escapeText(ch.scientific_name)}</p>
-                ${rarityLbl ? `<span class="flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-400 flex-shrink-0"><span class="inline-block w-2 h-2 rounded-full ${rarityDot}"></span>${escapeText(rarityLbl)}</span>` : ''}
+                ${rarityLbl ? `<span class="flex items-center gap-1 text-[11px] text-zinc-600 dark:text-zinc-400 shrink-0"><span class="inline-block w-2 h-2 rounded-full ${rarityDot}"></span>${escapeText(rarityLbl)}</span>` : ''}
               </div>
               ${commonName ? `<p class="text-xs text-zinc-600 dark:text-zinc-300 truncate mb-1">${escapeText(commonName)}</p>` : ''}
               ${ch.why ? `<p class="text-[11px] text-zinc-600 dark:text-zinc-400 mb-2"><span class="font-medium">${escapeText(whyLabel)}:</span> ${escapeText(ch.why)}</p>` : ''}

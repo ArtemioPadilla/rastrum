@@ -85,7 +85,7 @@ Gemma 4 E2B at ~500 MB is **well within** the ≤2 GB mobile OPFS target. ✅
 
 ### 2.3 License Check
 
-Apache 2.0 — compatible with Rastrum's MIT/AGPL dual-license split. No field-of-use
+Apache 2.0 — compatible with Rastrum's MIT license. No field-of-use
 restrictions. ✅
 
 ---
@@ -132,7 +132,7 @@ Rationale:
 2. **Size** — 500 MB vs 4 GB; fits in mobile OPFS budget.
 3. **Quality** — Equal or better for Neotropical biodiversity taxa.
 4. **Runtime consolidation** — Already on the same transformers.js path as BirdNET,
-   EfficientNet, MegaDetector, SpeciesNet. Eliminates the WebLLM/MLC runtime
+   EfficientNet, MegaDetector. Eliminates the WebLLM/MLC runtime
    entirely (also tracked in issue #716 for the Llama text model).
 5. **License** — Apache 2.0, more permissive than Phi's MIT for some redistribution paths.
 
@@ -149,7 +149,7 @@ steps are:
 ### 5.1 Code Changes
 
 - [ ] `src/lib/local-ai.ts` — Update `VISION_MODEL_ID` constant from `Phi-3.5-vision-instruct-q4f16_1-MLC` to a human-readable alias for Gemma 4 (or remove the Phi constant entirely once the Phi runner is retired).
-- [ ] `src/lib/identifiers/phi-vision.ts` — Rename to `on-device-vision.ts` or similar model-agnostic name. Update model-specific prompt scaffold. Mark the Phi runner as `@deprecated`.
+- [ ] `src/lib/identifiers/phi-vision.ts` — Rename to a model-agnostic name. Update model-specific prompt scaffold. Mark the Phi runner as `@deprecated`.
 - [ ] `src/components/ProfileEditForm.astro` — Remove/replace the "Phi-3.5-vision" label, sizeLabel (`3.95 GB` → `500 MB for Gemma`), status text. Remove the Phi opt-in toggle from PR #637 if Gemma is stable.
 - [ ] `src/components/ObserveView2.astro` — Update "Phi Vision (local)" capability banner copy to "Gemma 4 (local)" or "On-device Vision".
 - [ ] i18n strings (`en.json`, `es.json`): Replace `local_ai_hint`, `local_ai_warning`, `phi_vision_enable_*`, `local_ai_download_vision` occurrences of "Phi-3.5-vision" with model-agnostic language.
@@ -179,7 +179,6 @@ steps are:
 | #638 | This evaluation |
 | #716 | Llama text model → ONNX (companion migration) |
 | #689 | Origin PR for Gemma + transformers.js integration |
-| `src/components/ObservationForm.astro:1121-1129` | MLC alignment bug comment |
 | `CLAUDE.md` pitfall row | "Phi Vision crashes mobile browser" |
 
 ---

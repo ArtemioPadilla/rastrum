@@ -1,10 +1,10 @@
 /**
  * Shared observation-creation helper.
  *
- * Both the single-photo ObservationForm and the batch importer need to
- * push an Observation + media blobs into the Dexie outbox in exactly the
- * same shape, so the sync engine handles them identically. This module
- * centralises that path so the two callsites can't drift.
+ * The observe page, quick capture and the batch importer all push an
+ * Observation + media blobs into the Dexie outbox in exactly the same
+ * shape, so the sync engine handles them identically. This module
+ * centralises that path so the callsites can't drift.
  *
  * See docs/specs/modules/02-observation.md and docs/specs/modules/19-batch-photo-importer.md.
  */
@@ -28,8 +28,12 @@ export interface ObservationDraft {
   /** Optional explicit id; defaults to a fresh UUID. */
   id?: string;
   observerRef: ObserverRef;
-  /** ISO 8601 string. Defaults to "now". */
+  /** ISO 8601 string, when it was saved. Defaults to "now". */
   createdAt?: string;
+  /** ISO 8601 string, when it was seen (the photo's date or the person's). Unset = createdAt. */
+  observedAt?: string | null;
+  /** The photos were not read in time; read them later (photo-date-later.ts). */
+  observedAtPending?: boolean;
   media: MediaInput[];
   /** Index into `media` of the primary photo. Defaults to 0. */
   primaryPhotoIndex?: number;
@@ -65,6 +69,8 @@ export interface ObservationDraft {
   vitalStatus?: 'alive' | 'dead' | 'injured' | 'unknown' | null;
   /** #1124/#1126 — observer asked for community review. */
   reviewRequested?: boolean;
+  /** Public precision chosen for this observation; unset = profile default. */
+  locationPrecision?: Observation['locationPrecision'];
   appVersion?: string;
   deviceOs?: string | null;
   /**
@@ -91,6 +97,8 @@ export function buildObservation(draft: ObservationDraft): Observation {
     id,
     observerRef: draft.observerRef,
     createdAt,
+    ...(draft.observedAt ? { observedAt: draft.observedAt } : {}),
+    ...(draft.observedAtPending ? { observedAtPending: true } : {}),
     photos,
     primaryPhotoIndex: draft.primaryPhotoIndex ?? 0,
     location: draft.location,
@@ -114,6 +122,7 @@ export function buildObservation(draft: ObservationDraft): Observation {
     lifeStage: draft.lifeStage ?? null,
     vitalStatus: draft.vitalStatus ?? null,
     reviewRequested: draft.reviewRequested ?? false,
+    ...(draft.locationPrecision ? { locationPrecision: draft.locationPrecision } : {}),
     moonPhase: null,
     moonIllumination: null,
     precipitation24hMm: null,

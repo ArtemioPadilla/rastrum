@@ -269,28 +269,28 @@ export const ALGORITHMS: Record<AlgorithmId, AlgorithmEntry> = {
       es: '¿Por qué veo este banner?',
     },
     summary: {
-      en: 'A non-personal count of distinct observers in your country who have synced at least one observation today.',
-      es: 'Un conteo no personalizado de observadores distintos en tu país que han sincronizado al menos una observación hoy.',
+      en: 'A non-personal count of distinct observers in your country with at least one synced observation made in the last 24 hours.',
+      es: 'Un conteo no personalizado de observadores distintos en tu país con al menos una observación sincronizada hecha en las últimas 24 horas.',
     },
     copy: {
       en: {
         inputs: [
           'Country code from your profile (or inferred from your most-used region)',
-          'Distinct count of observers who synced ≥ 1 public observation since 00:00 UTC today',
+          'Distinct count of observers with ≥ 1 synced observation made in the last 24 hours',
           'Aggregate only — no observer IDs, names, or locations are surfaced',
           'Banner is hidden entirely when no profile country is set (never shows "in NULL")',
         ],
-        window: 'Today (UTC) — resets at 00:00 UTC each day',
+        window: 'The last 24 hours, the same window for everyone whatever their time zone',
         settings_label: 'Edit profile (country)',
       },
       es: {
         inputs: [
           'Código de país de tu perfil (o inferido de tu región más usada)',
-          'Conteo distinto de observadores que sincronizaron ≥ 1 observación pública desde las 00:00 UTC de hoy',
+          'Conteo distinto de observadores con ≥ 1 observación sincronizada hecha en las últimas 24 horas',
           'Solo agregado — no se exponen IDs, nombres ni ubicaciones de observadores',
           'El banner se oculta cuando no hay país en el perfil (nunca muestra "en NULL")',
         ],
-        window: 'Hoy (UTC) — reinicia a las 00:00 UTC cada día',
+        window: 'Las últimas 24 horas, la misma ventana para todos, sea cual sea su zona horaria',
         settings_label: 'Editar perfil (país)',
       },
     },

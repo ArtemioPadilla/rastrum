@@ -115,6 +115,14 @@ describe('early narrowing lists equal the late grants', () => {
     }
   });
 
+  it('expert_applications INSERT: what the form sends, never the review', () => {
+    expect(sorted(earlyArray('v_expert_applications_insert')))
+      .toEqual(sorted(union(lateColumnGrants('INSERT', 'expert_applications', 'authenticated'))));
+    for (const reviewOnly of ['id', 'status', 'reviewer_id', 'reviewer_note', 'reviewed_at', 'created_at']) {
+      expect(earlyArray('v_expert_applications_insert')).not.toContain(reviewOnly);
+    }
+  });
+
   it('objects without RLS: early revokes exactly the privilege the late block revokes', () => {
     const lateRevokes = (priv: string) => [...sql.slice(EARLY_END).matchAll(new RegExp(
       `REVOKE\\s+${priv}\\s+ON\\s+public\\.([a-z0-9_]+)\\s+FROM\\s+[^;]*\\b(?:anon|authenticated)\\b[^;]*;`, 'g'))]
@@ -136,6 +144,7 @@ const RLS_GATED: Record<string, string> = {
   environment_enrichment_attempts: 'RLS on with no client policy: every client read and write is denied',
   job_heartbeats: 'RLS on with no client policy: every client read and write is denied',
   pool_donation_awards: 'RLS on with no client policy: every client read and write is denied',
+  account_deletion_queue: 'RLS on with no client policy: every client read and write is denied',
   ai_accuracy_weekly: 'RLS on with no client policy: every client read and write is denied',
   probable_taxa_cache: 'only writes are narrowed, and RLS has no write policy',
   ai_accuracy: 'security_invoker view over RLS-protected tables',
@@ -147,11 +156,14 @@ const RLS_GATED: Record<string, string> = {
   nom059_unhide_candidates: 'security_invoker view; revoked from anon and authenticated, SELECT granted to service_role only',
   taxon_traits_curated: 'RLS on with no client policy: every client read and write is denied',
   plantnet_benchmark_runs: 'RLS on with no client policy: every client read and write is denied',
+  observation_location_backfill: 'RLS on with no client policy: every client read and write is denied',
+  location_default_backfill_run: 'RLS on with no client policy: every client read and write is denied',
+  user_location_prefs: 'RLS lets each signed-in person read and write only their own row; anon has no policy',
 };
 
 describe('ratchet: late narrowings of the blanket grants are covered early', () => {
   const earlyObjects = new Set([
-    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'karma_leaderboard_30d',
+    'observations', 'users', 'sponsorships', 'sponsor_pools', 'media_files', 'expert_applications', 'karma_leaderboard_30d',
     ...earlyArray('v_no_client_select'), ...earlyArray('v_no_client_all'),
   ]);
 

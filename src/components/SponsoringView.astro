@@ -1,5 +1,6 @@
 ---
 import { t, routes } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 import { MODEL_COSTS, formatCostBadge } from '../lib/model-costs';
 import PoolDashboardView from './PoolDashboardView.astro';
 import LoadError from './LoadError.astro';
@@ -45,19 +46,18 @@ const i18nBag = {
   pool_mgmt_loading:          tr.sponsoring.pool_management.beneficiaries_loading,
   pool_mgmt_save:             tr.sponsoring.pool_management.save,
   pool_mgmt_saving:           tr.sponsoring.pool_management.saving,
-  pool_mgmt_cap_below:        tr.sponsoring.pool_management.error_cap_below_used,
-  pool_mgmt_error_generic:    tr.sponsoring.pool_management.error_generic,
   confirm_reject_request:     lang === 'es' ? '¿Rechazar esta solicitud?' : 'Reject this request?',
   personal_toggle_label:      tr.ai_personal_credential.toggle_label,
   personal_toggle_hint:       tr.ai_personal_credential.toggle_hint,
   personal_badge:             tr.ai_personal_credential.badge,
   personal_enabled_toast:     tr.ai_personal_credential.enabled_toast,
   personal_disabled_toast:    tr.ai_personal_credential.disabled_toast,
-  personal_error:             tr.ai_personal_credential.error,
-  error_prefix_tmpl:          tr.sponsoring.error_prefix_tmpl,
+  errors: { ...tr.sponsoring.errors, subscription_token: tr.sponsoring.subscription_token_refused, cap_below_used: tr.sponsoring.pool_management.error_cap_below_used },
   creds_load_failed:          tr.sponsoring.creds_load_failed,
   add_credential_first:       tr.sponsoring.add_credential_first,
   three_strike_msg:           tr.sponsoring.three_strike_msg,
+  subscription_token_refused: tr.sponsoring.subscription_token_refused,
+  subscription_token_stored:  tr.sponsoring.subscription_token_stored,
   report_dialog_unavailable:  tr.sponsoring.report_dialog_unavailable,
   paused_reason: {
     rate_limit:         tr.sponsoring.paused_reason_rate_limit,
@@ -69,35 +69,50 @@ const i18nBag = {
 };
 const modelCostsJson = JSON.stringify(MODEL_COSTS);
 const langJson = JSON.stringify(lang);
+// Taken out of the product (src/lib/hidden-features.ts): no new pools, no new
+// sponsorship of another person; what exists stays manageable here.
+const poolsClosed = isHidden('sponsorPools');
+const thirdPartyClosed = isHidden('thirdPartySponsorship');
 ---
 
-<section class="max-w-4xl mx-auto p-6 space-y-10">
-  <aside id="sponsorship-tour" class="hidden mb-6 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-5">
-    <div class="flex items-start justify-between gap-4">
-      <div class="space-y-3">
-        <h2 class="text-lg font-semibold text-emerald-900 dark:text-emerald-200">{tr.sponsoring.tour_welcome_title}</h2>
-        <p class="text-sm text-emerald-800 dark:text-emerald-300">{tr.sponsoring.tour_welcome_intro}</p>
-        <ul class="text-sm text-emerald-800 dark:text-emerald-300 space-y-1">
-          <li>{tr.sponsoring.tour_step_1}</li>
-          <li>{tr.sponsoring.tour_step_2}</li>
-          <li>{tr.sponsoring.tour_step_3}</li>
-        </ul>
+<section
+  class="max-w-4xl mx-auto p-6 space-y-10"
+  data-sponsoring-root
+  data-third-party-closed={thirdPartyClosed ? '' : undefined}
+  data-pools-closed={poolsClosed ? '' : undefined}
+  data-pool-cap-no-raise={tr.hidden_features.pool_cap_no_raise}
+  data-personal-not-set={tr.hidden_features.personal_not_set}
+>
+  {!thirdPartyClosed && (
+    <aside id="sponsorship-tour" class="hidden mb-6 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 p-5">
+      <div class="flex items-start justify-between gap-4">
+        <div class="space-y-3">
+          <h2 class="text-lg font-semibold text-emerald-900 dark:text-emerald-200">{tr.sponsoring.tour_welcome_title}</h2>
+          <p class="text-sm text-emerald-800 dark:text-emerald-300">{tr.sponsoring.tour_welcome_intro}</p>
+          <ul class="text-sm text-emerald-800 dark:text-emerald-300 space-y-1">
+            <li>{tr.sponsoring.tour_step_1}</li>
+            <li>{tr.sponsoring.tour_step_2}</li>
+            <li>{tr.sponsoring.tour_step_3}</li>
+          </ul>
+        </div>
+        <button id="dismiss-tour" type="button" class="shrink-0 rounded-lg border border-emerald-600 px-3 py-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/30">
+          {tr.sponsoring.tour_dismiss}
+        </button>
       </div>
-      <button id="dismiss-tour" type="button" class="shrink-0 rounded-lg border border-emerald-600 px-3 py-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/30">
-        {tr.sponsoring.tour_dismiss}
-      </button>
-    </div>
-  </aside>
+    </aside>
+  )}
 
   <header>
     <h1 class="text-2xl md:text-3xl font-bold text-zinc-900 dark:text-zinc-100">
       {tr.sponsoring.page_title}
     </h1>
     <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-      {tr.sponsoring.page_subtitle}
-      <button id="replay-tour" type="button" class="ml-2 text-xs underline text-emerald-700 dark:text-emerald-400 hover:text-emerald-900">
-        {tr.sponsoring.tour_show_again}
-      </button>
+      {thirdPartyClosed ? tr.hidden_features.sponsoring_subtitle : tr.sponsoring.page_subtitle}
+      {!thirdPartyClosed && (
+        <button id="replay-tour" type="button" class="ml-2 text-xs underline text-emerald-700 dark:text-emerald-400 hover:text-emerald-900">
+          {tr.sponsoring.tour_show_again}
+        </button>
+      )}
     </p>
   </header>
 
@@ -122,11 +137,16 @@ const langJson = JSON.stringify(lang);
   <section id="pools-section" class="space-y-4">
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <h2 class="text-lg font-semibold">{lang === 'es' ? 'Pool de la plataforma' : 'Platform pool'}</h2>
-      <button id="pool-add-btn" type="button"
-        class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-sm font-medium min-h-[36px]">
-        {lang === 'es' ? 'Donar al pool' : 'Donate to pool'}
-      </button>
+      {!poolsClosed && (
+        <button id="pool-add-btn" type="button"
+          class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-sm font-medium min-h-[36px]">
+          {lang === 'es' ? 'Donar al pool' : 'Donate to pool'}
+        </button>
+      )}
     </div>
+    {poolsClosed && (
+      <p id="pools-closed" class="text-sm text-zinc-700 dark:text-zinc-300 max-w-2xl">{tr.hidden_features.pools_closed}</p>
+    )}
     <p class="text-xs text-zinc-600 dark:text-zinc-400 max-w-2xl">
       {lang === 'es'
         ? 'Dona N llamadas a un pool compartido. Cualquier usuario puede consumirlo (con un cap diario por persona). Tú sólo ves estadísticas agregadas — los beneficiarios son anónimos.'
@@ -153,28 +173,28 @@ const langJson = JSON.stringify(lang);
     <form method="dialog" class="space-y-3">
       <div>
         <label class="block text-sm font-medium" for="pool-cred-select">{lang === 'es' ? 'Credencial' : 'Credential'}</label>
-        <select id="pool-cred-select" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900"></select>
+        <select id="pool-cred-select" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900"></select>
       </div>
       <div>
         <label class="block text-sm font-medium" for="pool-cap-input">{lang === 'es' ? 'Llamadas a donar' : 'Calls to donate'}</label>
-        <input id="pool-cap-input" type="number" min="1" max="1000000" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="pool-cap-input" type="number" min="1" max="1000000" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
       </div>
       <div>
         <label class="block text-sm font-medium" for="pool-model-input">{lang === 'es' ? 'Modelo' : 'Model'}</label>
-        <input id="pool-model-input" type="text" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5" data-defaults='{"api_key":"claude-haiku-4-5","oauth_token":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}' />
+        <input id="pool-model-input" type="text" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5" data-defaults='{"api_key":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}' />
         <div id="pool-model-cost" class="mt-1.5 text-xs text-zinc-600 dark:text-zinc-400"></div>
       </div>
       <div>
         <label class="block text-sm font-medium" for="pool-daily-input">{lang === 'es' ? 'Cap diario por usuario' : 'Daily cap per user'}</label>
-        <input id="pool-daily-input" type="number" min="1" max="1000" value="10" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="pool-daily-input" type="number" min="1" max="1000" value="10" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
       </div>
       <label class="flex items-center gap-2 text-sm">
         <input id="pool-monthly-reset" type="checkbox" />
         <span>{lang === 'es' ? 'Resetear `used` el primer día de cada mes' : 'Reset `used` on the 1st of every month'}</span>
       </label>
       <div class="flex gap-2 justify-end">
-        <button type="button" id="pool-cancel" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
-        <button type="submit" id="pool-submit" class="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white">{lang === 'es' ? 'Crear pool' : 'Create pool'}</button>
+        <button type="button" id="pool-cancel" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
+        <button type="submit" id="pool-submit" class="px-3 py-1.5 text-sm rounded-sm bg-emerald-700 text-white">{lang === 'es' ? 'Crear pool' : 'Create pool'}</button>
       </div>
     </form>
   </dialog>
@@ -186,21 +206,21 @@ const langJson = JSON.stringify(lang);
       <input id="edit-pool-id" type="hidden" />
       <div>
         <label class="block text-sm font-medium" for="edit-pool-cap">{tr.sponsoring.pool_management.field_total_cap}</label>
-        <input id="edit-pool-cap" type="number" min="1" max="1000000" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="edit-pool-cap" type="number" min="1" max="1000000" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
         <p id="edit-pool-cap-hint" class="mt-1 text-xs text-zinc-600 dark:text-zinc-300"></p>
       </div>
       <div>
         <label class="block text-sm font-medium" for="edit-pool-model">{tr.sponsoring.pool_management.field_preferred_model}</label>
-        <input id="edit-pool-model" type="text" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
+        <input id="edit-pool-model" type="text" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
       </div>
       <div>
         <label class="block text-sm font-medium" for="edit-pool-daily">{tr.sponsoring.pool_management.field_daily_user_cap}</label>
-        <input id="edit-pool-daily" type="number" min="1" max="1000" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="edit-pool-daily" type="number" min="1" max="1000" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
       </div>
       <p id="edit-pool-error" class="hidden text-xs text-red-600 dark:text-red-400"></p>
       <div class="flex gap-2 justify-end">
-        <button type="button" id="edit-pool-cancel" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{tr.sponsoring.pool_management.cancel}</button>
-        <button type="submit" id="edit-pool-submit" class="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-wait">{tr.sponsoring.pool_management.save}</button>
+        <button type="button" id="edit-pool-cancel" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{tr.sponsoring.pool_management.cancel}</button>
+        <button type="submit" id="edit-pool-submit" class="px-3 py-1.5 text-sm rounded-sm bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-wait">{tr.sponsoring.pool_management.save}</button>
       </div>
     </form>
   </dialog>
@@ -224,9 +244,9 @@ const langJson = JSON.stringify(lang);
     <div id="pool-bens-pager" class="mt-4 flex items-center justify-between">
       <span id="pool-bens-page-label" class="text-xs text-zinc-600 dark:text-zinc-300"></span>
       <div class="flex gap-2">
-        <button id="pool-bens-prev" type="button" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700 disabled:opacity-50">{tr.sponsoring.pool_management.page_prev}</button>
-        <button id="pool-bens-next" type="button" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700 disabled:opacity-50">{tr.sponsoring.pool_management.page_next}</button>
-        <button id="pool-bens-close" type="button" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{tr.sponsoring.pool_management.close}</button>
+        <button id="pool-bens-prev" type="button" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700 disabled:opacity-50">{tr.sponsoring.pool_management.page_prev}</button>
+        <button id="pool-bens-next" type="button" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700 disabled:opacity-50">{tr.sponsoring.pool_management.page_next}</button>
+        <button id="pool-bens-close" type="button" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{tr.sponsoring.pool_management.close}</button>
       </div>
     </div>
   </dialog>
@@ -234,16 +254,25 @@ const langJson = JSON.stringify(lang);
   <!-- Section A.5: Pending requests from beneficiaries -->
   <section id="requests-section" class="space-y-4">
     <h2 class="text-lg font-semibold">{tr.sponsoring.requests_section}</h2>
+    {thirdPartyClosed && (
+      <p id="requests-closed" class="text-sm text-zinc-700 dark:text-zinc-300 max-w-2xl">{tr.hidden_features.donations_closed}</p>
+    )}
     <ul id="requests-list" class="divide-y divide-zinc-200 dark:divide-zinc-800"></ul>
   </section>
 
   <!-- Section B: Beneficiaries -->
   <section id="bens-section" data-empty-msg={tr.sponsoring.beneficiaries_empty} class="space-y-4">
     <h2 class="text-lg font-semibold">{tr.sponsoring.beneficiaries_section}</h2>
-    <button id="add-ben-btn" type="button"
-      class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-sm font-medium">
-      {tr.sponsoring.add_beneficiary}
-    </button>
+    {thirdPartyClosed ? (
+      <p id="bens-closed" class="text-sm text-zinc-700 dark:text-zinc-300 max-w-2xl">
+        {tr.hidden_features.donations_closed} {tr.hidden_features.own_key_only}
+      </p>
+    ) : (
+      <button id="add-ben-btn" type="button"
+        class="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-sm font-medium">
+        {tr.sponsoring.add_beneficiary}
+      </button>
+    )}
     <table class="min-w-full text-sm">
       <thead>
         <tr class="text-left text-zinc-600 dark:text-zinc-300">
@@ -262,7 +291,7 @@ const langJson = JSON.stringify(lang);
   <section class="space-y-4">
     <div class="flex items-center justify-between">
       <h2 class="text-lg font-semibold">{tr.sponsoring.analytics_section}</h2>
-      <select id="analytics-range" class="text-sm rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1 bg-white dark:bg-zinc-900">
+      <select id="analytics-range" class="text-sm rounded-sm border border-zinc-300 dark:border-zinc-700 px-2 py-1 bg-white dark:bg-zinc-900">
         <option value="7">{tr.sponsoring.range_7d}</option>
         <option value="30" selected>{tr.sponsoring.range_30d}</option>
         <option value="90">{tr.sponsoring.range_90d}</option>
@@ -298,12 +327,12 @@ const langJson = JSON.stringify(lang);
     <form method="dialog" class="space-y-3">
       <div>
         <label class="block text-sm font-medium" for="cred-label-input">{tr.sponsoring.credential_label}</label>
-        <input id="cred-label-input" name="label" required maxlength="64" class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="cred-label-input" name="label" required maxlength="64" class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
         <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{tr.sponsoring.credential_label_help}</p>
       </div>
       <div>
         <label class="block text-sm font-medium" for="cred-secret-input">{tr.sponsoring.credential_secret}</label>
-        <input id="cred-secret-input" name="secret" type="password" autocomplete="off" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
+        <input id="cred-secret-input" name="secret" type="password" autocomplete="off" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
         <p id="cred-kind-preview" class="mt-1 text-xs text-zinc-600 dark:text-zinc-300"></p>
         <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{tr.sponsoring.secret_help}</p>
       </div>
@@ -314,9 +343,8 @@ const langJson = JSON.stringify(lang);
            share no recognisable prefix). -->
       <div>
         <label class="block text-sm font-medium" for="cred-kind-select">{lang === 'es' ? 'Proveedor' : 'Provider'}</label>
-        <select id="cred-kind-select" name="kind" class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900">
+        <select id="cred-kind-select" name="kind" class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900">
           <option value="api_key">Anthropic — API key (sk-ant-api03-…)</option>
-          <option value="oauth_token">Anthropic — OAuth token (sk-ant-oat01-…)</option>
           <option value="bedrock">AWS Bedrock — IAM JSON envelope</option>
           <option value="openai_api_key">OpenAI — API key (sk-…)</option>
           <option value="azure_openai">Azure OpenAI — deployment URL</option>
@@ -327,9 +355,9 @@ const langJson = JSON.stringify(lang);
       <div>
         <label class="block text-sm font-medium" for="cred-model-input">{lang === 'es' ? 'Modelo preferido' : 'Preferred model'}</label>
         <input id="cred-model-input" name="preferred_model" type="text" list="cred-model-suggestions" autocomplete="off"
-          class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5"
-          data-defaults='{"api_key":"claude-haiku-4-5","oauth_token":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}'
-          data-suggestions='{"api_key":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","claude-haiku-4-6","claude-sonnet-4-6"],"oauth_token":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5"],"bedrock":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","amazon.titan-text-express-v1"],"openai_api_key":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5-nano-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"azure_openai":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"gemini_api_key":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro","gemini-2.5-pro-preview"],"vertex_ai":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro"]}' />
+          class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" placeholder="claude-haiku-4-5"
+          data-defaults='{"api_key":"claude-haiku-4-5","bedrock":"claude-haiku-4-5","openai_api_key":"gpt-5.4-mini","azure_openai":"gpt-5.4-mini","gemini_api_key":"gemini-2.0-flash-exp","vertex_ai":"gemini-2.0-flash-exp"}'
+          data-suggestions='{"api_key":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","claude-haiku-4-6","claude-sonnet-4-6"],"bedrock":["claude-haiku-4-5","claude-sonnet-4-5","claude-opus-4-5","amazon.titan-text-express-v1"],"openai_api_key":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5-nano-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"azure_openai":["gpt-5.4-mini","gpt-5-mini-2025-08-07","gpt-5","gpt-4o-mini","gpt-4o"],"gemini_api_key":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro","gemini-2.5-pro-preview"],"vertex_ai":["gemini-2.0-flash-exp","gemini-2.0-flash","gemini-1.5-flash","gemini-1.5-pro"]}' />
         <datalist id="cred-model-suggestions"></datalist>
         <a id="cred-model-docs-link" href="#" target="_blank" rel="noopener" class="mt-0.5 block text-xs text-emerald-700 dark:text-emerald-400 hover:underline hidden">
           {lang === 'es' ? 'Ver modelos disponibles →' : 'Browse available models →'}
@@ -339,7 +367,7 @@ const langJson = JSON.stringify(lang);
       </div>
       <div id="cred-endpoint-row" class="hidden">
         <label class="block text-sm font-medium" for="cred-endpoint-input">{lang === 'es' ? 'Endpoint' : 'Endpoint'}</label>
-        <input id="cred-endpoint-input" name="endpoint" type="text" class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
+        <input id="cred-endpoint-input" name="endpoint" type="text" class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
         <p id="cred-endpoint-help" class="mt-1 text-xs text-zinc-600 dark:text-zinc-300"></p>
       </div>
 
@@ -347,9 +375,9 @@ const langJson = JSON.stringify(lang);
         <p id="cred-test-result" class="hidden text-xs"></p>
         <p id="cred-submit-error" class="hidden text-xs text-red-600 dark:text-red-400"></p>
         <div class="flex gap-2 justify-end">
-          <button type="button" id="cred-cancel" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
-          <button type="button" id="cred-test" class="px-3 py-1.5 text-sm rounded border border-emerald-600 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 disabled:opacity-50 disabled:cursor-wait">{tr.sponsoring.test_btn}</button>
-          <button type="submit" id="cred-submit" class="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-wait">{tr.sponsoring.validate_btn}</button>
+          <button type="button" id="cred-cancel" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
+          <button type="button" id="cred-test" class="px-3 py-1.5 text-sm rounded-sm border border-emerald-600 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 disabled:opacity-50 disabled:cursor-wait">{tr.sponsoring.test_btn}</button>
+          <button type="submit" id="cred-submit" class="px-3 py-1.5 text-sm rounded-sm bg-emerald-700 text-white disabled:opacity-50 disabled:cursor-wait">{tr.sponsoring.validate_btn}</button>
         </div>
       </div>
     </form>
@@ -361,11 +389,11 @@ const langJson = JSON.stringify(lang);
       <input id="rotate-cred-id" type="hidden" />
       <div>
         <label class="block text-sm font-medium" for="rotate-secret-input">{tr.sponsoring.credential_secret}</label>
-        <input id="rotate-secret-input" name="secret" type="password" autocomplete="off" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
+        <input id="rotate-secret-input" name="secret" type="password" autocomplete="off" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm font-mono bg-white dark:bg-zinc-900" />
       </div>
       <div class="flex gap-2 justify-end">
-        <button type="button" id="rotate-cancel" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
-        <button type="submit" class="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white">{tr.sponsoring.validate_btn}</button>
+        <button type="button" id="rotate-cancel" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
+        <button type="submit" class="px-3 py-1.5 text-sm rounded-sm bg-emerald-700 text-white">{tr.sponsoring.validate_btn}</button>
       </div>
     </form>
   </dialog>
@@ -375,19 +403,19 @@ const langJson = JSON.stringify(lang);
     <form method="dialog" class="space-y-3">
       <div>
         <label class="block text-sm font-medium" for="ben-username-input">{tr.sponsoring.beneficiary_username}</label>
-        <input id="ben-username-input" name="username" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="ben-username-input" name="username" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
       </div>
       <div>
         <label class="block text-sm font-medium" for="ben-cred-select">{credentialLabel}</label>
-        <select id="ben-cred-select" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900"></select>
+        <select id="ben-cred-select" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900"></select>
       </div>
       <div>
         <label class="block text-sm font-medium" for="ben-cap-input">{tr.sponsoring.monthly_cap}</label>
-        <input id="ben-cap-input" name="cap" type="number" min="1" max="10000" value="200" required class="mt-1 block w-full rounded border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
+        <input id="ben-cap-input" name="cap" type="number" min="1" max="10000" value="200" required class="mt-1 block w-full rounded-sm border border-zinc-300 dark:border-zinc-700 px-3 py-2 text-sm bg-white dark:bg-zinc-900" />
       </div>
       <div class="flex gap-2 justify-end">
-        <button type="button" id="ben-cancel" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
-        <button type="submit" class="px-3 py-1.5 text-sm rounded bg-emerald-700 text-white">{okLabel}</button>
+        <button type="button" id="ben-cancel" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
+        <button type="submit" class="px-3 py-1.5 text-sm rounded-sm bg-emerald-700 text-white">{okLabel}</button>
       </div>
     </form>
   </dialog>
@@ -395,8 +423,8 @@ const langJson = JSON.stringify(lang);
   <dialog id="confirm-dialog" class="rounded-xl p-6 max-w-md w-full backdrop:bg-black/50 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100">
     <p id="confirm-message" class="text-sm">—</p>
     <div class="mt-4 flex gap-2 justify-end">
-      <button type="button" id="confirm-no" class="px-3 py-1.5 text-sm rounded border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
-      <button type="submit" id="confirm-yes" class="px-3 py-1.5 text-sm rounded bg-red-600 text-white">{okLabel}</button>
+      <button type="button" id="confirm-no" class="px-3 py-1.5 text-sm rounded-sm border border-zinc-300 dark:border-zinc-700">{cancelLabel}</button>
+      <button type="submit" id="confirm-yes" class="px-3 py-1.5 text-sm rounded-sm bg-red-600 text-white">{okLabel}</button>
     </div>
   </dialog>
 </section>
@@ -406,18 +434,25 @@ const langJson = JSON.stringify(lang);
 <script type="application/json" id="sponsoring-lang" set:html={langJson} />
 
 <script>
-  import { errorMessage } from '../lib/error-message';
+  import { sponsorError, sponsorErrorText, type SponsorErrorKind } from '../lib/sponsor-error';
+  import { isSubscriptionToken } from '../lib/subscription-token';
   import {
     listCredentials, createCredential, rotateCredential, deleteCredential,
     listSponsorships, createSponsorship, unpauseSponsorship, revokeSponsorship, testCredential,
     setCredentialPersonal,
-    detectKind,
     listMyPools, createPool, setPoolStatus, updatePool, deletePool,
     listPoolBeneficiaries,
   } from '../lib/sponsorships';
   import { showToast } from '../lib/toast';
   import { withMemberNames } from '../lib/member-name';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
+
+  // Sponsoring others is taken out of the product (src/lib/hidden-features.ts):
+  // existing sponsorships stay manageable, approving a request is not offered.
+  const rootData = document.querySelector<HTMLElement>('[data-sponsoring-root]')?.dataset ?? {};
+  const thirdPartyClosed = rootData.thirdPartyClosed !== undefined;
+  // No new pool donations: an existing pool's total can go down, not up.
+  const poolsClosed = rootData.poolsClosed !== undefined;
 
   type I18nBag = {
     below_engagement_threshold: string;
@@ -452,19 +487,18 @@ const langJson = JSON.stringify(lang);
     pool_mgmt_loading: string;
     pool_mgmt_save: string;
     pool_mgmt_saving: string;
-    pool_mgmt_cap_below: string;
-    pool_mgmt_error_generic: string;
     confirm_reject_request: string;
     personal_toggle_label: string;
     personal_toggle_hint: string;
     personal_badge: string;
     personal_enabled_toast: string;
     personal_disabled_toast: string;
-    personal_error: string;
-    error_prefix_tmpl: string;
     creds_load_failed: string;
     add_credential_first: string;
     three_strike_msg: string;
+    subscription_token_refused: string;
+    errors: Partial<Record<SponsorErrorKind, string>>;
+    subscription_token_stored: string;
     report_dialog_unavailable: string;
     paused_reason: {
       rate_limit: string;
@@ -477,6 +511,11 @@ const langJson = JSON.stringify(lang);
   const tr: I18nBag = JSON.parse(
     (document.getElementById('sponsoring-i18n') as HTMLScriptElement | null)?.textContent ?? '{}'
   ) as I18nBag;
+
+  /** A sentence for a failed action, never the error's text (its code is logged). */
+  function failText(err: unknown, what: string): string {
+    return sponsorErrorText(err, tr.errors ?? {}, what);
+  }
 
   const poolDashViewLabel = tr.pool_dashboard_view ?? 'View';
   const poolEditLabel     = tr.pool_mgmt_edit ?? 'Edit';
@@ -601,14 +640,18 @@ const langJson = JSON.stringify(lang);
       const validated = c.validated_at ? `validated ${fmtDate(c.validated_at)}` : 'never validated';
       const isPersonal = c.use_personally === true;
       const personalBadge = isPersonal
-        ? `<span class="ml-2 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 text-[10px] font-medium uppercase tracking-wide">${escHtml(tr.personal_badge)}</span>`
+        ? `<span class="ml-2 px-1.5 py-0.5 rounded-sm bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 text-[10px] font-medium uppercase tracking-wide">${escHtml(tr.personal_badge)}</span>`
+        : '';
+      const subscriptionNote = c.kind === 'oauth_token'
+        ? `<div class="text-xs text-amber-800 dark:text-amber-400" data-subscription-token>${escHtml(tr.subscription_token_stored)}</div>`
         : '';
       li.innerHTML = `
         <div class="min-w-0 flex-1">
           <div class="font-medium">${escHtml(c.label)} <span class="text-xs text-zinc-600 dark:text-zinc-300">${escHtml(c.kind)} · ${escHtml(c.preferred_model ?? "")}</span>${personalBadge}</div>
           <div class="text-xs text-zinc-600 dark:text-zinc-300">${escHtml(validated)}</div>
+          ${subscriptionNote}
           <label class="mt-1.5 inline-flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400 cursor-pointer">
-            <input type="checkbox" data-personal-toggle="${escHtml(c.id)}" ${isPersonal ? 'checked' : ''} class="rounded border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
+            <input type="checkbox" data-personal-toggle="${escHtml(c.id)}" ${isPersonal ? 'checked' : ''} class="rounded-sm border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
             <span>
               <span class="font-medium">${escHtml(tr.personal_toggle_label)}</span>
               <span class="block text-[11px] text-zinc-600 dark:text-zinc-400">${escHtml(tr.personal_toggle_hint)}</span>
@@ -616,9 +659,9 @@ const langJson = JSON.stringify(lang);
           </label>
         </div>
         <div class="flex gap-2 items-center shrink-0">
-          <button data-test="${escHtml(c.id)}" class="text-xs px-2 py-1 rounded border border-emerald-600 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30">Test</button>
-          <button data-rotate="${escHtml(c.id)}" class="text-xs px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800">Rotate</button>
-          <button data-delete="${escHtml(c.id)}" class="text-xs px-2 py-1 rounded border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">Delete</button>
+          <button data-test="${escHtml(c.id)}" class="text-xs px-2 py-1 rounded-sm border border-emerald-600 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/30">Test</button>
+          <button data-rotate="${escHtml(c.id)}" class="text-xs px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800">Rotate</button>
+          <button data-delete="${escHtml(c.id)}" class="text-xs px-2 py-1 rounded-sm border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">Delete</button>
         </div>`;
       credsList.appendChild(li);
     }
@@ -652,7 +695,7 @@ const langJson = JSON.stringify(lang);
     const secret = (document.getElementById('cred-secret-input') as HTMLInputElement).value.trim();
     const kindSel = document.getElementById('cred-kind-select') as HTMLSelectElement | null;
     const kind = (kindSel?.value ?? 'api_key') as
-      'api_key'|'oauth_token'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
+      'api_key'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
     const modelInput = document.getElementById('cred-model-input') as HTMLInputElement | null;
     const modelDefaults = JSON.parse(modelInput?.dataset.defaults ?? '{}') as Record<string, string>;
     const preferred_model = modelInput?.value.trim() || modelDefaults[kind] || 'claude-haiku-4-5';
@@ -664,6 +707,14 @@ const langJson = JSON.stringify(lang);
       if (resEl) {
         resEl.textContent = tr.test_paste_first;
         resEl.className = 'text-xs text-amber-700 dark:text-amber-400';
+      }
+      return;
+    }
+    if (isSubscriptionToken(secret)) {
+      if (resEl) {
+        resEl.textContent = tr.subscription_token_refused;
+        resEl.className = 'text-xs text-red-600 dark:text-red-400';
+        resEl.classList.remove('hidden');
       }
       return;
     }
@@ -689,7 +740,7 @@ const langJson = JSON.stringify(lang);
     } catch (e) {
       if (resEl) {
         resEl.classList.remove('hidden');
-        resEl.textContent = `✗ ${(e as Error).message}`;
+        resEl.textContent = `✗ ${failText(e, 'credential test')}`;
         resEl.className = 'text-xs text-red-600 dark:text-red-400';
       }
     } finally {
@@ -721,7 +772,6 @@ const langJson = JSON.stringify(lang);
 
   const MODEL_DOCS: Record<string, string> = {
     api_key:        'https://docs.anthropic.com/en/docs/about-claude/models/overview',
-    oauth_token:    'https://docs.anthropic.com/en/docs/about-claude/models/overview',
     bedrock:        'https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html',
     openai_api_key: 'https://platform.openai.com/docs/models',
     azure_openai:   'https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models',
@@ -767,6 +817,7 @@ const langJson = JSON.stringify(lang);
     const kindSel = document.getElementById('cred-kind-select') as HTMLSelectElement | null;
     if (preview) {
       if (!val)        preview.textContent = '';
+      else if (isSubscriptionToken(val)) preview.textContent = `✗ ${tr.subscription_token_refused}`;
       else if (kind)   preview.textContent = `✓ Detected kind: ${kind}`;
       else             preview.textContent = '⚠ Unrecognized prefix — pick the provider above (Bedrock / Azure / Vertex use JSON envelopes)';
     }
@@ -785,7 +836,7 @@ const langJson = JSON.stringify(lang);
     const label  = (document.getElementById('cred-label-input')  as HTMLInputElement).value.trim();
     const secret = (document.getElementById('cred-secret-input') as HTMLInputElement).value.trim();
     const kind   = (document.getElementById('cred-kind-select')  as HTMLSelectElement).value as
-      'api_key'|'oauth_token'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
+      'api_key'|'bedrock'|'openai_api_key'|'azure_openai'|'gemini_api_key'|'vertex_ai';
     const modelInput = document.getElementById('cred-model-input') as HTMLInputElement | null;
     const modelVal = modelInput?.value.trim() || '';
     const modelDefaults = JSON.parse(modelInput?.dataset.defaults ?? '{}') as Record<string, string>;
@@ -797,11 +848,25 @@ const langJson = JSON.stringify(lang);
     const originalSubmitText = submitBtn?.textContent ?? '';
     const errEl = document.getElementById('cred-submit-error');
     if (errEl) errEl.classList.add('hidden');
+    if (isSubscriptionToken(secret)) {
+      if (errEl) { errEl.textContent = tr.subscription_token_refused; errEl.classList.remove('hidden'); }
+      return;
+    }
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = tr.saving; }
     if (testBtn)   { testBtn.disabled = true; }
     try {
-      await createCredential({ label, secret, kind, preferred_model, endpoint });
+      const created = await createCredential({ label, secret, kind, preferred_model, endpoint });
       window.posthog?.capture('sponsorship_credential_added', { kind });
+      // With no sponsorship or pool to back, a new key is for the owner's own
+      // identifications; it is useless otherwise.
+      if (thirdPartyClosed) {
+        try {
+          await setCredentialPersonal(created.id, true);
+        } catch (personalErr) {
+          logLoadFailure('own use of a new key', personalErr);
+          showToast({ message: rootData.personalNotSet ?? '', variant: 'info' });
+        }
+      }
       (document.getElementById('cred-secret-input') as HTMLInputElement).value = '';
       (document.getElementById('cred-model-input') as HTMLInputElement).value = '';
       (document.getElementById('cred-endpoint-input') as HTMLInputElement).value = '';
@@ -810,23 +875,18 @@ const langJson = JSON.stringify(lang);
       addCredDialog?.close();
       await refreshCreds();
     } catch (err) {
-      const msg = (err as Error).message;
-      // 409 label_already_in_use — focus + select the label so the user
-      // can rename in one keystroke. Surface the friendly server detail
-      // instead of the raw "duplicate key value..." Postgres message.
-      if (msg.includes('label_already_in_use')) {
-        if (errEl) {
-          errEl.textContent = msg.split('|').slice(1).join('|').trim() || msg;
-          errEl.classList.remove('hidden');
-        }
+      const text = failText(err, 'add credential');
+      if (errEl) {
+        errEl.textContent = text;
+        errEl.classList.remove('hidden');
+      } else {
+        showToast({ message: text, variant: 'error' });
+      }
+      // A label already in use: focus and select it so it can be renamed in one keystroke.
+      if (sponsorError(err).kind === 'label_taken') {
         const labelInput = document.getElementById('cred-label-input') as HTMLInputElement | null;
         labelInput?.focus();
         labelInput?.select();
-      } else if (errEl) {
-        errEl.textContent = `Error: ${msg}`;
-        errEl.classList.remove('hidden');
-      } else {
-        showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', msg), variant: 'error' });
       }
     } finally {
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = originalSubmitText; }
@@ -841,12 +901,18 @@ const langJson = JSON.stringify(lang);
     const id = (document.getElementById('rotate-cred-id') as HTMLInputElement).value;
     const secret = (document.getElementById('rotate-secret-input') as HTMLInputElement).value.trim();
     if (!id || !secret) return;
+    if (isSubscriptionToken(secret)) {
+      showToast({ message: tr.subscription_token_refused, variant: 'error' });
+      return;
+    }
     try {
       await rotateCredential(id, secret);
       (document.getElementById('rotate-secret-input') as HTMLInputElement).value = '';
       rotateDialog?.close();
       await refreshCreds();
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) {
+      showToast({ message: failText(err, 'rotate credential'), variant: 'error' });
+    }
   });
 
   // ── M32 (#152): platform pool wiring ───────────────────────────────
@@ -855,7 +921,8 @@ const langJson = JSON.stringify(lang);
     // Populate the credential dropdown with the sponsor's active creds.
     let creds: Awaited<ReturnType<typeof listCredentials>> = [];
     try { creds = await listCredentials(); } catch { showToast({ message: tr.creds_load_failed ?? 'Could not load credentials.', variant: 'error' }); return; }
-    creds = creds.filter(c => !c.revoked_at);
+    // A subscription token would never serve a pool.
+    creds = creds.filter(c => !c.revoked_at && c.kind !== 'oauth_token');
     const sel = document.getElementById('pool-cred-select') as HTMLSelectElement | null;
     if (!sel) return;
     sel.innerHTML = creds.map((c) => `<option value="${escHtml(c.id)}" data-model="${escHtml(c.preferred_model ?? '')}" data-kind="${escHtml(c.kind ?? '')}">${escHtml(c.label)}</option>`).join('');
@@ -889,7 +956,7 @@ const langJson = JSON.stringify(lang);
       await createPool({ credential_id: credentialId, total_cap: totalCap, preferred_model: model, daily_user_cap: dailyCap, monthly_reset: monthlyReset });
       poolDialog?.close();
       await refreshPools();
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) { showToast({ message: failText(err, 'create pool'), variant: 'error' }); }
   });
 
   async function refreshPools() {
@@ -914,7 +981,7 @@ const langJson = JSON.stringify(lang);
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2">
               <span class="text-sm font-mono text-zinc-700 dark:text-zinc-300">${escHtml(p.preferred_model)}</span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded uppercase tracking-wider ${statusClass}">${escHtml(p.status)}</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded-sm uppercase tracking-wider ${statusClass}">${escHtml(p.status)}</span>
             </div>
             <div class="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
               ${p.used} / ${p.total_cap} (${pct}%) · daily-user-cap ${p.daily_user_cap}${p.monthly_reset ? ' · monthly-reset' : ''}
@@ -927,14 +994,14 @@ const langJson = JSON.stringify(lang);
           <div class="flex items-center gap-1 flex-wrap justify-end">
           <div class="flex items-center gap-1">
             <button data-pool-view="${escHtml(p.id)}" class="text-xs text-sky-700 hover:text-sky-900 dark:text-sky-400 dark:hover:text-sky-200 px-2 py-1">${escHtml(poolDashViewLabel)}</button>
-            <button data-pool-bens="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded border border-sky-400 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-900/20">${escHtml(poolBensLabel)}</button>
-            <button data-pool-edit="${escHtml(p.id)}" data-pool-cap="${p.total_cap}" data-pool-used="${p.used}" data-pool-model="${escHtml(p.preferred_model)}" data-pool-daily="${p.daily_user_cap}" class="text-xs px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800">${escHtml(poolEditLabel)}</button>
+            <button data-pool-bens="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded-sm border border-sky-400 text-sky-700 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-900/20">${escHtml(poolBensLabel)}</button>
+            <button data-pool-edit="${escHtml(p.id)}" data-pool-cap="${p.total_cap}" data-pool-used="${p.used}" data-pool-model="${escHtml(p.preferred_model)}" data-pool-daily="${p.daily_user_cap}" class="text-xs px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800">${escHtml(poolEditLabel)}</button>
             ${p.status === 'active'
-              ? `<button data-pool-pause="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded border border-amber-400 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20">Pause</button>`
+              ? `<button data-pool-pause="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded-sm border border-amber-400 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20">Pause</button>`
               : p.status === 'paused'
-                ? `<button data-pool-resume="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded border border-emerald-500 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20">Resume</button>`
+                ? `<button data-pool-resume="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded-sm border border-emerald-500 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20">Resume</button>`
                 : ''}
-            <button data-pool-delete="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">${escHtml(poolDeleteLabel)}</button>
+            <button data-pool-delete="${escHtml(p.id)}" class="text-xs px-2 py-1 rounded-sm border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">${escHtml(poolDeleteLabel)}</button>
           </div>
         </li>
       `;
@@ -966,7 +1033,7 @@ const langJson = JSON.stringify(lang);
       } else if (target.dataset.poolBens) {
         await openPoolBeneficiariesDialog(target.dataset.poolBens);
       }
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) { showToast({ message: failText(err, 'pool action'), variant: 'error' }); }
   });
 
   // ── #468: Edit pool dialog ────────────────────────────────────────
@@ -976,12 +1043,14 @@ const langJson = JSON.stringify(lang);
     (document.getElementById('edit-pool-id')    as HTMLInputElement).value = input.id;
     (document.getElementById('edit-pool-cap')   as HTMLInputElement).value = String(input.cap);
     (document.getElementById('edit-pool-cap')   as HTMLInputElement).min   = String(input.used);
+    (document.getElementById('edit-pool-cap')   as HTMLInputElement).max   = poolsClosed ? String(input.cap) : '1000000';
+    (document.getElementById('edit-pool-cap')   as HTMLInputElement).dataset.current = String(input.cap);
     (document.getElementById('edit-pool-model') as HTMLInputElement).value = input.model;
     (document.getElementById('edit-pool-daily') as HTMLInputElement).value = String(input.daily);
     const hint = document.getElementById('edit-pool-cap-hint');
-    if (hint) hint.textContent = pageLang === 'es'
+    if (hint) hint.textContent = (pageLang === 'es'
       ? `Mínimo: ${input.used} (ya consumido).`
-      : `Minimum: ${input.used} (already used).`;
+      : `Minimum: ${input.used} (already used).`) + (poolsClosed ? ` ${rootData.poolCapNoRaise ?? ''}` : '');
     const errEl = document.getElementById('edit-pool-error');
     errEl?.classList.add('hidden');
     if (errEl) errEl.textContent = '';
@@ -997,6 +1066,11 @@ const langJson = JSON.stringify(lang);
     if (!id || !Number.isFinite(cap) || !model) return;
     const submit = document.getElementById('edit-pool-submit') as HTMLButtonElement;
     const errEl  = document.getElementById('edit-pool-error');
+    const current = Number((document.getElementById('edit-pool-cap') as HTMLInputElement).dataset.current);
+    if (poolsClosed && Number.isFinite(current) && cap > current) {
+      if (errEl) { errEl.textContent = rootData.poolCapNoRaise ?? ''; errEl.classList.remove('hidden'); }
+      return;
+    }
     submit.disabled = true;
     submit.textContent = tr.pool_mgmt_saving;
     try {
@@ -1004,13 +1078,9 @@ const langJson = JSON.stringify(lang);
       editPoolDialog?.close();
       await refreshPools();
     } catch (err) {
-      const msg = (err as Error).message;
       if (errEl) {
         errEl.classList.remove('hidden');
-        const usedMatch = /already used (\d+)/.exec(msg);
-        errEl.textContent = usedMatch
-          ? tr.pool_mgmt_cap_below.replace('{0}', usedMatch[1])
-          : `${tr.pool_mgmt_error_generic} ${msg}`;
+        errEl.textContent = failText(err, 'update pool');
       }
     } finally {
       submit.disabled = false;
@@ -1068,7 +1138,7 @@ const langJson = JSON.stringify(lang);
     } catch (err) {
       loading.classList.add('hidden');
       empty.classList.remove('hidden');
-      empty.textContent = `${tr.pool_mgmt_error_generic} ${(err as Error).message}`;
+      empty.textContent = failText(err, 'pool beneficiaries');
     }
   }
 
@@ -1143,8 +1213,7 @@ const langJson = JSON.stringify(lang);
       await refreshCreds();
     } catch (err) {
       checkbox.checked = previous;
-      const detail = errorMessage(err);
-      showToast({ message: `${tr.personal_error} (${detail})`, variant: 'error' });
+      showToast({ message: failText(err, 'personal key toggle'), variant: 'error' });
     } finally {
       checkbox.disabled = false;
     }
@@ -1165,7 +1234,8 @@ const langJson = JSON.stringify(lang);
         setTimeout(() => { btn.textContent = 'Test'; btn.disabled = false; btn.className = btn.className.replace(' bg-emerald-50 dark:bg-emerald-900/30', '').replace(' bg-red-50 dark:bg-red-900/20', ''); }, 8000);
         await refreshCreds();
       } catch (err) {
-        btn.textContent = `✗ ${(err as Error).message.slice(0, 30)}`;
+        btn.textContent = '✗';
+        showToast({ message: failText(err, 'credential test'), variant: 'error' });
         setTimeout(() => { btn.textContent = origText; btn.disabled = false; }, 8000);
       }
     } else if (target.dataset.rotate) {
@@ -1223,7 +1293,7 @@ const langJson = JSON.stringify(lang);
       const benName = u ? escHtml(u.display_name || u.username) : escHtml(b.beneficiary_id.slice(0, 8) + '…');
       const benHandle = u ? `<span class="text-xs text-zinc-600 dark:text-zinc-300">@${escHtml(u.username)}</span>` : '';
       const selfBadge = b.beneficiary_id === myId
-        ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 text-xs">${escHtml(tr.self_sponsorship_badge)}</span>`
+        ? `<span class="ml-1 px-1.5 py-0.5 rounded-sm bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 text-xs">${escHtml(tr.self_sponsorship_badge)}</span>`
         : '';
       const benUsername = u?.username ?? '';
       row.innerHTML = `
@@ -1244,10 +1314,12 @@ const langJson = JSON.stringify(lang);
   document.getElementById('add-ben-btn')?.addEventListener('click', async () => {
     let creds: Awaited<ReturnType<typeof listCredentials>> = [];
     try { creds = await listCredentials(); } catch { showToast({ message: tr.creds_load_failed ?? 'Could not load credentials.', variant: 'error' }); return; }
+    // A subscription token cannot sponsor anyone.
+    creds = creds.filter(c => !c.revoked_at && c.kind !== 'oauth_token');
     if (creds.length === 0) { showToast({ message: tr.add_credential_first ?? 'Add a credential first.', variant: 'error' }); return; }
     const select = document.getElementById('ben-cred-select') as HTMLSelectElement | null;
     if (select) {
-      select.innerHTML = creds.filter(c => !c.revoked_at).map(c =>
+      select.innerHTML = creds.map(c =>
         `<option value="${escHtml(c.id)}">${escHtml(c.label)} (${escHtml(c.kind)})</option>`
       ).join('');
     }
@@ -1267,7 +1339,9 @@ const langJson = JSON.stringify(lang);
       (document.getElementById('ben-username-input') as HTMLInputElement).value = '';
       addBenDialog?.close();
       await refreshBens();
-    } catch (err) { showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' }); }
+    } catch (err) {
+      showToast({ message: failText(err, 'create sponsorship'), variant: 'error' });
+    }
   });
 
   document.getElementById('bens-tbody')?.addEventListener('click', async (e) => {
@@ -1275,6 +1349,7 @@ const langJson = JSON.stringify(lang);
     if (target.dataset.unpause) {
       const r = await unpauseSponsorship(target.dataset.unpause);
       if (r.error === 'three_strike') showToast({ message: tr.three_strike_msg ?? 'Three-strike: revoke and recreate.', variant: 'error' });
+      else if (r.error) showToast({ message: failText(r.error, 'unpause sponsorship'), variant: 'error' });
       await refreshBens();
     } else if (target.dataset.revokeSpons) {
       if (await showConfirm('Revoke?')) {
@@ -1373,12 +1448,16 @@ const langJson = JSON.stringify(lang);
         topBensEl.innerHTML = `<li class="text-zinc-600 dark:text-zinc-300">—</li>`;
       } else {
         const ids = topIds.map(([id]) => id);
-        const { data: users, error: usersError } = await supabase.from('users').select('id,username,karma_total').in('id', ids);
-        // Without names the top list still shows, with short ids.
-        if (usersError) logLoadFailure('sponsorship top beneficiaries', usersError);
+        const { memberProfiles } = await import('../lib/member-profile');
+        const profiles = await memberProfiles(ids).catch((usersError: unknown) => {
+          // Without names the top list still shows, with short ids.
+          logLoadFailure('sponsorship top beneficiaries', usersError);
+          return new Map();
+        });
         type UserRow = { id: string; username: string; display_name?: string; karma_total: number };
-        const userRows = (users ?? []) as UserRow[];
-        await withMemberNames(userRows, (u) => u.id, (u, n) => { u.display_name = n ?? undefined; });
+        const userRows: UserRow[] = [...profiles.values()].map((p) => ({
+          id: p.id, username: p.username ?? '', display_name: p.display_name ?? undefined, karma_total: p.karma_total ?? 0,
+        }));
         const usersMap: Record<string, UserRow> = Object.fromEntries(userRows.map(u => [u.id, u]));
         topBensEl.innerHTML = topIds.map(([id, count]) => {
           const u = usersMap[id];
@@ -1468,7 +1547,7 @@ const langJson = JSON.stringify(lang);
           ${req.message ? `<div class="text-sm text-zinc-600 dark:text-zinc-400 mt-1 italic">"${escHtml(req.message)}"</div>` : ''}
         </div>
         <div class="flex gap-2 shrink-0">
-          <button data-approve="${escHtml(req.id)}" class="text-sm text-emerald-700 hover:text-emerald-900">${escHtml(tr.request_approve)}</button>
+          ${thirdPartyClosed ? '' : `<button data-approve="${escHtml(req.id)}" class="text-sm text-emerald-700 hover:text-emerald-900">${escHtml(tr.request_approve)}</button>`}
           <button data-reject="${escHtml(req.id)}" class="text-sm text-red-600 dark:text-red-400 hover:text-red-800">${escHtml(tr.request_reject)}</button>
         </div>`;
       list.appendChild(li);
@@ -1481,14 +1560,14 @@ const langJson = JSON.stringify(lang);
       const { approveRequest, listCredentials } = await import('../lib/sponsorships');
       let creds: Awaited<ReturnType<typeof listCredentials>> = [];
       try { creds = await listCredentials(); } catch { showToast({ message: tr.creds_load_failed ?? 'Could not load credentials.', variant: 'error' }); return; }
-      const activeCreds = creds.filter(c => !c.revoked_at);
+      const activeCreds = creds.filter(c => !c.revoked_at && c.kind !== 'oauth_token');
       if (activeCreds.length === 0) { showToast({ message: tr.add_credential_first ?? tr.add_credential ?? 'Add a credential first.', variant: 'error' }); return; }
       try {
         await approveRequest(target.dataset.approve, { credential_id: activeCreds[0].id, monthly_call_cap: 200 });
         await refreshRequests();
         await refreshBens();
       } catch (err) {
-        showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' });
+        showToast({ message: failText(err, 'approve request'), variant: 'error' });
       }
     } else if (target.dataset.reject) {
       const { rejectRequest } = await import('../lib/sponsorships');
@@ -1497,7 +1576,7 @@ const langJson = JSON.stringify(lang);
           await rejectRequest(target.dataset.reject);
           await refreshRequests();
         } catch (err) {
-          showToast({ message: (tr.error_prefix_tmpl ?? 'Error: {msg}').replace('{msg}', (err as Error).message), variant: 'error' });
+          showToast({ message: failText(err, 'reject request'), variant: 'error' });
         }
       }
     }

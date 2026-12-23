@@ -56,7 +56,7 @@ from `authenticated` is denied.
 | `created_at` / `joined_at` | column DEFAULT now() on INSERT | Audit columns; immutable after creation |
 | `updated_at` | `tg_users_touch_updated_at` BEFORE UPDATE trigger | Audit column; trigger sets `NEW.updated_at = now()` so clients shouldn't touch it (and the GRANT prevents it). Bug surfaced when ProfileEditForm was setting it from the client → 403. |
 | `is_expert` | `expert_applications` admin flow + `is_expert_in()` SQL + `sync_user_role_flags()` trigger (SECURITY DEFINER) | Self-elevation would let anyone weight their votes |
-| `credentialed_researcher` / `credentialed_at` / `credentialed_by` | admin grant + `sync_user_role_flags()` trigger (SECURITY DEFINER) | Unlocks precise coords on sensitive species |
+| `credentialed_researcher` / `credentialed_at` / `credentialed_by` | admin grant + `sync_user_role_flags()` trigger (SECURITY DEFINER) | Researcher flag; opens row visibility, never precise coords |
 | `karma_total` / `karma_updated_at` / `vote_count` | karma engine triggers (SECURITY DEFINER) | Self-bump would game leaderboards + vote weighting |
 | `grace_until` | karma onboarding (SECURITY DEFINER) | Backfilled to `created_at + 30 days`; users shouldn't extend their own grace period |
 | `observation_count` | `tg_observation_count` trigger | Denormalised stat; trigger keeps it consistent |
@@ -117,6 +117,7 @@ DEFINER, returns the caller's row; client: `getMyProfile()` in
 
 | Column | Needed by |
 |---|---|
+| `display_name` | Names in feeds, comments, profiles, console |
 | `centroid_geog` | `community_observers_with_centroid` (M28 Nearby, signed-in only) and `community_observers_nearby()` |
 | `observer_license` | Moderation console: filter / show observers' default licence |
 
@@ -136,7 +137,7 @@ apply that stops part-way:
 The end-of-file blocks (`ANON: …`, `AUTHENTICATED: USERS COLUMN-LEVEL
 SELECT`) restate the lists as plain grants for columns added later in the
 file. `tests/unit/users-select-explicit.test.ts` keeps all lists equal to
-`MY_PUBLIC_COLUMNS`. `scripts/db-sentinel.sql` repeats the live check against
+`MY_PUBLIC_COLUMNS` (anon's without `display_name`). `scripts/db-sentinel.sql` repeats the live check against
 the final grants after every apply (including the `notification_prefs`
 update); `tests/sql/rls.sql` (`auth-users-*`) asserts the exact grant,
 cross-user denials and every settings write.

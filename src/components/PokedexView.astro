@@ -151,6 +151,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { buildObservedTree, type TreeNodeState } from '../lib/pokedex-tree';
   import { escAttr } from '../lib/karma';
@@ -361,11 +362,7 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
       // to the fallback copy ("N species observed").
       let regionPoolSize: number | null = null;
       try {
-        const { data: profileRow, error: ccErr } = await supabase
-          .from('users')
-          .select('country_code')
-          .eq('id', userId)
-          .maybeSingle<{ country_code: string | null }>();
+        const { data: profileRow, error: ccErr } = await memberProfileResult(userId);
         if (ccErr) logLoadFailure('dex region', ccErr);
         const cc = profileRow?.country_code ?? null;
         if (cc) {
@@ -535,9 +532,9 @@ const exploreHref       = `/${lang}/${lang === 'es' ? 'explorar/especies' : 'exp
         ? `<img src="${escAttr(m.thumbnail_url)}" alt="${escAttr(m.scientific_name)}" loading="lazy" class="absolute inset-0 w-full h-full object-cover" style="filter: grayscale(1) contrast(.55) brightness(.9); opacity:.5;">`
         : `<span class="absolute inset-0 flex items-center justify-center text-3xl text-zinc-600 dark:text-zinc-400">?</span>`;
       return `<li><a href="${escAttr(href)}" class="block group rounded-xl border-2 border-dashed border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/40 overflow-hidden hover:border-emerald-400 dark:hover:border-emerald-700 transition-colors" data-taxon-id="${escAttr(m.taxon_id)}" data-kingdom="${escAttr(k)}" data-missing="1" aria-label="${escAttr(m.scientific_name)} — ${escAttr(cardTag)}">
-        <div class="relative aspect-[16/10] bg-gradient-to-br from-zinc-100 to-zinc-200 dark:from-zinc-800 dark:to-zinc-900">
+        <div class="relative aspect-16/10 bg-linear-to-br/srgb from-zinc-100 to-zinc-200 dark:from-zinc-800 dark:to-zinc-900">
           ${thumb}
-          <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold shadow-sm bg-white/95 text-zinc-700">?</span>
+          <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-bold shadow-xs bg-white/95 text-zinc-700">?</span>
           <span class="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-zinc-700/80 text-white">${escAttr(cardTag)}</span>
         </div>
         <div class="p-3">

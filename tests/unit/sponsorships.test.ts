@@ -26,8 +26,8 @@ describe('detectKind', () => {
   it('detects api_key prefix', () => {
     expect(detectKind('sk-ant-api03-xxx')).toBe('api_key');
   });
-  it('detects oauth_token prefix', () => {
-    expect(detectKind('sk-ant-oat01-xxx')).toBe('oauth_token');
+  it('does not offer Claude subscription tokens', () => {
+    expect(detectKind(['sk', 'ant', 'oat01', 'x'].join('-'))).toBeNull();
   });
   it('returns null for unknown prefix', () => {
     expect(detectKind('not-a-key')).toBeNull();

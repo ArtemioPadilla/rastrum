@@ -32,7 +32,16 @@ export function saveFailedMessage(err: unknown, lang: Lang = pageLang()): string
 /** The sentence for a file the server refused for good. */
 export function mediaRejectedMessage(reason: MediaRejectedDetail['reason'], lang: Lang = pageLang()): string {
   const o = t(lang).observe as unknown as Record<string, string>;
+  if (reason === 'location') return o.media_rejected_location;
   return reason === 'too_large' ? o.media_rejected_too_large : o.media_rejected_unsupported;
+}
+
+/** An observation waiting to upload became a draft for lack of a place: say so, with the way to add it. */
+export async function notifyNeedsPlace(id: string, lang: Lang = pageLang()): Promise<void> {
+  if (typeof document === 'undefined') return;
+  const o = t(lang).observe as unknown as Record<string, string>;
+  const [{ showToast }, { addPlaceHref }] = await Promise.all([import('./toast'), import('./draft-place')]);
+  showToast({ message: o.draft_place_became, variant: 'info', durationMs: 0, link: { href: addPlaceHref(id, lang), label: o.draft_place_add } });
 }
 
 /** Tell the person a file did not upload (it stays on this device). */
@@ -62,6 +71,9 @@ export function localStepFailedMessage(err: unknown, fallback: 'identify' | 'act
 
 /** The sentence for an identification that failed (on-device or cloud). */
 export function identifyFailedMessage(err: unknown, lang: Lang = pageLang()): string {
+  if (err instanceof Error && err.name === 'LocationNotClearedError') {
+    return (t(lang).observe as unknown as Record<string, string>).identify_location_unclearable;
+  }
   return localStepFailedMessage(err, 'identify', lang);
 }
 

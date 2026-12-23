@@ -1,10 +1,15 @@
 ---
 import { t } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
 const tr = t(lang);
 const isEs = lang === 'es';
+// Sponsoring others and the community pool are taken out of the product
+// (src/lib/hidden-features.ts): the multi-provider entry describes only what is offered.
+const sponsorshipShown = !isHidden('thirdPartySponsorship');
+const poolShown = !isHidden('sponsorPools');
 
 interface Feature {
   title: string;
@@ -203,19 +208,27 @@ const sections: Section[] = [
   },
   {
     id: 'multi-provider-vision',
-    title: isEs ? 'Visión multi-provider + sponsorships (M27/M32)' : 'Multi-provider vision + sponsorships (M27/M32)',
-    blurb: isEs
-      ? 'Cualquier user comparte su credencial Anthropic con beneficiaries específicos. Pool plataforma como fallback. Seis providers: Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex.'
-      : 'Any user can share their Anthropic credential with specific beneficiaries. Platform pool as fallback. Six providers: Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex AI.',
+    title: sponsorshipShown
+      ? (isEs ? 'Visión multi-provider + sponsorships (M27/M32)' : 'Multi-provider vision + sponsorships (M27/M32)')
+      : (isEs ? 'Visión multi-provider (M32)' : 'Multi-provider vision (M32)'),
+    blurb: sponsorshipShown
+      ? (isEs
+        ? 'Cualquier user comparte su credencial Anthropic con beneficiaries específicos. Pool plataforma como fallback. Seis providers: Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex.'
+        : 'Any user can share their Anthropic credential with specific beneficiaries. Platform pool as fallback. Six providers: Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex AI.')
+      : (isEs
+        ? 'Usa tu propia clave de cualquiera de seis providers: Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex.'
+        : 'Use your own key from any of six providers: Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex AI.'),
     iconPath: 'M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z M3.75 13.5h.008v.008H3.75V13.5Zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0Z',
     iconColor: 'text-yellow-500',
     features: [
-      { title: isEs ? 'Sponsorships personales'   : 'Personal sponsorships',     desc: isEs ? '/profile/sponsoring + /sponsored-by/'  : '/profile/sponsoring + /sponsored-by/' },
-      { title: isEs ? 'Pool plataforma'           : 'Platform-wide pool',        desc: isEs ? 'consume_pool_slot RPC atómico'         : 'Atomic consume_pool_slot RPC' },
+      ...(sponsorshipShown ? [{ title: isEs ? 'Sponsorships personales'   : 'Personal sponsorships',     desc: isEs ? '/profile/sponsoring + /sponsored-by/'  : '/profile/sponsoring + /sponsored-by/' }] : []),
+      ...(poolShown ? [{ title: isEs ? 'Pool plataforma'           : 'Platform-wide pool',        desc: isEs ? 'consume_pool_slot RPC atómico'         : 'Atomic consume_pool_slot RPC' }] : []),
       { title: isEs ? '6 providers de visión'      : '6 vision providers',        desc: isEs ? 'Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex' : 'Anthropic, Bedrock, OpenAI, Azure, Gemini, Vertex' },
-      { title: isEs ? 'Modelo por sponsor'         : 'Per-sponsor model',         desc: isEs ? 'preferred_model en credencial'         : 'preferred_model on credential' },
-      { title: isEs ? 'Caps + auto-pause'          : 'Caps + auto-pause',         desc: isEs ? 'Email Resend al 80%/100%'              : 'Resend email at 80%/100%' },
-      { title: isEs ? 'Página docs/sponsorships/'  : 'docs/sponsorships/ page',   desc: isEs ? 'Mecánica completa EN+ES'               : 'Full mechanics, EN+ES' },
+      ...(sponsorshipShown ? [
+        { title: isEs ? 'Modelo por sponsor'         : 'Per-sponsor model',         desc: isEs ? 'preferred_model en credencial'         : 'preferred_model on credential' },
+        { title: isEs ? 'Caps + auto-pause'          : 'Caps + auto-pause',         desc: isEs ? 'Email Resend al 80%/100%'              : 'Resend email at 80%/100%' },
+        { title: isEs ? 'Página docs/sponsorships/'  : 'docs/sponsorships/ page',   desc: isEs ? 'Mecánica completa EN+ES'               : 'Full mechanics, EN+ES' },
+      ] : []),
     ],
   },
   {
@@ -266,7 +279,7 @@ const heroSub = isEs
   </header>
 
   <!-- Hero card -->
-  <section class="not-prose rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 via-sky-500/5 to-transparent dark:from-emerald-500/10 dark:via-sky-500/10 p-6">
+  <section class="not-prose rounded-2xl border border-emerald-500/30 bg-linear-to-br/srgb from-emerald-500/10 via-sky-500/5 to-transparent dark:from-emerald-500/10 dark:via-sky-500/10 p-6">
     <div class="flex items-start gap-4">
       <span class="shrink-0 mt-1 inline-flex items-center justify-center w-10 h-10 rounded-full bg-emerald-500/20 text-emerald-800 dark:text-emerald-400">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-6 h-6">

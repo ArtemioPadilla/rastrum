@@ -98,7 +98,7 @@ const observe = tr.observe;
       aria-controls="m-panel-details"
       tabindex="0"
       data-tab-button="details"
-      class="px-3 py-1.5 text-sm font-medium border-b-2 border-emerald-700 text-emerald-700 dark:text-emerald-400 -mb-px focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-t"
+      class="px-3 py-1.5 text-sm font-medium border-b-2 border-emerald-700 text-emerald-700 dark:text-emerald-400 -mb-px focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-t"
     >{od.tabs.details}</button>
     <button
       type="button"
@@ -108,7 +108,7 @@ const observe = tr.observe;
       aria-controls="m-panel-location"
       tabindex="-1"
       data-tab-button="location"
-      class="px-3 py-1.5 text-sm font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 -mb-px focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-t"
+      class="px-3 py-1.5 text-sm font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 -mb-px focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-t"
     >{od.tabs.location}</button>
     <button
       type="button"
@@ -118,7 +118,7 @@ const observe = tr.observe;
       aria-controls="m-panel-photos"
       tabindex="-1"
       data-tab-button="photos"
-      class="px-3 py-1.5 text-sm font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 -mb-px focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-t"
+      class="px-3 py-1.5 text-sm font-medium border-b-2 border-transparent text-zinc-600 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 -mb-px focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-500 rounded-t"
     >{od.tabs.photos}</button>
   </div>
 
@@ -135,7 +135,7 @@ const observe = tr.observe;
         <input
           id="m-observed-at"
           type="datetime-local"
-          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
+          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         />
       </div>
 
@@ -143,7 +143,7 @@ const observe = tr.observe;
         <label for="m-habitat" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{od.manage_habitat_label}</label>
         <select
           id="m-habitat"
-          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
+          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           <option value="">—</option>
           {HABITATS.map((h) => <option value={h}>{labelFor(observe, 'habitat_options', h)}</option>)}
@@ -154,7 +154,7 @@ const observe = tr.observe;
         <label for="m-weather" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{od.manage_weather_label}</label>
         <select
           id="m-weather"
-          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
+          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           <option value="">—</option>
           {WEATHERS.map((w) => <option value={w}>{labelFor(observe, 'weather_options', w)}</option>)}
@@ -165,7 +165,7 @@ const observe = tr.observe;
         <label for="m-establishment" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{od.manage_establishment_label}</label>
         <select
           id="m-establishment"
-          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
+          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           <option value="">—</option>
           {ESTABLISHMENT_MEANS.map((e) => <option value={e}>{labelFor(observe, 'establishment_means_options', e)}</option>)}
@@ -190,7 +190,7 @@ const observe = tr.observe;
           id="m-notes"
           rows="3"
           maxlength="2000"
-          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
+          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         ></textarea>
       </div>
 
@@ -198,12 +198,13 @@ const observe = tr.observe;
         <label for="m-obscure" class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{v.location_privacy}</label>
         <select
           id="m-obscure"
-          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
+          class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
         >
           <option value="none">{v.privacy_show}</option>
+          <option value="1km">{v.privacy_1km}</option>
+          <option value="5km">{v.privacy_5km}</option>
           <option value="0.1deg">{v.privacy_10km}</option>
           <option value="0.2deg">{v.privacy_20km}</option>
-          <option value="5km">{v.privacy_5km}</option>
           <option value="full">{v.privacy_hide}</option>
         </select>
       </div>
@@ -234,12 +235,12 @@ const observe = tr.observe;
         <button
           type="button"
           id="m-delete-confirm-yes"
-          class="rounded-lg bg-red-600 hover:bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+          class="rounded-lg bg-red-600 hover:bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500"
         >{od.delete_obs_confirm_yes}</button>
         <button
           type="button"
           id="m-delete-confirm-cancel"
-          class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500"
+          class="rounded-lg border border-zinc-300 dark:border-zinc-700 px-4 py-2 text-sm font-medium text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-zinc-500"
         >{od.delete_obs_confirm_cancel}</button>
       </div>
     </form>

@@ -1,5 +1,6 @@
 ---
 import { t, getLocalizedPath, routes, type Locale } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 import StreakCard from './StreakCard.astro';
 import ExpertiseLegendBadge from './ExpertiseLegendBadge.astro';
 import ExpertiseCoverageGrid from './ExpertiseCoverageGrid.astro';
@@ -79,7 +80,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
       <div class="grid grid-cols-4 sm:grid-cols-6 gap-2" aria-hidden="true">
         {previewTiles.map(tile => (
           <div class={[
-            'aspect-square rounded',
+            'aspect-square rounded-sm',
             tile.unlocked
               ? 'bg-emerald-200 dark:bg-emerald-800/60 ring-1 ring-emerald-400/50'
               : 'bg-zinc-200 dark:bg-zinc-800',
@@ -117,12 +118,14 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
   <div id="signed-in" class="hidden">
     <PrivacyIntroBanner lang={lang} />
 
-    <aside id="sponsoring-discovery" class="hidden rounded-lg border border-emerald-300 dark:border-emerald-700 p-4 bg-emerald-50 dark:bg-emerald-900/20 mb-6">
-      <p class="text-sm">{tr.sponsoring.discovery_card_title}</p>
-      <a href={getLocalizedPath(lang, routes.sponsoring[locale] + '/')} class="mt-2 inline-block text-emerald-700 hover:text-emerald-900 font-medium text-sm">
-        {tr.sponsoring.discovery_card_cta} →
-      </a>
-    </aside>
+    {!isHidden('thirdPartySponsorship') && (
+      <aside id="sponsoring-discovery" class="hidden rounded-lg border border-emerald-300 dark:border-emerald-700 p-4 bg-emerald-50 dark:bg-emerald-900/20 mb-6">
+        <p class="text-sm">{tr.sponsoring.discovery_card_title}</p>
+        <a href={getLocalizedPath(lang, routes.sponsoring[locale] + '/')} class="mt-2 inline-block text-emerald-700 hover:text-emerald-900 font-medium text-sm">
+          {tr.sponsoring.discovery_card_cta} →
+        </a>
+      </aside>
+    )}
 
     <!-- Identity strip -->
     <header class="mb-8">
@@ -147,7 +150,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
         <!-- Name + handle + meta -->
         <div class="min-w-0 flex-1">
-          <h1 id="display-name" class="text-xl md:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 break-words">
+          <h1 id="display-name" class="text-xl md:text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100 wrap-break-word">
             —
           </h1>
           <p class="text-sm text-zinc-600 dark:text-zinc-400 break-all">
@@ -257,7 +260,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
             <span class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider">
               {lang === 'es' ? 'Pokédex de Especies' : 'Species Pokédex'}
             </span>
-            <span id="profile-pdx-count" class="hidden text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded"></span>
+            <span id="profile-pdx-count" class="hidden text-[11px] font-medium text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-sm"></span>
           </div>
           <span class="text-zinc-600 dark:text-zinc-400 group-open:rotate-90 transition-transform duration-150 text-sm" aria-hidden="true">▶</span>
         </summary>
@@ -431,7 +434,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
     signedIn?.classList.remove('hidden');
 
-    const name = profile.display_name || profile.username || user.email?.split('@')[0] || 'Observer';
+    const name = profile.display_name || profile.username || 'Observer';
     if (displayName) displayName.textContent = name;
     if (usernameAt) usernameAt.textContent = profile.username ? '@' + profile.username : (user.email ?? '');
 
@@ -625,7 +628,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
                                   'bg-orange-50 text-orange-800 dark:bg-orange-900/20 dark:text-orange-300';
           list.innerHTML = earned.map(b => `
             <li class="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
-              <div class="text-xs uppercase tracking-wider mb-1 ${tierColor(b.tier)} inline-block px-1.5 py-0.5 rounded">${b.tier}</div>
+              <div class="text-xs uppercase tracking-wider mb-1 ${tierColor(b.tier)} inline-block px-1.5 py-0.5 rounded-sm">${b.tier}</div>
               <p class="text-sm font-medium text-zinc-900 dark:text-zinc-100">${isEs ? b.name_es : b.name_en}</p>
               <p class="text-xs text-zinc-600 dark:text-zinc-300 capitalize">${b.category}</p>
             </li>
@@ -718,10 +721,12 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
   });
 
   (async () => {
+    const discovery = document.getElementById('sponsoring-discovery');
+    if (!discovery) return; // not rendered while sponsoring others is hidden
     try {
       const creds = await listCredentials();
       if (creds.length === 0) {
-        document.getElementById('sponsoring-discovery')?.classList.remove('hidden');
+        discovery.classList.remove('hidden');
       }
     } catch { /* not authed or fn unavailable — silent */ }
   })();
@@ -729,6 +734,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
 
 <script>
   import { getSupabase, getCachedUser } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { formatDelta, escAttr } from '../lib/karma';
   import { logLoadFailure } from '../lib/load-error';
 
@@ -743,7 +749,7 @@ const previewTiles = Array.from({ length: 24 }, (_, i) => ({
     if (!user) return;
 
     const [{ data: u, error: uErr }, { data: events, error: evErr }, { data: expertise, error: exErr }] = await Promise.all([
-      supabase.from('users').select('karma_total').eq('id', user.id).maybeSingle(),
+      memberProfileResult(user.id),
       supabase.from('karma_events')
         .select('delta, created_at')
         .eq('user_id', user.id)

@@ -6,6 +6,22 @@
  * that to a plain GeoJSON-compatible object with coordinates.
  */
 
+/** [west, south, east, north] of a GeoJSON geometry of any depth, or null without coordinates. */
+export function geometryBounds(geometry: unknown): [number, number, number, number] | null {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  const visit = (c: unknown): void => {
+    if (!Array.isArray(c)) return;
+    if (typeof c[0] === 'number' && typeof c[1] === 'number') {
+      w = Math.min(w, c[0]); e = Math.max(e, c[0]);
+      s = Math.min(s, c[1]); n = Math.max(n, c[1]);
+      return;
+    }
+    c.forEach(visit);
+  };
+  visit((geometry as { coordinates?: unknown } | null)?.coordinates);
+  return Number.isFinite(w) && Number.isFinite(s) ? [w, s, e, n] : null;
+}
+
 /**
  * Parse a PostgREST geography value (EWKB hex or GeoJSON object)
  * into a {coordinates: [lng, lat]} pair, or null if invalid/missing.

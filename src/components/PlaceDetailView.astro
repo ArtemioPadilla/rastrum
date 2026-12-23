@@ -6,22 +6,24 @@
 import LoadError from './LoadError.astro';
 // MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
 import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
+import { t } from '../i18n/utils';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
+const credit = t(lang).explore_pages.places.credit;
 ---
 <div id="place-detail-root">
   <!-- Loading state -->
   <div id="place-loading" class="max-w-4xl mx-auto px-4 py-6 space-y-4 animate-pulse">
     <!-- Skeleton header -->
-    <div class="h-5 w-24 rounded bg-zinc-200 dark:bg-zinc-700"></div>
-    <div class="h-8 w-2/3 rounded bg-zinc-200 dark:bg-zinc-700"></div>
-    <div class="h-4 w-1/3 rounded bg-zinc-200 dark:bg-zinc-700"></div>
+    <div class="h-5 w-24 rounded-sm bg-zinc-200 dark:bg-zinc-700"></div>
+    <div class="h-8 w-2/3 rounded-sm bg-zinc-200 dark:bg-zinc-700"></div>
+    <div class="h-4 w-1/3 rounded-sm bg-zinc-200 dark:bg-zinc-700"></div>
     <!-- Skeleton stats -->
     <div class="flex gap-6 py-3 border-y border-zinc-100 dark:border-zinc-800">
-      <div class="h-4 w-20 rounded bg-zinc-200 dark:bg-zinc-700"></div>
-      <div class="h-4 w-20 rounded bg-zinc-200 dark:bg-zinc-700"></div>
-      <div class="h-4 w-20 rounded bg-zinc-200 dark:bg-zinc-700"></div>
+      <div class="h-4 w-20 rounded-sm bg-zinc-200 dark:bg-zinc-700"></div>
+      <div class="h-4 w-20 rounded-sm bg-zinc-200 dark:bg-zinc-700"></div>
+      <div class="h-4 w-20 rounded-sm bg-zinc-200 dark:bg-zinc-700"></div>
     </div>
     <!-- Skeleton map -->
     <div class="rounded-lg bg-zinc-200 dark:bg-zinc-700" style="height:min(50vh,360px)"></div>
@@ -59,6 +61,7 @@ const { lang } = Astro.props;
 
     <!-- Map -->
     <div id="place-map" class="rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800" style="height:min(50vh,360px)"></div>
+    <p id="place-credit" class="hidden text-xs text-zinc-600 dark:text-zinc-300">{credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{credit.source}</a></p>
 
     <!-- Tabs -->
     <div>
@@ -108,7 +111,8 @@ const { lang } = Astro.props;
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { blurredImageHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import { escapeHtml } from '../lib/escape';
-  import { parseLocationToGeoJSON } from '../lib/geo';
+  import { geometryBounds, parseLocationToGeoJSON } from '../lib/geo';
+  import { placeLabel } from '../lib/place-label';
 
   const lang = document.documentElement.lang === 'es' ? 'es' : 'en';
 
@@ -119,8 +123,8 @@ const { lang } = Astro.props;
     obs: 'observaciones', species: 'especies', observers: 'observadores',
     tab_recent: 'Recientes', tab_species: 'Especies',
     tab_observers: 'Observadores', tab_nearby: 'Cerca',
-    type: { protected_area: 'Área Protegida', h3_cell: 'Zona H3', custom: 'Lugar Custom', community: 'Comunitario' },
-    source: { wdpa: 'WDPA', user: 'Usuario', auto_h3: 'Auto', nominatim: 'OSM' },
+    type: { protected_area: 'Área Protegida', h3_cell: 'Zona del mapa', custom: 'Lugar Custom', community: 'Comunitario' },
+    source: { conanp: 'CONANP', wdpa: 'WDPA', user: 'Usuario', auto_h3: 'Auto', nominatim: 'OSM' },
     no_obs: 'Sin observaciones aún.', no_species: 'Sin especies identificadas.',
     obs_label: (n: number) => `${n} obs`,
   } : {
@@ -129,8 +133,8 @@ const { lang } = Astro.props;
     obs: 'observations', species: 'species', observers: 'observers',
     tab_recent: 'Recent', tab_species: 'Species',
     tab_observers: 'Observers', tab_nearby: 'Nearby',
-    type: { protected_area: 'Protected Area', h3_cell: 'H3 Zone', custom: 'Custom Place', community: 'Community' },
-    source: { wdpa: 'WDPA', user: 'User', auto_h3: 'Auto', nominatim: 'OSM' },
+    type: { protected_area: 'Protected Area', h3_cell: 'Map zone', custom: 'Custom Place', community: 'Community' },
+    source: { conanp: 'CONANP', wdpa: 'WDPA', user: 'User', auto_h3: 'Auto', nominatim: 'OSM' },
     no_obs: 'No observations yet.', no_species: 'No species identified.',
     obs_label: (n: number) => `${n} obs`,
   };
@@ -183,7 +187,9 @@ const { lang } = Astro.props;
     const sourceBadge = document.getElementById('place-source-badge')!;
     sourceBadge.textContent = tr.source[place.source as keyof typeof tr.source] ?? place.source;
 
-    document.getElementById('place-name')!.textContent = place.name;
+    document.getElementById('place-credit')!.classList.toggle('hidden', place.source !== 'conanp');
+
+    document.getElementById('place-name')!.textContent = placeLabel(place, lang === 'es');
 
     const locLine = [place.state_province, place.country_code].filter(Boolean).join(', ');
     if (locLine) document.getElementById('place-location-line')!.textContent = locLine;
@@ -262,16 +268,8 @@ const { lang } = Astro.props;
       map.addLayer({ id: 'place-fill', type: 'fill', source: 'place-boundary', paint: { 'fill-color': '#10b981', 'fill-opacity': 0.15 } });
       map.addLayer({ id: 'place-outline', type: 'line', source: 'place-boundary', paint: { 'line-color': '#059669', 'line-width': 2 } });
 
-      // Fit to bounds
-      try {
-        const bounds = new maplibregl.LngLatBounds();
-        const coords = (place.geometry_geojson as { coordinates: [number, number][][] }).coordinates;
-        if (Array.isArray(coords)) {
-          const flat = coords.flat(Infinity) as [number, number][];
-          flat.forEach((c: [number, number]) => bounds.extend(c));
-          map.fitBounds(bounds, { padding: 40, maxZoom: 13 });
-        }
-      } catch { /* non-fatal */ }
+      const bounds = geometryBounds(place.geometry_geojson);
+      if (bounds) map.fitBounds(bounds, { padding: 40, maxZoom: 13, animate: false });
     });
   }
 
@@ -371,7 +369,7 @@ const { lang } = Astro.props;
     const base = lang === 'es' ? '/es/explorar/lugares/?slug=' : '/en/explore/places/?slug=';
     list.innerHTML = places.map((p: { slug: string; name: string; obs_count: number }) =>
       `<a href="${base}${encodeURIComponent(p.slug)}" class="flex items-center justify-between py-2 border-b border-zinc-100 dark:border-zinc-800 last:border-0 hover:text-emerald-700">
-        <span class="text-sm">📍 ${escapeHtml(p.name)}</span>
+        <span class="text-sm">📍 ${escapeHtml(placeLabel(p, lang === 'es'))}</span>
         <span class="text-xs text-zinc-600 dark:text-zinc-400">${tr.obs_label(p.obs_count)}</span>
       </a>`
     ).join('');

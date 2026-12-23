@@ -24,6 +24,8 @@ describe('streak-push cron', () => {
   it('the function understands that body and filters to 19:xx local', () => {
     expect(ef).toContain("=== 'hourly'");
     expect(ef).toContain('export const STREAK_LOCAL_HOUR = 19;');
-    expect(ef).toMatch(/if \(hourly && localHour\(resolveTz\(sub\.tz\), now\) !== STREAK_LOCAL_HOUR\) continue;/);
+    // The subscriptions a run is for: every one, or (hourly) those at 19:xx on their device.
+    expect(ef).toMatch(/\(!hourly \|\| localHour\(resolveTz\(sub\.tz\), now\) === STREAK_LOCAL_HOUR\)/);
+    expect(ef).toMatch(/for \(const sub of due\)/);
   });
 });

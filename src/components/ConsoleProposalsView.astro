@@ -42,13 +42,13 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
   <h1 class="text-xl font-semibold mb-1">{pTitle}</h1>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{pDesc}</p>
 
-  <div id="proposals-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="proposals-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="proposals-shell" class="hidden space-y-3">
     <div class="flex flex-wrap items-center gap-2">
-      <div class="flex rounded border border-zinc-300 dark:border-zinc-700 overflow-hidden text-sm">
+      <div class="flex rounded-sm border border-zinc-300 dark:border-zinc-700 overflow-hidden text-sm">
         <button id="proposals-toggle-pending" class="px-3 py-1.5 bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-medium">
           {pTabs.pending ?? 'Pending'}
         </button>
@@ -59,10 +59,10 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
     </div>
 
     <div id="proposals-loading" class="text-sm text-zinc-600 dark:text-zinc-300 italic">{c.loading}</div>
-    <div id="proposals-empty" class="hidden rounded border border-dashed border-zinc-200 dark:border-zinc-700 p-6 text-center text-sm text-zinc-600 dark:text-zinc-300">
+    <div id="proposals-empty" class="hidden rounded-sm border border-dashed border-zinc-200 dark:border-zinc-700 p-6 text-center text-sm text-zinc-600 dark:text-zinc-300">
       {pEmpty}
     </div>
-    <div id="proposals-rows" class="hidden overflow-x-auto rounded border border-zinc-200 dark:border-zinc-800">
+    <div id="proposals-rows" class="hidden overflow-x-auto rounded-sm border border-zinc-200 dark:border-zinc-800">
       <table class="min-w-full text-sm">
         <thead class="bg-zinc-50 dark:bg-zinc-900/40 text-left text-xs uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
           <tr>
@@ -92,7 +92,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
     <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">
       {pSlide.notes ?? 'Notes (optional)'}
     </span>
-    <textarea id="proposal-approve-notes" rows="2" maxlength="2000" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm"></textarea>
+    <textarea id="proposal-approve-notes" rows="2" maxlength="2000" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-2 text-sm"></textarea>
   </label>
 </ConsoleSlideOver>
 
@@ -103,6 +103,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
 />
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { errorMessage } from '../lib/error-message';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { memberNames } from '../lib/member-name';
@@ -207,8 +208,8 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
           <td class="px-3 py-2 text-xs text-zinc-600 dark:text-zinc-300">${esc(fmtDate(r.expires_at))}</td>
           <td class="px-3 py-2 text-right">
             ${canAct
-              ? `<button data-approve-id="${esc(r.id)}" class="px-2 py-1 rounded border border-emerald-600 text-xs text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 mr-1">${esc(labelApprove)}</button>
-                 <button data-reject-id="${esc(r.id)}" class="px-2 py-1 rounded border border-red-500 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">${esc(labelReject)}</button>`
+              ? `<button data-approve-id="${esc(r.id)}" class="px-2 py-1 rounded-sm border border-emerald-600 text-xs text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 mr-1">${esc(labelApprove)}</button>
+                 <button data-reject-id="${esc(r.id)}" class="px-2 py-1 rounded-sm border border-red-500 text-xs text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20">${esc(labelReject)}</button>`
               : (r.status === 'pending' && isOwn
                 ? `<span class="text-[11px] text-zinc-600 dark:text-zinc-300 italic">${esc(SELF_APPROVAL_MSG)}</span>`
                 : '')}
@@ -315,7 +316,7 @@ const pSelfApproval = (pNs?.selfApprovalForbidden as string) ?? 'You cannot appr
     if (detail.id !== 'console-slideover-proposal-approve' && detail.id !== 'console-slideover-proposal-reject') return;
     if (!jwt) {
       document.dispatchEvent(new CustomEvent('console:slideover-done', {
-        detail: { id: detail.id, ok: false, error: 'Not signed in' },
+        detail: { id: detail.id, ok: false, error: consoleText('notSignedIn') },
       }));
       return;
     }

@@ -51,7 +51,10 @@ export type IDSource =
 
 export type SyncStatus = 'pending' | 'synced' | 'error' | 'draft';
 
-export type ObscureLevel = 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+/** The two public precisions an observer chooses between. */
+export type LocationPrecision = 'approx' | 'exact';
+
+export type ObscureLevel = 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
 
 export interface MediaFile {
   id: string;
@@ -65,7 +68,15 @@ export interface MediaFile {
 export interface Observation {
   id: string;
   observerRef: ObserverRef;
-  createdAt: string; // ISO 8601 UTC
+  createdAt: string; // ISO 8601 UTC, when it was saved
+  /** When it was seen (ISO 8601 UTC): the photo's own date or the person's; unset = createdAt. */
+  observedAt?: string | null;
+  /** Saved before its photos were read: the sync reads the date (and a draft's place) from the stored photo. */
+  observedAtPending?: boolean;
+  /** Why a draft has no place: its old photo carries none, so the device's position was not used (photo-date-later.ts). */
+  placeMissing?: 'photo_elsewhere';
+  /** The place was given by the person on this device (a draft's place step): the photos' own place never replaces it. */
+  placeFromPerson?: boolean;
 
   photos: MediaFile[];
   primaryPhotoIndex: number;
@@ -129,6 +140,12 @@ export interface Observation {
    * queue (#1126). Does NOT affect consensus weighting.
    */
   reviewRequested?: boolean;
+  /**
+   * The public precision the observer chose for this observation: approx
+   * (about 1 km) or exact. Unset: the observer's profile default applies
+   * (the server decides, observation_location_privacy).
+   */
+  locationPrecision?: LocationPrecision;
 
   syncStatus: SyncStatus;
   syncedAt: string | null;
@@ -197,7 +214,7 @@ export interface ValidationQueueRow {
   observed_at: string;
   state_province: string | null;
   habitat: string | null;
-  obscure_level: 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+  obscure_level: ObscureLevel;
   primary_id_id: string | null;
   current_taxon_id: string | null;
   current_scientific_name: string | null;

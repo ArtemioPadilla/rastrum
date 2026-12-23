@@ -16,6 +16,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import LoadError from './LoadError.astro';
 import { t, getLocalizedPath, routes } from '../i18n/utils';
+import { VIEW_KEYS } from '../lib/notification-view';
 
 interface Props {
   lang: 'en' | 'es';
@@ -24,6 +25,8 @@ interface Props {
 const { lang } = Astro.props;
 const tr = t(lang);
 const inboxTr = tr.socialgraph.inbox;
+const inboxStrings = inboxTr as unknown as Record<string, string>;
+const kindLabels = Object.fromEntries(VIEW_KEYS.map((k) => [k, inboxStrings[k] ?? '']));
 const signInPath = getLocalizedPath(lang, routes.signIn[lang] + '/');
 const explorePath = getLocalizedPath(lang, routes.exploreRecent[lang] + '/');
 const notSignedIn = (tr.profile as unknown as Record<string, string>).not_signed_in
@@ -40,14 +43,7 @@ const subtitleCopy = lang === 'es'
   <section
     class="rastrum-inbox mx-auto max-w-2xl px-4 py-8 md:py-12"
     data-lang={lang}
-    data-label-kind-follow={inboxTr.kind_follow}
-    data-label-kind-follow-request={inboxTr.kind_follow_request}
-    data-label-kind-follow-accepted={inboxTr.kind_follow_accepted}
-    data-label-kind-reaction={inboxTr.kind_reaction}
-    data-label-kind-vertex-token-expiring={inboxTr.kind_vertex_token_expiring}
-    data-label-kind-ops-watch-stale={inboxTr.kind_ops_watch_stale}
-    data-label-kind-validator-thanks={inboxTr.kind_validator_thanks}
-    data-label-kind-validator-thanks-no-count={inboxTr.kind_validator_thanks_no_count}
+    data-kind-labels={JSON.stringify(kindLabels)}
     data-label-why={lang === 'es' ? '¿Por qué veo esto?' : 'Why am I seeing this?'}
     data-label-empty={inboxTr.empty}
     data-label-action-error={tr.common.action_error}
@@ -106,7 +102,7 @@ const subtitleCopy = lang === 'es'
     </div>
 
     <section id="inbox-requests" class="hidden mb-8" aria-labelledby="inbox-requests-heading">
-      <h2 id="inbox-requests-heading" tabindex="-1" class="mb-3 text-lg font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-none">
+      <h2 id="inbox-requests-heading" tabindex="-1" class="mb-3 text-lg font-semibold text-zinc-900 dark:text-zinc-100 focus:outline-hidden">
         {inboxTr.requests_title}
       </h2>
       <ul id="inbox-requests-list" class="space-y-2"></ul>
@@ -142,7 +138,8 @@ const subtitleCopy = lang === 'es'
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
   import { acceptFollow, rejectFollow } from '../lib/social';
-  import { withMemberNames } from '../lib/member-name';
+  import { memberProfiles } from '../lib/member-profile';
+  import { notificationActorId, notificationView } from '../lib/notification-view';
   import { blurredImageHtml, fetchSensitiveFlags, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveFlags, SensitiveViewer } from '../lib/sensitive-media';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
@@ -214,23 +211,20 @@ const subtitleCopy = lang === 'es'
   // (check_github_scheduler_heartbeat, docs/runbooks/ops-alerts.md).
   const OPS_WATCH_STALE = 'ops_watch_stale';
 
-  function validatorThanksText(n: NotificationRow): string {
-    const pool = (n.payload ?? {}).pool;
-    if (typeof pool === 'number' && Number.isInteger(pool) && pool > 0) {
-      return (root?.dataset.labelKindValidatorThanks ?? '').replace('{{n}}', String(pool));
-    }
-    return root?.dataset.labelKindValidatorThanksNoCount ?? '';
-  }
+  let kindLabels: Record<string, string> = {};
+  try { kindLabels = JSON.parse(root?.dataset.kindLabels ?? '{}'); } catch { /* keep empty */ }
 
-  function templateFor(kind: string): string {
-    if (!root) return '';
-    if (kind === 'follow') return root.dataset.labelKindFollow ?? '';
-    if (kind === 'follow_request') return root.dataset.labelKindFollowRequest ?? '';
-    if (kind === 'follow_accepted') return root.dataset.labelKindFollowAccepted ?? '';
-    if (kind === 'reaction') return root.dataset.labelKindReaction ?? '';
-    if (kind === 'vertex_token_expiring') return root.dataset.labelKindVertexTokenExpiring ?? '';
-    if (kind === OPS_WATCH_STALE) return root.dataset.labelKindOpsWatchStale ?? '';
-    return '';
+  /** The row's sentence with its values filled in; html escapes them and wraps the actor. */
+  function rowText(n: NotificationRow, actor: ActorInfo | null, html: boolean): string {
+    const v = notificationView(n, lang, actor?.username ?? null);
+    let out = kindLabels[v.key] || kindLabels.kind_unknown || '';
+    const esc = (x: string) => (html ? escapeText(x) : x);
+    if (html) out = escapeText(out);
+    for (const [k, val] of Object.entries(v.vars)) out = out.split(`{{${k}}}`).join(esc(val));
+    const who = actorLabel(actor);
+    return out.split('{{actor}}').join(html
+      ? `<span class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeText(who)}</span>`
+      : who);
   }
 
   function iconFor(kind: string): string {
@@ -262,7 +256,7 @@ const subtitleCopy = lang === 'es'
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
       </span>`;
     }
-    if (kind === 'vertex_token_expiring' || kind === OPS_WATCH_STALE) {
+    if (kind === 'vertex_token_expiring' || kind === OPS_WATCH_STALE || kind === 'ban_received' || kind === 'appeal_rejected') {
       return `<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-100 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 ring-1 ring-rose-200 dark:ring-rose-900/60">
         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
       </span>`;
@@ -289,39 +283,13 @@ const subtitleCopy = lang === 'es'
     return `<img src="${escapeText(thumbUrl)}" alt="" loading="lazy" class="ml-3 h-12 w-12 shrink-0 rounded-lg object-cover ring-1 ring-zinc-200 dark:ring-zinc-800" />`;
   }
 
-  function rowHref(n: NotificationRow, actor: ActorInfo | null): string {
-    const p = (n.payload ?? {}) as Record<string, unknown>;
-    if (n.kind === 'follow' || n.kind === 'follow_request' || n.kind === 'follow_accepted') {
-      const handle = actor?.username || (typeof p.actor_handle === 'string' ? (p.actor_handle as string) : '');
-      if (handle) return `/${lang === 'es' ? 'es/perfil' : 'en/profile'}/u/?username=${encodeURIComponent(handle)}`;
-    }
-    if (n.kind === 'reaction') {
-      const obsId = typeof p.target_id === 'string' ? (p.target_id as string) : '';
-      if (obsId) return `/share/obs/?id=${encodeURIComponent(obsId)}`;
-    }
-    if (n.kind === VALIDATOR_THANKS) {
-      return `/${lang === 'es' ? 'es/perfil' : 'en/profile'}/`;
-    }
-    if (n.kind === OPS_WATCH_STALE) {
-      return 'https://github.com/ArtemioPadilla/rastrum/actions/workflows/ops-heartbeat.yml';
-    }
-    if (n.kind === 'vertex_token_expiring') {
-      // Land the sponsor on their credentials page so they can rotate.
-      return `/${lang === 'es' ? 'es/perfil/patrocinios' : 'en/profile/sponsoring'}/`;
-    }
-    return '#';
-  }
-
-  function actorLabel(n: NotificationRow, actor: ActorInfo | null): string {
+  function actorLabel(actor: ActorInfo | null): string {
     if (actor) {
       if (actor.display_name) return actor.display_name;
       if (actor.username) return '@' + actor.username;
     }
-    const p = (n.payload ?? {}) as Record<string, unknown>;
-    // Not p.actor_display_name: a copy taken when the row was written, which
-    // would not follow the actor's setting.
-    const handle = typeof p.actor_handle === 'string' ? (p.actor_handle as string) : '';
-    if (handle) return '@' + handle;
+    // Never a name copied into the payload: only the actor's current name
+    // and username, as they and their settings allow.
     return lang === 'es' ? 'Alguien' : 'Someone';
   }
 
@@ -331,13 +299,9 @@ const subtitleCopy = lang === 'es'
     thumbUrl: string | null,
   ): string {
     const thanks = n.kind === VALIDATOR_THANKS;
-    // A pending follow is a request, not a new follower.
-    const pending = n.kind === 'follow' && (n.payload ?? {}).status === 'pending';
-    const tpl = thanks ? '' : templateFor(pending ? 'follow_request' : n.kind);
-    const text = thanks
-      ? escapeText(validatorThanksText(n))
-      : tpl ? tpl.replace('{{actor}}', `<span class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeText(actorLabel(n, actor))}</span>`) : '';
-    const href = rowHref(n, actor);
+    const text = rowText(n, actor, true);
+    // A notice with nowhere to go is text, not a link to the top of the page.
+    const href = notificationView(n, lang, actor?.username ?? null).href;
     const when = timeAgo(n.created_at);
     const unread = !n.read_at;
     const stateClasses = unread
@@ -352,15 +316,15 @@ const subtitleCopy = lang === 'es'
     // Strips HTML from the templated text and appends the relative time
     // and unread state. Without this, AT users hear only the time/avatar
     // and have to dive into the row to learn what kind of notification it is.
-    const plainText = (thanks ? validatorThanksText(n) : tpl ? tpl.replace('{{actor}}', actorLabel(n, actor)) : '').replace(/\s+/g, ' ').trim();
+    const plainText = rowText(n, actor, false).replace(/\s+/g, ' ').trim();
     const unreadSuffix = unread
       ? (lang === 'es' ? ' — sin leer' : ' — unread')
       : '';
     const ariaLabel = `${plainText}, ${when}${unreadSuffix}`.trim();
 
     return `<li>
-      <a href="${escapeText(href)}" data-id="${escapeText(n.id)}"
-         class="inbox-row group block rounded-xl ${stateClasses} px-3.5 py-3 transition-all hover:ring-emerald-300 dark:hover:ring-emerald-800/80 hover:shadow-sm"
+      <${href ? 'a' : 'div'} ${href ? `href="${escapeText(href)}"` : 'role="group"'} data-id="${escapeText(n.id)}"
+         class="inbox-row group block rounded-xl ${stateClasses} px-3.5 py-3 transition-all hover:ring-emerald-300 dark:hover:ring-emerald-800/80 hover:shadow-xs"
          aria-label="${escapeText(ariaLabel)}">
         <div class="flex items-start gap-3">
           <div class="relative shrink-0">${icon}${avatar}</div>
@@ -373,9 +337,9 @@ const subtitleCopy = lang === 'es'
           </div>
           ${thumb}
         </div>
-      </a>
+      </${href ? 'a' : 'div'}>
       ${thanks ? `<button type="button" data-why-trigger data-algorithm="validator_thanks_draw"
-         class="ml-12 mt-1 inline-flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-sm">
+         class="ml-12 mt-1 inline-flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline focus:outline-hidden focus:ring-2 focus:ring-emerald-500 rounded-xs">
          <span aria-hidden="true" class="inline-flex h-4 w-4 items-center justify-center rounded-full ring-1 ring-zinc-300 dark:ring-zinc-700 text-[10px] font-semibold leading-none">i</span>
          <span>${escapeText(root?.dataset.labelWhy ?? '')}</span>
        </button>` : ''}
@@ -394,6 +358,29 @@ const subtitleCopy = lang === 'es'
         dialog.classList.remove('hidden');
       });
     });
+  }
+
+  /** Names and avatars through member_profiles(): each name as the member's settings allow. */
+  async function actorsById(ids: string[], what: string): Promise<Map<string, ActorInfo>> {
+    const out = new Map<string, ActorInfo>();
+    if (ids.length === 0) return out;
+    try {
+      const profiles = await memberProfiles(ids);
+      for (const p of profiles.values()) {
+        out.set(p.id, { id: p.id, username: p.username, display_name: p.display_name, avatar_url: p.avatar_url });
+      }
+    } catch (err) {
+      logLoadFailure(what, err);
+    }
+    return out;
+  }
+
+  /** The observation whose photo the row shows: a reaction's or a comment's. */
+  function thumbObservationId(n: NotificationRow): string | null {
+    const p = (n.payload ?? {}) as Record<string, unknown>;
+    if (n.kind === 'reaction' && typeof p.target_id === 'string') return p.target_id;
+    if (n.kind === 'comment' && typeof p.observation_id === 'string') return p.observation_id;
+    return null;
   }
 
   function showSignIn() {
@@ -458,7 +445,7 @@ const subtitleCopy = lang === 'es'
     const who = profile
       ? `<a href="${escapeText(profile)}" class="font-semibold text-zinc-900 dark:text-zinc-100 underline-offset-2 hover:underline">${escapeText(name)}</a>`
       : `<span class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeText(name)}</span>`;
-    const btn = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-50';
+    const btn = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-50';
     return `<li class="rounded-xl bg-white dark:bg-zinc-900 ring-1 ring-zinc-200 dark:ring-zinc-800 px-3.5 py-3"
                data-request-follower="${escapeText(r.follower_id)}" data-request-name="${escapeText(name)}">
       <p class="text-sm text-zinc-700 dark:text-zinc-300">${escapeText(before ?? '')}${who}${escapeText(after ?? '')}</p>
@@ -541,15 +528,8 @@ const subtitleCopy = lang === 'es'
     const blockedIds = new Set(((blocked ?? []) as { blocked_id: string }[]).map((b) => b.blocked_id));
     const requests = (data as PendingRequest[]).filter((r) => !blockedIds.has(r.follower_id));
     if (requests.length === 0) { section?.classList.add('hidden'); return; }
-    const { data: users, error: usersErr } = await supabase
-      .from('users')
-      .select('id, username, avatar_url')
-      .in('id', requests.map((r) => r.follower_id));
     // Requests still show, with "Someone" for a name that could not be read.
-    if (usersErr) logLoadFailure('requester names', usersErr);
-    const byId = new Map<string, ActorInfo>();
-    const requesters = await withMemberNames((users ?? []) as unknown as ActorInfo[], (u) => u.id, (u, n) => { u.display_name = n; });
-    for (const u of requesters) byId.set(u.id, u);
+    const byId = await actorsById(requests.map((r) => r.follower_id), 'requester names');
     const list = document.getElementById('inbox-requests-list');
     if (!list || !section) return;
     list.innerHTML = requests.map((r) => renderRequest(r, byId.get(r.follower_id))).join('');
@@ -610,24 +590,14 @@ const subtitleCopy = lang === 'es'
     const actorIds = new Set<string>();
     const obsIds = new Set<string>();
     for (const r of rows) {
-      const p = (r.payload ?? {}) as Record<string, unknown>;
-      if (typeof p.actor_id === 'string') actorIds.add(p.actor_id);
-      if (r.kind === 'reaction' && typeof p.target_id === 'string') {
-        obsIds.add(p.target_id);
-      }
+      const actorId = notificationActorId(r);
+      if (actorId) actorIds.add(actorId);
+      const obsId = thumbObservationId(r);
+      if (obsId) obsIds.add(obsId);
     }
 
-    const actorById = new Map<string, ActorInfo>();
-    if (actorIds.size > 0) {
-      const { data: users, error: usersErr } = await supabase
-        .from('users')
-        .select('id, username, avatar_url')
-        .in('id', Array.from(actorIds));
-      // Rows still show, without the names that could not be read.
-      if (usersErr) logLoadFailure('notification names', usersErr);
-      const actors = await withMemberNames((users ?? []) as ActorInfo[], (u) => u.id, (u, n) => { u.display_name = n; });
-      for (const u of actors) actorById.set(u.id, u);
-    }
+    // Rows still show, with "Someone" for names that could not be read.
+    const actorById = await actorsById(Array.from(actorIds), 'notification names');
 
     const thumbByObsId = new Map<string, string>();
     if (obsIds.size > 0) {
@@ -657,19 +627,17 @@ const subtitleCopy = lang === 'es'
     let unread = 0;
     const html = rows.map((n) => {
       if (!n.read_at) unread++;
-      const p = (n.payload ?? {}) as Record<string, unknown>;
-      const actor = (typeof p.actor_id === 'string') ? (actorById.get(p.actor_id as string) ?? null) : null;
-      const target = (n.kind === 'reaction' && typeof p.target_id === 'string')
-        ? (thumbByObsId.get(p.target_id as string) ?? null)
-        : null;
-      return renderRow(n, actor, target);
+      const actorId = notificationActorId(n);
+      const actor = actorId ? (actorById.get(actorId) ?? null) : null;
+      const obsId = thumbObservationId(n);
+      return renderRow(n, actor, obsId ? (thumbByObsId.get(obsId) ?? null) : null);
     }).join('');
     showList(html, unread);
     bindWhy();
 
     // Click row → mark this notification as read (best-effort) before
     // navigation. Fire-and-forget so the navigation isn't blocked.
-    document.querySelectorAll<HTMLAnchorElement>('.inbox-row').forEach((row) => {
+    document.querySelectorAll<HTMLElement>('.inbox-row').forEach((row) => {
       row.addEventListener('click', () => {
         const id = row.dataset.id;
         if (!id) return;

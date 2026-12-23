@@ -1,0 +1,61 @@
+name: Retention dry run
+
+# Counts, per table, the rows retention_sweep() would delete. Deletes
+# nothing: it calls retention_sweep(false) inside a read-only transaction,
+# and prints table names, limits and counts only (Actions logs are public).
+# Manual only. The deleting run is the nightly pg_cron job
+# retention-sweep-nightly (docs/runbooks/data-retention.md); this one shows
+# what it would delete before it runs.
+#
+# Required secret: SUPABASE_DB_URL
+
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: retention-dry-run
+  cancel-in-progress: false
+
+jobs:
+  count:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Count rows past each limit
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PGCONNECT_TIMEOUT: 15
+        run: |
+          set -uo pipefail
+          if ! out=$(psql "$SUPABASE_DB_URL" -v VERBOSITY=sqlstate -q -v ON_ERROR_STOP=1 -At -F '|' 2>/dev/null <<'SQL'
+          BEGIN TRANSACTION READ ONLY;
+          SELECT table_name, keep_for, older_rows FROM public.retention_sweep(false) ORDER BY table_name;
+          ROLLBACK;
+          SQL
+          ); then
+            echo "::error::Retention dry run failed (details are not printed)."
+            exit 1
+          fi
+          {
+            echo "# Retention dry run"
+            echo ""
+            echo "Rows past each limit. Nothing was deleted."
+            echo ""
+            echo "| Table | Limit | Rows past it |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          printed=0
+          while IFS='|' read -r table keep rows; do
+            if [[ "$table" =~ ^[a-z_]+$ && "$keep" =~ ^[0-9a-z\ ]+$ && "$rows" =~ ^[0-9]+$ ]]; then
+              echo "$table  keep: $keep  older rows: $rows"
+              echo "| $table | $keep | $rows |" >> "$GITHUB_STEP_SUMMARY"
+              printed=$((printed + 1))
+            fi
+          done <<< "$out"
+          if [ "$printed" -eq 0 ]; then
+            echo "::error::Retention dry run returned no rows."
+            exit 1
+          fi

@@ -11,7 +11,7 @@
 import { getDB, type ObservationRecord } from './db';
 import { getSupabase, getCachedSession, getCachedUser } from './supabase';
 import { uploadMedia, resizeImage, r2Enabled, UploadRejectedError } from './upload';
-import { withoutLocation } from './media-location';
+import { LocationNotClearedError, withoutLocation } from './media-location';
 import type { Observation } from './types';
 import {
   SYNC_EVENTS, emit, setLastSyncAt, announcePendingCount,
@@ -20,6 +20,8 @@ import {
 import { resolveIdentificationSource } from './identification-source';
 import { capConfidence, isCappedSource } from './confidence-ceiling';
 import { saveOwnObservation } from './observation-write';
+import { observedAtFor } from './photo-meta';
+import { photosReady, readPhotosLater } from './photo-date-later';
 import { errorMessage } from './error-message';
 import { lookupTaxonId } from './taxon-lookup';
 import { oneAtATime } from './one-at-a-time';
@@ -66,7 +68,8 @@ async function notifyRejectedFiles(observationId: string): Promise<void> {
   const unsaid = blobs.filter((b) => b.upload_rejected && !b.rejection_notified);
   if (!unsaid.length) return;
   for (const b of unsaid) await db.mediaBlobs.update(b.id, { rejection_notified: true });
-  const reason = unsaid.some((b) => b.upload_rejected === 'too_large') ? 'too_large' : 'unsupported_type';
+  const said = (r: string) => unsaid.some((b) => b.upload_rejected === r);
+  const reason = said('location') ? 'location' : said('too_large') ? 'too_large' : 'unsupported_type';
   const { notifyMediaRejected } = await import('./sync-notices');
   await notifyMediaRejected(reason);
 }
@@ -116,12 +119,17 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
         // Resize failed (older browser?) — fall back to the original blob
       }
     }
-    // The canvas drops all metadata; originals (HEIC, video) keep theirs.
-    if (payload === b.blob) payload = await withoutLocation(b.blob);
     const ext = mime === 'image/jpeg' ? '.jpg' : '';
     const key = `observations/${record.id}/${b.id}${ext}`;
     let url: string;
     try {
+      // The canvas drops all metadata; originals (HEIC, video) keep theirs,
+      // and one whose position cannot be removed is never sent.
+      if (payload === b.blob) {
+        payload = await withoutLocation(b.blob).catch((err: unknown) => {
+          throw err instanceof LocationNotClearedError ? new UploadRejectedError('location') : err;
+        });
+      }
       url = await uploadMedia(payload, key, mime, {
         onProgress: (loaded, total) => {
           emit<SyncProgressDetail>(SYNC_EVENTS.progress, {
@@ -197,7 +205,7 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
   const serverRow = {
     id:              obs.id,
     observer_id:     observerRef.id,
-    observed_at:     obs.createdAt,
+    observed_at:     observedAtFor(obs),
     location:        `SRID=4326;POINT(${obs.location.lng} ${obs.location.lat})`,
     accuracy_m:      obs.location.accuracyM,
     altitude_m:      obs.location.altitudeM,
@@ -215,12 +223,18 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
     life_stage:  obs.lifeStage  ?? null,
     vital_status: obs.vitalStatus ?? null,
     review_requested: obs.reviewRequested ?? false,
+    // The observer's choice for this observation; without one the server
+    // applies their profile default (observation_location_privacy).
+    ...(obs.locationPrecision
+      ? { obscure_level_requested: obs.locationPrecision === 'exact' ? 'none' : '1km' }
+      : {}),
     sync_status:     'synced' as const,
     app_version:     obs.appVersion,
     device_os:       obs.deviceOs,
     ...(primaryTaxonId ? { primary_taxon_id: primaryTaxonId } : {}),
   };
-  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id'] });
+  // A retry never overwrites a precision or a date changed on the server since.
+  await saveOwnObservation(supabase, serverRow, { insertOnly: ['primary_taxon_id', 'obscure_level_requested', 'observed_at'] });
 
   // Onboarding instrumentation: fire first_observation on the user's very first
   // successful sync. We check observation count BEFORE this write completed —
@@ -326,7 +340,7 @@ async function syncOneSteps(record: ObservationRecord, onFirst: (f: FirstCount) 
       const png = await renderObservationOgPng({
         scientificName: obs.identification.scientificName || '',
         commonName:     obs.identification.commonNameEs || obs.identification.commonNameEn,
-        observedAt:     obs.createdAt,
+        observedAt:     observedAtFor(obs),
         photoUrl:       primaryBlob.upload_url,
         meta:           [obs.habitat, obs.weather].filter(Boolean).join(' · '),
       });
@@ -483,7 +497,7 @@ function maybeFireSurprise(observationId: string): void {
 }
 
 // Local-AI prefs extracted to ./local-ai-prefs.ts (#583). Re-exported for
-// backwards compat with consumers (ObservationForm) importing from sync.ts.
+// backwards compat with consumers importing from sync.ts.
 export {
   hasShownLocalAIDownloadWarning,
   markLocalAIDownloadWarningShown,
@@ -618,8 +632,8 @@ async function triggerIdentify(observationId: string): Promise<void> {
   }
 
   // Emit rastrum:photo-praise-refresh after primary_taxon_id is materialised
-  // by sync_primary_id_trigger. Keyed by observationId so ObservationForm can
-  // refresh the badge for only the photos belonging to this observation.
+  // by sync_primary_id_trigger. Keyed by observationId so a page can refresh
+  // the badge for only the photos belonging to this observation.
   // Only fires for cascade winners (server-side accepted). Safe to no-op if
   // the user has already navigated away.
   if (typeof window !== 'undefined') {
@@ -758,8 +772,11 @@ async function syncOutboxInner(): Promise<SyncResult> {
           // Re-fetch the updated record so syncOne uses the upgraded observer
           const upgraded = await db.observations.get(rec.id);
           if (upgraded) {
+            // Saved before its photos were read: it waits for them (photo-date-later.ts).
+            const ready = await photosReady(upgraded);
+            if (!ready) continue;
             try {
-              await syncOne(upgraded);
+              await syncOne(ready);
               synced++;
               emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
               maybeFireSurprise(rec.id);
@@ -783,8 +800,12 @@ async function syncOutboxInner(): Promise<SyncResult> {
       skipped_guest++;
       continue;
     }
+    // Saved before its photos were read: it waits until their date (and,
+    // for an old photo, a place) is known instead of syncing the save time.
+    const ready = await photosReady(rec);
+    if (!ready) continue;
     try {
-      await syncOne(rec);
+      await syncOne(ready);
       synced++;
       emit<SyncRowDetail>(SYNC_EVENTS.rowDone, { observation_id: rec.id });
       maybeFireSurprise(rec.id);
@@ -953,6 +974,13 @@ export async function promoteDraftsWithGps(): Promise<number> {
   const drafts = await db.observations.where('sync_status').equals('draft').toArray();
   let promoted = 0;
   for (const rec of drafts) {
+    // A draft saved before its photos were read gets their date and place
+    // first, and waits while the reader cannot load.
+    if (rec.data?.observedAtPending) {
+      const later = await readPhotosLater(rec);
+      if (!later.read) continue;
+      rec.data = later.rec.data;
+    }
     const loc = rec.data?.location;
     const hasFix = loc
       && Number.isFinite(loc.lat) && Number.isFinite(loc.lng)

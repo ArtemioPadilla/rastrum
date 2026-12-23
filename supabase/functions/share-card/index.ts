@@ -7,9 +7,11 @@
  * docs/specs/modules/10-media-storage.md). Until then it's served via the
  * Edge Function directly, which Supabase fronts behind its own CDN.
  *
- * Respects the observation's obscure_level — 'full' returns 404 to prevent
- * sharing of fully-withheld species' precise data.
+ * Applies the signed-out reader's row gate (gate.ts): a fully withheld
+ * species, a hidden or unsynced row, or a private profile returns 404.
  */
+import { showsCoarsenedBadge } from './badge.ts';
+import { cardShown } from './gate.ts';
 import { serve } from '@std/http/server';
 import { createClient } from '@supabase/supabase-js';
 import { withErrorReporting } from '../_shared/error-reporter.ts';
@@ -51,9 +53,9 @@ export async function handler(req: Request): Promise<Response> {
   const { data: obs, error: obsErr } = await db
     .from('observations')
     .select(`
-      id, observed_at, obscure_level, state_province, habitat,
+      id, observed_at, obscure_level, sync_status, hidden, state_province, habitat,
       identifications!inner(scientific_name, is_primary),
-      users!observer_id(username, profile_public)
+      users!observer_id(username, profile_public, profile_privacy)
     `)
     .eq('id', obsId)
     .eq('identifications.is_primary', true)
@@ -62,10 +64,13 @@ export async function handler(req: Request): Promise<Response> {
   // A failed read is not a missing observation (a 404 would be cached).
   if (obsErr) return new Response('Read failed', { status: 500, headers: CORS_HEADERS });
   if (!obs) return new Response('Not found', { status: 404, headers: CORS_HEADERS });
-  if (obs.obscure_level === 'full') return new Response('Not found', { status: 404, headers: CORS_HEADERS });
 
   const ident = Array.isArray(obs.identifications) ? obs.identifications[0] : obs.identifications;
   const user  = Array.isArray(obs.users) ? obs.users[0] : obs.users;
+  const privacy = (user?.profile_privacy ?? null) as { profile?: string } | null;
+  if (!cardShown({ ...obs, observer_profile: privacy?.profile ?? null })) {
+    return new Response('Not found', { status: 404, headers: CORS_HEADERS });
+  }
 
   const speciesName = ident?.scientific_name ?? 'Unknown species';
   const date = new Date(obs.observed_at as string).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
@@ -113,7 +118,7 @@ export async function handler(req: Request): Promise<Response> {
     <text y="32" font-family="system-ui, sans-serif" font-size="16" fill="#6ee7b7">rastrum.org</text>
   </g>
 
-  ${obs.obscure_level && obs.obscure_level !== 'none' ? `
+  ${showsCoarsenedBadge(obs.obscure_level) ? `
   <g transform="translate(${W - 220}, ${H - 100})">
     <rect x="0" y="0" width="180" height="70" rx="8" fill="#fef3c7" fill-opacity="0.15" stroke="#fcd34d"/>
     <text x="14" y="28" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#fcd34d">Sensitive species</text>

@@ -341,6 +341,111 @@ BEGIN
 END
 $test5c$;
 
+-- ─────────────────────────────────────────────────────────────────────────
+-- Test 6: check5 (client-reachable definer functions and materialized views
+-- that read member data apply the private-profile rule or are listed)
+-- ─────────────────────────────────────────────────────────────────────────
+CREATE TEMP TABLE _t6_allowlist (line text) ON COMMIT DROP;
+\copy pg_temp._t6_allowlist (line) FROM 'tests/sql/private-profile-reader-allowlist.txt' WITH (FORMAT csv, DELIMITER E'\x1f', QUOTE E'\x1e')
+
+CREATE TEMP VIEW _t6_listed AS
+  SELECT DISTINCT btrim(split_part(COALESCE(line, ''), '#', 1)) AS sig
+    FROM pg_temp._t6_allowlist
+   WHERE btrim(split_part(COALESCE(line, ''), '#', 1)) <> '';
+
+-- Same predicate as check5 in infra/lint-schema-security.sql.
+CREATE TEMP VIEW _t6_actual AS
+  WITH re AS (
+    SELECT '\m(public\.)?(observations|media_files|follows|user_badges|user_streaks|activity_events|species_lists)\M'::text AS tables,
+           '(profiles_closed_to|profile_closed_to|can_see_facet|profile_privacy\s*->>\s*''profile''::text|profile_privacy\s*->>\s*''profile'')'::text AS rule
+  )
+  SELECT 'fn ' || p.oid::regprocedure::text AS sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace, re
+   WHERE n.nspname = 'public'
+     AND p.prosecdef
+     AND p.prokind IN ('f', 'p')
+     AND p.prorettype <> 'pg_catalog.trigger'::regtype
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+     AND (has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          OR has_function_privilege('anon', p.oid, 'EXECUTE'))
+     AND p.prosrc ~* re.tables
+     AND p.prosrc !~* re.rule
+  UNION
+  SELECT 'mv public.' || quote_ident(c.relname)
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace, re
+   WHERE n.nspname = 'public'
+     AND c.relkind = 'm'
+     AND (has_table_privilege('authenticated', c.oid, 'SELECT')
+          OR has_table_privilege('anon', c.oid, 'SELECT'))
+     AND pg_get_viewdef(c.oid) ~* re.tables
+     AND pg_get_viewdef(c.oid) !~* re.rule;
+
+-- 6a: a definer function signed-in users can call that reads observations
+-- without the rule is caught.
+SAVEPOINT t6a;
+CREATE FUNCTION public._test_private_reader()
+RETURNS bigint LANGUAGE sql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$ SELECT count(*) FROM public.observations $fn$;
+REVOKE EXECUTE ON FUNCTION public._test_private_reader() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public._test_private_reader() TO authenticated;
+DO $test6a$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_temp._t6_actual WHERE sig = 'fn public._test_private_reader()') THEN
+    RAISE EXCEPTION 'check5 did not detect public._test_private_reader() — linter is broken';
+  END IF;
+  RAISE NOTICE 'check5: correctly detected a definer reader without the rule';
+END
+$test6a$;
+ROLLBACK TO SAVEPOINT t6a;
+
+-- 6b: the same function applying the rule passes.
+SAVEPOINT t6b;
+CREATE FUNCTION public._test_private_reader()
+RETURNS bigint LANGUAGE sql SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $fn$ SELECT count(*) FROM public.observations o
+         WHERE NOT public.profile_closed_to(o.observer_id, auth.uid()) $fn$;
+REVOKE EXECUTE ON FUNCTION public._test_private_reader() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public._test_private_reader() TO authenticated;
+DO $test6b$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_temp._t6_actual WHERE sig = 'fn public._test_private_reader()') THEN
+    RAISE EXCEPTION 'check5 flagged a reader that applies the rule — linter is broken';
+  END IF;
+  RAISE NOTICE 'check5: a reader that applies the rule passes';
+END
+$test6b$;
+ROLLBACK TO SAVEPOINT t6b;
+
+-- 6c: a materialized view anon can read that reads follows is caught.
+SAVEPOINT t6c;
+CREATE MATERIALIZED VIEW public._test_private_mv AS
+  SELECT follower_id, followee_id FROM public.follows WITH NO DATA;
+GRANT SELECT ON public._test_private_mv TO anon;
+DO $test6c$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_temp._t6_actual WHERE sig = 'mv public._test_private_mv') THEN
+    RAISE EXCEPTION 'check5 did not detect public._test_private_mv — linter is broken';
+  END IF;
+  RAISE NOTICE 'check5: correctly detected a materialized view without the rule';
+END
+$test6c$;
+ROLLBACK TO SAVEPOINT t6c;
+
+-- 6d (positive): the current schema matches the allowlist exactly.
+DO $test6d$
+BEGIN
+  IF EXISTS (SELECT sig FROM pg_temp._t6_actual EXCEPT SELECT sig FROM pg_temp._t6_listed)
+     OR EXISTS (SELECT sig FROM pg_temp._t6_listed EXCEPT SELECT sig FROM pg_temp._t6_actual) THEN
+    RAISE EXCEPTION 'positive check5: schema and tests/sql/private-profile-reader-allowlist.txt differ';
+  END IF;
+  RAISE NOTICE 'positive check5: allowlist matches the schema ✓';
+END
+$test6d$;
+
 COMMIT;
 
-\echo 'lint-schema-security regression suite passed: 5 negative + 4 positive checks'
+\echo 'lint-schema-security regression suite passed: 7 negative + 6 positive checks'

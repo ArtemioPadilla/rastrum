@@ -1,8 +1,8 @@
 ---
 import DropZone from "./DropZone.astro";
-import PhotoCropModal from "./PhotoCropModal.astro";
 import PipelineStepper from "./PipelineStepper.astro";
 import MapPicker from "./MapPicker.astro";
+import LocationPrecisionField from "./LocationPrecisionField.astro";
 import TaxonAutocomplete from "./TaxonAutocomplete.astro";
 import ActiveObserversBanner from "./ActiveObserversBanner.astro";
 import ContextualSpeciesChips from "./ContextualSpeciesChips.astro";
@@ -21,6 +21,7 @@ const isEs = lang === "es";
 const tr = t(lang);
 
 const observeStr = tr.observe as Record<string, string>;
+const ww = tr.observe.when_where;
 const habitats = HABITATS;
 const weathers = WEATHERS;
 ---
@@ -77,6 +78,25 @@ const weathers = WEATHERS;
   <!-- Drop Zone — promoted above capability/AI selector/chips so the primary
        action wins the first fold (#942 PR5 redo, Fogg ability lever). -->
   <DropZone lang={lang} />
+  <!-- Files shared from another app that Observe cannot take, in words. -->
+  <p id="obs2-handoff-unusable" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-template={tr.observe2.handoff_unusable} data-more={tr.observe2.handoff_more}></p>
+  <!-- A share left unsaved on an earlier visit: offered again, not re-added by itself. -->
+  <div id="obs2-handoff-waiting" role="status" class="hidden rounded-lg border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2 text-sm text-emerald-900 dark:text-emerald-100">
+    <div class="flex flex-wrap items-center gap-2">
+      <p class="flex-1 min-w-48">{tr.observe2.handoff_waiting}</p>
+      <button type="button" data-handoff="add" class="min-h-[44px] rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 font-semibold text-white">{tr.observe2.handoff_add}</button>
+      <button type="button" data-handoff="discard" class="min-h-[44px] rounded-lg border border-emerald-700 dark:border-emerald-500 px-3 py-1.5 font-medium text-emerald-900 dark:text-emerald-100">{tr.observe2.handoff_discard}</button>
+    </div>
+  </div>
+  <!-- Near-repeat of a photo saved on this device in the last 7 days
+       (signed-in only). One line; never blocks saving. -->
+  <div id="obs2-dup" role="status" class="hidden rounded-lg border border-amber-300 dark:border-amber-700/40 bg-amber-50 dark:bg-amber-900/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200" data-similar={tr.observe.dedupe.similar}
+    data-confirm-title={tr.observe.dedupe.confirm_title} data-confirm-message={tr.observe.dedupe.confirm_message}
+    data-confirm-yes={tr.observe.dedupe.confirm_yes} data-confirm-no={tr.observe.dedupe.confirm_no}>
+    <span data-dup-text></span>
+    <button type="button" data-dup-keep class="ml-2 min-h-[44px] underline">{tr.observe.dedupe.keep}</button>
+    <button type="button" data-dup-remove class="ml-2 min-h-[44px] underline">{tr.observe.dedupe.remove}</button>
+  </div>
 
   <!-- Quick taxon hint chips — below drop zone, above capability caption.
        Single-select; tapping the same chip deselects. Primes the cascade
@@ -156,6 +176,8 @@ const weathers = WEATHERS;
     <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
       {isEs ? "Últimos detalles" : "Almost done"}
     </h2>
+    <!-- One technical, EXIF-only compliment for the first photo (#733). -->
+    <p id="obs2-photo-praise" role="status" class="hidden text-sm text-emerald-800 dark:text-emerald-300"></p>
 
     <!-- Identification result card -->
     <div id="obs2-id-card" class="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-4">
@@ -189,14 +211,45 @@ const weathers = WEATHERS;
     <!-- Location — Skip button removed (#942 PR7 redo). Users without GPS
          can still pick a location via the map; the bull-island sentinel
          (0,0) shortcut was a 5th exit creating choice paralysis. -->
+    <!-- When: the photo's own date, else "now"; the person can change it. -->
+    <div id="obs2-when">
+      <p id="obs2-when-label" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{ww.date_label}</p>
+      <div class="flex flex-wrap items-center gap-x-2">
+        <span id="obs2-when-text" class="text-sm text-zinc-700 dark:text-zinc-300">{ww.date_now}</span>
+        <button type="button" id="obs2-when-change" aria-expanded="false" aria-controls="obs2-when-edit"
+          aria-label={ww.change_date_aria}
+          class="min-h-[44px] min-w-[44px] px-2 text-sm text-emerald-700 dark:text-emerald-400 underline">{ww.change}</button>
+      </div>
+      <div id="obs2-when-edit" class="hidden">
+        <label for="obs2-observed-at" class="sr-only">{ww.date_input_label}</label>
+        <input type="datetime-local" id="obs2-observed-at" min="1970-01-01T00:00" aria-describedby="obs2-when-error"
+          class="min-h-[44px] rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 text-sm" />
+        <p id="obs2-when-error" role="alert" class="hidden mt-1 text-xs text-red-700 dark:text-red-400"></p>
+      </div>
+    </div>
+
     <div>
       <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-2">
         {isEs ? "Ubicación" : "Location"}
       </label>
-      <div id="obs2-gps-status" class="mb-2 text-xs text-zinc-600 dark:text-zinc-400">
-        {isEs ? "Obteniendo GPS..." : "Acquiring GPS..."}
+      <div class="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-zinc-600 dark:text-zinc-400">
+        <span id="obs2-gps-status">{isEs ? "Obteniendo GPS..." : "Acquiring GPS..."}</span>
+        <span id="obs2-where-src"></span>
       </div>
+      <!-- An old photo with no place: ask instead of using where the person is now. -->
+      <div id="obs2-where-ask" role="group" aria-labelledby="obs2-where-ask-text"
+        class="hidden mb-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 p-3">
+        <p id="obs2-where-ask-text" class="text-sm text-amber-900 dark:text-amber-200"></p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button type="button" id="obs2-where-here"
+            class="min-h-[44px] px-4 rounded-lg bg-emerald-700 text-white text-sm font-medium">{ww.ask_here}</button>
+          <button type="button" id="obs2-where-map"
+            class="min-h-[44px] px-4 rounded-lg border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-800 dark:text-zinc-200">{ww.ask_map}</button>
+        </div>
+      </div>
+      <p id="obs2-when-note" aria-live="polite" class="hidden mb-2 text-xs text-zinc-600 dark:text-zinc-300"></p>
       <MapPicker mode="edit" lang={lang} pickerId="obs2-map" initialCoords={null} />
+      <LocationPrecisionField lang={lang} id="obs2-precision" />
     </div>
 
     <!-- Notes -->
@@ -257,7 +310,7 @@ const weathers = WEATHERS;
             {isEs ? 'Etapa de vida' : 'Life stage'} <span class="text-zinc-600 dark:text-zinc-400 text-xs">{isEs ? '(opcional)' : '(optional)'}</span>
           </label>
           <select id="obs2-life-stage"
-            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
             <option value="">{isEs ? 'Desconocida' : 'Unknown'}</option>
             <option value="adult">{isEs ? 'Adulto' : 'Adult'}</option>
             <option value="juvenile">{isEs ? 'Juvenil' : 'Juvenile'}</option>
@@ -274,7 +327,7 @@ const weathers = WEATHERS;
             {isEs ? 'Estado vital' : 'Vital status'} <span class="text-zinc-600 dark:text-zinc-400 text-xs">{isEs ? '(opcional)' : '(optional)'}</span>
           </label>
           <select id="obs2-vital-status"
-            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+            class="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
             <option value="">{isEs ? 'Desconocido' : 'Unknown'}</option>
             <option value="alive">{isEs ? 'Vivo' : 'Alive'}</option>
             <option value="dead">{isEs ? 'Muerto' : 'Dead'}</option>
@@ -283,7 +336,7 @@ const weathers = WEATHERS;
         </div>
         <!-- Content sensitivity -->
         <div class="flex items-start gap-3">
-          <input id="obs2-sensitive" type="checkbox" class="mt-1 rounded border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
+          <input id="obs2-sensitive" type="checkbox" class="mt-1 rounded-sm border-zinc-300 dark:border-zinc-700 text-emerald-700 dark:text-emerald-400 focus:ring-emerald-500" />
           <div>
             <label for="obs2-sensitive" class="text-sm font-medium text-zinc-700 dark:text-zinc-300">
               {observeStr.content_sensitive_label ?? (isEs ? "Contiene contenido gráfico" : "Contains graphic content")}
@@ -359,7 +412,6 @@ const weathers = WEATHERS;
 </div>
 
 <!-- Photo crop/rotate modal (#787) — single global instance, triggered by DropZone edit buttons -->
-<PhotoCropModal lang={lang} />
 
 <script>
 import type { PipelineFile, PipelineNode, PipelineState } from '../lib/pipeline-engine';
@@ -368,9 +420,9 @@ import {
   pipelineCanResume, skipPipeline,
 } from '../lib/pipeline-engine';
 import { saveObservationToOutbox, resolveObserverRef } from '../lib/observe';
+import { asPrecision, readPrecision, setPrecision } from '../lib/location-precision';
 import { identifyFailedMessage, saveFailedMessage } from '../lib/sync-notices';
 import { syncOutbox, registerSyncTriggers } from '../lib/sync';
-import { SYNC_EVENTS, type SyncRowDetail } from '../lib/sync-events';
 import { getObservationDefaults, setObservationDefaults } from '../lib/observation-defaults';
 import { selfHealChunk } from '../lib/chunk-reload';
 import { resolveRunnerSet, type RunnerAvailability } from '../lib/observe-runner-set';
@@ -391,7 +443,25 @@ const isEs = lang === 'es';
 const tr = t(lang);
 
 let pipelineState: PipelineState | null = null;
-let location: { lat: number; lng: number; accuracyM: number; altitudeM: number | null; capturedFrom: 'gps' | 'manual' } | null = null;
+type ObsLocation = { lat: number; lng: number; accuracyM: number; altitudeM: number | null; capturedFrom: 'gps' | 'exif' | 'manual' };
+let location: ObsLocation | null = null;
+// Where and when, kept apart so each source can be shown and outranked:
+// a map pick > the photo's own GPS > where the person is now (liveFix).
+// An old photo with no place asks before liveFix is used (placeHere).
+let liveFix: ObsLocation | null = null;
+let photoMeta: import('../lib/observe-when-where').FilesMeta | null = null;
+let photoMetaRun = 0;
+let placeHere = false;
+let manualObservedAt: string | null = null;
+let whenInvalid = false;
+// The read of the current photos, while it runs; Save waits for it (briefly).
+let photoMetaPending: Promise<void> | null = null;
+// Save shows the "was it here?" question once before saving without a place.
+let askedAtSave = false;
+// The reader could not load for the current photos (not the same as "no date or place").
+let photoReadFailed = false;
+/** An old photo with no place, not yet answered: the status line belongs to the question. */
+const asking = () => !!photoMeta?.askWhere && !placeHere && location?.capturedFrom !== 'manual';
 let bestResult: { scientific_name: string; common_name_en: string | null; confidence: number; source: string } | null = null;
 let identifyErrorReason: string | null = null;
 let cardAttempts: import('../lib/identify-cascade-client').IdentifyAttempt[] = [];
@@ -793,6 +863,9 @@ if (demoMode) {
   setTimeout(() => { void loadDemoImage(); }, 50);
 }
 
+// Photos shared from another app, or saved from chat, wait in Cache Storage.
+if (!demoMode) setTimeout(() => { void import('../lib/observe-handoff').then((m) => m.deliverHandoff()).catch(() => {}); }, 50);
+
 async function loadDemoImage(): Promise<void> {
   try {
     const url = '/demo/dahlia-coccinea.jpg';
@@ -813,7 +886,8 @@ const idCard          = document.getElementById('obs2-id-card');
 (async () => {
   try {
     const db = await loadPipelineState('__latest__');
-    if (db && pipelineCanResume(db.status)) {
+    // data-handoff: the same share is offered with its files (observe-handoff.ts).
+    if (db && pipelineCanResume(db.status) && !resumeBanner?.dataset.handoff) {
       resumeBanner?.classList.remove('hidden');
       document.getElementById('obs2-resume-btn')?.addEventListener('click', () => {
         resumePipeline(db);
@@ -842,6 +916,7 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
     file: ev.detail.edited,
     blobUrl: URL.createObjectURL(ev.detail.edited),
   };
+  photoPraise(pipelineState.files);
   // If pipeline already ran, re-run with the edited photo
   if (pipelineState.status === 'done' || pipelineState.status === 'failed') {
     pipelineState.status = 'processing';
@@ -858,10 +933,24 @@ document.addEventListener('rastrum:photo-edited', (e: Event) => {
   }
 });
 
+// ── Range check + photo praise (#742, #733), loaded when they run ─────────
+const extras = () => import('../lib/observe-extras');
+/** Praise and the repeat check for `files`; with no argument, clears both. */
+const photoPraise = (files?: PipelineFile[]) => void extras().then((m) => m.onPhotos(files)).catch(() => {});
+const resetSaveBtn = () => { if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; } };
+
+// Sync, the "where is it" message and the save toast live in a module that
+// starts loading when a file arrives or the form shows (a resumed pipeline),
+// while the device is likely still online, so a save made offline later
+// still says where the observation is.
+let afterSaveMod: Promise<typeof import('../lib/observe-after-save')> | null = null;
+const afterSave = () => (afterSaveMod ??= import('../lib/observe-after-save').catch((err) => { afterSaveMod = null; throw err; }));
+
 document.addEventListener('rastrum:files-dropped', async (e: Event) => {
   const ev = e as CustomEvent<{ files: File[] }>;
   const files: File[] = ev.detail.files;
   if (!files.length) return;
+  void afterSave().catch(() => {});
 
   const pipelineFiles: PipelineFile[] = files.map(f => ({
     id: crypto.randomUUID(),
@@ -869,6 +958,8 @@ document.addEventListener('rastrum:files-dropped', async (e: Event) => {
     kind: triageFile(f),
     blobUrl: URL.createObjectURL(f),
   }));
+  photoPraise(pipelineFiles);
+  readWhenWhere(pipelineFiles);
 
   // Detect available runners
   const runners = await detectRunners();
@@ -1228,40 +1319,24 @@ function updatePipelineUI() {
 // ── GPS ────────────────────────────────────────────────────────────────────
 function startGPS() {
   if (!navigator.geolocation) {
-    if (gpsStatus) gpsStatus.textContent = isEs ? 'GPS no disponible' : 'GPS not available';
+    if (!location && !asking() && gpsStatus) gpsStatus.textContent = isEs ? 'GPS no disponible' : 'GPS not available';
     return;
   }
-  if (gpsStatus) gpsStatus.textContent = isEs ? 'Obteniendo GPS...' : 'Acquiring GPS...';
+  if (!location && !asking() && gpsStatus) gpsStatus.textContent = isEs ? 'Obteniendo GPS...' : 'Acquiring GPS...';
   navigator.geolocation.getCurrentPosition(
     pos => {
-      // The observer's explicit map pick is sovereign over a late GPS fix.
-      if (location?.capturedFrom === 'manual') return;
-      location = {
+      liveFix = {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accuracyM: pos.coords.accuracy,
         altitudeM: pos.coords.altitude,
         capturedFrom: 'gps',
       };
-      if (gpsStatus) gpsStatus.textContent = `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)} (±${Math.round(location.accuracyM)}m)`;
-      // Notify map picker. The obs2 picker is mode="edit", which only
-      // listens to `rastrum:mappicker-set-initial` (`-set` hydrates
-      // view-mode pickers and is a silent no-op here).
-      window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
-        detail: { id: 'obs2-map', coords: { lat: location.lat, lng: location.lng } },
-      }));
-      // Notify contextual chip strip (#723) — only on the first GPS fix per visit.
-      window.dispatchEvent(new CustomEvent('rastrum:observe-location-ready', {
-        detail: { lat: location.lat, lng: location.lng },
-      }));
-      // Update location node
-      if (pipelineState) {
-        const locNode = pipelineState.nodes.find(n => n.kind === 'location');
-        if (locNode) setNodeState(pipelineState, locNode.id, 'done');
-      }
+      applyLocation();
     },
     (err) => {
-      if (location) return; // a map pick already resolved the location
+      // The photo or a map pick already resolved the location, or the page is asking where it was.
+      if (location || asking()) return;
       const msg = err.code === 1
         ? (isEs ? 'Permiso de ubicación denegado — usa el mapa para elegir' : 'Location permission denied — use the map to pick one')
         : (isEs ? 'No se pudo obtener ubicación — usa el mapa para elegir' : 'Could not get location — use the map to pick one');
@@ -1270,6 +1345,136 @@ function startGPS() {
     { enableHighAccuracy: true, timeout: 20000 },
   );
 }
+
+const whereSrc = document.getElementById('obs2-where-src');
+const ww = tr.observe.when_where;
+
+/** The location the form will save, from the best source available now. */
+function applyLocation() {
+  // The observer's explicit map pick is sovereign over the photo and a late GPS fix.
+  if (location?.capturedFrom === 'manual') return;
+  // Until the photos are read, a GPS fix waits: an old photo may have its own place.
+  // If the reader cannot load, the fix is shown (and saved, held for the sync to check).
+  if (!photoMeta) { if (photoReadFailed && liveFix) paintLocation(liveFix); return; }
+  const ask = asking();
+  const next: ObsLocation | null = photoMeta.place
+    ? { ...photoMeta.place, capturedFrom: 'exif' }
+    : ask ? null : liveFix;
+  void whenWhere().then((m) => m.paintAsk(ask && photoMeta ? photoMeta.takenAt : null)).catch(() => {});
+  if (!next) {
+    location = null;
+    if (ask && gpsStatus) gpsStatus.textContent = ww.no_place;
+    else if (placeHere && gpsStatus) gpsStatus.textContent = ww.finding_here;
+    if (whereSrc) whereSrc.textContent = '';
+    return;
+  }
+  const changed = !location || location.lat !== next.lat || location.lng !== next.lng;
+  location = next;
+  paintLocation(location);
+  if (!changed) return;
+  // The obs2 picker is mode="edit", which only listens to
+  // `rastrum:mappicker-set-initial` (`-set` hydrates view-mode pickers).
+  window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
+    detail: { id: 'obs2-map', coords: { lat: location.lat, lng: location.lng } },
+  }));
+  // Notify contextual chip strip (#723).
+  window.dispatchEvent(new CustomEvent('rastrum:observe-location-ready', {
+    detail: { lat: location.lat, lng: location.lng },
+  }));
+  if (pipelineState) {
+    const locNode = pipelineState.nodes.find(n => n.kind === 'location');
+    if (locNode) setNodeState(pipelineState, locNode.id, 'done');
+  }
+}
+
+function paintLocation(loc: ObsLocation) {
+  const acc = loc.capturedFrom === 'gps' ? ` (±${Math.round(loc.accuracyM)}m)` : '';
+  if (gpsStatus) gpsStatus.textContent = `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}${acc}`;
+  if (whereSrc) {
+    whereSrc.textContent = '· ' + (loc.capturedFrom === 'exif' ? ww.from_photo : loc.capturedFrom === 'manual' ? ww.from_map : ww.from_gps);
+  }
+}
+
+// ── When and where from the photos (loaded only when a photo arrives) ─────
+let whenWhereMod: Promise<typeof import('../lib/observe-when-where')> | null = null;
+const whenWhere = () => (whenWhereMod ??= import('../lib/observe-when-where').catch((err) => { whenWhereMod = null; throw err; }));
+const NO_META = { takenAt: null, place: null, datesDiffer: false, placesDiffer: false, askWhere: false };
+
+/** Reads the photos' own date and place; anything unreadable counts as none. */
+function readWhenWhere(files: ReadonlyArray<PipelineFile>) {
+  const run = ++photoMetaRun;
+  photoMeta = null;
+  placeHere = false;
+  manualObservedAt = null;
+  whenInvalid = false;
+  // New photos: the last ones' place and typed date no longer apply (a map pick does).
+  if (location?.capturedFrom !== 'manual') location = null;
+  if (whenWhereMod) void whenWhereMod.then((m) => m.resetWhenWhere()).catch(() => {});
+  const done = (meta: typeof photoMeta) => {
+    if (run !== photoMetaRun) return;
+    photoMeta = meta ?? NO_META;
+    void whenWhere().then((m) => {
+      m.paintWhen(photoMeta?.takenAt ?? null, photoMeta?.takenAt ? 'photo' : 'now');
+      m.paintDiffer(photoMeta);
+    }).catch(() => {});
+    applyLocation();
+  };
+  askedAtSave = false;
+  photoReadFailed = false;
+  if (!files.some((f) => f.kind === 'photo')) { photoMetaPending = null; return done(NO_META); }
+  // A reader that cannot load is not "no date or place": photoMeta stays
+  // null, so Save keeps the observation for the sync to read (observedAtPending).
+  photoMetaPending = whenWhere().then((m) => m.readFilesMeta(files)).then(done, () => {
+    if (run !== photoMetaRun) return;
+    photoReadFailed = true;
+    if (liveFix && !location) paintLocation(liveFix);
+  });
+}
+
+/** Waits up to `ms` for the photos' date and place; true when they were read. */
+async function photosRead(ms = 4000): Promise<boolean> {
+  if (photoMeta) return true;
+  if (!photoMetaPending) return false;
+  await Promise.race([photoMetaPending, new Promise((r) => setTimeout(r, ms))]);
+  return !!photoMeta;
+}
+
+/** The date the observation records: the person's, else the photo's, else when it is saved. */
+const observedAtForSave = () => manualObservedAt ?? photoMeta?.takenAt ?? null;
+
+document.getElementById('obs2-when-change')?.addEventListener('click', () => {
+  const edit = document.getElementById('obs2-when-edit');
+  const btn = document.getElementById('obs2-when-change');
+  if (edit && !edit.classList.contains('hidden')) {
+    // Closing drops an invalid value: the date stays what the line says.
+    edit.classList.add('hidden');
+    btn?.setAttribute('aria-expanded', 'false');
+    whenInvalid = false;
+    document.getElementById('obs2-when-error')?.classList.add('hidden');
+    return;
+  }
+  const iso = observedAtForSave();
+  void whenWhere().then((m) => m.openWhenEditor(iso ? Date.parse(iso) : Date.now())).catch(() => {});
+});
+
+document.getElementById('obs2-observed-at')?.addEventListener('change', () => {
+  void whenWhere().then((m) => {
+    const v = m.readWhenInput();
+    whenInvalid = v === 'invalid';
+    if (v === 'invalid') return;
+    manualObservedAt = v;
+    const iso = observedAtForSave();
+    m.paintWhen(iso, manualObservedAt ? 'manual' : iso ? 'photo' : 'now');
+  }).catch(() => {});
+});
+
+const openMapPicker = () => document.querySelector<HTMLButtonElement>('[data-mappicker-open="obs2-map"]')?.click();
+document.getElementById('obs2-where-map')?.addEventListener('click', openMapPicker);
+document.getElementById('obs2-where-here')?.addEventListener('click', () => {
+  placeHere = true;
+  applyLocation();
+  if (!liveFix) startGPS();
+});
 
 // Map pick from the edit-mode MapPicker (pickerId "obs2-map"). This is the
 // only location path for observers without GPS — the promise in the
@@ -1285,7 +1490,8 @@ window.addEventListener('rastrum:mappicker-save', (ev) => {
     altitudeM: null,
     capturedFrom: 'manual',
   };
-  if (gpsStatus) gpsStatus.textContent = `${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`;
+  paintLocation(location);
+  void whenWhere().then((m) => m.paintAsk(null)).catch(() => {});
   // Sync the picker's initial coords so re-opening the modal centers on
   // the pick instead of the default Mexico view.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
@@ -1301,6 +1507,7 @@ window.addEventListener('rastrum:mappicker-save', (ev) => {
 function showPostForm() {
   // Hide the escape hatch once we get to the post-form.
   pipelineEscape?.classList.add('hidden');
+  void afterSave().catch(() => {});
   // #1122 — additive: expose the progressive-card view model. No DOM
   // change yet (consumers wire in #1123). Never blocks the form.
   redispatchCardVm();
@@ -1371,8 +1578,20 @@ identifyDoneBtn?.addEventListener('click', () => {
 postForm?.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!pipelineState) return;
+  // A date typed out of range is not saved as the previous one: the error stays, the form waits.
+  if (whenInvalid) { document.getElementById('obs2-observed-at')?.focus(); return; }
   if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = isEs ? 'Guardando...' : 'Saving...'; }
   if (errorEl) errorEl.classList.add('hidden');
+  // The photo's own date and place must not lose to a quick tap on a slow connection.
+  const read = await photosRead();
+  if (read && asking() && !askedAtSave) {
+    askedAtSave = true;
+    resetSaveBtn();
+    const ask = document.getElementById('obs2-where-ask');
+    ask?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.getElementById('obs2-where-here')?.focus();
+    return;
+  }
 
   try {
     const observerRef = await resolveObserverRef();
@@ -1411,13 +1630,27 @@ postForm?.addEventListener('submit', async (e) => {
 
     // No GPS fix and no map pick → save as a draft (sync engine skips it
     // until a location is added) instead of syncing a (0,0) null-island
-    // record that ExploreMap filters out. Mirrors QuickObserveSheet.
-    const savedAsDraft = !location;
+    // record that ExploreMap filters out.
+    // Photos not read in time: the position the device had goes in, held as
+    // a draft until the sync has read them (photo-date-later.ts) and knows
+    // whether the photo's own place or the "was it here?" rule applies.
+    const pendingRead = !read && !!photoMetaPending;
+    const saveLoc = location ?? (pendingRead ? liveFix : null);
+    const savedAsDraft = !saveLoc;
+
+    // Far outside the species' known range (#742): ask once, never block.
+    // "Review" keeps the form as it is.
+    const range = await extras()
+      .then((m) => m.checkRangeBeforeSave(identifiedSpecies, saveLoc))
+      .catch(() => 'save');
+    if (range === 'review') return resetSaveBtn();
+    const isRangeExtension = range === 'extension';
+
     const obs = await saveObservationToOutbox({
       observerRef,
       media: mediaInputs,
-      location: location ?? { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' },
-      asDraft: savedAsDraft,
+      location: saveLoc ?? { lat: 0, lng: 0, accuracyM: 0, altitudeM: null, capturedFrom: 'gps' },
+      asDraft: savedAsDraft || pendingRead,
       identification: identifiedSpecies ? {
         scientificName: identifiedSpecies,
         confidence: observerOwned ? 0 : (bestResult?.confidence ?? 0),
@@ -1432,37 +1665,17 @@ postForm?.addEventListener('submit', async (e) => {
       lifeStage: (lifeStageVal || null) as import('../lib/observe').ObservationDraft['lifeStage'],
       vitalStatus: (vitalStatusVal || null) as import('../lib/observe').ObservationDraft['vitalStatus'],
       reviewRequested,
+      isRangeExtension,
+      locationPrecision: readPrecision('obs2-precision'),
+      observedAt: observedAtForSave(),
+      observedAtPending: pendingRead,
     });
+    document.dispatchEvent(new Event('rastrum:obs-saved'));
+    // Funnel count only: no location, species or ids. PostHog exists only
+    // after analytics consent.
+    window.posthog?.capture('observation_saved', { draft: savedAsDraft });
 
-    // Fire sync without blocking success UX. Try immediately; if the
-    // exclusive sync lock is held by a concurrent tab, retry once after
-    // 3 s instead of abandoning silently (ifAvailable:true was causing
-    // the pending pill to appear on every save when gotrue held a lock).
-    void (async () => {
-      try {
-        const { syncOutbox: syncFn } = await import('../lib/sync');
-        const locks = (typeof navigator !== 'undefined'
-          ? (navigator as Navigator & { locks?: LockManager }).locks
-          : undefined);
-        if (locks?.request) {
-          // First attempt: grab immediately if free
-          let ran = false;
-          await locks.request('rastrum-sync-outbox', { ifAvailable: true }, async (lock: Lock | null) => {
-            if (!lock) return; // lock held — fall through to retry
-            ran = true;
-            return syncFn();
-          });
-          if (!ran) {
-            // Lock was busy (e.g. another tab syncing). Wait 3 s then
-            // acquire the lock properly — so two tabs can't double-sync.
-            await new Promise<void>(r => setTimeout(r, 3000));
-            await locks.request('rastrum-sync-outbox', async () => syncFn());
-          }
-        } else {
-          await syncFn();
-        }
-      } catch { /* non-fatal — outbox row is persisted, sync retries on next visit */ }
-    })();
+    void afterSave().then((m) => m.syncSoon()).catch(() => {});
 
     // Update pipeline
     const saveNode = pipelineState.nodes.find(n => n.kind === 'save');
@@ -1480,94 +1693,35 @@ postForm?.addEventListener('submit', async (e) => {
     // Show success — hide form, reveal card, toast
     postForm?.classList.add('hidden');
     successEl?.classList.remove('hidden');
-    const linkEl = document.getElementById('obs2-success-link');
-    const isGuest = observerRef.kind !== 'user';
-    if (linkEl && isGuest) {
-      // Guest rows never sync: no "Syncing…", which would wait forever.
-      const msg = document.createElement('p');
-      msg.className = 'text-zinc-600 dark:text-zinc-300 text-sm';
-      // Without a location it is also a draft: signing in alone won't publish it.
-      msg.textContent = savedAsDraft
-        ? `${tr.observe.draft_saved_offline} ${tr.observe.guest_saved_local}`
-        : tr.observe.guest_saved_local;
-      const cta = document.createElement('a');
-      const next = isEs ? '/es/perfil/observaciones/' : '/en/profile/observations/';
-      cta.href = `${isEs ? '/es/ingresar/' : '/en/sign-in/'}?next=${encodeURIComponent(next)}`;
-      cta.className = 'mt-3 inline-flex min-h-[44px] items-center rounded-xl bg-emerald-700 hover:bg-emerald-800 px-4 text-sm font-semibold text-white';
-      cta.textContent = tr.observe.guest_saved_cta;
-      linkEl.replaceChildren(msg, cta);
-    } else if (linkEl && savedAsDraft) {
-      // Drafts never sync, so the "View observation" link (and its
-      // "Syncing…" gate) would dead-end. Tell the truth instead.
-      const draftMsg = document.createElement('span');
-      draftMsg.className = 'text-zinc-600 dark:text-zinc-400 text-sm';
-      draftMsg.textContent = tr.observe.draft_saved_offline;
-      linkEl.replaceChildren(draftMsg);
-    } else if (linkEl && obs.id) {
-      // The /share/obs/?id= page reads from Supabase, so it 404s
-      // ("Observation not found") until the outbox row reaches the
-      // server. Gate the CTA on the existing sync-row-done event
-      // (the same signal the SyncPill uses) instead of dead-linking.
-      const obsId = obs.id;
-      const href = `/share/obs/?id=${obsId}`;
-      const viewLabel = isEs ? 'Ver observaci\u00f3n' : 'View observation';
-      const syncingLabel = isEs ? 'Sincronizando\u2026' : 'Syncing\u2026';
-
-      const showLink = () => {
-        linkEl.innerHTML = `<a href="${href}" class="text-emerald-700 dark:text-emerald-400 underline text-sm">${viewLabel}</a>`;
-      };
-      const showSyncing = () => {
-        linkEl.innerHTML = `<span class="text-zinc-600 dark:text-zinc-400 text-sm" aria-live="polite">${syncingLabel}</span>`;
-      };
-
-      let resolved = false;
-      const resolveOnce = () => {
-        if (resolved) return;
-        resolved = true;
-        window.removeEventListener(SYNC_EVENTS.rowDone, onRowDone as EventListener);
-        showLink();
-      };
-      const onRowDone = (ev: Event) => {
-        const detail = (ev as CustomEvent<SyncRowDetail>).detail;
-        if (detail?.observation_id === obsId) resolveOnce();
-      };
-
-      showSyncing();
-      window.addEventListener(SYNC_EVENTS.rowDone, onRowDone as EventListener);
-
-      // The row may have synced before this listener was attached (fast
-      // online sync). Check Dexie directly; if already synced, resolve now.
-      void (async () => {
-        try {
-          const { getDB } = await import('../lib/db');
-          const rec = await getDB().observations.get(obsId);
-          if (!rec || rec.sync_status === 'synced') resolveOnce();
-        } catch { /* leave the event listener as the fallback */ }
-      })();
-    }
-    // Toast confirmation
-    const toastEl = document.createElement('div');
-    toastEl.setAttribute('role', 'status');
-    toastEl.setAttribute('aria-live', 'polite');
-    toastEl.className = 'fixed bottom-6 left-1/2 -translate-x-1/2 z-50 rounded-xl bg-emerald-700 text-white px-5 py-3 text-sm shadow-lg max-w-[340px] text-center pointer-events-none transition-opacity duration-300';
-    toastEl.textContent = savedAsDraft
-      ? tr.observe.draft_saved_offline
-      : (isEs ? '¡Observación guardada!' : 'Observation saved!');
-    document.body.appendChild(toastEl);
-    setTimeout(() => { toastEl.style.opacity = '0'; setTimeout(() => toastEl.remove(), 300); }, 3000);
+    void afterSave().then((m) => m.showSaved({ obsId: obs.id, savedAsDraft, isGuest: observerRef.kind !== 'user' })).catch(() => {
+      // The module could not load (offline before it was cached): still confirm.
+      const l = document.getElementById('obs2-success-link');
+      if (l) l.textContent = savedAsDraft ? tr.observe.draft_saved_offline : (isEs ? '¡Observación guardada!' : 'Observation saved!');
+    });
   } catch (err) {
     if (errorEl) {
       // The form keeps everything entered; the sentence says why when it can.
       errorEl.textContent = saveFailedMessage(err);
       errorEl.classList.remove('hidden');
     }
-    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isEs ? 'Guardar observaci\u00f3n' : 'Save observation'; }
+    resetSaveBtn();
   }
 });
 
 // ── New observation ────────────────────────────────────────────────────────
 document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   location = null;
+  liveFix = null;
+  photoMeta = null;
+  photoMetaRun++;
+  photoMetaPending = null;
+  photoReadFailed = false;
+  placeHere = false;
+  manualObservedAt = null;
+  whenInvalid = false;
+  if (whereSrc) whereSrc.textContent = '';
+  if (whenWhereMod) void whenWhereMod.then((m) => m.resetWhenWhere()).catch(() => {});
+  photoPraise();
   // Clear the picker's stale pin from the previous observation.
   window.dispatchEvent(new CustomEvent('rastrum:mappicker-set-initial', {
     detail: { id: 'obs2-map', coords: null },
@@ -1579,6 +1733,12 @@ document.getElementById('obs2-new-btn')?.addEventListener('click', () => {
   observerAffirmed = false;
   observerAffirmedTaxon = null;
   reviewRequested = false;
+  const precisionField = document.getElementById('obs2-precision');
+  if (precisionField) {
+    // Back to the saved default, or Approximate if it was never read.
+    setPrecision('obs2-precision', asPrecision(precisionField.dataset.default));
+    delete precisionField.dataset.touched;
+  }
   const cardV2El = document.getElementById('obs2-card-v2');
   if (cardV2El) { cardV2El.innerHTML = ''; cardV2El.classList.add('hidden'); }
   pipelineState = null;
@@ -1603,6 +1763,7 @@ async function resumePipeline(state: PipelineState) {
   pipelineState = state;
   pipelineSection?.classList.remove('hidden');
   updatePipelineUI();
+  readWhenWhere(state.files);
   startGPS();
 
   if (pipelineCanResume(state.status)) {

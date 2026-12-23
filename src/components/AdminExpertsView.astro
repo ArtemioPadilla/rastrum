@@ -89,6 +89,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     data-label-approved={adminTr.approved}
     data-label-rejected={adminTr.rejected}
     data-label-error={adminTr.error_generic}
+    data-label-load-error={tr.common.load_error}
     data-label-empty={adminTr.empty}
     data-label-not-auth={adminTr.not_authorized}
     data-label-note={adminTr.reviewer_note_label}
@@ -97,9 +98,9 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 </div>
 
 <script>
-  import { withMemberNames } from '../lib/member-name';
   import { getCachedSession, getCachedUser, getSupabase } from '../lib/supabase';
   import { adminClient } from '../lib/admin-client';
+  import { logLoadFailure } from '../lib/load-error';
 
   type AppRow = {
     id: string;
@@ -129,6 +130,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     approved:  i18nEl?.dataset.labelApproved  ?? 'Approved',
     rejected:  i18nEl?.dataset.labelRejected  ?? 'Rejected',
     error:     i18nEl?.dataset.labelError     ?? 'Something went wrong',
+    loadError: i18nEl?.dataset.labelLoadError ?? '',
     empty:     i18nEl?.dataset.labelEmpty     ?? 'No pending applications.',
     notAuth:   i18nEl?.dataset.labelNotAuth   ?? 'Not authorized',
     note:      i18nEl?.dataset.labelNote      ?? 'Reason for rejecting',
@@ -156,7 +158,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
   function rowHtml(row: AppRow, profile: UserLite | undefined): string {
     const name = profile?.display_name || profile?.username || row.user_id.slice(0, 8);
     const submitted = new Date(row.created_at).toLocaleDateString();
-    const taxaHtml = row.taxa.map(t => `<span class="inline-block rounded bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-700 dark:text-zinc-300 mr-1">${escapeHtml(t)}</span>`).join('');
+    const taxaHtml = row.taxa.map(t => `<span class="inline-block rounded-sm bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-zinc-700 dark:text-zinc-300 mr-1">${escapeHtml(t)}</span>`).join('');
     return `
       <tr data-row="${escapeHtml(row.id)}" class="align-top">
         <td class="px-3 py-2 text-zinc-900 dark:text-zinc-100">${escapeHtml(name)}</td>
@@ -174,7 +176,7 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
           <label class="mt-2 block text-left text-xs text-zinc-600 dark:text-zinc-300">
             ${escapeHtml(labels.note)}
             <input type="text" data-note="${escapeHtml(row.id)}" maxlength="500"
-              class="mt-1 block w-48 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs" />
+              class="mt-1 block w-48 rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1 text-xs" />
           </label>
         </td>
       </tr>
@@ -200,10 +202,16 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
       return;
     }
 
-    const { data: roleRows } = await supabase
+    const { data: roleRows, error: roleErr } = await supabase
       .from('user_roles')
       .select('role, revoked_at')
       .eq('user_id', user.id);
+    if (roleErr) {
+      hide('admin-loading');
+      logLoadFailure('admin role check', roleErr);
+      showError(labels.loadError);
+      return;
+    }
     const now = Date.now();
     const isAdmin = (roleRows ?? []).some((r: { role: string; revoked_at: string | null }) =>
       r.role === 'admin' && (!r.revoked_at || new Date(r.revoked_at).getTime() > now)
@@ -222,7 +230,8 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
 
     if (error) {
       hide('admin-loading');
-      showError(error.message);
+      logLoadFailure('expert applications', error);
+      showError(labels.loadError);
       return;
     }
 
@@ -233,13 +242,16 @@ const profilePath = getLocalizedPath(lang, routes.profile[lang] + '/');
     }
 
     const userIds = Array.from(new Set(rows.map(r => r.user_id)));
-    const { data: profiles } = await supabase
-      .from('users')
-      .select('id, username, is_expert, expert_taxa')
-      .in('id', userIds);
+    const { memberProfiles } = await import('../lib/member-profile');
+    // Without the profiles the rows still list, by id.
+    const profiles = await memberProfiles(userIds).catch((err: unknown) => {
+      logLoadFailure('applicant profiles', err);
+      return new Map();
+    });
     const byId = new Map<string, UserLite>();
-    const named = await withMemberNames((profiles ?? []) as UserLite[], (p) => p.id, (p, n) => { p.display_name = n; });
-    named.forEach((p) => byId.set(p.id, p));
+    for (const p of profiles.values()) {
+      byId.set(p.id, { id: p.id, username: p.username, display_name: p.display_name, is_expert: p.is_expert, expert_taxa: p.expert_taxa });
+    }
 
     tbody.innerHTML = rows.map((r: AppRow) => rowHtml(r, byId.get(r.user_id))).join('');
     hide('admin-loading');

@@ -27,16 +27,17 @@ on:
         type: choice
         options:
           - all
+          - account-deletion-drain
           - admin
           - api
           - award-badges
+          - delete-account
           - delete-observation
           - delete-photo
           - email-unsubscribe
           - enrich-environment
           - enrich-taxon
           - export-dwca
-          - export-trail-pdf
           - follow
           - gc-orphan-media
           - generate-wrapped
@@ -56,7 +57,6 @@ on:
           - share-card
           - sponsorships
           - streak-push
-          - stripe-webhook
           - sync-error
           - sync-gbif-regional-baseline
           - tokens
@@ -249,7 +249,7 @@ jobs:
           # anon key, which Edge Functions reject when JWT verification is
           # enabled. These MUST be deployed with --no-verify-jwt.
           # Update this list when adding new cron-triggered functions.
-          CRON_ONLY="recompute-streaks award-badges gc-orphan-media plantnet-monitor recompute-user-stats streak-push retry-unidentified enrich-taxon refresh-taxon-ranges kairos-fire recompute-taxa-cache weekly-digest refresh-conservation-status sync-gbif-regional-baseline weekly-expert-lottery"
+          CRON_ONLY="recompute-streaks award-badges gc-orphan-media plantnet-monitor recompute-user-stats streak-push retry-unidentified enrich-taxon refresh-taxon-ranges kairos-fire recompute-taxa-cache weekly-digest refresh-conservation-status sync-gbif-regional-baseline weekly-expert-lottery account-deletion-drain"
           echo "cron_only=$CRON_ONLY" >> "$GITHUB_OUTPUT"
 
       - name: Deploy
@@ -362,6 +362,59 @@ jobs:
           fi
           echo "All deployed functions are served by the runtime."
 
+      # Functions taken out of service stay deployed until deleted. Each name
+      # in infra/retired-functions.txt that the gateway still serves is
+      # deleted, then must be gone. Gone means the gateway's own 404
+      # (sb-error-code: NOT_FOUND), not a 404 a function answers itself.
+      # Nothing to delete is a clean no-op. Names and status codes only.
+      - name: Remove retired functions
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          base="https://${PROJECT_REF}.supabase.co/functions/v1"
+          hdr="$RUNNER_TEMP/retired-headers"
+          # Prints 404 only for the gateway's NOT_FOUND; 000 when unreachable.
+          status() {
+            local c
+            c=$(curl -s -o /dev/null -D "$hdr" -w "%{http_code}" --max-time 15 "$base/$1") || c=000
+            if [ "$c" = "404" ] && ! grep -qi '^sb-error-code: *NOT_FOUND' "$hdr"; then c=404-from-function; fi
+            printf '%s' "${c:-000}"
+          }
+          names=$( { grep -vE '^\s*(#|$)' infra/retired-functions.txt || true; } | awk '{print $1}')
+          failed=""
+          for fn in $names; do
+            if ! [[ "$fn" =~ ^[a-z][a-z0-9-]*$ ]] || [ -d "supabase/functions/$fn" ]; then
+              echo "::error::retired function $fn is not a valid name or still exists under supabase/functions/"
+              failed="$failed $fn"; continue
+            fi
+            code=$(status "$fn")
+            if [ "$code" = "404" ]; then
+              echo "  gone    $fn -> 404"
+              continue
+            fi
+            if [ "$code" = "000" ]; then
+              echo "::error::could not reach the gateway for $fn"
+              failed="$failed $fn"; continue
+            fi
+            echo "  delete  $fn ($code)"
+            if ! supabase functions delete "$fn" --project-ref "$PROJECT_REF" --yes >/dev/null 2>&1; then
+              echo "::error::delete failed: $fn"
+              failed="$failed $fn"; continue
+            fi
+            for _ in 1 2 3 4 5 6; do
+              code=$(status "$fn")
+              [ "$code" = "404" ] && break
+              sleep 10
+            done
+            if [ "$code" = "404" ]; then
+              echo "  deleted $fn -> 404"
+            else
+              echo "::error::$fn still answers $code after delete"
+              failed="$failed $fn"
+            fi
+          done
+          if [ -n "$failed" ]; then exit 1; fi
+
       - name: Audit CORS on every browser-facing function
         if: ${{ steps.targets.outputs.fns != '' }}
         run: |
@@ -387,5 +440,5 @@ jobs:
           if [ -n "$left" ]; then
             echo "::error title=Undeployed::$(wc -w <<<"$left") of $(wc -w <<<"$FNS") functions: $left"
           else
-            echo "::error title=Undeployed::all $(wc -w <<<"$FNS") functions deployed and served; a later check failed (see the CORS audit)"
+            echo "::error title=Undeployed::all $(wc -w <<<"$FNS") functions deployed and served; a later check failed (see the CORS audit or the retired-function removal)"
           fi

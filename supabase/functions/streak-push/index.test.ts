@@ -21,6 +21,7 @@ async function vapidKeys(): Promise<{ pub: string; priv: string }> {
 // 01:55 UTC (the cron) = 19:55 the day before in Mexico City.
 const NOW = new Date('2026-12-21T01:55:00Z');
 const YESTERDAY_MX = '2026-12-19';
+const TODAY_MX = '2026-12-20';
 
 interface World {
   tz?: string;
@@ -30,6 +31,8 @@ interface World {
   rpc?: boolean | 'error';
   failUsers?: boolean;
   failStreaks?: boolean;
+  /** The member's today as members_day answers it; 'error' fails the call. */
+  today?: string | 'error';
 }
 
 async function run(w: World, now = NOW, body = '{}') {
@@ -52,6 +55,11 @@ async function run(w: World, now = NOW, body = '{}') {
       rpcCalls.push(await req.json());
       if (w.rpc === 'error') return new Response(JSON.stringify({ code: 'PGRST202', message: 'not found' }), { status: 404, headers: { 'content-type': 'application/json' } });
       return ok(w.rpc ?? true);
+    }
+    if (table === 'rpc/members_day') {
+      const body = await req.json() as { p_user_ids: string[] };
+      if (w.today === 'error') return new Response(JSON.stringify({ message: 'x' }), { status: 500, headers: { 'content-type': 'application/json' } });
+      return ok(body.p_user_ids.map((id) => ({ user_id: id, day: w.today ?? TODAY_MX })));
     }
     if (table === 'push_subscriptions') return ok([{ id: 'p1', user_id: 'u1', endpoint: 'https://push.test/u1', p256dh: 'k', auth: 'a', tz: w.tz ?? 'America/Mexico_City' }]);
     if (table === 'users') {
@@ -114,7 +122,7 @@ Deno.test('streak-push hourly mode: each timezone is reminded at 19:xx local, on
   assertEquals((await run({ rpc: true }, NOW, HOURLY)).sent, ['https://push.test/u1']);
   // São Paulo (UTC-3) is reminded at 22:55 UTC = 19:55 local, outside the
   // default quiet hours (the fixed 01:55 UTC run is 22:55 there).
-  const sp = await run({ rpc: true, tz: 'America/Sao_Paulo', last: '2026-12-19' }, new Date('2026-12-20T22:55:00Z'), HOURLY);
+  const sp = await run({ rpc: true, tz: 'America/Sao_Paulo', last: '2026-12-19', today: '2026-12-20' }, new Date('2026-12-20T22:55:00Z'), HOURLY);
   assertEquals(sp.sent, ['https://push.test/u1']);
 });
 
@@ -127,6 +135,29 @@ Deno.test('streak-push without the hourly body keeps the once-a-day run for ever
 Deno.test('streak-push: quiet hours hold the push', async () => {
   const r = await run({ rpc: true, prefs: { quiet_hours: { start: 19, end: 21 } } });
   assertEquals([r.sent, r.body.quiet_hours], [[], 1]);
+});
+
+Deno.test("streak-push: yesterday is the member's, as the streak counts it, not the device's", async () => {
+  // Observed at 19:00 on the 20th in Mexico (01:00 UTC on the 21st): the
+  // streak's last day is the 20th, today for them, so no reminder.
+  assertEquals((await run({ rpc: true, last: TODAY_MX })).sent, []);
+  // Last day the 19th, their today the 20th: one day from breaking.
+  assertEquals((await run({ rpc: true, last: YESTERDAY_MX })).sent, ['https://push.test/u1']);
+  // Two days ago: already broken (or on its grace day), not "about to break".
+  assertEquals((await run({ rpc: true, last: '2026-12-18' })).sent, []);
+});
+
+Deno.test('streak-push hourly mode asks for the day only of members due a reminder in this run', async () => {
+  // 22:55 in Mexico City: nobody is at 19:xx, so the days are not read at all
+  // (a failing read would otherwise fail the run).
+  const late = await run({ rpc: true, today: 'error' }, new Date('2026-12-21T04:55:00Z'), HOURLY);
+  assertEquals([late.status, late.sent], [200, []]);
+});
+
+Deno.test("streak-push: the members' days failing to read is a 500 and a function_errors row", async () => {
+  const r = await run({ rpc: true, today: 'error' });
+  assertEquals([r.status, r.sent], [500, []]);
+  assertEquals(r.errors.map((e) => e.code), ['member_day_read_failed']);
 });
 
 // A run that cannot do its job must not answer 200: the ops heartbeat only

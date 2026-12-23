@@ -4,7 +4,8 @@
 // Cache strategy:
 //   - HTML pages: network-first (so users always get the latest JS hashes
 //     when they're online; falls back to cached HTML when offline, or when
-//     the network takes longer than NAV_TIMEOUT_MS and there is a copy).
+//     the network takes longer than NAV_TIMEOUT_MS and there is a copy;
+//     with no copy, the offline page for that language, as a 503).
 //   - Astro-hashed JS/CSS/assets (paths under /_astro/ or with a hash in
 //     the filename): cache-first (these are immutable per their URL), in
 //     a cache that survives updates.
@@ -199,6 +200,33 @@ async function cachedPage(url) {
     || (url.pathname.endsWith('/') ? undefined : await cache.match(pageKey(url) + '/'));
 }
 
+// The language for an address: its prefix (/share/obs/en/ is English);
+// with none (/share/obs/, /), the request's Accept-Language when the browser
+// passes it to the worker, else the browser's own language. As elsewhere on
+// the site, Spanish unless that says English (a saved choice lives in the
+// page's storage, which the worker cannot read).
+function requestLang(req, url) {
+  if (url.pathname.startsWith('/es/')) return 'es';
+  if (url.pathname.startsWith('/en/') || url.pathname.startsWith('/share/obs/en/')) return 'en';
+  const accept = req.headers.get('accept-language') || (self.navigator && self.navigator.language) || '';
+  return /^en\b/i.test(accept) ? 'en' : 'es';
+}
+
+// Offline, a page with no copy here gets this one (precached, noindex),
+// under the address the person asked for: it says the page needs a
+// connection, what works now, and reloads when the connection returns.
+const OFFLINE_PAGES = { en: '/en/offline/', es: '/es/sin-conexion/' };
+
+async function offlinePage(req, url) {
+  const res = await caches.match(OFFLINE_PAGES[requestLang(req, url)]);
+  if (!res) return undefined;
+  return new Response(await res.blob(), {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: { 'Content-Type': res.headers.get('Content-Type') || 'text/html; charset=utf-8' },
+  });
+}
+
 function handleNavigation(event, url) {
   const network = fetch(event.request);
   event.waitUntil(network.then((res) => {
@@ -215,9 +243,11 @@ function handleNavigation(event, url) {
     try {
       return await network;
     } catch (err) {
-      const home = url.pathname.startsWith('/es/') ? '/es/' : url.pathname.startsWith('/en/') ? '/en/' : '/';
-      const fallback = await caches.match(home);
+      const fallback = await offlinePage(event.request, url);
       if (fallback) return fallback;
+      // No offline page here (a cache from before it existed): the home page.
+      const home = await caches.match(requestLang(event.request, url) === 'es' ? '/es/' : '/en/');
+      if (home) return home;
       throw err;
     }
   })());
@@ -313,9 +343,48 @@ async function servePmtilesRange(req, url) {
 }
 
 // ── Web Share Target ──
-// When the OS share sheet POSTs to /share-target, stash the file in Cache
-// Storage and redirect to the /share-target page (GET) where the client
-// retrieves it and hands it off to the observation form.
+// When the OS share sheet POSTs to /share-target, keep every shared file in
+// Cache Storage and send the person to Observe, which takes the files in and
+// clears the stash once they are in its form (src/lib/observe-handoff.ts reads
+// this layout: SHARE_STASH + '/meta', then SHARE_STASH + '/<i>'). Observe is
+// precached, so this works offline too.
+const SHARE_STASH = SHARE_TARGET_PATH + '-stash';
+
+async function stashSharedFiles(req) {
+  const formData = await req.formData();
+  const files = ['image', 'video', 'audio']
+    .flatMap((k) => formData.getAll(k))
+    .filter((f) => f instanceof File && f.size > 0);
+  // Observe takes up to 50 at a time (MAX_FILES in observe-handoff.ts) and
+  // says how many more were shared.
+  const kept = files.slice(0, 50);
+  // Nothing to keep (a link or text only): a share still waiting stays.
+  if (!kept.length) return;
+  const cache = await caches.open(SHARE_TARGET_CACHE);
+  for (const r of await cache.keys()) await cache.delete(r);
+  try {
+    for (let i = 0; i < kept.length; i++) {
+      await cache.put(`${SHARE_STASH}/${i}`, new Response(kept[i], {
+        headers: {
+          'Content-Type': kept[i].type || 'application/octet-stream',
+          'X-Rastrum-File-Name': encodeURIComponent(kept[i].name || `shared-${i + 1}`),
+        },
+      }));
+    }
+    await cache.put(`${SHARE_STASH}/meta`, new Response(JSON.stringify({
+      v: 1,
+      at: Date.now(),
+      n: kept.length,
+      more: files.length - kept.length,
+      title: String(formData.get('title') ?? ''),
+      text: String(formData.get('text') ?? ''),
+    }), { headers: { 'Content-Type': 'application/json' } }));
+  } catch (err) {
+    // Storage full or the share cut off: leave no half share behind.
+    for (const r of await cache.keys()) await cache.delete(r);
+    throw err;
+  }
+}
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
@@ -325,26 +394,12 @@ self.addEventListener('fetch', (event) => {
   if (req.method === 'POST' && url.pathname === SHARE_TARGET_PATH) {
     event.respondWith((async () => {
       try {
-        const formData = await req.formData();
-        const file = formData.get('audio') || formData.get('image') || formData.get('video');
-        const sharedTitle = String(formData.get('title') ?? '');
-        const sharedText  = String(formData.get('text')  ?? '');
-        const sharedUrl   = String(formData.get('url')   ?? '');
-        if (file instanceof File && file.size > 0) {
-          const meta = JSON.stringify({ filename: file.name, title: sharedTitle, text: sharedText, url: sharedUrl });
-          const stashRes = new Response(file, {
-            headers: {
-              'Content-Type': file.type || 'application/octet-stream',
-              'X-Rastrum-Share-Meta': meta,
-            },
-          });
-          const shareCache = await caches.open(SHARE_TARGET_CACHE);
-          await shareCache.put(SHARE_TARGET_PATH + '-stash', stashRes);
-        }
+        await stashSharedFiles(req);
       } catch (swErr) {
         console.warn('[rastrum-sw] share-target stash error:', swErr);
       }
-      return Response.redirect(SHARE_TARGET_PATH, 303);
+      const es = requestLang(req, url) === 'es';
+      return Response.redirect(new URL(es ? '/es/observar/' : '/en/observe/', self.location.href).href, 303);
     })());
     return;
   }
@@ -379,7 +434,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== location.origin) return;
 
   // HTML navigations: network-first — always pull the latest so new JS
-  // hashes land. Falls back to the cached page (or the home page) offline.
+  // hashes land. Falls back to the cached page (or the offline page) offline.
   if (isHtmlNavigation(req, url)) {
     handleNavigation(event, url);
     return;

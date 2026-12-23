@@ -101,10 +101,11 @@ test('submit with no GPS and no picked location saves a draft, never a synced (0
   expect(rows[0].sync_status).toBe('draft');
   expect(rows[0].data.syncStatus).toBe('draft');
 
-  // The observer is told it's a draft, not a lie about a saved observation.
-  await expect(page.locator('#obs2-success-link')).toContainText(/draft/i);
+  // The observer is told it has no place yet, and where to add one.
+  await expect(page.locator('#obs2-success-link')).toContainText('without a place');
+  await expect(page.locator('#obs2-success-link [data-add-place]')).toHaveAttribute('href', /\/en\/profile\/observations\/local\/\?id=.+&place=1$/);
   // Signed out, a location alone won't publish it either.
-  await expect(page.locator('#obs2-success-link a')).toHaveAttribute('href', /\/en\/sign-in\//);
+  await expect(page.locator('#obs2-success-link a[href*="/en/sign-in/"]')).toBeVisible();
 });
 
 test('picked location is what lands in the outbox record (asDraft false)', async ({ page }) => {

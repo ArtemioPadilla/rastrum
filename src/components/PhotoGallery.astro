@@ -61,7 +61,7 @@ const hasMany = photos.length > 1;
     data-photo-hero
     aria-label={hasPhotos ? labels.photoNofM.replace('%{n}', '1').replace('%{total}', String(photos.length)) : labels.open}
     class:list={[
-      'block w-full aspect-[16/10] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900',
+      'block w-full aspect-16/10 overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900',
       !hasPhotos && 'hidden',
     ]}
   >
@@ -76,7 +76,7 @@ const hasMany = photos.length > 1;
   </button>
 
   {/* #1221: sensitive hero photo — placeholder with Show image + (i), sized like the hero. */}
-  <div data-photo-hero-blur class="hidden w-full aspect-[16/10] rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800"></div>
+  <div data-photo-hero-blur class="hidden w-full aspect-16/10 rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800"></div>
 
   <div
     data-photo-thumbs
@@ -136,7 +136,7 @@ const hasMany = photos.length > 1;
       alt=""
       class="max-w-[95vw] max-h-[90vh] object-contain"
     />
-    <div data-photo-lightbox-blur class="hidden w-[min(90vw,40rem)] aspect-[4/3] rounded-lg overflow-hidden"></div>
+    <div data-photo-lightbox-blur class="hidden w-[min(90vw,40rem)] aspect-4/3 rounded-lg overflow-hidden"></div>
     <button
       type="button"
       data-photo-lightbox-next
@@ -146,7 +146,7 @@ const hasMany = photos.length > 1;
       <svg class="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
     </button>
     <div class="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2">
-      <span data-photo-lightbox-counter class="rounded bg-white/10 text-white px-2 py-1 text-xs"></span>
+      <span data-photo-lightbox-counter class="rounded-sm bg-white/10 text-white px-2 py-1 text-xs"></span>
       <button
         type="button"
         data-photo-lightbox-share

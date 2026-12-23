@@ -1,9 +1,9 @@
 {
-  "$comment": "Thresholds that only move one way; checked by scripts/ratchet.mjs in CI. A number worse than its value fails. A number better than its value by more than the margin also fails in a pull request (a push or scheduled run only reports it), and the message gives the new value to write here: keep the gain in the same PR. Bundle values are brotli kB (1 kB = 1000 bytes) and are also the size-limit budgets (.size-limit.cjs reads them). See docs/qa-policy.md.",
+  "$comment": "Thresholds that only move one way; checked by scripts/ratchet.mjs in CI. A number worse than its value fails. A number better than its value by more than the margin also fails in a pull request (a push or scheduled run only reports it), and the message gives the new value to write here: keep the gain in the same PR. Bundle values are brotli kB (1 kB = 1000 bytes) and are also the size-limit budgets (.size-limit.cjs reads them), plus `noise`: the few bytes a chunk moves when only the hashed names of its imports change. See docs/qa-policy.md.",
   "ratchets": {
     "coverage-lines": {
       "better": "higher",
-      "value": 56,
+      "value": 60,
       "margin": 2,
       "step": 1,
       "slack": 1,
@@ -16,6 +16,7 @@
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,
+      "noise": 0.05,
       "unit": "kB",
       "size_limit_name": "home (en)",
       "route": "en/index.html"
@@ -26,6 +27,7 @@
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,
+      "noise": 0.05,
       "unit": "kB",
       "size_limit_name": "observe (en)",
       "route": "en/observe/index.html"
@@ -36,6 +38,7 @@
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,
+      "noise": 0.05,
       "unit": "kB",
       "size_limit_name": "console (en)",
       "route": "en/console/index.html"
@@ -46,6 +49,7 @@
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,
+      "noise": 0.05,
       "unit": "kB",
       "size_limit_name": "species (en)",
       "route": "en/explore/species/index.html"
@@ -56,6 +60,7 @@
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,
+      "noise": 0.05,
       "unit": "kB",
       "size_limit_name": "chat (en)",
       "route": "en/chat/index.html"

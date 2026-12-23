@@ -12,8 +12,8 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-5xl space-y-4">
-  <div id="exp-val-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+<section class="max-w-5xl space-y-4" data-label-open-in-queue={tr.console.ev_open_in_queue}>
+  <div id="exp-val-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -24,13 +24,13 @@ const tr = t(lang);
     <div class="flex items-center gap-3">
       <button
         id="exp-val-filter-my"
-        class="rounded px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white"
+        class="rounded-sm px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white"
       >
         {tr.console.exp_val_filter_my_taxa}
       </button>
       <button
         id="exp-val-filter-all"
-        class="rounded px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
+        class="rounded-sm px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300"
       >
         {tr.console.exp_val_filter_all_taxa}
       </button>
@@ -72,12 +72,15 @@ const tr = t(lang);
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { getUserRoles } from '../lib/user-roles';
   import { readFilterState, writeFilterState } from '../lib/console-filter-state';
   import { runWithRetry } from '../lib/console-load';
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+
+  const labelOpenInQueue = document.querySelector<HTMLElement>('section[data-label-open-in-queue]')?.dataset.labelOpenInQueue ?? '';
 
   function escHtml(s: string): string {
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -123,7 +126,7 @@ const tr = t(lang);
     show('exp-val-loading');
     // Without the expert's taxa or the kingdoms, "my taxa only" would show
     // the wrong rows; it fails instead.
-    const { data: userData, error: userError } = await supabase.from('users').select('expert_taxa').eq('id', userId).single();
+    const { data: userData, error: userError } = await memberProfileResult(userId);
     if (userError) { hide('exp-val-loading'); throw userError; }
     expertTaxa = userData?.expert_taxa ?? [];
 
@@ -199,7 +202,7 @@ const tr = t(lang);
         <td class="py-2 pr-3 text-zinc-600 dark:text-zinc-300">${suggestions}</td>
         <td class="py-2 pr-3 text-zinc-600 dark:text-zinc-300">${voters}</td>
         <td class="py-2 pr-3 text-zinc-600 dark:text-zinc-300 font-mono text-xs">${r.observer_id ? r.observer_id.slice(0, 8) + '…' : '—'}</td>
-        <td class="py-2"><a href="${obsUrl}" class="text-xs text-emerald-700 dark:text-emerald-400 underline whitespace-nowrap">Open in queue →</a></td>
+        <td class="py-2"><a href="${obsUrl}" class="text-xs text-emerald-700 dark:text-emerald-400 underline whitespace-nowrap">${escHtml(labelOpenInQueue)}</a></td>
       </tr>`;
     }).join('');
   }
@@ -210,16 +213,16 @@ const tr = t(lang);
 
     myBtn.addEventListener('click', () => {
       myTaxaOnly = true;
-      myBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white';
-      allBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
+      myBtn.className = 'rounded-sm px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white';
+      allBtn.className = 'rounded-sm px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
       writeFilterState({ scope: 'my' });
       renderTable();
     });
 
     allBtn.addEventListener('click', () => {
       myTaxaOnly = false;
-      allBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white';
-      myBtn.className = 'rounded px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
+      allBtn.className = 'rounded-sm px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white';
+      myBtn.className = 'rounded-sm px-3 py-1.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300';
       writeFilterState({ scope: 'all' });
       renderTable();
     });

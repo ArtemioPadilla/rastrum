@@ -8,7 +8,12 @@ export interface UserBan {
   created_at: string;
 }
 
-export async function getActiveBanForUser(userId: string): Promise<UserBan | null> {
+/**
+ * The member's active ban, or null. A failed read is null (the server still
+ * enforces any ban on writes) unless `throwOnError`: the appeal page must
+ * not say "no suspension" when it could not read one.
+ */
+export async function getActiveBanForUser(userId: string, opts: { throwOnError?: boolean } = {}): Promise<UserBan | null> {
   const supabase = getSupabase();
   const { data, error } = await supabase
     .from('user_bans')
@@ -19,7 +24,10 @@ export async function getActiveBanForUser(userId: string): Promise<UserBan | nul
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
-  // Not known to be banned: the server still enforces any ban on writes.
-  if (error) { logLoadFailure('ban status', error); return null; }
+  if (error) {
+    logLoadFailure('ban status', error);
+    if (opts.throwOnError) throw error;
+    return null;
+  }
   return (data as UserBan | null);
 }

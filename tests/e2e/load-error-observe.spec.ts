@@ -58,10 +58,15 @@ test('local observation: unreadable device storage is a load error, not "not fou
 test('local observation: a stored sync error is said plainly', async ({ page }) => {
   const ID = '00000000-0000-4000-8000-000000000002';
   await page.goto('/en/profile/observations/local/');
+  // The app creates the database (Dexie, with its stores). Opening it here
+  // first would create an empty one, whose missing store threw inside
+  // onsuccess and left this setup hanging: wait for the app's database.
+  await page.waitForFunction(async () => (await indexedDB.databases()).some((d) => d.name === 'rastrum-v1'));
   await page.evaluate((id) => new Promise<void>((resolve, reject) => {
     const open = indexedDB.open('rastrum-v1');
     open.onsuccess = () => {
-      const tx = open.result.transaction('observations', 'readwrite');
+      let tx: IDBTransaction;
+      try { tx = open.result.transaction('observations', 'readwrite'); } catch (e) { open.result.close(); reject(e); return; }
       tx.objectStore('observations').put({
         id, observer_kind: 'user', sync_status: 'error', sync_attempts: 2,
         sync_error: 'permission denied for relation secret_table',
@@ -76,4 +81,16 @@ test('local observation: a stored sync error is said plainly', async ({ page }) 
   await page.goto(`/en/profile/observations/local/?id=${ID}`);
   await expect(page.locator('#local-obs-error')).toContainText("hasn't uploaded yet");
   await expect(page.locator('body')).not.toContainText('secret_table');
+});
+
+// The save's success message comes from a module loaded on demand. If it
+// cannot be fetched (offline before it was cached), the save still says so.
+test('a save confirms itself even when its success module cannot load', async ({ page }) => {
+  await page.route(/observe-after-save[^/]*\.js/, (route) => route.abort());
+  await page.goto('/en/observe/', { waitUntil: 'domcontentloaded' });
+  await dropAudioFile(page);
+  await page.locator('#obs2-audio-skip-continue').click({ timeout: 15_000 });
+  await page.locator('#obs2-save-btn').click();
+  await expect(page.locator('#obs2-success')).toBeVisible();
+  await expect(page.locator('#obs2-success-link')).toContainText(/without a place|Observation saved/);
 });

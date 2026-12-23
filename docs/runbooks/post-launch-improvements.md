@@ -96,9 +96,8 @@ These don't fit v1.0.x but are tracked here so they don't get lost.
 - [ ] **#16 Resend SMTP runbook.** Switch from Supabase built-in SMTP
       (3 emails/hour cap) to Resend (3k/mo free). Document config +
       DNS + Supabase dashboard steps.
-- [ ] **#17 Stripe Pro tier skeleton.** Webhook handler + `users.tier`
-      flip on `checkout.session.completed`. Schema already has the
-      column. Wiring only.
+- [x] **#17 Stripe Pro tier skeleton.** Retired in 2026-12: payments
+      are not offered, and the unused webhook scaffold was removed (#1499).
 
 ---
 
@@ -179,6 +178,6 @@ the family-launch debugging + Module 22 implementation cycle.
 | | Firefox-aware install hint (Android menu vs. desktop fallback) | `c63035d` |
 
 The "remaining items" from the original 17 (#2 sync-failure telemetry,
-#9 self-healing error rows, #16 Resend SMTP, #17 Stripe Pro tier) are
-all still scaffolded but intentionally not turned on — they ship when
-the corresponding business need arrives.
+#9 self-healing error rows, #16 Resend SMTP) are all still scaffolded
+but intentionally not turned on — they ship when the corresponding
+business need arrives. #17 (Stripe Pro tier) was retired in 2026-12.

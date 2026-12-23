@@ -12,10 +12,17 @@ const tr = t(lang);
   data-label-recompute-confirm={tr.console.taxa_recompute_confirm}
   data-label-recompute-btn={tr.console.taxa_recompute_btn}
   data-label-cancel={tr.console.cancel}
+  data-label-protected={tr.console.taxa_protected}
+  data-label-endemic-mx={tr.console.taxa_endemic_mx}
+  data-label-cites-appendix={tr.console.taxa_cites_appendix}
+  data-label-recompute-success={tr.console.taxa_recompute_success}
+  data-label-flag-success={tr.console.taxa_flag_success}
+  data-label-reason-min={tr.console.text_reason_min_chars}
+  data-label-action-error={tr.common.action_error}
 >
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.taxa_intro}</p>
 
-  <div id="taxa-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="taxa-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -27,9 +34,9 @@ const tr = t(lang);
           id="taxa-search"
           type="search"
           placeholder={tr.console.taxa_search_placeholder}
-          class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
+          class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm"
         />
-        <select id="taxa-filter-kingdom" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
+        <select id="taxa-filter-kingdom" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-xs">
           <option value="">{tr.console.taxa_all_kingdoms}</option>
           <option value="Plantae">Plantae</option>
           <option value="Animalia">Animalia</option>
@@ -80,14 +87,14 @@ const tr = t(lang);
         <button
           id="taxa-btn-flag"
           title={tr.console.taxa_flag_coming}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
         >
           {tr.console.taxa_flag_btn}
         </button>
         <button
           id="taxa-btn-recompute"
           title={tr.console.taxa_recompute_coming}
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 hover:border-zinc-500 text-sm text-zinc-700 dark:text-zinc-300 transition-colors"
         >
           {tr.console.taxa_recompute_btn}
         </button>
@@ -101,29 +108,29 @@ const tr = t(lang);
         <h4 class="text-sm font-semibold text-zinc-800 dark:text-zinc-200">{tr.console.taxa_flag_slide_heading}</h4>
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.taxa_flag_flag_label}</label>
-          <select id="taxa-flag-type" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+          <select id="taxa-flag-type" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
             <option value="nom059_status">NOM-059 (E/P/A/Pr)</option>
-            <option value="cites_appendix">CITES Appendix (I/II/III)</option>
-            <option value="iucn_category">IUCN Category (EX/EW/CR/EN/VU/NT/LC/DD/NE)</option>
+            <option value="cites_appendix">{tr.console.taxa_flag_cites}</option>
+            <option value="iucn_category">{tr.console.taxa_flag_iucn}</option>
           </select>
         </div>
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.taxa_flag_value_label}</label>
           <input id="taxa-flag-value" type="text" placeholder=""
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm" />
         </div>
         <div>
           <label class="block text-xs text-zinc-600 dark:text-zinc-300 mb-1">{tr.console.taxa_flag_reason_label}</label>
           <textarea id="taxa-flag-reason" rows="2" placeholder={tr.console.taxa_flag_reason_placeholder}
-            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
+            class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm resize-none"></textarea>
         </div>
         <div class="flex gap-2">
           <button id="taxa-flag-submit"
-            class="inline-flex items-center px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-800 text-white text-sm transition-colors">
+            class="inline-flex items-center px-3 py-1.5 rounded-sm bg-zinc-700 hover:bg-zinc-800 text-white text-sm transition-colors">
             {tr.console.taxa_flag_submit}
           </button>
           <button id="taxa-flag-cancel"
-            class="inline-flex items-center px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400">
+            class="inline-flex items-center px-3 py-1.5 rounded-sm border border-zinc-300 dark:border-zinc-700 text-sm text-zinc-600 dark:text-zinc-400">
             {tr.console.cancel}
           </button>
         </div>
@@ -175,6 +182,8 @@ const tr = t(lang);
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+  const taxaLabels = document.querySelector<HTMLElement>('section[data-label-protected]')?.dataset ?? {};
+
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
   }
@@ -246,10 +255,10 @@ const tr = t(lang);
       const isSelected = tx.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const rarity = rarityMap.get(tx.id);
       const bucketBadge = rarity
-        ? `<span class="text-[10px] rounded px-1.5 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">B${rarity.bucket}</span>`
+        ? `<span class="text-[10px] rounded-sm px-1.5 py-0.5 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">B${rarity.bucket}</span>`
         : '';
       const conservation = tx.nom059_status || tx.cites_appendix
-        ? `<span class="text-[10px] rounded px-1.5 py-0.5 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300">protected</span>`
+        ? `<span class="text-[10px] rounded-sm px-1.5 py-0.5 bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300">${escHtml(taxaLabels.labelProtected ?? '')}</span>`
         : '';
       return `<li data-taxa-id="${escHtml(tx.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="font-medium text-sm italic text-zinc-900 dark:text-zinc-100 truncate">${escHtml(tx.scientific_name)}</div>
@@ -274,7 +283,7 @@ const tr = t(lang);
     document.getElementById('taxa-detail-kingdom')!.textContent = tx.kingdom ?? '—';
     document.getElementById('taxa-detail-rank')!.textContent = tx.taxon_rank;
     document.getElementById('taxa-detail-nom059')!.textContent = tx.nom059_status ?? '—';
-    document.getElementById('taxa-detail-cites')!.textContent = tx.cites_appendix ? `Appendix ${tx.cites_appendix}` : '—';
+    document.getElementById('taxa-detail-cites')!.textContent = tx.cites_appendix ? (taxaLabels.labelCitesAppendix ?? '').replace('{n}', tx.cites_appendix) : '—';
     document.getElementById('taxa-detail-iucn')!.textContent = tx.iucn_category ?? '—';
     document.getElementById('taxa-detail-obscure')!.textContent = tx.obscure_level;
 
@@ -285,7 +294,7 @@ const tr = t(lang);
 
     const chips = document.getElementById('taxa-detail-chips')!;
     const parts: string[] = [];
-    if (tx.is_endemic_mexico) parts.push('<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300">endemic MX</span>');
+    if (tx.is_endemic_mexico) parts.push(`<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300">${escHtml(taxaLabels.labelEndemicMx ?? '')}</span>`);
     if (tx.nom059_status) parts.push(`<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300">NOM-059 ${escHtml(tx.nom059_status)}</span>`);
     if (tx.cites_appendix) parts.push(`<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-orange-100 dark:bg-orange-900/40 text-orange-800 dark:text-orange-300">CITES App.${escHtml(tx.cites_appendix)}</span>`);
     chips.innerHTML = parts.join('');
@@ -337,9 +346,10 @@ const tr = t(lang);
       btn.disabled = true;
       try {
         await adminClient.taxon.recomputeRarity('Admin triggered rarity recompute via console', sessionToken);
-        showActionMsg('Rarity recompute triggered successfully.', false);
+        showActionMsg(taxaLabels.labelRecomputeSuccess ?? '', false);
       } catch (err) {
-        showActionMsg('Failed to recompute rarity: ' + (err as Error).message, true);
+        logLoadFailure('console rarity recompute', err);
+        showActionMsg(taxaLabels.labelActionError ?? '', true);
       } finally {
         btn.disabled = false;
       }
@@ -365,7 +375,7 @@ const tr = t(lang);
       const value = (document.getElementById('taxa-flag-value') as HTMLInputElement).value.trim() || null;
       const reason = (document.getElementById('taxa-flag-reason') as HTMLTextAreaElement).value.trim();
       if (reason.length < 5) {
-        showActionMsg('Please enter a reason (min 5 chars).', true);
+        showActionMsg(taxaLabels.labelReasonMin ?? '', true);
         return;
       }
       const btn = document.getElementById('taxa-flag-submit') as HTMLButtonElement;
@@ -376,7 +386,7 @@ const tr = t(lang);
           reason,
           sessionToken,
         );
-        showActionMsg('Conservation flag updated.', false);
+        showActionMsg(taxaLabels.labelFlagSuccess ?? '', false);
         hide('taxa-flag-form');
         // Refresh the taxon in the local list
         const tx = allTaxa.find(x => x.id === selectedId);
@@ -385,7 +395,8 @@ const tr = t(lang);
           selectTaxon(selectedId);
         }
       } catch (err) {
-        showActionMsg('Failed to update flag: ' + (err as Error).message, true);
+        logLoadFailure('console conservation flag', err);
+        showActionMsg(taxaLabels.labelActionError ?? '', true);
       } finally {
         btn.disabled = false;
       }

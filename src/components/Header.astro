@@ -1,6 +1,7 @@
 ---
 import { t, getLocalizedPath, getAlternateLocale, getAlternateUrl, routes, type Locale } from '../i18n/utils';
 import { isActiveSection } from '../lib/chrome-helpers';
+import { isDocListed, isHidden } from '../lib/hidden-features';
 import BellIcon from './BellIcon.astro';
 import MegaMenu from './MegaMenu.astro';
 import RastrumLogo from './RastrumLogo.astro';
@@ -36,8 +37,8 @@ const railClass = (active: boolean, accent: 'emerald' | 'teal' | 'sky' | 'stone'
 
 // Safelist note: the dynamic section-accent class strings (`text-teal-700`,
 // `after:bg-sky-500`, etc.) must be kept reachable for Tailwind. The
-// safelist is wired in `tailwind.config.mjs`; if a build emits unstyled
-// rails, check that file.
+// safelist is the `@source inline` lines in `src/styles/tailwind.css`; if a build emits unstyled
+// rails, check those lines.
 
 const explorePath       = getLocalizedPath(lang, routes.explore[locale] + '/');
 const inboxPath         = getLocalizedPath(lang, routes.inbox[locale] + '/');
@@ -61,7 +62,6 @@ const communityObserversCountryHref = `${communityObserversBase}?country=`;
 const communityMapHref = getLocalizedPath(lang, routes.communityMap[locale] + '/');
 const communityLeaderboardHref = getLocalizedPath(lang, routes.leaderboard[locale] + '/');
 
-const communityDonatePath = getLocalizedPath(lang, routes.communityDonate[locale] + '/');
 
 const validateLabel =
   ((tr as unknown as { validation?: { nav_validate_label?: string } }).validation?.nav_validate_label) ?? 'Validate';
@@ -132,7 +132,7 @@ const docColumns = [
       { key: 'funding',       label: tr.nav.docs_groups.community_items.funding },
       { key: 'contribute',    label: tr.nav.docs_groups.community_items.contribute },
       { key: 'sponsorships',  label: tr.nav.docs_groups.community_items.sponsorships },
-    ],
+    ].filter((item) => isDocListed(item.key)),
   },
 ];
 ---
@@ -157,7 +157,7 @@ const docColumns = [
       <a href={getLocalizedPath(lang, routes.observe[locale] + '/')}
          data-tour="observe-nav"
          class:list={[
-           'relative pb-1 transition-colors after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded after:transition-transform after:origin-left',
+           'relative pb-1 transition-colors after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded-sm after:transition-transform after:origin-left',
            railClass(obsActive, 'emerald'),
          ]}>
         {tr.nav.observe}
@@ -177,7 +177,7 @@ const docColumns = [
 
       <a href={getLocalizedPath(lang, routes.chat[locale] + '/')}
          class:list={[
-           'relative pb-1 transition-colors after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded after:transition-transform after:origin-left',
+           'relative pb-1 transition-colors after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded-sm after:transition-transform after:origin-left',
            railClass(chatActive, 'sky'),
          ]}>
         {tr.nav.chat}
@@ -188,7 +188,7 @@ const docColumns = [
     <nav class="hidden lg:flex items-center gap-5 text-sm ml-auto">
       <a href={getLocalizedPath(lang, routes.about[locale] + '/')}
          class:list={[
-           'relative pb-1 transition-colors after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded after:transition-transform after:origin-left',
+           'relative pb-1 transition-colors after:content-[""] after:absolute after:left-0 after:right-0 after:-bottom-3 after:h-[2px] after:rounded-sm after:transition-transform after:origin-left',
            railClass(aboutActive, 'stone'),
          ]}>
         {tr.nav.about}
@@ -223,14 +223,14 @@ const docColumns = [
       <a
         href={getLocalizedPath(lang, routes.signIn[locale] + '/')}
         id="sign-in-link"
-        class="hidden text-xs font-medium px-2.5 py-1 rounded border border-emerald-600/60 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+        class="hidden text-xs font-medium px-2.5 py-1 rounded-sm border border-emerald-600/60 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
       >
         {tr.auth.sign_in}
       </a>
       <SyncPill lang={locale} />
       <BellIcon lang={locale} />
       <div id="avatar-wrap" class="hidden relative shrink-0">
-        <button id="avatar-btn" data-tour="avatar-btn" aria-label="Account menu" class="block rounded-full focus:outline-none focus:ring-2 focus:ring-emerald-500">
+        <button id="avatar-btn" data-tour="avatar-btn" aria-label={tr.common.account_menu} class="block rounded-full focus:outline-hidden focus:ring-2 focus:ring-emerald-500">
           <span
             id="header-avatar-frame"
             class="inline-block rounded-full ring-offset-2 ring-offset-white dark:ring-offset-zinc-900"
@@ -250,8 +250,12 @@ const docColumns = [
           <a id="menu-export" href={profileExportPath} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.profile.export}</a>
           <a id="menu-import" href={profileImportPath} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{(tr as unknown as { import: { title: string } }).import.title}</a>
           <a id="menu-settings" href={getLocalizedPath(lang, routes.profileSettings[locale] + '/profile/')} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.profile.settings_link} ▸</a>
-          <a id="menu-sponsoring" href={getLocalizedPath(lang, routes.sponsoring[locale] + '/')} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.sponsoring.page_title}</a>
-          <a id="menu-sponsored-by" href={getLocalizedPath(lang, routes.sponsoredBy[locale] + '/')} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.sponsoring.quota_nav_label}</a>
+          {!isHidden('thirdPartySponsorship') && (
+            <>
+              <a id="menu-sponsoring" href={getLocalizedPath(lang, routes.sponsoring[locale] + '/')} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.sponsoring.page_title}</a>
+              <a id="menu-sponsored-by" href={getLocalizedPath(lang, routes.sponsoredBy[locale] + '/')} class="block px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.sponsoring.quota_nav_label}</a>
+            </>
+          )}
           <div class="border-t border-zinc-200 dark:border-zinc-800 my-1"></div>
           <button id="sign-out-btn" class="block w-full text-left px-4 py-2 text-sm text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800">{tr.auth.sign_out}</button>
         </div>
@@ -267,13 +271,13 @@ const docColumns = [
         href={altHref}
         id="lang-toggle"
         data-target-lang={alt}
-        class="hidden md:block text-xs font-medium px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+        class="hidden md:block text-xs font-medium px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
       >
         {alt.toUpperCase()}
       </a>
       <button
         id="theme-toggle"
-        aria-label="Toggle dark mode"
+        aria-label={tr.nav.drawer.toggle_theme}
         class="hidden md:block p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
       >
         <svg aria-hidden="true" class="w-5 h-5 hidden dark:block" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
@@ -328,8 +332,7 @@ const docColumns = [
   import { getCachedUser, getSupabase, onAuthChange } from '../lib/supabase';
   import { signOut, SUPABASE_AUTH_STORAGE_KEY, HEADER_AVATAR_CACHE_KEY, HEADER_AVATAR_NAME_KEY } from '../lib/auth';
   import { getUserRoles } from '../lib/user-roles';
-  import type { UserProfile } from '../lib/types';
-  import { memberNames } from '../lib/member-name';
+  import { memberProfile } from '../lib/member-profile';
   import { tierForKarma } from '../lib/karma-frame';
 
   const signInLink = document.getElementById('sign-in-link');
@@ -373,7 +376,7 @@ const docColumns = [
     if (sessionUser) {
       const meta = (sessionUser.user_metadata ?? {}) as Record<string, string | undefined>;
       const fastSrc = meta.picture || meta.avatar_url;
-      const fastName = meta.full_name || meta.name || meta.user_name || sessionUser.email?.split('@')[0] || '?';
+      const fastName = meta.full_name || meta.name || meta.user_name || '?';
       if (fastSrc) {
         avatarImg.src = fastSrc;
         avatarImg.alt = fastName;
@@ -383,26 +386,25 @@ const docColumns = [
       }
     }
     try {
-      const supabase = getSupabase();
+      getSupabase();
       const userId = sessionUser?.id;
       if (!userId) return;
       // The name comes from member_name() (a member always gets their own),
-      // not from the table. No profile row yet: the email stands in.
-      const [{ data: profile, error: profileError }, names] = await Promise.all([
-        supabase
-          .from('users')
-          .select('username,avatar_url,karma_total')
-          .eq('id', userId)
-          .maybeSingle<Pick<UserProfile,'username'|'avatar_url'> & { karma_total?: number | null }>(),
-        memberNames([userId]),
-      ]);
-      // Without the profile the avatar falls back to the initials.
-      if (profileError) console.warn('[rastrum] header profile failed to load');
-      const name = names.get(userId) || profile?.username || sessionUser?.email?.split('@')[0] || '?';
-      const finalSrc = profile?.avatar_url || avatarImg.src || initialsAvatar(name);
+      // not from the table. Never a part of the email.
+      const profile = await memberProfile(userId).catch(() => {
+        // Without the profile the avatar falls back to the initials.
+        console.warn('[rastrum] header profile failed to load');
+        return null;
+      });
+      const name = profile?.display_name || profile?.username || '?';
+      // With the profile read, its photo or the initials of the name; the
+      // quick guess painted before it (or a cached one) is not kept.
+      const finalSrc = profile
+        ? (profile.avatar_url || initialsAvatar(name))
+        : (avatarImg.src || initialsAvatar(name));
       avatarImg.src = finalSrc;
       avatarImg.alt = name;
-      // Apply KarmaFrame ring to the header avatar wrapper (size='sm' → static, no animation)
+      // Apply the karma-tier ring to the header avatar wrapper (size='sm' → static, no animation)
       const avatarFrame = document.getElementById('header-avatar-frame');
       if (avatarFrame) {
         const tier = tierForKarma(profile?.karma_total ?? 0);

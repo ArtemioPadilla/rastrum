@@ -18,7 +18,7 @@ Bilingual EN/ES from day one.
 
 - **Public site:** https://rastrum.org
 - **Repo:** https://github.com/ArtemioPadilla/rastrum
-- **License:** MIT (code), AGPL-3.0 (server per README), per-observation CC
+- **License:** MIT (code), per-observation CC
   (BY / BY-NC / CC0)
 
 ---
@@ -64,6 +64,12 @@ redeploys those (`db-apply.yml` does the same for the SQL files). The workflow's
 "all functions" list is derived from `ls supabase/functions/` at
 runtime so it can't drift from disk.
 
+**Retiring a function** = delete its folder and add its name, with a
+reason, to [`infra/retired-functions.txt`](infra/retired-functions.txt):
+the next deploy deletes it from the project and checks it answers 404. To
+bring it back, remove the name and deploy it. A function missing from disk
+is never deleted unless it is listed there.
+
 Manual dispatch is still available for surgical rollback / redeploy /
 secrets resync:
 
@@ -82,7 +88,7 @@ src/
 ├── components/             Astro components — both pages + shared widgets
 │   ├── *View.astro         Shared per-feature views (RoadmapView, TasksView,
 │   │                       ProfileView, ExploreMap, ExportView, …)
-│   ├── *Form.astro         Forms (ObservationForm, ProfileEditForm, SignInForm)
+│   ├── *Form.astro         Forms (ProfileEditForm, SignInForm)
 │   ├── Header.astro        Verb-first chrome (Observe/Explore ▾/Chat | About/Docs ▾)
 │   ├── MegaMenu.astro      3-col dropdown shell, used by Docs ▾
 │   ├── MobileBottomBar.astro 5-slot bottom bar with center camera FAB (signed-in)
@@ -105,8 +111,6 @@ src/
 │   ├── taxonomy-synonyms.ts  Lightweight synonym map (Aratinga → Psittacara)
 │   ├── console-tabs.ts     Console tab definitions (admin/mod/expert)
 │   ├── console-keybindings.ts  g-prefix keyboard shortcuts for the console
-│   ├── console-alerts.ts   Operational anomaly checks (stuck webhooks, cron silence)
-│   ├── console-bulk.ts     Bulk selection shared by the entity browsers
 │   ├── identifiers/        Plugin platform — see `13-identifier-registry.md`
 │   │   ├── types.ts        Identifier interface + KeySpec + IdentifyInput
 │   │   ├── registry.ts     Singleton registry (collision-detected)
@@ -171,6 +175,20 @@ docs/
   exceptional ignored errors only.
 - **Below-fold images use `loading="lazy"`.** The hero / first-paint image stays default-loaded for LCP; everything below the fold (doc screenshots, observation thumbnails, profile avatars in lists) gets `loading="lazy"`.
 - **Body copy minimum contrast = `text-zinc-600` / `dark:text-zinc-300` (4.5:1, WCAG AA).** `text-zinc-500` over white is ~3.2:1 and fails. So do `text-zinc-400` and any light-mode text in emerald, teal, sky, amber or yellow 500/600: use the 700 (800 on a tinted pill) with a `dark:text-*-400`. `dark:text-zinc-500` over `bg-zinc-900` is ~3.5:1 and also fails. Same applies to error states: any `text-red-(500|600|700)` must carry a `dark:text-red-400` (or `-300`) variant — `text-red-600` on `bg-zinc-900` is only 4.1:1. For brand emerald buttons with white text, use `bg-emerald-700` or darker (`bg-emerald-600` + white text is 3.76:1). Regression-guarded by `tests/unit/color-contrast-policy.test.ts` (PBI 3.1 / 3.1.2). For mechanical Tailwind class sweeps that change tokens used in JS (`classList.toggle('text-X', cond)`), see the `tailwind-sweep-classlist-trap` memory — single-token strings only.
+- **Tailwind 4, configured in CSS.** `src/styles/tailwind.css` is the whole
+  configuration (there is no JavaScript config file): sources, safelist (`@source
+  inline`), the dark variant and v3's palette. It and `postcss.config.mjs`
+  keep Tailwind 3's rendering where v4's defaults differ (hex palette, `hidden`
+  after other display utilities, `space-y-*`/`divide-*` on siblings, no
+  cascade layers, border, ring and placeholder colours);
+  `tests/unit/tailwind-v4.test.ts` guards them and fails if a Tailwind update
+  changes what a PostCSS fix matches. Each fix says when it can be removed.
+  A `leading-*` wins over every `text-*` size, also `md:text-lg`: give the
+  breakpoint its own `md:leading-*`. The `hidden` attribute wins over a
+  display class.
+  A component `<style>` that uses `@apply` starts with
+  `@reference "../styles/tailwind.css";`. Gradients take `/srgb`
+  (`bg-linear-to-b/srgb`) to blend as v3 did.
 
 ### Astro JSX gotcha — `Record<…>` is parsed as a tag
 Inline TypeScript casts like `(foo as Record<string, unknown>).bar` inside
@@ -205,6 +223,12 @@ const item = map[key];
 - Seed data: `INSERT … ON CONFLICT (key) DO UPDATE SET …`.
 - Cron schedules: `cron.unschedule()` then `cron.schedule()` by name.
 - Migrations: replay-safe so `make db-apply` is callable any time.
+- **Idempotent is not enough: a replay must not undo what a person chose.**
+  `supabase-schema.sql` runs on every deploy, so a "one-shot" `UPDATE` in it
+  is not one-shot. Backfill only where the value is missing, never where it
+  differs from the default. `tests/sql/replay-keeps-data.sh` (db-validate)
+  runs a deploy over non-default data and fails on any changed row; a new
+  member-writable `users` column needs a value in its fixture.
 
 ### RLS and privacy invariants
 - **Every public table has RLS enabled.** No exceptions.
@@ -214,9 +238,22 @@ const item = map[key];
 - **BYO API keys** (`localStorage[rastrum.byoKeys]`) are forwarded
   per-call to the Edge Function as `client_keys.<provider>`. Never
   persisted server-side, never logged.
-- **Sensitive species** (NOM-059 / CITES) use the `obscure_level` enum
-  to coarsen public coordinates; precise coords only readable by the
-  observer or a credentialed researcher.
+- **Public points are approximate by default.** A new observation's
+  public point is snapped to a ~1 km grid (`obscure_level = '1km'`) unless
+  its observer chooses exact (per observation, or `user_location_prefs`).
+  **Sensitive species** (NOM-059 / CITES) use stricter levels whatever is
+  chosen. The precise point is readable only by its observer
+  (`get_own_observation_locations`); there is no researcher path.
+  Runbook: [`docs/runbooks/location-precision.md`](docs/runbooks/location-precision.md).
+- **A private profile opens to approved followers and staff only.** Every
+  reader of a member's observations, stats or connections applies
+  `profiles_closed_to()` (policies: `<col> NOT IN (SELECT
+  public.profiles_closed_to((SELECT auth.uid())))`) or its one-member form
+  `profile_closed_to()`; a new list or search leaves private profiles out.
+  A definer function or materialized view clients can reach that reads
+  member tables without it fails db-validate check 5 unless it is on
+  [`tests/sql/private-profile-reader-allowlist.txt`](tests/sql/private-profile-reader-allowlist.txt).
+  Runbook: [`docs/runbooks/private-profiles.md`](docs/runbooks/private-profiles.md).
 
 ### Schema security invariants
 
@@ -308,10 +345,10 @@ reference links, account, and preferences.
 
 Per-section accent rail: Observe = emerald (brand), Explore = teal, Chat =
 sky, About/Docs = stone. The dynamic `railClass()` helper in `Header.astro`
-builds these class names at runtime, so they must be **SAFELISTED** in
-`tailwind.config.mjs`. Adding a new top-level section with its own accent
-colour requires extending that safelist or the classes will be purged in
-production builds.
+builds these class names at runtime, so they must be **SAFELISTED**: an
+`@source inline(...)` line in `src/styles/tailwind.css`. Adding a new
+top-level section with its own accent colour requires extending those lines
+or the classes will be missing from production builds.
 
 Full design rationale: `docs/superpowers/specs/2026-04-26-ux-revamp-design.md`.
 
@@ -388,9 +425,9 @@ Four load-bearing rules:
    as a regression.
 
 The `console` accent rail uses slate-500 (top header pill, sidebar active
-state). The classes are safelisted in `tailwind.config.mjs`; adding a
-new console-related accent class requires extending the safelist or
-production builds will purge it.
+state). The classes are safelisted (`@source inline(...)` in
+`src/styles/tailwind.css`); adding a new console-related accent class
+requires extending those lines or production builds will miss it.
 
 **Mobile chrome.** Below the `md` breakpoint the desktop sidebar is
 hidden and a hamburger button (`md:hidden`) in the header opens a
@@ -407,7 +444,7 @@ Per-action runbook: `docs/runbooks/admin-ops.md`. Chrome-rendering
 invariant (sidebar / role pills / `ConsoleLayout` / mobile drawer):
 `docs/runbooks/admin-chrome-rendering.md`.
 
-**Status:** 36 of 39 console tabs functional, 36 admin Edge Function handlers deployed, all admin write affordances live, CORS tightened to rastrum.org + dev/preview ports, token-bucket rate limit + pgTAP RLS suite enforced in CI. PR12 (observability) added Anomalies + Forensics tabs backed by hourly `detect_admin_anomalies()` cron, weekly `compute_admin_health_digest()` snapshot, and a structured `function_errors` sink wired into the dispatcher. PR13 (future-proofing) added Proposals + Webhooks tabs, time-bounded role grants (`expires_at` + daily `auto_revoke_expired_roles()` cron), a two-person-rule `admin_action_proposals` table with hourly expiry sweep, HMAC-SHA256 outbound webhook signing (`dispatch_admin_webhooks()`), and a v1 placeholder `compute_moderator_trust_score()` primitive. PR14 (deferred cleanup) closed the v1.1 follow-ups: per-admin timezone for the off_hours rule (`users.timezone`), webhook replay protection (`_meta` envelope + nonce + reconcile cron writing back async `pg_net` status_code), the real moderator trust score formula (anomaly + overturn + active-days + recency, clamped 0–100), the dispatcher-level `enforce_two_person_irreversible` enforcement gate (feature flag-gated), and the "Require approval (two-person rule)" toggle on irreversible slide-overs. PR15 (observability UI) shipped `/console/health/` (weekly-digest hero card with directional Δ pills + 12-week sparklines, manual `health.recompute`), `/console/errors/` (function_errors browser with severity-coloured pills + URL-driven filters + auto-refresh + single + bulk ack via `error.acknowledge[_bulk]`), and per-webhook deliveries drilldown on `/console/webhooks/` with click-to-replay (`webhook.replay_delivery`) + nonce copy. PR16 (entity browsers) shipped seven read-only paginated browsers — Identifications, Notifications, Media, Follows, Watchlists, Projects, Taxon changes — built on a shared `ConsoleEntityBrowser.astro` template + `src/lib/entity-browser.ts` runtime. Server-side paginated (50/page), URL-driven filter state, lazy FK lookups, auto-populated dropdown facets; runbook at `docs/runbooks/admin-entity-browsers.md`. Deferred stubs (no concrete users): License disputes, Identification overrides, Taxon notes, Bioblitz.
+**Status.** `console-tabs.ts` lists every tab. The sidebar shows the few pages each role uses; every other tab carries a `hidden` reason there (or belongs to a feature in `src/lib/hidden-features.ts`), keeps its page, route and role check, opens by URL and is listed under "More pages" in the `?` overlay. Writes go through the audited, rate-limited dispatcher (CORS: rastrum.org and dev/preview ports); RLS has a pgTAP suite in CI. Monitoring: hourly `detect_admin_anomalies()`, weekly `compute_admin_health_digest()`, and the `function_errors` sink. Runbooks: `docs/runbooks/admin-entity-browsers.md`, `docs/runbooks/admin-chrome-rendering.md`.
 
 ### Onboarding events + CI smoke
 
@@ -493,8 +530,8 @@ mobile layout. Three reusable components fell out:
 
 1. **`MapPicker.astro`** — `mode='view'|'edit'`, `pickerId` per instance
    (HTML IDs are suffixed `-${pickerId}` so multiple instances coexist).
-   Consumed by `ObservationForm.astro` (edit), `ShareObsView.astro` (view),
-   and `ObsManagePanel.Location` (edit; PR5).
+   Consumed by `ShareObsView.astro` (view) and `ObsManagePanel.Location`
+   (edit; PR5).
 2. **`PhotoGallery.astro`** — native lightbox (~106 lines: keyboard ←/→/Esc
    + swipe + per-photo share + `canShare` probe + dynamic "Photo N of M"
    aria-labels). `mode='owner'` renders a delete button per photo whose
@@ -532,12 +569,20 @@ badge in the community-IDs section is shown only when both
 Photo deletion is **always atomic via the `delete-photo` Edge Function**
 (PR6): soft-delete + ID demote (`validated_by`/`validated_at`/`is_research_grade`
 all nulled/false) + `last_material_edit_at` bump in one transaction.
-Client-side two-call has a real race window. R2 blobs are left as
-orphans for v1; `gc-orphan-media` cron is a v1.1 follow-up.
+Client-side two-call has a real race window. The weekly `gc_orphan_media`
+cron deletes the orphaned R2 blobs.
 
 Full notes: [`docs/runbooks/obs-detail-redesign.md`](docs/runbooks/obs-detail-redesign.md).
 
+### Protected areas
+
+Mexico's federal protected areas are `places` from CONANP, kept in `data/conanp/` with their
+edition date and loaded by `protected-areas-import.yml`. Not WDPA: its terms forbid
+redistribution through our API. Runbook: [`docs/runbooks/protected-areas.md`](docs/runbooks/protected-areas.md).
+
 ### Projects (M29)
+
+**Frozen:** bug fixes only, no new work.
 
 A *project* is a named polygon (typically an ANP or sampling grid)
 under `/{en,es}/projects/`. Three load-bearing rules:
@@ -562,6 +607,8 @@ Runbook: [`docs/runbooks/projects-anp.md`](docs/runbooks/projects-anp.md).
 
 ### CLI batch import (M30)
 
+**Frozen:** bug fixes only, no new work.
+
 Lives at [`cli/`](cli/) — a separate Node 20+ TypeScript package
 with its own `package.json` so the PWA bundle never picks up
 Node-only deps (`exifr`, AWS SDK). The CLI authenticates with an
@@ -571,7 +618,7 @@ Node-only deps (`exifr`, AWS SDK). The CLI authenticates with an
 Two contracts that must stay aligned:
 
 1. **EXIF parsing parity with the PWA** — `cli/src/exif.ts` mirrors
-   `ObservationForm.fillFromExif()` for property-name fallback
+   `exifPlace()` in `src/lib/photo-meta.ts` for property-name fallback
    (`latitude` / `Latitude` / `GPSLatitude`) and the (0,0)
    null-island rejection.
 2. **Project auto-tagging happens server-side** via M29's trigger.
@@ -582,6 +629,8 @@ Spec: [`docs/specs/modules/30-cli-batch-import.md`](docs/specs/modules/30-cli-ba
 Runbook: [`docs/runbooks/cli-batch-import.md`](docs/runbooks/cli-batch-import.md).
 
 ### Camera stations (M31)
+
+**Frozen:** bug fixes only, no new work.
 
 Schema-only in v1 — a `camera_station` is a fixed deployment with
 one or more `camera_station_periods` (start/end dates). Standardised
@@ -602,8 +651,8 @@ Create-station UI shipped on the project-detail page (PR #213) —
 `/{en,es}/projects/detail/?slug=<slug>` shows a Camera stations
 section with Add station + inline trap-night counts. CLI also
 takes `--project-slug --station-key` for batch tagging at import
-time (PR #208 / issue #156). Period editor + per-station
-detection-rate dashboard remain v1.1 follow-ups.
+time (PR #208 / issue #156). No period editor or per-station
+detection-rate dashboard is planned while the module is frozen.
 
 Spec: [`docs/specs/modules/31-camera-stations.md`](docs/specs/modules/31-camera-stations.md).
 Runbook: [`docs/runbooks/camera-stations.md`](docs/runbooks/camera-stations.md).
@@ -636,6 +685,17 @@ Three load-bearing rules:
 
 Resolution order: BYO key → personal sponsorship → platform pool →
 skip Claude (PlantNet only).
+
+**Hidden (2026-12-22).** Sponsoring another person, the platform pool and
+the console Bioblitz tab are taken out of the product by one list,
+[`src/lib/hidden-features.ts`](src/lib/hidden-features.ts): no menu,
+drawer, profile, docs-list or console entry, no new donations in the UI,
+pages noindex and out of the sitemap. Existing sponsorships and pools keep
+working and stay manageable; a person's own saved key (`use_personally`)
+is unchanged. Bringing one back is deleting its line from `HIDDEN`.
+Only the UI is gated: the `sponsorships` Edge Function and the pool RPCs
+still accept new sponsorships, requests, pools and higher caps from a
+direct call or an old cached page.
 
 UI shipped 2026-04-30 in `SponsoringView` (PR #215 / issue #152) —
 provider radio (7 kinds, auto-detected from secret prefix) + model
@@ -763,9 +823,7 @@ Full context: `docs/runbooks/observe-progressive-card.md` + the spec
 | Cron EF returns 403 from `community-backfill.yml` | Workflow doesn't send `X-Cron-Secret` header | Pass `-H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}"` to every curl call targeting a cron-only EF |
 | Custom OAuth domain (`auth.rastrum.org`) fails | Requires Supabase Pro plan ($25/mo) | **Resolved by deferring** (2026-04-26): default Supabase callback host is fine for v1.0; revisit if billing changes. Out of scope for the zero-cost target. |
 | `/es/share/obs/?id=…` 404s on production | The observation page lives at `/share/obs/` (Spanish, neutral address) and `/share/obs/en/`; building it as `/${lang}/share/obs/` from a list view 404s | All explore / profile / observation views must use `/share/obs/?id=` — never prefix the locale. Regression covered by `tests/e2e/smoke.spec.ts` ("share/obs/ is locale-neutral"). Bit us in MyObs first (fixed), then again in PublicProfile/ExploreSpecies/ExploreRecent (fixed 2026-04-27). |
-| 404 on `media.rastrum.app/...` after domain migration | Old hostname `media.rastrum.app` retired | **Resolved 2026-04-26:** use `https://media.rastrum.org/...`. Service worker pass-through list and env vars updated. |
 | Test file imports `phi-vision.ts` directly and panics in Node | WebLLM bundle pulls WebGPU APIs at import time | Mock at the module boundary in your test, not at the WebLLM SDK level (see `local-ai.test.ts`). |
-| `gh` CLI deploys still hit `rastrum.artemiop.com` in docs | Old canonical domain | **Resolved 2026-04-26:** all docs migrated to `rastrum.org`; the old domain redirects but new content goes to `rastrum.org`. |
 | `git add -A` in a worktree stages the `node_modules` symlink and breaks CI | In a worktree, `node_modules` is a symlink pointing to the main worktree's `node_modules`. `git add -A` picks it up as a new tracked entry. | Always stage specific files in worktrees: `git add <specific-files>` or `git add -p`. Never `git add -A` or `git add .` from the worktree root. |
 | `git stash pop` in one worktree pops a stash that belongs to another | Git stash is global across all worktrees sharing the same `.git` directory. A stash created in worktree A is visible (and poppable) from worktree B. | Use named stashes: `git stash push -m "worktree-name: description"`. Or avoid `git stash` in worktrees entirely — use a WIP commit instead. |
 
@@ -773,10 +831,6 @@ Full context: `docs/runbooks/observe-progressive-card.md` + the spec
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Magic link loops on "Verificando tu enlace" in PWA | Race between `detectSessionInUrl` and manual token parsing in callback.astro | Strip hash/query BEFORE calling `getSupabase()` + `hasRun` guard + 8s timeout. Fixed in PR #350. |
-| Sync loses AI identification | `syncOne` step 4.5 only persisted IDs with `status === 'accepted'` | Broadened to also accept `needs_review` + confidence > 0. Fixed in PR #353. |
-| Audio media_files classified as photo | MIME type empty on iOS Safari MediaRecorder | Fallback chain: MIME → file extension → `evidenceType`. Fixed in PR #357. |
-| Phi Vision crashes mobile browser | No device memory check before loading 4 GB model | `localAISupported()` now rejects `navigator.deviceMemory ≤ 4`. Fixed in PR #354. |
 | E2E test fails after adding doc page to MegaMenu | New link duplicates text in mobile drawer, Playwright strict mode violation | Use `locator('p').filter()` instead of `getByText()` for group headings. |
 | `flowType: 'pkce'` not set | Supabase defaulted to implicit flow with hash fragments | Set `flowType: 'pkce'` in `supabase.ts` — PKCE uses `?code=` (single-use, server-exchanged). |
 
@@ -826,7 +880,7 @@ Full context: [`docs/autonomy-audit-2026-12-19.md`](docs/autonomy-audit-2026-12-
 | Every new PR waits forever on `CodeQL` / `Analyze` / `audit`; nightly smoke, LHCI, enrich-taxa etc. silently stop | GitHub disables any workflow with a `schedule:` trigger after 60 days without commits (public repos), and a disabled workflow also stops reporting on `pull_request`. Hit on 2026-08-17. | `keepalive.yml` re-enables everything on the 1st/15th. **Never put `schedule:` in a workflow that produces a required check** — schedule it from `scheduled-scans.yml` via `workflow_call`. Guarded by `tests/unit/required-checks-unscheduled.test.ts`. |
 | pg_cron job shows `succeeded` but the Edge Function never ran | `net.http_post` is async: the job succeeds as soon as the request is queued; a 401/403/500 only lands in `net._http_response` (pruned after ~6 h). `retry-unidentified` (no header) and `gc_orphan_media` (Bearer instead of `X-Cron-Secret`) were 403 for months. | Every cron → EF call uses the vault `X-Cron-Secret` header pattern — guarded by `tests/unit/cron-secret-headers.test.ts`. `ops-heartbeat.yml` checks `net._http_response` every 6 h. |
 | A scheduled workflow fails for weeks and nobody notices | A red X in the Actions tab is not an alert | Add the workflow's exact `name:` to `ops-alert.yml`'s `workflow_run.workflows` list; failures then open/close an `ops-alert` issue automatically (a 6-hourly reconcile catches missed events). Read-only workflows may join `RERUN_SAFE` in `scripts/ops-alert.sh` for one retry before alerting; never deploys, writes or anything billed. |
-| `playwright test tests/smoke/` reports "No tests found" and the nightly smoke fails every night | A path argument outside the config's `testDir` matches no files | Keep production smoke assertions in `tests/e2e/smoke.spec.ts`, run by `nightly-smoke.yml`; #1215 deletes the duplicate `smoke-nightly.yml` and `tests/smoke/`. |
+| `playwright test tests/smoke/` reports "No tests found" and the nightly smoke fails every night | A path argument outside the config's `testDir` matches no files | Keep production smoke assertions in `tests/e2e/smoke.spec.ts`, run by `nightly-smoke.yml`. |
 | Push-triggered deploy never runs after a bot merge | Merges done with `GITHUB_TOKEN` (Dependabot auto-merge) never fire other workflows | `deploy.yml` also rebuilds weekly on a schedule. |
 
 ## Things you should NOT do without asking

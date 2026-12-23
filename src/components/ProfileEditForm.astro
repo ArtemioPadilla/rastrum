@@ -1,5 +1,6 @@
 ---
 import { t, routes } from '../i18n/utils';
+import { isHidden } from '../lib/hidden-features';
 import DownloadChooser from "./DownloadChooser.astro";
 
 interface Props {
@@ -28,11 +29,6 @@ const sectionLabels = {
   experimental_warning: pip.experimental_warning,
 };
 
-// SpeciesNet on-device card is only meaningful once the operator hosts the
-// model artifact and points PUBLIC_SPECIESNET_WEIGHTS_URL at it. Until then
-// the plugin returns `model_not_bundled` from isAvailable(); hide the static
-// download card entirely so the AI tab doesn't show an unreachable affordance.
-const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 ---
 
 <div class="max-w-2xl mx-auto" id="profile-edit-root" data-save-error={tr.common.save_error} data-action-error={tr.common.action_error} data-download-cancelled={tr.common.download_cancelled} data-download-no-webgpu={tr.common.download_no_webgpu} data-download-no-storage={tr.common.download_no_storage} data-download-unavailable={tr.common.download_unavailable}>
@@ -47,7 +43,12 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     </div>
     <div>
       <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.profile.display_name}</label>
-      <input name="display_name" type="text" maxlength="80" class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" />
+      <input name="display_name" type="text" maxlength="80" placeholder={tr.profile.display_name_placeholder} class="block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm" />
+      <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{tr.profile.display_name_hint}</p>
+      <p id="pe-name-origin" class="hidden mt-2 flex items-start gap-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 px-3 py-2 text-xs text-zinc-700 dark:text-zinc-300">
+        <span class="flex-1">{tr.profile.display_name_from_email}</span>
+        <button type="button" id="pe-name-origin-dismiss" class="shrink-0 underline hover:no-underline">{tr.profile.display_name_from_email_dismiss}</button>
+      </p>
     </div>
     <div>
       <label class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.profile.bio}</label>
@@ -158,6 +159,14 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
           <p class="text-xs text-amber-700 dark:text-amber-400 hidden" data-helper-off>{tr.profile.community_visible_disabled}</p>
         </div>
       </label>
+      <div>
+        <label for="pe-location-precision" class="text-sm font-medium text-zinc-700 dark:text-zinc-300">{tr.profile.location_precision_default}</label>
+        <select id="pe-location-precision" name="location_precision_default" disabled class="mt-1 block w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm">
+          <option value="approx">{tr.observe.precision_approx}</option>
+          <option value="exact">{tr.observe.precision_exact}</option>
+        </select>
+        <p class="mt-1 text-xs text-zinc-600 dark:text-zinc-300">{tr.profile.location_precision_default_hint}</p>
+      </div>
     </fieldset>
 
     <!-- #869: Birthday Naturalist badge — optional, private, year is stripped -->
@@ -251,17 +260,17 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     <details class="mb-4 group">
       <summary class="cursor-pointer text-xs font-medium text-emerald-700 dark:text-emerald-400 select-none">{pip.show_details}</summary>
       <div class="mt-3 flex items-center justify-center gap-2 flex-wrap text-xs p-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/40">
-        <div class="rounded border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-2 py-1.5 text-center">
+        <div class="rounded-sm border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 px-2 py-1.5 text-center">
           <div class="font-semibold text-emerald-800 dark:text-emerald-300">{lang === 'es' ? 'Modelos especializados' : 'Specialized models'}</div>
           <div class="text-[10px] text-zinc-600 dark:text-zinc-300">PlantNet · BirdNET · EfficientNet</div>
         </div>
         <svg class="w-4 h-4 text-zinc-600 dark:text-zinc-400 flex-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-        <div class="rounded border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/20 px-2 py-1.5 text-center">
+        <div class="rounded-sm border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/20 px-2 py-1.5 text-center">
           <div class="font-semibold text-sky-800 dark:text-sky-300">{lang === 'es' ? 'Intérprete LLM' : 'LLM interpreter'}</div>
           <div class="text-[10px] text-zinc-600 dark:text-zinc-300">Claude / Phi</div>
         </div>
         <svg class="w-4 h-4 text-zinc-600 dark:text-zinc-400 flex-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-        <div class="rounded border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1.5 text-center">
+        <div class="rounded-sm border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1.5 text-center">
           <div class="font-semibold text-amber-800 dark:text-amber-300">{lang === 'es' ? 'Resultado' : 'Result'}</div>
         </div>
       </div>
@@ -280,7 +289,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       <summary class="cursor-pointer text-sm font-semibold text-zinc-700 dark:text-zinc-300 select-none">{isEs ? 'Identificación · Avanzado' : 'Identification · Advanced'}</summary>
       <div class="mt-3">
     <div class="mb-6">
-      <ul id="identifier-list" class="space-y-2">
+      <ul id="identifier-list" class="space-y-2" data-subscription-refused={tr.sponsoring.subscription_token_refused}>
         <li class="text-sm text-zinc-600 dark:text-zinc-300 italic">{lang === 'es' ? 'Cargando…' : 'Loading…'}</li>
       </ul>
     </div>
@@ -289,9 +298,11 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
     <!-- Cross-link to sponsorships surface (issue #656) -->
     <aside class="mb-6 border-l-2 border-emerald-300 dark:border-emerald-700/60 pl-3 py-1 text-xs text-zinc-600 dark:text-zinc-400">
-      {crosslink.from_ai_label}{' '}
+      {/* While sponsoring others is hidden (src/lib/hidden-features.ts), the
+          link says what the page still holds instead of inviting to sponsor. */}
+      {isHidden('thirdPartySponsorship') ? tr.hidden_features.saved_keys_label : crosslink.from_ai_label}{' '}
       <a href={sponsoringHref} class="font-medium text-emerald-700 dark:text-emerald-400 hover:underline">
-        {crosslink.from_ai_link} →
+        {isHidden('thirdPartySponsorship') ? tr.hidden_features.saved_keys_link : crosslink.from_ai_link} →
       </a>
     </aside>
 
@@ -345,32 +356,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     </div>
   </section>
   )}
-  {/* Advanced preferences section — classic form link (#942 PR7) */}
-  <section class="mt-10 border-t border-zinc-200 dark:border-zinc-800 pt-8" id="advanced-prefs-section">
-    <h2 class="text-sm font-semibold text-zinc-700 dark:text-zinc-300 uppercase tracking-wider mb-4">
-      {isEs ? "Preferencias avanzadas" : "Advanced preferences"}
-    </h2>
-    <div class="space-y-3">
-      <div class="flex items-center justify-between gap-4">
-        <div>
-          <p class="text-sm font-medium text-zinc-700 dark:text-zinc-300">
-            {isEs ? "Formulario clásico de observación" : "Classic observation form"}
-          </p>
-          <p class="text-xs text-zinc-600 dark:text-zinc-300 mt-0.5">
-            {isEs
-              ? "Accede al formulario original con todos los controles visibles."
-              : "Access the original form with all controls visible."}
-          </p>
-        </div>
-        <a
-          href={isEs ? "/es/observar/clasico" : "/en/observe/classic"}
-          class="shrink-0 text-xs text-emerald-700 dark:text-emerald-400 underline hover:no-underline"
-        >
-          {isEs ? "Abrir →" : "Open →"}
-        </a>
-      </div>
-    </div>
-  </section>
 
 </div>
 
@@ -408,6 +393,9 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
   import { openConfirmDialog } from '../lib/confirm-dialog';
   import type { UserProfile } from '../lib/types';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
+  import { nameLooksTakenFromEmail, NAME_FROM_EMAIL_GUIDE } from '../lib/name-from-email';
+  import { hasSeenGuide, markGuideSeen } from '../lib/onboarding-state';
+  import { asPrecision, readMyLocationDefault, saveMyLocationDefault } from '../lib/location-precision';
 
   const form = document.getElementById('edit-form') as HTMLFormElement | null;
   const saveBtn = document.getElementById('save-btn') as HTMLButtonElement | null;
@@ -494,6 +482,17 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
     (form.elements.namedItem('username') as HTMLInputElement).value = profile.username ?? '';
     (form.elements.namedItem('display_name') as HTMLInputElement).value = profile.display_name ?? '';
+    // Their own name, compared with their own session: nothing is written
+    // unless they save the form.
+    const nameOrigin = document.getElementById('pe-name-origin');
+    if (nameOrigin && !hasSeenGuide(NAME_FROM_EMAIL_GUIDE)
+        && nameLooksTakenFromEmail(profile.display_name, user.email, user.user_metadata)) {
+      nameOrigin.classList.remove('hidden');
+      document.getElementById('pe-name-origin-dismiss')?.addEventListener('click', () => {
+        nameOrigin.classList.add('hidden');
+        markGuideSeen(NAME_FROM_EMAIL_GUIDE);
+      }, { once: true });
+    }
     (form.elements.namedItem('bio') as HTMLTextAreaElement).value = profile.bio ?? '';
     (form.elements.namedItem('region_primary') as HTMLInputElement).value = profile.region_primary ?? '';
     (form.elements.namedItem('avatar_url') as HTMLInputElement).value = profile.avatar_url ?? '';
@@ -503,6 +502,13 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     if (tzSelect) tzSelect.value = profile.timezone ?? '';
     (form.elements.namedItem('gamification_opt_in') as HTMLInputElement).checked = profile.gamification_opt_in;
     (form.elements.namedItem('community_visible') as HTMLInputElement).checked = !profile.hide_from_leaderboards;
+    // Enabled only once read: a save must never replace an unread choice.
+    const precisionSelect = form.elements.namedItem('location_precision_default') as HTMLSelectElement | null;
+    void readMyLocationDefault().then((value) => {
+      if (!precisionSelect || !value) return;
+      precisionSelect.value = value;
+      precisionSelect.disabled = false;
+    });
     // #869: birthday (optional) — show only YYYY-MM-DD from the stored date
     const bdayInput = form.elements.namedItem('birthday') as HTMLInputElement | null;
     if (bdayInput) bdayInput.value = (profile as unknown as Record<string,string>).birthday ?? '';
@@ -569,8 +575,23 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     const user = await getCachedUser();
     if (!user) return;
 
-    const { error } = await supabase.from('users').update(payload).eq('id', user.id);
+    // A disabled select (its value unread) is not in FormData: left as saved.
+    const precision = data.get('location_precision_default');
+    const [{ error }, precisionError] = await Promise.all([
+      supabase.from('users').update(payload).eq('id', user.id),
+      precision ? saveMyLocationDefault(asPrecision(precision)).then(() => null, (e: unknown) => e) : Promise.resolve(null),
+    ]);
     invalidateMyProfile();
+    if (!error && precisionError) {
+      console.warn(`[rastrum] location default not saved (${errorCode(precisionError)})`);
+      saveBtn.disabled = false;
+      btnLabel.textContent = ORIGINAL;
+      if (err) {
+        err.textContent = document.getElementById('profile-edit-root')?.dataset.saveError ?? '';
+        err.classList.remove('hidden');
+      }
+      return;
+    }
 
     saveBtn.disabled = false;
     btnLabel.textContent = ORIGINAL;
@@ -1357,103 +1378,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
   refreshOnnxBase().catch(() => {});
 
-  // ── SpeciesNet (on-device species classifier) — same shape as EfficientNet (#585) ──
-  const snDownloadBtn = document.getElementById('speciesnet-download') as HTMLButtonElement | null;
-  const snDeleteBtn   = document.getElementById('speciesnet-delete')   as HTMLButtonElement | null;
-  const snStatus      = document.getElementById('speciesnet-status');
-  const snProgress    = document.getElementById('speciesnet-progress');
-  const snUrlMissing  = document.getElementById('speciesnet-url-missing');
-  const snLabel       = snDownloadBtn?.querySelector('[data-snlabel]') as HTMLElement | null;
-  const SN_DEFAULT_LABEL = snLabel?.textContent ?? '';
-  const SN_REDOWNLOAD_LABEL = isEsLang ? 'Volver a descargar' : 'Re-download';
-
-  let snLib: typeof import('../lib/identifiers/speciesnet-cache') | null = null;
-  async function getSnLib() {
-    if (!snLib) snLib = await import('../lib/identifiers/speciesnet-cache');
-    return snLib;
-  }
-
-  async function refreshSpeciesNet() {
-    if (!snDownloadBtn || !snDeleteBtn || !snStatus || !snLabel) return;
-    const lib = await getSnLib().catch(() => null);
-    if (!lib) return;
-    const baseUrl = lib.getSpeciesNetWeightsUrl();
-    if (!baseUrl) {
-      snUrlMissing?.classList.remove('hidden');
-      snDownloadBtn.disabled = true;
-    } else {
-      snUrlMissing?.classList.add('hidden');
-      snDownloadBtn.disabled = false;
-    }
-    const status = await lib.getSpeciesNetCacheStatus();
-    if (status.modelCached) {
-      snStatus.textContent = `${tr('Cached on this device','Guardado en este dispositivo')} · ${bytesHuman(status.approxBytes)}`;
-      snLabel.textContent = SN_REDOWNLOAD_LABEL;
-      snDeleteBtn.classList.remove('hidden');
-    } else {
-      snStatus.textContent = `${tr('Not downloaded','No descargado')} · ~100 MB`;
-      snLabel.textContent = SN_DEFAULT_LABEL;
-      snDeleteBtn.classList.add('hidden');
-    }
-  }
-
-  snDownloadBtn?.addEventListener('click', async () => {
-    if (!snDownloadBtn) return;
-    const ok = await confirmDialog({
-      title: tr('Download SpeciesNet?','¿Descargar SpeciesNet?'),
-      bodyHtml: `
-        <p><strong>${tr('Size','Tamaño')}:</strong> ~100 MB</p>
-        <ul class="list-disc pl-4 space-y-1 text-zinc-600 dark:text-zinc-400">
-          <li>${tr('Pairs with MegaDetector — detector finds animals, SpeciesNet identifies the species.','Se complementa con MegaDetector — el detector encuentra animales, SpeciesNet identifica la especie.')}</li>
-          <li>${tr('Runs entirely on this device after download.','Se ejecuta totalmente en este dispositivo tras la descarga.')}</li>
-        </ul>
-      `,
-      okLabel: tr('Download','Descargar'),
-    });
-    if (!ok) return;
-    downloadingPlugins.add('speciesnet_distilled');
-    await paintRegistry();
-    try {
-      const lib = await getSnLib();
-      const aiLib = await getLib();
-      const snController = new AbortController();
-      aiLib.registerDownloadController('speciesnet_distilled', snController);
-      await lib.downloadSpeciesNetWeights((p) => {
-        const prog = document.getElementById('speciesnet-progress');
-        if (prog) prog.textContent = `${Math.round((p.progress ?? 0) * 100)}%  ${p.text ?? ''}`;
-      }, snController.signal);
-    } catch (e) {
-      const st = document.getElementById('speciesnet-status');
-      if (st) st.textContent = downloadFailed('model download', e);
-    } finally {
-      downloadingPlugins.delete('speciesnet_distilled');
-      await paintRegistry();
-    }
-  });
-
-  // Cancel button for SpeciesNet — re-bound on each wireOnDeviceControls call; appears in DOM only while downloading.
-  const snCancelBtn = document.getElementById('speciesnet-cancel') as HTMLButtonElement | null;
-  snCancelBtn?.addEventListener('click', async () => {
-    const lib = await getLib();
-    await lib.cancelModelDownload('speciesnet_distilled');
-    downloadingPlugins.delete('speciesnet_distilled');
-    await paintRegistry();
-  });
-
-  snDeleteBtn?.addEventListener('click', async () => {
-    const ok = await confirmDialog({
-      title: tr('Delete SpeciesNet from this device?','¿Borrar SpeciesNet de este dispositivo?'),
-      bodyHtml: `<p>${tr("This frees ~100 MB. You can re-download anytime.","Libera ~100 MB. Puedes volver a descargarlo en cualquier momento.")}</p>`,
-      okLabel: tr('Delete','Borrar'),
-    });
-    if (!ok) return;
-    const lib = await getSnLib();
-    await lib.clearSpeciesNetCache();
-    await refreshSpeciesNet();
-  });
-
-  refreshSpeciesNet().catch(() => {});
-
   // ── Offline maps (pmtiles, Mexico zoom 0–10) ──
   const pmDownloadBtn = document.getElementById('pmtiles-download') as HTMLButtonElement | null;
   const pmDeleteBtn   = document.getElementById('pmtiles-delete')   as HTMLButtonElement | null;
@@ -1589,7 +1513,7 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       const chips = sorted.map(p => {
         const label = (p.brand ? p.brand + ' ' : '') + p.name;
         const badge = `<small class="text-emerald-700 dark:text-emerald-500 ml-1 text-[9px] uppercase tracking-wide">${licenseBadge(p.capabilities.license)}</small>`;
-        return `<span class="inline-flex items-center gap-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400 font-medium">${label}${badge}</span>`;
+        return `<span class="inline-flex items-center gap-0.5 rounded-sm bg-emerald-50 dark:bg-emerald-900/20 px-1.5 py-0.5 text-emerald-700 dark:text-emerald-400 font-medium">${label}${badge}</span>`;
       }).join(`<span class="text-zinc-600 dark:text-zinc-400">${arrow}</span>`);
       const icon = sortKey === 'photo' ? '📷' : '🔊';
       return `<div class="flex items-center gap-1.5 flex-wrap"><span class="text-zinc-600 dark:text-zinc-300 text-[10px]">${icon}</span>${chips}</div>`;
@@ -1639,7 +1563,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
       birdnet_lite: 'BirdNET-Lite-v2.4',
       onnx_efficientnet_lite0: 'efficientnet-lite0',
       camera_trap_megadetector: 'megadetector-v5a',
-      speciesnet_distilled: 'speciesnet-v1',
     };
 
     const [availabilities, cacheStatuses, sponsorship] = await Promise.all([
@@ -1827,6 +1750,15 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
 
         // Validate Anthropic keys before persisting.
         if (id === 'claude_haiku') {
+          // A Claude subscription token is not an API key; identify skips one too.
+          const { isSubscriptionToken } = await import('../lib/subscription-token');
+          if (isSubscriptionToken(value)) {
+            if (statusEl) {
+              statusEl.textContent = `✗ ${list.dataset.subscriptionRefused ?? ''}`;
+              statusEl.className = 'text-[10px] text-red-600 dark:text-red-400';
+            }
+            return;
+          }
           if (statusEl) {
             statusEl.textContent = 'Validating…';
             statusEl.className = 'text-[10px] text-zinc-600 dark:text-zinc-400';
@@ -1907,9 +1839,6 @@ const speciesnetHosted = Boolean(import.meta.env.PUBLIC_SPECIESNET_WEIGHTS_URL);
     })));
   }
   paintRegistry().catch(() => {});
-
-  // Streak push reminder toggle moved into StreakRemindersSection.astro,
-  // mounted directly on the /settings/preferences/ tab.
 
   // ── Identity linking (issue #286) ──────────────────────────────────────────
   const identityList = document.getElementById('identity-list');

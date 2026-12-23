@@ -81,6 +81,9 @@ const sponsoringI18n = {
   <div data-pp-private class="hidden py-12 text-center">
     <p class="text-base font-semibold text-zinc-900 dark:text-zinc-100">{pm.private_profile_empty_title}</p>
     <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{pm.private_profile_empty_body}</p>
+    <div data-pp-private-follow class="mt-4 flex justify-center">
+      <FollowButton lang={lang} />
+    </div>
   </div>
 
   <div data-pp-not-found class="hidden py-12 text-center">
@@ -132,12 +135,12 @@ const sponsoringI18n = {
             <span data-pp-following-count class="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-400">0</span>
             <span class="text-xs uppercase tracking-wider text-zinc-600 dark:text-zinc-400">{lang === 'es' ? 'siguiendo' : 'following'}</span>
           </a>
-          <a id="sponsor-badge" data-pp-sponsor-badge href="#" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300">
+          <a id="sponsor-badge" data-pp-sponsor-badge href="#" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300">
             <span aria-hidden="true">🤝</span>
             <span id="sponsor-badge-count" data-pp-sponsor-count>0</span>
             <span>{lang === 'es' ? 'patrocina' : 'sponsors'}</span>
           </a>
-          <span id="sponsored-by-badge" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
+          <span id="sponsored-by-badge" class="hidden inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300">
             <span aria-hidden="true">💚</span>
             <span id="sponsored-by-text">—</span>
           </span>
@@ -154,7 +157,7 @@ const sponsoringI18n = {
           <button
             type="button"
             data-pp-overflow-trigger
-            class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-900 transition-colors"
+            class="tap-target inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-900 transition-colors"
             aria-label={lang === 'es' ? 'Más opciones' : 'More options'}
             aria-haspopup="menu"
             aria-expanded="false"
@@ -268,6 +271,7 @@ const sponsoringI18n = {
   import { showToast } from '../lib/toast';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
   import { openConfirmDialog } from '../lib/confirm-dialog';
+  import { memberProfile, type MemberProfile } from '../lib/member-profile';
   import { tierForKarma } from '../lib/karma-frame';
   import { basemapStyleUrl, installSpriteFallback } from '../lib/map-style';
 
@@ -347,28 +351,27 @@ const sponsoringI18n = {
       });
     };
 
-    const { data: profile, error: profileErr } = await supabase
+    const { data: row, error: profileErr } = await supabase
       .from('users')
-      .select(`id, username, bio, avatar_url, region_primary, joined_at, karma_total, credentialed_researcher, follower_count, following_count`)
+      .select('id, username, avatar_url, credentialed_researcher')
       .eq('username', username)
-      .maybeSingle<PublicUser>();
+      .maybeSingle<Pick<PublicUser, 'id' | 'username' | 'avatar_url' | 'credentialed_researcher'>>();
     if (profileErr) { failed('profile', profileErr); return; }
-    hideLoadError(loadErrEl);
 
-    if (!profile) {
+    if (!row) {
+      hideLoadError(loadErrEl);
       hide(root.querySelector('[data-pp-loading]'));
       show(root.querySelector('[data-pp-not-found]'));
       return;
     }
-
-    const isOwner = viewer?.id === profile.id;
+    const isOwner = viewer?.id === row.id;
 
     // Update Ask-Rastrum link to pre-attach this observer in chat.
     const askLink = document.getElementById('ask-rastrum-link-profile') as HTMLAnchorElement | null;
-    if (askLink && profile.id) {
+    if (askLink && row.id) {
       const langLocal = document.documentElement.lang === 'es' ? 'es' : 'en';
       const kind = isOwner ? 'self_profile' : 'observer';
-      askLink.href = `/${langLocal}/chat/?attach=${kind}:${encodeURIComponent(profile.id)}`;
+      askLink.href = `/${langLocal}/chat/?attach=${kind}:${encodeURIComponent(row.id)}`;
     }
 
     const facetList = [
@@ -380,16 +383,31 @@ const sponsoringI18n = {
     // The name as this reader may see it (member_name() applies the owner's
     // real_name setting). Signed in, it is asked alongside the visibility
     // check; a visitor asks only when the setting makes the name public.
-    const nameRead = () => supabase.rpc('member_name', { p_user_id: profile.id });
-    const [{ data: facetData, error: facetErr }, early] = await Promise.all([
+    const nameRead = () => supabase.rpc('member_name', { p_user_id: row.id });
+    // Bio, region, counts come from member_profiles() (blank for a closed
+    // profile), asked alongside the visibility check: both need only the id.
+    const [fieldsResult, { data: facetData, error: facetErr }, early] = await Promise.all([
+      memberProfile(row.id).then((data) => ({ data, error: null as unknown }), (error: unknown) => ({ data: null, error })),
       supabase.rpc('can_see_facets', {
-        target: profile.id,
+        target: row.id,
         facets: facetList,
         viewer: viewer?.id ?? null,
       }),
       viewer ? nameRead() : Promise.resolve(null),
     ]);
+    if (fieldsResult.error) { failed('profile', fieldsResult.error); return; }
     if (facetErr) { failed('profile visibility', facetErr); return; }
+    hideLoadError(loadErrEl);
+    const fields: MemberProfile | null = fieldsResult.data;
+    const profile: PublicUser = {
+      ...row,
+      bio: fields?.bio ?? null,
+      region_primary: fields?.region_primary ?? null,
+      joined_at: fields?.joined_at ?? null,
+      karma_total: fields?.karma_total ?? null,
+      follower_count: fields?.follower_count ?? null,
+      following_count: fields?.following_count ?? null,
+    };
     const facets = (facetData ?? {}) as FacetMap;
 
     if (facets.real_name) {
@@ -404,6 +422,12 @@ const sponsoringI18n = {
       // Differentiate signed_in vs private by checking whether viewer was authed.
       if (viewer) {
         show(root.querySelector('[data-pp-private]'));
+        // A private profile opens to followers its owner approves: offer the request.
+        const privateFollow = root.querySelector<HTMLElement>('[data-pp-private-follow] .rastrum-follow-btn');
+        if (privateFollow) {
+          privateFollow.dataset.targetId = profile.id;
+          document.dispatchEvent(new CustomEvent('rastrum:follow-ready'));
+        }
       } else {
         show(root.querySelector('[data-pp-signed-in]'));
       }
@@ -478,7 +502,7 @@ const sponsoringI18n = {
       avatarEl.src = profile.avatar_url || initialsAvatar(name);
       avatarEl.alt = name;
     }
-    // Apply KarmaFrame ring to the avatar wrapper (size='lg' → full animation)
+    // Apply the karma-tier ring to the avatar wrapper (size='lg' → full animation)
     const avatarFrame = root.querySelector<HTMLElement>('[data-pp-avatar-frame]');
     if (avatarFrame) {
       const tier = tierForKarma(profile.karma_total ?? 0);
@@ -606,8 +630,8 @@ const sponsoringI18n = {
         closeMenu();
         const title = lang === 'es' ? `¿Bloquear a @${handleStr}?` : `Block @${handleStr}?`;
         const message = lang === 'es'
-          ? 'No verán tus reacciones ni tú las suyas. Puedes deshacerlo en Ajustes → Privacidad.'
-          : "They won't see your reactions and you won't see theirs. You can undo this in Settings → Privacy.";
+          ? 'No verán tus reacciones ni tú las suyas. Cualquier seguimiento entre ustedes termina, y desbloquear no lo restaura. Puedes desbloquear en Ajustes → Privacidad.'
+          : "They won't see your reactions and you won't see theirs. Any follow between you ends, and unblocking does not restore it. You can unblock in Settings → Privacy.";
         const confirmLabel = lang === 'es' ? 'Bloquear' : 'Block';
         const ok = await openConfirmDialog({ title, message, confirmLabel, variant: 'danger' });
         if (!ok) return;
@@ -944,7 +968,7 @@ const sponsoringI18n = {
     }
 
     // Wire FollowButton
-    const followRoot = root.querySelector<HTMLElement>('.rastrum-follow-btn');
+    const followRoot = root.querySelector<HTMLElement>('[data-pp-profile] .rastrum-follow-btn');
     if (followRoot) {
       followRoot.dataset.targetId = profile.id;
       document.dispatchEvent(new CustomEvent('rastrum:follow-ready'));

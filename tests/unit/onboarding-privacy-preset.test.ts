@@ -1,114 +1,76 @@
 /**
- * Unit tests for the OnboardingTour privacy-preset step (#1146 / PR-A C4).
+ * Wiring of the OnboardingTour privacy step (#1146), pinned by source
+ * assertion because the tour script lives in an Astro <script>. The rules
+ * themselves (what is selected, what Next saves) are pure and tested in
+ * src/lib/privacy-presets.test.ts; the behaviour in the real tour runs in
+ * tests/e2e/onboarding-privacy-preset-mobile.spec.ts and onboarding.spec.ts.
  *
- * The privacy step renders 3 buttons (Open scientist / Researcher / Private
- * observer) with Researcher pre-selected as the recommended default. The
- * interactive script lives inside an Astro <script> tag — it isn't directly
- * importable in vitest — so we pin the contract via source-string assertion
- * and a happy-dom localStorage round-trip.
- *
- * Contract this test guards:
- *   1. The localStorage key is the single source of truth across the tour
- *      and any consumer that reads the user's preset choice later.
- *   2. The component initialises `chosenPreset = 'researcher'` (the
- *      recommended default).
- *   3. The "Next" button on the privacy step persists the (possibly
- *      defaulted) preset — no silent drop.
- *   4. The button keyset matches the PRESET_DEFS map keys.
- *   5. The visual selected state uses `ring-2 ring-emerald-500`.
+ * Contract: the tour only saves a privacy choice the person makes.
+ *   1. Leaving the step with Next goes through onboarding-privacy.ts,
+ *      which saves nothing over a matrix the person set or one it couldn't
+ *      read (its rules are tested in tests/unit/onboarding-privacy.test.ts).
+ *   2. This browser's localStorage is not a source for what to save.
+ *   3. Nothing in the tour picks a preset for the person on its own.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const SRC = readFileSync(
-  resolve(process.cwd(), 'src/components/OnboardingTour.astro'),
-  'utf-8',
-);
+const SRC = readFileSync(resolve(process.cwd(), 'src/components/OnboardingTour.astro'), 'utf-8');
+const MOD = readFileSync(resolve(process.cwd(), 'src/lib/onboarding-privacy.ts'), 'utf-8');
+const BANNER = readFileSync(resolve(process.cwd(), 'src/components/PrivacyIntroBanner.astro'), 'utf-8');
 
-const PRIVACY_PRESET_KEY = 'rastrum.onboarding.privacyPreset';
-
-describe('OnboardingTour — privacy-preset constants', () => {
-  it('uses the canonical PRIVACY_PRESET_KEY storage key', () => {
-    expect(SRC).toContain("const PRIVACY_PRESET_KEY = 'rastrum.onboarding.privacyPreset';");
-  });
-
-  it('initialises chosenPreset to researcher (recommended default)', () => {
-    expect(SRC).toMatch(/let chosenPreset[^=]+=\s*'researcher'/);
-  });
-
-  it('PRESET_KEYS contains the three documented presets', () => {
+describe('OnboardingTour — privacy step wiring', () => {
+  it('offers the three documented presets', () => {
     expect(SRC).toContain("'open_scientist'");
     expect(SRC).toContain("'researcher'");
     expect(SRC).toContain("'private_observer'");
   });
-});
 
-describe('OnboardingTour — privacy-preset persistence wiring', () => {
-  it('Next-button handler persists when leaving privacy_preset', () => {
+  it('Next saves only what onboarding-privacy.ts says to', () => {
     expect(SRC).toMatch(/leavingStep\?\.kind === 'privacy_preset'/);
-    expect(SRC).toMatch(/persistPreset\(chosenPreset\)/);
+    expect(SRC).toMatch(/m\.leavePrivacyStep\(tappedPreset, saveOpts\)/);
+    expect(MOD).toMatch(/tourSaveOnNext\(saved, null\)/);
   });
 
-  it('persistPreset writes to localStorage', () => {
-    expect(SRC).toMatch(/localStorage\.setItem\(PRIVACY_PRESET_KEY, preset\)/);
+  it('a tap saves that pick and remembers whether it was saved', () => {
+    expect(SRC).toMatch(/tappedPreset = key;[\s\S]{0,120}m\.pickPreset\(key, saveOpts\)\)\.catch\(saveFailed\)/);
   });
 
-  it('renderPresetButtons mirrors auto-default into localStorage', () => {
-    expect(SRC).toMatch(/localStorage\.setItem\(PRIVACY_PRESET_KEY, chosenPreset\)/);
+  it('saves one after another, so the last pick is the last write', () => {
+    expect(MOD).toMatch(/const result = chain\.then\(\(\) => save\(key\)\)\.catch\(\(\) => false\);\s*chain = result;/);
   });
 
-  it('renderPresetButtons hydrates a prior choice from localStorage', () => {
-    expect(SRC).toMatch(/localStorage\.getItem\(PRIVACY_PRESET_KEY\)/);
+  it('reads the account\'s own saved matrix, not this browser\'s storage', () => {
+    expect(MOD).toMatch(/\.select\('profile_privacy'\)/);
+    expect(SRC).not.toMatch(/rastrum\.onboarding\.privacyPreset/);
+    expect(SRC).not.toMatch(/pickPreset\(\s*'researcher'/);
   });
 });
 
-describe('OnboardingTour — privacy-preset visual affordance', () => {
-  it('selected button gets ring-2 ring-emerald-500', () => {
-    expect(SRC).toContain("'ring-2'");
-    expect(SRC).toContain("'ring-emerald-500'");
+describe('OnboardingTour — privacy step visual affordance', () => {
+  it('the selected button gets ring-2 ring-emerald-500 and aria-pressed', () => {
+    expect(MOD).toContain("'ring-2'");
+    expect(MOD).toContain("'ring-emerald-500'");
+    expect(MOD).toMatch(/aria-pressed/);
   });
 
-  it('selected button sets aria-pressed', () => {
-    expect(SRC).toMatch(/aria-pressed/);
-  });
-
-  it('researcher preset shows ✓ recommendation glyph', () => {
+  it('the researcher preset shows the ✓ recommendation glyph', () => {
     expect(SRC).toMatch(/check\.textContent = '✓'/);
   });
-});
 
-describe('OnboardingTour — localStorage round-trip', () => {
-  beforeEach(() => {
-    // Node 22's experimental localStorage shadows happy-dom/jsdom and is
-    // missing most of the Storage API. Install a Map-backed shim (CLAUDE.md
-    // → known pitfalls).
-    const store = new Map<string, string>();
-    Object.defineProperty(globalThis, 'localStorage', {
-      configurable: true,
-      value: {
-        get length() { return store.size; },
-        clear() { store.clear(); },
-        getItem(k: string) { return store.get(k) ?? null; },
-        key(i: number) { return Array.from(store.keys())[i] ?? null; },
-        removeItem(k: string) { store.delete(k); },
-        setItem(k: string, v: string) { store.set(k, String(v)); },
-      },
-    });
+  it('the banner\'s recommended defaults keep profile_public in step with the profile facet', () => {
+    expect(BANNER).toMatch(/profile_privacy: PRESETS\.researcher,\s*profile_public: PRESETS\.researcher\.profile === 'public',/);
   });
 
-  it('round-trips researcher → localStorage → readback', () => {
-    localStorage.setItem(PRIVACY_PRESET_KEY, 'researcher');
-    expect(localStorage.getItem(PRIVACY_PRESET_KEY)).toBe('researcher');
-  });
-
-  it('round-trips open_scientist preset', () => {
-    localStorage.setItem(PRIVACY_PRESET_KEY, 'open_scientist');
-    expect(localStorage.getItem(PRIVACY_PRESET_KEY)).toBe('open_scientist');
-  });
-
-  it('round-trips private_observer preset', () => {
-    localStorage.setItem(PRIVACY_PRESET_KEY, 'private_observer');
-    expect(localStorage.getItem(PRIVACY_PRESET_KEY)).toBe('private_observer');
+  it('the banner offers one-tap defaults only when bannerOffersDefaults says so', () => {
+    expect(BANNER).toMatch(/const offerDefaults = bannerOffersDefaults\(data\);/);
+    expect(BANNER).toMatch(/getElementById\('privacy-intro-default'\)\?\.classList\.toggle\('hidden', !offerDefaults\)/);
+    expect(BANNER).toMatch(/addEventListener\('click', async \(\) => \{\s*if \(!offerDefaults\) return;/);
+    // Decided again from a fresh read at tap time, before anything is written.
+    const click = BANNER.slice(BANNER.indexOf("'privacy-intro-default')?.addEventListener"));
+    const recheck = click.indexOf('bannerOffersDefaults(await getMyProfile({ fresh: true }))');
+    expect(recheck).toBeGreaterThan(-1);
+    expect(recheck).toBeLessThan(click.indexOf('.update('));
   });
 });

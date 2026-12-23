@@ -6,10 +6,10 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-5xl">
+<section class="max-w-5xl" data-label-bucket={tr.console.karma_bucket_n}>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.karma_intro}</p>
 
-  <div id="karma-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="karma-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -166,8 +166,8 @@ const tr = t(lang);
     const grid = document.getElementById('karma-rarity-grid')!;
     grid.innerHTML = rows.map(rm => {
       const label = lang === 'es' ? (rm.label_es ?? rm.label_en ?? '') : (rm.label_en ?? '');
-      return `<div class="rounded border border-zinc-200 dark:border-zinc-700 p-2 text-center">
-        <div class="text-xs text-zinc-600 dark:text-zinc-300 mb-1">Bucket ${escHtml(rm.bucket)}</div>
+      return `<div class="rounded-sm border border-zinc-200 dark:border-zinc-700 p-2 text-center">
+        <div class="text-xs text-zinc-600 dark:text-zinc-300 mb-1">${escHtml((document.querySelector<HTMLElement>('section[data-label-bucket]')?.dataset.labelBucket ?? '').replace('{bucket}', String(rm.bucket)))}</div>
         <div class="font-semibold text-zinc-800 dark:text-zinc-200">${rm.multiplier}×</div>
         <div class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5 leading-tight">${escHtml(label)}</div>
       </div>`;

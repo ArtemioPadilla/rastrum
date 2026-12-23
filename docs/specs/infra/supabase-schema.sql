@@ -57,9 +57,10 @@ ALTER TABLE public.users
   ADD COLUMN IF NOT EXISTS last_observation_at   timestamptz,
   ADD COLUMN IF NOT EXISTS stats_cached_at       timestamptz,
   ADD COLUMN IF NOT EXISTS stats_json            jsonb,
-  -- v1.0: credentialed researcher tier — when true, RLS gates open up to
-  -- precise coordinates of NOM-059/CITES species (still subject to BC/TK
-  -- notices). Set by an admin after ID verification (no self-serve).
+  -- v1.0: credentialed researcher tier. Set by an admin after ID
+  -- verification (no self-serve). It does not open precise coordinates:
+  -- `location` is granted to nobody but its observer's reader
+  -- (get_own_observation_locations).
   ADD COLUMN IF NOT EXISTS credentialed_researcher boolean NOT NULL DEFAULT false,
   ADD COLUMN IF NOT EXISTS credentialed_at       timestamptz,
   ADD COLUMN IF NOT EXISTS credentialed_by       uuid REFERENCES public.users(id),
@@ -132,7 +133,9 @@ $$;
 -- the OAuth provider's metadata when present:
 --   Google → user_metadata.picture (preferred) or .avatar_url
 --   GitHub → user_metadata.avatar_url
---   Magic link / OTP → no metadata, falls through to NULL (UI shows initials)
+--   Magic link / OTP → no metadata: avatar and name stay NULL and the UI
+--   shows @username. Never the part of the email before the @: usernames
+--   are random so that members see no part of anyone's email.
 -- ON CONFLICT updates only fields that are still NULL, so a user who later
 -- uploaded their own avatar isn't overwritten on next OAuth re-link.
 CREATE OR REPLACE FUNCTION public.handle_new_user()
@@ -146,8 +149,7 @@ DECLARE
   picked_name text := COALESCE(
     meta->>'full_name',
     meta->>'name',
-    meta->>'user_name',
-    NULLIF(split_part(NEW.email, '@', 1), '')
+    meta->>'user_name'
   );
   -- Adjectives (nature/character themed, Spanish — ASCII only, no accents)
   adjectives text[] := ARRAY[
@@ -164,6 +166,16 @@ DECLARE
   gen_username text;
   attempts int := 0;
 BEGIN
+  -- A sign-in rewrites the metadata. Whoever removed their name or photo
+  -- must not get it back: the name comes from the provider only at sign-up,
+  -- the photo only the first time a provider sends one.
+  IF TG_OP = 'UPDATE' THEN
+    picked_name := NULL;
+    IF COALESCE(OLD.raw_user_meta_data->>'avatar_url', OLD.raw_user_meta_data->>'picture') IS NOT NULL THEN
+      picked_avatar := NULL;
+    END IF;
+  END IF;
+
   -- Generate a unique <adjective>_<species>_<3digits> username
   -- Format matches users_username_check: ^[a-zA-Z0-9_]{3,30}$
   LOOP
@@ -200,32 +212,18 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- Also fire on raw_user_meta_data updates so existing users who re-auth
--- pick up an avatar they didn't have before. Same COALESCE guard so the
--- user's own custom avatar wins.
+-- Also fire on raw_user_meta_data updates so someone who links a provider
+-- later picks up the photo it sends. Their own photo wins, and one they
+-- removed stays removed (tests/sql/sign-in-keeps-profile.sql).
 DROP TRIGGER IF EXISTS on_auth_user_updated ON auth.users;
 CREATE TRIGGER on_auth_user_updated
   AFTER UPDATE OF raw_user_meta_data ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
--- One-shot backfill for users who signed up before this trigger existed:
--- copy any avatar / name in auth.users.raw_user_meta_data into
--- public.users where the public row's value is still NULL.
-UPDATE public.users u
-SET avatar_url = COALESCE(
-      au.raw_user_meta_data->>'avatar_url',
-      au.raw_user_meta_data->>'picture'
-    ),
-    display_name = COALESCE(
-      u.display_name,
-      au.raw_user_meta_data->>'full_name',
-      au.raw_user_meta_data->>'name',
-      au.raw_user_meta_data->>'user_name',
-      NULLIF(split_part(au.email, '@', 1), '')
-    )
-FROM auth.users au
-WHERE au.id = u.id
-  AND (u.avatar_url IS NULL OR u.display_name IS NULL);
+-- Accounts older than this trigger got their avatar and name copied once, in
+-- 2026. That copy is not repeated here: this file runs again on every deploy,
+-- and a name or photo someone cleared must stay cleared
+-- (tests/sql/replay-keeps-data.sh).
 
 -- ============================================================
 -- TAXA
@@ -313,7 +311,7 @@ CREATE TABLE IF NOT EXISTS public.observations (
   -- Updated by trigger when the primary identification changes.
   primary_taxon_id      uuid REFERENCES public.taxa(id),
   obscure_level         text NOT NULL DEFAULT 'none'
-                        CHECK (obscure_level IN ('none','0.1deg','0.2deg','5km','full')),
+                        CHECK (obscure_level IN ('none','1km','0.1deg','0.2deg','5km','full')),
 
   -- Field context
   habitat               text,
@@ -444,7 +442,28 @@ GRANT EXECUTE ON FUNCTION public.get_own_observation_locations(uuid[]) TO authen
 -- loosen the observer's choice, and the observer can only loosen what they
 -- set themselves, never below the taxon's level.
 ALTER TABLE public.observations ADD COLUMN IF NOT EXISTS obscure_level_requested text
-  CHECK (obscure_level_requested IN ('none','0.1deg','0.2deg','5km','full'));
+  CHECK (obscure_level_requested IN ('none','1km','0.1deg','0.2deg','5km','full'));
+
+-- 1km (approximate, the default public point since 2026-12) joined the
+-- levels later: widen both checks where they predate it.
+DO $obscure_level_1km$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.observations'::regclass
+                   AND conname = 'observations_obscure_level_check'
+                   AND pg_get_constraintdef(oid) LIKE '%1km%') THEN
+    ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_obscure_level_check;
+    ALTER TABLE public.observations ADD CONSTRAINT observations_obscure_level_check
+      CHECK (obscure_level IN ('none','1km','0.1deg','0.2deg','5km','full'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.observations'::regclass
+                   AND conname = 'observations_obscure_level_requested_check'
+                   AND pg_get_constraintdef(oid) LIKE '%1km%') THEN
+    ALTER TABLE public.observations DROP CONSTRAINT IF EXISTS observations_obscure_level_requested_check;
+    ALTER TABLE public.observations ADD CONSTRAINT observations_obscure_level_requested_check
+      CHECK (obscure_level_requested IN ('none','1km','0.1deg','0.2deg','5km','full'));
+  END IF;
+END
+$obscure_level_1km$;
 
 -- ============================================================
 -- IDENTIFICATIONS
@@ -575,6 +594,92 @@ CREATE POLICY "users_self_update" ON public.users FOR UPDATE
 DROP POLICY IF EXISTS "taxa_public_read" ON public.taxa;
 CREATE POLICY "taxa_public_read" ON public.taxa FOR SELECT USING (true);
 
+-- ── Private profiles: approved followers only ───────────────────────────
+-- A profile set to private (profile_privacy.profile = 'private') shows its
+-- observations, stats and connections only to its owner, their accepted
+-- followers and console staff. profiles_closed_to(viewer) is the one rule:
+-- RLS policies read it as a set, and profile_closed_to(target, viewer), its
+-- one-member form, serves can_see_facet() and definer readers. The lookups
+-- RLS would hide or recurse on (the caller's follows, blocks and role) are
+-- all inside it. Defined before some of what it reads exists, so body
+-- checks are off around it.
+SET check_function_bodies = off;
+
+-- Whether p_viewer follows p_target, accepted. can_see_facet() uses it to
+-- open a private profile's page to followers (not to staff). It answers
+-- for the caller only (any other viewer gets false, so it reveals nobody
+-- else's follows), except to the service role, whose jobs (the digest,
+-- sponsorship mail) ask on a member's behalf.
+CREATE OR REPLACE FUNCTION public.accepted_follower_of(p_target uuid, p_viewer uuid)
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p_viewer IS NOT NULL
+     AND (p_viewer = (SELECT auth.uid()) OR (SELECT auth.role()) = 'service_role')
+     AND EXISTS (SELECT 1 FROM public.follows f
+                  WHERE f.follower_id = p_viewer AND f.followee_id = p_target AND f.status = 'accepted');
+$$;
+REVOKE EXECUTE ON FUNCTION public.accepted_follower_of(uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.accepted_follower_of(uuid, uuid) TO anon, authenticated, service_role;
+
+-- The private profiles that do not open to p_viewer. Policies use it as
+-- `<column> NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))`:
+-- an uncorrelated subquery, so it runs once per query and is hashed. One
+-- query: the viewer's role and accepted follows are read once, not per
+-- profile. Definer, because RLS hides others' follows; it answers about the
+-- caller only (for any other viewer every private profile is closed, so it
+-- reveals nobody's follows or roles), except to the service role. Which
+-- profiles are private is public already (users.profile_privacy).
+CREATE OR REPLACE FUNCTION public.profiles_closed_to(p_viewer uuid)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH v AS (
+    SELECT p_viewer AS id,
+           p_viewer IS NOT NULL
+             AND (p_viewer = (SELECT auth.uid()) OR (SELECT auth.role()) = 'service_role') AS answerable
+  ), staff AS (
+    SELECT v.answerable AND (public.has_role(v.id, 'moderator') OR public.has_role(v.id, 'admin')) AS yes
+      FROM v
+  )
+  SELECT u.id
+    FROM public.users u, v, staff
+   WHERE u.profile_privacy ->> 'profile' = 'private'
+     AND u.id IS DISTINCT FROM v.id
+     AND NOT staff.yes
+     AND NOT (v.answerable AND EXISTS (
+       SELECT 1 FROM public.follows f
+        WHERE f.follower_id = v.id AND f.followee_id = u.id AND f.status = 'accepted')
+       -- A block either way ends it (a new block also deletes the follow;
+       -- this covers blocks made before that).
+       AND NOT EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = u.id AND b.blocked_id = v.id)
+           OR (b.blocker_id = v.id AND b.blocked_id = u.id)));
+$$;
+REVOKE EXECUTE ON FUNCTION public.profiles_closed_to(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.profiles_closed_to(uuid) TO anon, authenticated, service_role;
+
+-- The same answer for one member, for can_see_facet() and definer readers
+-- that look at a few rows: a public profile is answered from its own row,
+-- without building the set.
+CREATE OR REPLACE FUNCTION public.profile_closed_to(p_target uuid, p_viewer uuid)
+RETURNS boolean
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE
+    WHEN NOT EXISTS (SELECT 1 FROM public.users u
+                      WHERE u.id = p_target AND u.profile_privacy ->> 'profile' = 'private') THEN false
+    ELSE coalesce(p_target IN (SELECT public.profiles_closed_to(p_viewer)), false)
+  END;
+$$;
+GRANT EXECUTE ON FUNCTION public.profile_closed_to(uuid, uuid) TO anon, authenticated, service_role;
+
+RESET check_function_bodies;
+
 -- Observations: owner full access, public read for synced non-sensitive rows.
 -- obscure_level is denormalized onto observations (see trigger below) so the
 -- policy can stay single-table and inexpensive.
@@ -586,9 +691,9 @@ CREATE POLICY "obs_owner" ON public.observations FOR ALL
   -- infinite recursion when other permissive policies subquery this table.
   WITH CHECK ((SELECT auth.uid()) = observer_id);
 
--- Credentialed researchers get precise coords on sensitive observations.
--- Same dataset shape, just no obscuration. Admin sets credentialed_researcher
--- after ID verification (no self-serve toggle).
+-- Credentialed researchers read every synced row, with the same columns as
+-- anyone signed in: the public point, never `location` (no column grant).
+-- Admin sets credentialed_researcher after ID verification (no self-serve).
 DROP POLICY IF EXISTS "obs_credentialed_read" ON public.observations;
 -- Fixed 2026-04-30: replaced correlated subquery with EXISTS (42P17 prevention)
 CREATE POLICY "obs_credentialed_read" ON public.observations FOR SELECT
@@ -952,7 +1057,7 @@ DO $narrow_column_gated$
 DECLARE
   v_obs_select CONSTANT text[] := ARRAY[
     'id', 'observer_id', 'observed_at', 'location_obscured', 'location_public',
-    'accuracy_m', 'altitude_m', 'location_source', 'state_province',
+    'accuracy_m', 'location_source', 'state_province',
     'municipality', 'primary_taxon_id', 'obscure_level', 'habitat',
     'weather', 'notes', 'individual_count', 'evidence_type', 'content_sensitive',
     'license', 'moon_phase', 'moon_illumination', 'photoperiod_hours',
@@ -980,11 +1085,13 @@ DECLARE
   v_media_select CONSTANT text[] := ARRAY[
     'id', 'observation_id', 'media_type', 'url', 'thumbnail_url',
     'original_filename', 'mime_type', 'file_size_bytes', 'duration_s',
-    'sample_rate_hz', 'resolution_px', 'exif_data', 'gps_alt', 'captured_at',
+    'sample_rate_hz', 'resolution_px', 'exif_data', 'captured_at',
     'device_make', 'device_model', 'gps_direction_deg', 'metadata_redacted',
     'sort_order', 'is_primary', 'source_photo_id', 'created_at', 'deleted_at'];
   v_sponsor_pools_insert CONSTANT text[] := ARRAY[
     'sponsor_id', 'credential_id', 'total_cap', 'preferred_model', 'daily_user_cap', 'monthly_reset'];
+  v_expert_applications_insert CONSTANT text[] := ARRAY[
+    'user_id', 'taxa', 'credentials', 'institution', 'orcid'];
   -- Same privilege the late block revokes: SELECT on the two MVs, ALL on the
   -- percentile pair.
   v_no_client_select CONSTANT text[] := ARRAY[
@@ -1002,7 +1109,8 @@ BEGIN
       ('sponsorships',  'SELECT', 'anon, authenticated', v_sponsorships_select),
       ('media_files',   'SELECT', 'anon, authenticated', v_media_select),
       ('sponsor_pools', 'UPDATE', 'authenticated',       v_sponsor_pools_update),
-      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert)
+      ('sponsor_pools', 'INSERT', 'authenticated',       v_sponsor_pools_insert),
+      ('expert_applications', 'INSERT', 'authenticated', v_expert_applications_insert)
     ) AS t(tbl, priv, roles, cols)
   LOOP
     CONTINUE WHEN to_regclass('public.' || r.tbl) IS NULL;
@@ -1053,11 +1161,12 @@ $$;
 -- ── One public point per observation ─────────────────────────────────────
 -- Every public read of an observation's position goes through one rule:
 --   none   → the point itself (the observer chose to publish it)
+--   1km    → snapped to a 1/111° grid      (~1 km; the default)
 --   5km    → snapped to a 5/111° grid      (~5 km)
 --   0.1deg → snapped to a 0.1° grid        (~11 km)
 --   0.2deg → snapped to a 0.2° grid        (~22 km)
 --   full   → no public point at all
--- Strictness, most to least: full > 0.2deg > 0.1deg > 5km > none. The
+-- Strictness, most to least: full > 0.2deg > 0.1deg > 5km > 1km > none. The
 -- level an observation carries is the strictest of what its observer (or
 -- an admin) asked for and what its taxon requires; see
 -- observation_location_privacy() below.
@@ -1068,10 +1177,11 @@ LANGUAGE sql IMMUTABLE
 SET search_path = public, extensions, pg_temp
 AS $$
   SELECT CASE p_level
-    WHEN 'full'   THEN 4
-    WHEN '0.2deg' THEN 3
-    WHEN '0.1deg' THEN 2
-    WHEN '5km'    THEN 1
+    WHEN 'full'   THEN 5
+    WHEN '0.2deg' THEN 4
+    WHEN '0.1deg' THEN 3
+    WHEN '5km'    THEN 2
+    WHEN '1km'    THEN 1
     WHEN 'none'   THEN 0
     ELSE 0
   END;
@@ -1096,6 +1206,7 @@ AS $$
     WHEN '0.2deg' THEN 0.2
     WHEN '0.1deg' THEN 0.1
     WHEN '5km'    THEN 5.0 / 111.0
+    WHEN '1km'    THEN 1.0 / 111.0
   END;
 $$;
 
@@ -1448,12 +1559,42 @@ CREATE TRIGGER sync_primary_id_trigger
   FOR EACH ROW
   EXECUTE FUNCTION public.sync_primary_identification();
 
+-- ── The observer's default public precision ─────────────────────────────
+-- approx (also when there is no row): a new observation's public point is
+-- snapped to the 1 km grid unless the observer marks it exact; exact: new
+-- observations are public at their point unless marked approximate. Each
+-- person reads and writes only their own row; nobody else, signed in or
+-- not, reads any (the choice shows in their observations' levels anyway).
+CREATE TABLE IF NOT EXISTS public.user_location_prefs (
+  user_id            uuid PRIMARY KEY REFERENCES public.users(id) ON DELETE CASCADE,
+  location_precision text NOT NULL DEFAULT 'approx'
+                     CHECK (location_precision IN ('approx', 'exact')),
+  updated_at         timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.user_location_prefs ENABLE ROW LEVEL SECURITY;
+-- Signed in only (RLS keeps each to their own row); nothing for anon.
+REVOKE ALL ON public.user_location_prefs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_location_prefs TO authenticated;
+DROP POLICY IF EXISTS user_location_prefs_own ON public.user_location_prefs;
+CREATE POLICY user_location_prefs_own ON public.user_location_prefs
+  FOR ALL TO authenticated
+  USING (user_id = (SELECT auth.uid()))
+  WITH CHECK (user_id = (SELECT auth.uid()));
+
 -- ── observation_location_privacy: the level and the public point ────────
 -- The one place an observation's obscure_level and location_obscured are
 -- decided, on every insert and on any change to its position, its taxon or
 -- a requested level:
 --   requested := the value a writer put in obscure_level (or in
---                obscure_level_requested), kept when nobody changed it
+--                obscure_level_requested), kept when nobody changed it;
+--                a position that names no level (a new row with
+--                obscure_level left at its default 'none' and no requested
+--                value, or a row without a position getting its first one)
+--                takes the observer's default: 1km (approximate) unless they
+--                chose exact in their profile (user_location_prefs).
+--                A row without a position keeps requested NULL (not chosen
+--                yet) and level none: there is nothing to coarsen, and a
+--                coarsening level without a point would hide the row.
 --   level     := strictest(requested, the taxon's level)
 --   obscured  := public_point(level, location) for a coarsening level,
 --                NULL for none (the point is public) and full (no point)
@@ -1467,8 +1608,27 @@ SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_taxon_level text;
+  v_default     text;
 BEGIN
-  IF TG_OP = 'INSERT' THEN
+  IF NEW.location IS NOT NULL AND NEW.obscure_level_requested IS NULL AND (
+       (TG_OP = 'INSERT' AND coalesce(NEW.obscure_level, 'none') = 'none')
+    OR (TG_OP = 'UPDATE' AND NEW.obscure_level IS NOT DISTINCT FROM OLD.obscure_level)) THEN
+    -- RLS shows the observer their own preference; a service writer (API,
+    -- CLI, admin) reads any. No row: approximate.
+    SELECT p.location_precision INTO v_default
+      FROM public.user_location_prefs p WHERE p.user_id = NEW.observer_id;
+    NEW.obscure_level_requested := CASE WHEN v_default = 'exact' THEN 'none' ELSE '1km' END;
+    NEW.obscure_level := NEW.obscure_level_requested;
+  END IF;
+
+  -- Not chosen yet (no position, no level written): decided with the first
+  -- position. A change of taxon here does not make the taxon's level the
+  -- observer's choice.
+  IF NEW.location IS NULL AND NEW.obscure_level_requested IS NULL
+     AND ((TG_OP = 'INSERT' AND coalesce(NEW.obscure_level, 'none') = 'none')
+       OR (TG_OP = 'UPDATE' AND NEW.obscure_level IS NOT DISTINCT FROM OLD.obscure_level)) THEN
+    NULL;
+  ELSIF TG_OP = 'INSERT' THEN
     NEW.obscure_level_requested := coalesce(NEW.obscure_level_requested, NEW.obscure_level, 'none');
   ELSIF NEW.obscure_level IS DISTINCT FROM OLD.obscure_level THEN
     NEW.obscure_level_requested := coalesce(NEW.obscure_level, 'none');
@@ -2198,7 +2358,13 @@ CREATE POLICY "expert_apps_read_own" ON public.expert_applications
 -- regular users by design. The admin read policy lives in the admin-console
 -- foundation block at the bottom of this file (after has_role() is defined).
 
-GRANT SELECT, INSERT ON public.expert_applications TO authenticated;
+GRANT SELECT ON public.expert_applications TO authenticated;
+-- An application is written by its applicant with what the form asks for;
+-- status, reviewer and dates are the review's, set by the admin function.
+-- Revoking the table-wide INSERT also drops column grants, so re-grant.
+REVOKE INSERT ON public.expert_applications FROM anon, authenticated;
+GRANT INSERT (user_id, taxa, credentials, institution, orcid)
+  ON public.expert_applications TO authenticated;
 
 -- ─────────────────────────────────────────────────────────────────────
 -- API usage log (v1.0.x — `plantnet-quota-monitor`)
@@ -2457,7 +2623,7 @@ LEFT JOIN public.identifications i
 LEFT JOIN public.taxa t
        ON t.id = i.taxon_id
 WHERE o.sync_status = 'synced'
-  AND o.obscure_level IN ('none','0.1deg','0.2deg','5km')
+  AND o.obscure_level IN ('none','1km','0.1deg','0.2deg','5km')
   AND COALESCE(i.is_research_grade, false) = false
   AND (
        i.id IS NULL
@@ -3106,17 +3272,20 @@ ALTER TABLE public.users
 CREATE INDEX IF NOT EXISTS idx_users_profile_privacy
   ON public.users USING gin (profile_privacy jsonb_path_ops);
 
--- One-shot backfill of profile facet from the legacy boolean. The
--- WHERE guard makes this idempotent — only rows whose facet still
--- disagrees with the boolean are touched.
+-- The profile facet from the legacy boolean, only where the matrix has none.
+-- A facet that is set is the member's own choice and is never rewritten: this
+-- file runs again on every deploy (tests/sql/replay-keeps-data.sh).
 UPDATE public.users
 SET profile_privacy = jsonb_set(
   profile_privacy,
   '{profile}',
   CASE WHEN profile_public THEN '"public"'::jsonb ELSE '"signed_in"'::jsonb END
 )
-WHERE profile_privacy ->> 'profile' IS DISTINCT FROM
-      CASE WHEN profile_public THEN 'public' ELSE 'signed_in' END;
+WHERE NOT profile_privacy ? 'profile';
+
+-- The private profiles, for profile_closed_to(): a few rows, read once per query.
+CREATE INDEX IF NOT EXISTS idx_users_private_profile
+  ON public.users (id) WHERE profile_privacy ->> 'profile' = 'private';
 
 -- Single source of truth for facet visibility. Owner always passes;
 -- anyone else gets the matrix's per-facet level. Missing key →
@@ -3130,11 +3299,17 @@ CREATE OR REPLACE FUNCTION public.can_see_facet(
 LANGUAGE sql STABLE SECURITY INVOKER AS $$
   SELECT CASE
     WHEN viewer IS NOT NULL AND viewer = target THEN true
+    -- A private profile: nothing for anyone but followers and staff.
+    WHEN public.profile_closed_to(target, viewer) THEN false
     ELSE (
       SELECT CASE COALESCE(profile_privacy ->> facet, 'signed_in')
         WHEN 'public'    THEN true
         WHEN 'signed_in' THEN viewer IS NOT NULL
-        WHEN 'private'   THEN false
+        -- 'profile' set to private is the private-profile switch: the page
+        -- opens to accepted followers (reached only when the profile is not
+        -- closed to the viewer, so a block has already closed it). Every
+        -- other private facet stays the owner's alone.
+        WHEN 'private'   THEN facet = 'profile' AND public.accepted_follower_of(target, viewer)
         ELSE false
       END
       FROM public.users
@@ -3201,6 +3376,68 @@ AS $$
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_names(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_names(uuid[]) TO anon, authenticated, service_role;
+
+-- Members' profile fields, as far as the caller may see them: for a profile
+-- closed to the caller (private, not followed; profiles_closed_to()) only
+-- id, username and avatar; display_name as member_name() gives it, to
+-- signed-in readers only. Use this,
+-- not the users columns, wherever a page reads these fields of a member
+-- (own row included): the columns are to be revoked from client roles.
+-- At most 200 ids per call. The pages still apply each field's facet
+-- (can_see_facets).
+-- Some of these columns are added further down: body checks off around it.
+SET check_function_bodies = off;
+CREATE OR REPLACE FUNCTION public.member_profiles(p_ids uuid[])
+RETURNS TABLE (
+  id                  uuid,
+  username            text,
+  avatar_url          text,
+  display_name        text,
+  bio                 text,
+  region_primary      text,
+  country_code        text,
+  joined_at           timestamptz,
+  is_expert           boolean,
+  expert_taxa         text[],
+  karma_total         numeric,
+  observation_count   integer,
+  species_count       integer,
+  obs_count_7d        integer,
+  obs_count_30d       integer,
+  last_observation_at timestamptz,
+  follower_count      integer,
+  following_count     integer
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH closed AS (SELECT public.profiles_closed_to((SELECT auth.uid())) AS id)
+  SELECT u.id, u.username, u.avatar_url,
+         -- A visitor sees usernames only, as memberNames() gives them.
+         CASE WHEN c.id IS NULL AND (SELECT auth.uid()) IS NOT NULL THEN public.member_name(u.id) END,
+         CASE WHEN c.id IS NULL THEN u.bio END,
+         CASE WHEN c.id IS NULL THEN u.region_primary END,
+         CASE WHEN c.id IS NULL THEN u.country_code END,
+         CASE WHEN c.id IS NULL THEN u.joined_at END,
+         CASE WHEN c.id IS NULL THEN u.is_expert END,
+         CASE WHEN c.id IS NULL THEN u.expert_taxa END,
+         CASE WHEN c.id IS NULL THEN u.karma_total END,
+         CASE WHEN c.id IS NULL THEN u.observation_count END,
+         CASE WHEN c.id IS NULL THEN u.species_count END,
+         CASE WHEN c.id IS NULL THEN u.obs_count_7d END,
+         CASE WHEN c.id IS NULL THEN u.obs_count_30d END,
+         CASE WHEN c.id IS NULL THEN u.last_observation_at END,
+         CASE WHEN c.id IS NULL THEN u.follower_count END,
+         CASE WHEN c.id IS NULL THEN u.following_count END
+    FROM public.users u
+    LEFT JOIN closed c ON c.id = u.id
+   WHERE u.id = ANY (p_ids[1:200])
+   -- p_ids[1:200] does not cap a two-dimensional array; the rows are capped too.
+   LIMIT 200;
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;
+RESET check_function_bodies;
 
 -- Console search by username or name, for staff only (an empty result for
 -- anyone else): the ids, which the console then reads as usual. At least 3
@@ -3361,6 +3598,7 @@ CREATE POLICY user_badges_public_read ON public.user_badges FOR SELECT
           OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
         )
     )
+    AND user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
   );
 
 DROP POLICY IF EXISTS streaks_public_read ON public.user_streaks;
@@ -3374,21 +3612,7 @@ CREATE POLICY streaks_public_read ON public.user_streaks FOR SELECT
           OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
         )
     )
-  );
-
-DROP POLICY IF EXISTS follows_public_read ON public.follows;
-CREATE POLICY follows_public_read ON public.follows FOR SELECT
-  USING (
-    follower_id IN (
-      SELECT id FROM public.users
-      WHERE profile_public = true
-         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
-    )
-    OR followee_id IN (
-      SELECT id FROM public.users
-      WHERE profile_public = true
-         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
-    )
+    AND user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
   );
 
 DROP POLICY IF EXISTS activity_public_read ON public.activity_events;
@@ -3400,6 +3624,7 @@ CREATE POLICY activity_public_read ON public.activity_events FOR SELECT
       WHERE profile_public = true
          OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
     )
+    AND actor_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
   );
 -- ============ Module 25 v1.2.1 — richer profile views ============
 -- Depends on v1.2.0 (sister PR): users.profile_privacy, can_see_facet(),
@@ -3606,7 +3831,7 @@ WITH base AS (
   WHERE
     o.sync_status = 'synced'
     -- 2026-06 audit F3: was `<> 'private'` — a value the obscure_level enum
-    -- never holds (none/0.1deg/0.2deg/5km/full), so the filter was a no-op
+    -- never holds (none/1km/0.1deg/0.2deg/5km/full), so the filter was a no-op
     -- and fully-obscured observations leaked into the dex. Sibling views
     -- (profile_observation_pins, profile_stats_counts) use `<> 'full'`.
     AND o.obscure_level <> 'full'
@@ -3757,10 +3982,9 @@ COMMENT ON COLUMN public.observations.establishment_means IS
   'cultivated=planted/cultivated plant or managed population; '
   'captive=domestic animal, zoo, aquarium; uncertain=observer not sure.';
 
--- Backfill existing rows (all pre-existing observations assumed wild —
--- the only reasonable default for a biodiversity app in the field).
-UPDATE public.observations SET establishment_means = 'wild'
-  WHERE establishment_means IS DISTINCT FROM 'wild';
+-- Rows older than the column got 'wild' from its default when it was added.
+-- Never set it here: 'cultivated', 'captive' and 'uncertain' are what the
+-- observer said, and this file runs again on every deploy.
 
 -- Index for diversity queries filtering by establishment_means = 'wild'.
 CREATE INDEX IF NOT EXISTS idx_obs_establishment_means
@@ -3802,11 +4026,37 @@ ALTER TABLE public.follows ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS follows_read ON public.follows;
 CREATE POLICY follows_read ON public.follows FOR SELECT USING (
-  -- Owners always see their edges; everyone else sees only accepted edges
+  -- Owners always see their edges; everyone else sees accepted edges
+  -- between members whose connections they may see (not a private profile
+  -- they do not follow).
   follower_id = auth.uid()
   OR followee_id = auth.uid()
-  OR status = 'accepted'
+  OR (status = 'accepted'
+      AND follower_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
+      AND followee_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))))
 );
+
+DROP POLICY IF EXISTS follows_public_read ON public.follows;
+CREATE POLICY follows_public_read ON public.follows FOR SELECT
+  USING (
+    (follower_id IN (
+      SELECT id FROM public.users
+      WHERE profile_public = true
+         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
+    )
+    OR followee_id IN (
+      SELECT id FROM public.users
+      WHERE profile_public = true
+         OR public.can_see_facet(id, 'profile', (SELECT auth.uid()))
+    ))
+    -- Accepted edges only (a request is its two people's business), and
+    -- never an edge of a private profile the reader does not follow. Kept
+    -- after follows.status exists; with this filter it reads no more than
+    -- follows_read does.
+    AND status = 'accepted'
+    AND follower_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
+    AND followee_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())))
+  );
 
 DROP POLICY IF EXISTS follows_owner_write ON public.follows;
 CREATE POLICY follows_owner_write ON public.follows FOR INSERT
@@ -3840,6 +4090,16 @@ DECLARE
 BEGIN
   IF v_uid IS NULL THEN
     RETURN NEW;
+  END IF;
+
+  -- No new follow while a block stands either way (a block ends the follow;
+  -- a person removed that way cannot come straight back).
+  IF TG_OP = 'INSERT' AND EXISTS (
+       SELECT 1 FROM public.blocks b
+        WHERE (b.blocker_id = NEW.follower_id AND b.blocked_id = NEW.followee_id)
+           OR (b.blocker_id = NEW.followee_id AND b.blocked_id = NEW.follower_id)) THEN
+    RAISE EXCEPTION 'follows: blocked'
+      USING ERRCODE = '42501';
   END IF;
 
   IF TG_OP = 'UPDATE' AND (NEW.follower_id IS DISTINCT FROM OLD.follower_id
@@ -3996,6 +4256,31 @@ CREATE POLICY blocks_owner_write ON public.blocks FOR INSERT
 DROP POLICY IF EXISTS blocks_owner_delete ON public.blocks;
 CREATE POLICY blocks_owner_delete ON public.blocks FOR DELETE
   USING (blocker_id = auth.uid());
+
+-- A block ends the follow both ways, so unblocking brings no one back
+-- (a private profile's followers are removed by blocking them), and
+-- follows_approval_guard refuses a new follow while the block stands. The
+-- follower counters follow the delete. Follows kept by blocks made before
+-- this trigger are left as they are: the private-profile rule closes on
+-- any block while it stands.
+CREATE OR REPLACE FUNCTION public.blocks_end_follows()
+RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  DELETE FROM public.follows
+   WHERE (follower_id = NEW.blocker_id AND followee_id = NEW.blocked_id)
+      OR (follower_id = NEW.blocked_id AND followee_id = NEW.blocker_id);
+  RETURN NULL;
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.blocks_end_follows() FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS blocks_end_follows_trigger ON public.blocks;
+CREATE TRIGGER blocks_end_follows_trigger
+  AFTER INSERT ON public.blocks
+  FOR EACH ROW EXECUTE FUNCTION public.blocks_end_follows();
 
 -- 7) observation_reactions
 CREATE TABLE IF NOT EXISTS public.observation_reactions (
@@ -4300,7 +4585,9 @@ LEFT JOIN LATERAL (
 JOIN public.users u ON u.id = ue.user_id
 WHERE u.profile_public = true
   AND u.gamification_opt_in = true
-  AND ue.score > 0;
+  AND ue.score > 0
+  -- A ranking: private profiles are in none, for anyone.
+  AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private';
 
 GRANT SELECT ON public.user_expertise_regional TO anon, authenticated;
 
@@ -4665,6 +4952,15 @@ CREATE POLICY "obs_public_read" ON public.observations
       OR location_obscured IS NOT NULL
     )
   );
+
+-- A private profile's observations open to its owner, accepted followers and
+-- staff only. Restrictive, so it binds every read policy above and below
+-- (public, credentialed researcher, collaborator, admin), and the closed
+-- set is built once per query, not once per policy.
+DROP POLICY IF EXISTS obs_private_profile_gate ON public.observations;
+CREATE POLICY obs_private_profile_gate ON public.observations
+  AS RESTRICTIVE FOR SELECT
+  USING (observer_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))));
 
 -- Owner can read all of their own observations regardless of hidden state.
 -- The existing obs_owner policy covers FOR ALL (SELECT + write), but we
@@ -5167,6 +5463,8 @@ CREATE OR REPLACE FUNCTION public.resolve_sponsorship(
     JOIN   public.sponsor_credentials c ON c.id = s.credential_id
     WHERE  s.beneficiary_id = p_beneficiary AND s.provider = p_provider
       AND  s.status = 'active' AND c.revoked_at IS NULL
+      -- Claude subscription tokens are no longer used; skip as if absent.
+      AND  c.kind <> 'oauth_token'
     ORDER  BY s.priority ASC, s.created_at ASC
   ),
   with_usage AS (
@@ -5408,6 +5706,171 @@ GRANT UPDATE (country_code, country_code_source, hide_from_leaderboards)
 -- PR14: users.timezone is user-writable so Profile → Edit can persist it.
 GRANT UPDATE (timezone) ON public.users TO authenticated;
 
+-- ─────────────────────────────────────────────────────────────────────
+-- A member's calendar day: streaks, the streak reminder, the at-risk
+-- notice and badges by day count the day where the person was, not UTC
+-- (an observation at 19:00 in Mexico is 01:00 UTC the next day).
+--
+-- The zone is the member's own when we know one, checked against the
+-- names Postgres knows: users.timezone (Profile, set by the person), else
+-- the zone of their most recent push subscription (their device's own,
+-- sent when they turned reminders on). Most members have neither, so
+-- then a day is solar at a longitude (UTC + 4 min per degree east, as
+-- badge_eligible_night_count does): the observation's own, or for "now"
+-- their latest observation's. In Mexico solar time runs up to an hour
+-- behind the clock, so only an observation in the first minutes after
+-- midnight can fall on the day before. UTC only with no zone and no place.
+-- The page asks my_local_day() for "today", so both sides agree.
+-- ─────────────────────────────────────────────────────────────────────
+-- `p_zone` when Postgres knows it as a region name (America/Mexico_City,
+-- UTC), else NULL. Tried rather than looked up: scanning pg_timezone_names
+-- reads the whole tz database, once per member in the nightly jobs. A POSIX
+-- string such as '-06' is refused: Postgres reads its sign backwards.
+CREATE OR REPLACE FUNCTION public.known_zone(p_zone text)
+RETURNS text
+LANGUAGE plpgsql STABLE
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF p_zone IS NULL OR (p_zone NOT LIKE '%/%' AND p_zone <> 'UTC') OR p_zone ~ '[0-9]' THEN
+    RETURN NULL;
+  END IF;
+  PERFORM now() AT TIME ZONE p_zone;
+  RETURN p_zone;
+EXCEPTION WHEN invalid_parameter_value THEN
+  RETURN NULL;
+END
+$$;
+
+CREATE OR REPLACE FUNCTION public.member_day_zone(p_user_id uuid)
+RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT COALESCE(
+    (SELECT public.known_zone(u.timezone) FROM public.users u WHERE u.id = p_user_id),
+    (SELECT z FROM (
+       SELECT public.known_zone(s.tz) AS z, s.last_seen_at
+         FROM public.push_subscriptions s
+        WHERE s.user_id = p_user_id
+     ) k
+     WHERE k.z IS NOT NULL
+     ORDER BY k.last_seen_at DESC
+     LIMIT 1))
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_day_zone(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.member_day_zone(uuid) TO service_role;
+
+-- The longitude "now" is judged at for a member with no zone: where they
+-- last observed, among the observations a streak counts from (synced).
+CREATE OR REPLACE FUNCTION public.member_day_longitude(p_user_id uuid)
+RETURNS double precision
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT ST_X(o.location::geometry)
+    FROM public.observations o
+   WHERE o.observer_id = p_user_id AND o.location IS NOT NULL AND o.sync_status = 'synced'
+   ORDER BY o.observed_at DESC
+   LIMIT 1
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_day_longitude(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.member_day_longitude(uuid) TO service_role;
+
+-- The day `p_at` falls on in zone `p_zone` (a name known_zone checked),
+-- else in solar time at `p_lng`, else in UTC.
+CREATE OR REPLACE FUNCTION public.local_day(p_at timestamptz, p_zone text, p_lng double precision)
+RETURNS date
+LANGUAGE sql STABLE
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE
+    WHEN p_zone IS NOT NULL THEN (p_at AT TIME ZONE p_zone)::date
+    WHEN p_lng IS NOT NULL AND p_lng BETWEEN -180 AND 180
+      THEN ((p_at AT TIME ZONE 'UTC') + make_interval(secs => p_lng * 240))::date
+    ELSE (p_at AT TIME ZONE 'UTC')::date
+  END
+$$;
+
+-- A member's day at `p_at` (default now): "today" for their streak.
+CREATE OR REPLACE FUNCTION public.member_day(p_user_id uuid, p_at timestamptz DEFAULT now())
+RETURNS date
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_zone text := public.member_day_zone(p_user_id);
+BEGIN
+  RETURN public.local_day(p_at, v_zone,
+    CASE WHEN v_zone IS NULL THEN public.member_day_longitude(p_user_id) END);
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_day(uuid, timestamptz) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.member_day(uuid, timestamptz) TO service_role;
+
+-- "Today" for the signed-in member, as their streak counts it.
+CREATE OR REPLACE FUNCTION public.my_local_day()
+RETURNS date
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT CASE WHEN (SELECT auth.uid()) IS NOT NULL THEN public.member_day((SELECT auth.uid())) END
+$$;
+REVOKE EXECUTE ON FUNCTION public.my_local_day() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_local_day() TO authenticated;
+
+-- "Today" for several members at once (streak-push), service role only.
+CREATE OR REPLACE FUNCTION public.members_day(p_user_ids uuid[])
+RETURNS TABLE (user_id uuid, day date)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT u, public.member_day(u) FROM unnest(p_user_ids) AS u
+$$;
+REVOKE EXECUTE ON FUNCTION public.members_day(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.members_day(uuid[]) TO service_role;
+
+-- The signed-in member's observations per day of their own (the heatmap on
+-- their own profile, and the daily challenge's "done today"), over the last
+-- p_days days (1-366). Their own only: profile_calendar_buckets, which others
+-- may read, keeps UTC days, because days in a member's zone would show
+-- others that zone.
+CREATE OR REPLACE FUNCTION public.my_calendar_buckets(p_days integer DEFAULT 365)
+RETURNS TABLE (bucket_date date, daily_count integer)
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid   uuid := (SELECT auth.uid());
+  v_days  integer := LEAST(GREATEST(COALESCE(p_days, 365), 1), 366);
+  v_zone  text;
+  v_lng   double precision;
+  v_today date;
+BEGIN
+  IF v_uid IS NULL THEN RETURN; END IF;
+  v_zone := public.member_day_zone(v_uid);
+  IF v_zone IS NULL THEN v_lng := public.member_day_longitude(v_uid); END IF;
+  v_today := public.local_day(now(), v_zone, v_lng);
+  RETURN QUERY
+    SELECT d.day, COUNT(*)::int
+      FROM (
+        SELECT public.local_day(o.observed_at, v_zone, COALESCE(ST_X(o.location::geometry), v_lng)) AS day
+          FROM public.observations o
+         WHERE o.observer_id = v_uid
+           AND o.sync_status = 'synced'
+           AND o.observed_at > now() - make_interval(days => v_days + 1)
+           -- Always true for the owner; named for the private-profile check.
+           AND public.can_see_facet(v_uid, 'calendar_heatmap', v_uid)
+      ) d
+     -- No upper bound: without a zone each observation is dated at its own
+     -- longitude, so one far east can fall on the day after "today" here.
+     WHERE d.day > v_today - v_days
+     GROUP BY d.day;
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.my_calendar_buckets(integer) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_calendar_buckets(integer) TO authenticated;
+
 -- 2) Partial indexes — every list query operates on an already-filtered
 -- set, so opted-out / private users add zero cost to anyone's query plan.
 CREATE INDEX IF NOT EXISTS idx_users_lb_obs_count ON public.users (observation_count DESC)
@@ -5529,7 +5992,9 @@ SELECT
   last_observation_at, joined_at,
   karma_total
 FROM public.users
-WHERE hide_from_leaderboards = false;
+WHERE hide_from_leaderboards = false
+  -- Private profiles are in no list or search, for anyone.
+  AND coalesce(profile_privacy ->> 'profile', '') <> 'private';
 -- 2026-04-30: dropped `profile_public = true AND` — M28 visibility is now
 -- governed solely by its dedicated opt-out (hide_from_leaderboards). The
 -- belt-and-suspenders gate on profile_public was inherited from the M08
@@ -5563,7 +6028,8 @@ SELECT
   ST_X(centroid_geog::geometry) AS centroid_lng,
   karma_total
 FROM public.users
-WHERE hide_from_leaderboards = false;
+WHERE hide_from_leaderboards = false
+  AND coalesce(profile_privacy ->> 'profile', '') <> 'private';
 -- 2026-04-30: same change as community_observers above — M28-only opt-out.
 
 GRANT SELECT ON public.community_observers_with_centroid TO authenticated;
@@ -5575,19 +6041,13 @@ GRANT SELECT ON public.community_observers_with_centroid TO authenticated;
 -- Goal: by default, users see all members on /community/observers/.
 --   A) New users default to profile_public=true (was false from M08).
 --   B) M28 views drop the profile_public requirement (above).
---   C) Backfill existing profile_public=false users to true so they
---      appear immediately. Users who explicitly want privacy can flip
---      profile_public=false (hides /u/ profile page) AND/OR
---      hide_from_leaderboards=true (hides M28 card specifically).
---
--- Idempotent: ALTER COLUMN DEFAULT is no-op on second run; the UPDATE
--- only touches rows that haven't already been backfilled.
+--   C) Existing profile_public=false users were set to true once, on
+--      2026-04-30. Not repeated here: this file runs again on every deploy,
+--      and profile_public=false (hides the /u/ profile page) is now a
+--      member's own choice, like hide_from_leaderboards=true (hides the M28
+--      card).
 -- =====================================================================
 ALTER TABLE public.users ALTER COLUMN profile_public SET DEFAULT true;
-
-UPDATE public.users
-   SET profile_public = true
- WHERE profile_public = false;
 
 -- =====================================================================
 -- Module 26 v1.1 — observation_reaction_summary (2026-04-29)
@@ -6825,6 +7285,89 @@ GRANT EXECUTE ON FUNCTION public.compute_admin_health_digest() TO service_role;
 -- (auto-revoke-expired-roles-daily) runs auto_revoke_expired_roles() to
 -- soft-revoke any role rows past expiry and write an admin_audit row.
 
+-- The admin roster changes one at a time: anything that can remove the
+-- last admin (revoking the role, deleting the account) takes this lock
+-- first and then checks for another admin, so two such changes at the same
+-- moment cannot both pass the check. An expiring grant needs neither: it
+-- stops counting at expires_at by itself (has_role, the admin function), so
+-- auto_revoke_expired_roles only records what has already happened.
+CREATE OR REPLACE FUNCTION public.lock_admin_roster()
+RETURNS void LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('delete_account:last_admin'));
+END $$;
+REVOKE ALL ON FUNCTION public.lock_admin_roster() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.lock_admin_roster() TO service_role;
+
+-- Whether a person other than p_user (and the former-member account) holds
+-- admin without an expiry. An expiring grant does not count: it stops on
+-- its own, so leaning on it would leave no admin when it does. The one rule
+-- for revoking the role, deleting the account and granting an expiring
+-- admin role.
+CREATE OR REPLACE FUNCTION public.other_admin_exists(p_user uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  RETURN EXISTS (
+    SELECT 1 FROM public.user_roles ur
+     WHERE ur.role = 'admin' AND ur.user_id <> p_user AND ur.user_id <> public.former_member_id()
+       AND ur.revoked_at IS NULL AND ur.expires_at IS NULL);
+END $$;
+REVOKE ALL ON FUNCTION public.other_admin_exists(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.other_admin_exists(uuid) TO service_role;
+
+-- role.revoke (admin Edge Function): revoke an active role, refusing the
+-- last permanent admin's ('last_admin'). True when a role was revoked. Service role
+-- only.
+CREATE OR REPLACE FUNCTION public.revoke_role(p_user uuid, p_role text)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF p_role = 'admin' THEN
+    PERFORM public.lock_admin_roster();
+    IF EXISTS (SELECT 1 FROM public.user_roles
+                WHERE user_id = p_user AND role = 'admin' AND revoked_at IS NULL)
+       AND NOT public.other_admin_exists(p_user) THEN
+      RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  UPDATE public.user_roles SET revoked_at = now()
+   WHERE user_id = p_user AND role::text = p_role AND revoked_at IS NULL;
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.revoke_role(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.revoke_role(uuid, text) TO service_role;
+
+-- role.grant (admin Edge Function): grant or extend a role in one step.
+-- An admin grant with an expiry is refused ('last_admin') unless another
+-- person holds admin with none: an expiring grant stops counting at
+-- expires_at by itself, so that is the moment the last admin would be lost.
+-- A first permanent grant, and an expiring grant while another permanent
+-- admin exists, go through. A re-grant clears revoked_at and keeps the
+-- original granted_at / granted_by. Service role only.
+CREATE OR REPLACE FUNCTION public.grant_role(p_user uuid, p_role text, p_expires_at timestamptz, p_granted_by uuid)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF p_role = 'admin' THEN
+    PERFORM public.lock_admin_roster();
+    IF p_expires_at IS NOT NULL AND NOT public.other_admin_exists(p_user) THEN
+      RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by, expires_at)
+  VALUES (p_user, p_role::public.user_role, now(), p_granted_by, p_expires_at)
+  ON CONFLICT (user_id, role) DO UPDATE
+    SET expires_at = EXCLUDED.expires_at, revoked_at = NULL, auto_revoke_reason = NULL;
+END $$;
+REVOKE ALL ON FUNCTION public.grant_role(uuid, text, timestamptz, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.grant_role(uuid, text, timestamptz, uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.auto_revoke_expired_roles()
 RETURNS int
 LANGUAGE plpgsql SECURITY DEFINER
@@ -7402,10 +7945,9 @@ DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'webhook_replay';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- Admin dispatcher ops that had no enum value, so their audit insert could
--- never succeed. 'user.merge' keeps the dotted spelling both writers use
--- (the handler and merge_user_accounts()). merge_user_accounts() still
--- references missing tables and a missing admin_audit.payload column (owner
--- follow-up). Guarded by tests/unit/admin-audit-op-enum.test.ts.
+-- never succeed. 'user.merge' keeps its dotted spelling; the action is
+-- retired but the value stays for the audit rows that carry it. Guarded by
+-- tests/unit/admin-audit-op-enum.test.ts.
 DO $$ BEGIN
   ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'expert_app_approve';
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -7879,7 +8421,8 @@ AS $$
   SELECT jsonb_build_object(
     'total_observations',    (SELECT COUNT(*) FROM observations WHERE sync_status = 'synced'),
     'total_species',         (SELECT COUNT(DISTINCT primary_taxon_id) FROM observations WHERE sync_status = 'synced' AND primary_taxon_id IS NOT NULL),
-    'active_observers_30d',  (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE sync_status = 'synced' AND observed_at >= now() - interval '30 days'),
+    -- Who used the app: when an observation was saved (created_at), not when it was seen.
+    'active_observers_30d',  (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE sync_status = 'synced' AND created_at >= now() - interval '30 days'),
     'public_projects',       (SELECT COUNT(*) FROM projects WHERE visibility = 'public'),
     'observations_7d',       (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '7 days' AND sync_status = 'synced'),
     'as_of',                 now()
@@ -7887,6 +8430,13 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION public.platform_status_metrics() FROM public;
 GRANT EXECUTE ON FUNCTION public.platform_status_metrics() TO service_role;
+
+-- The account that holds what deleted accounts leave behind (account
+-- deletion, below); not a person, so counts of people leave it out.
+CREATE OR REPLACE FUNCTION public.former_member_id()
+RETURNS uuid LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$ SELECT 'f0000000-0000-4000-8000-000000000001'::uuid $$;
 
 -- Called by the MCP server's get_admin_metrics tool (scope: admin).
 -- The Edge Function also verifies the caller holds the admin role before
@@ -7897,13 +8447,15 @@ LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT jsonb_build_object(
-    'total_users',           (SELECT COUNT(*) FROM users),
-    'new_users_7d',          (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '7 days'),
-    'new_users_30d',         (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '30 days'),
+    -- The former-member account is not a person.
+    'total_users',           (SELECT COUNT(*) FROM users WHERE id <> public.former_member_id()),
+    'new_users_7d',          (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '7 days' AND id <> public.former_member_id()),
+    'new_users_30d',         (SELECT COUNT(*) FROM users WHERE joined_at >= now() - interval '30 days' AND id <> public.former_member_id()),
     'total_observations',    (SELECT COUNT(*) FROM observations WHERE sync_status = 'synced'),
     'observations_7d',       (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '7 days' AND sync_status = 'synced'),
     'observations_30d',      (SELECT COUNT(*) FROM observations WHERE observed_at >= now() - interval '30 days' AND sync_status = 'synced'),
-    'active_users_7d',       (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE observed_at >= now() - interval '7 days'),
+    -- Who used the app: when an observation was saved (created_at), not when it was seen.
+    'active_users_7d',       (SELECT COUNT(DISTINCT observer_id) FROM observations WHERE created_at >= now() - interval '7 days'),
     'total_species',         (SELECT COUNT(DISTINCT primary_taxon_id) FROM observations WHERE primary_taxon_id IS NOT NULL),
     'public_projects',       (SELECT COUNT(*) FROM projects WHERE visibility = 'public'),
     'as_of',                 now()
@@ -8008,96 +8560,11 @@ CREATE POLICY gc_orphan_media_log_admin_read ON public.gc_orphan_media_log
   USING (public.has_role(auth.uid(), 'admin'));
 
 GRANT SELECT, INSERT ON public.gc_orphan_media_log TO service_role;
--- ── merge_user_accounts RPC (#284) ──────────────────────────────────────────
--- Rewrites all FK references from discard_user to keep_user in a single
--- transaction. Called only from the user-merge admin handler.
--- SECURITY DEFINER so it can write to auth.users (soft-delete discard).
-
-CREATE OR REPLACE FUNCTION public.merge_user_accounts(
-  p_keep    uuid,
-  p_discard uuid,
-  p_actor   uuid,
-  p_reason  text
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, auth, pg_temp
-AS $$
-DECLARE
-  v_summary jsonb := '{}'::jsonb;
-  v_count   int;
-BEGIN
-  IF p_keep = p_discard THEN
-    RAISE EXCEPTION 'keep and discard must differ';
-  END IF;
-
-  -- Verify both users exist
-  IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_keep) THEN
-    RAISE EXCEPTION 'keep user not found: %', p_keep;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.users WHERE id = p_discard) THEN
-    RAISE EXCEPTION 'discard user not found: %', p_discard;
-  END IF;
-
-  -- Rewrite FK references table by table
-  UPDATE public.observations    SET observer_id  = p_keep WHERE observer_id  = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('observations', v_count);
-
-  UPDATE public.identifications SET validated_by = p_keep WHERE validated_by = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('identifications_validated', v_count);
-
-  UPDATE public.comments        SET user_id      = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('comments', v_count);
-
-  UPDATE public.follows         SET follower_id  = p_keep WHERE follower_id  = p_discard;
-  UPDATE public.follows         SET followee_id  = p_keep WHERE followee_id  = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('follows', v_count);
-
-  UPDATE public.reactions       SET user_id      = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('reactions', v_count);
-
-  -- For badges: delete duplicates in the discard user first, then update
-  DELETE FROM public.user_badges
-  WHERE user_id = p_discard
-    AND badge_key IN (SELECT badge_key FROM public.user_badges WHERE user_id = p_keep);
-  UPDATE public.user_badges SET user_id = p_keep WHERE user_id = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('badges', v_count);
-
-  UPDATE public.watchlist_entries SET user_id    = p_keep WHERE user_id      = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('watchlist', v_count);
-
-  UPDATE public.projects        SET owner_id     = p_keep WHERE owner_id     = p_discard;
-  GET DIAGNOSTICS v_count = ROW_COUNT;
-  v_summary := v_summary || jsonb_build_object('projects', v_count);
-
-  -- Soft-delete the discarded account
-  UPDATE public.users SET
-    username     = 'deleted_merged_' || left(p_discard::text, 8),
-    display_name = '[Merged account]',
-    deleted_at   = now()
-  WHERE id = p_discard;
-
-  -- Audit log
-  INSERT INTO public.admin_audit (actor_id, op, payload, reason)
-  VALUES (p_actor, 'user.merge', jsonb_build_object(
-    'keep_user_id',    p_keep,
-    'discard_user_id', p_discard,
-    'summary',         v_summary
-  ), p_reason);
-
-  RETURN v_summary;
-END;
-$$;
-
-GRANT EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
+-- ── merge_user_accounts (retired) ───────────────────────────────────────────
+-- Merging two accounts is no longer offered: no console screen used it and
+-- the function referenced tables that do not exist. Its 'user.merge'
+-- audit_op value stays, so audit rows it wrote remain readable.
+DROP FUNCTION IF EXISTS public.merge_user_accounts(uuid, uuid, uuid, text);
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Migration: extend identifications.source CHECK to cover client-side
@@ -8274,7 +8741,7 @@ CREATE TABLE IF NOT EXISTS public.places (
   h3_cells        text[],
   h3_resolution   int,
   source          text NOT NULL
-                  CHECK (source IN ('wdpa','user','auto_h3','nominatim')),
+                  CHECK (source IN ('conanp','wdpa','user','auto_h3','nominatim')),
   source_id       text,
   country_code    text,
   state_province  text,
@@ -8288,6 +8755,14 @@ CREATE TABLE IF NOT EXISTS public.places (
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now()
 );
+
+-- 'conanp': Mexico's federal protected areas (scripts/import-conanp.ts).
+-- 'wdpa' stays allowed for rows labelled before 2026-12.
+ALTER TABLE public.places DROP CONSTRAINT IF EXISTS places_source_check;
+ALTER TABLE public.places ADD CONSTRAINT places_source_check
+  CHECK (source IN ('conanp','wdpa','user','auto_h3','nominatim'));
+CREATE UNIQUE INDEX IF NOT EXISTS uq_places_conanp_source_id
+  ON public.places(source_id) WHERE source = 'conanp';
 
 CREATE INDEX IF NOT EXISTS idx_places_geometry  ON public.places USING GIST(geometry);
 CREATE INDEX IF NOT EXISTS idx_places_h3_cells  ON public.places USING GIN(h3_cells);
@@ -8531,6 +9006,45 @@ CREATE TRIGGER observation_place_left_trigger
   FOR EACH ROW
   EXECUTE FUNCTION public.observation_place_left();
 
+-- The public counts of each place (cron 'refresh-place-stats', and the
+-- protected-areas import). Hidden observations do not count, as in the
+-- place RPCs below; a place its last observation left goes back to zero.
+CREATE OR REPLACE FUNCTION public.refresh_place_stats()
+RETURNS integer
+LANGUAGE sql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH s AS (
+    SELECT place_id,
+           count(*)::int                         AS obs_count,
+           count(DISTINCT primary_taxon_id)::int AS species_count,
+           count(DISTINCT observer_id)::int      AS observer_count,
+           min(observed_at)                      AS first_obs_at,
+           max(observed_at)                      AS last_obs_at
+      FROM public.observations
+     WHERE sync_status = 'synced' AND NOT hidden AND place_id IS NOT NULL
+     GROUP BY place_id
+  ), changed AS (
+    UPDATE public.places p
+       SET obs_count      = coalesce(n.obs_count, 0),
+           species_count  = coalesce(n.species_count, 0),
+           observer_count = coalesce(n.observer_count, 0),
+           first_obs_at   = n.first_obs_at,
+           last_obs_at    = n.last_obs_at,
+           updated_at     = now()
+      FROM (SELECT pl.id, s.* FROM public.places pl LEFT JOIN s ON s.place_id = pl.id) n
+     WHERE p.id = n.id
+       AND (p.obs_count, p.species_count, p.observer_count, p.first_obs_at, p.last_obs_at)
+           IS DISTINCT FROM
+           (coalesce(n.obs_count, 0), coalesce(n.species_count, 0), coalesce(n.observer_count, 0), n.first_obs_at, n.last_obs_at)
+    RETURNING 1
+  )
+  SELECT count(*)::int FROM changed;
+$$;
+REVOKE EXECUTE ON FUNCTION public.refresh_place_stats() FROM PUBLIC, anon, authenticated;
+GRANT  EXECUTE ON FUNCTION public.refresh_place_stats() TO service_role;
+
 -- ── M-Loc-3: Place detail RPCs ────────────────────────────────────────────────
 
 CREATE OR REPLACE FUNCTION public.place_top_species(
@@ -8582,9 +9096,22 @@ AS $$
   WHERE o.place_id = p_place_id AND o.sync_status = 'synced'
     AND NOT o.hidden AND o.obscure_level <> 'full'
     AND NOT u.hide_from_leaderboards
+    AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private'
   GROUP BY u.id, u.username, u.avatar_url
   ORDER BY obs_count DESC
   LIMIT p_limit;
+$$;
+
+-- A place's outline for a map: detail finer than 1/2000 of its size is
+-- not visible when the whole place is in view, and some outlines have tens
+-- of thousands of points. Assignment always uses the full outline.
+CREATE OR REPLACE FUNCTION public.place_outline(p_geometry geography)
+RETURNS json
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT ST_AsGeoJSON(ST_SimplifyPreserveTopology(g, greatest(ST_XMax(g) - ST_XMin(g), ST_YMax(g) - ST_YMin(g)) / 2000), 6)::json
+    FROM (SELECT p_geometry::geometry AS g) x;
 $$;
 
 CREATE OR REPLACE FUNCTION public.place_geojson_by_slug(p_slug text)
@@ -8597,7 +9124,7 @@ AS $$
       country_code, state_province, description,
       obs_count, species_count, observer_count,
       first_obs_at, last_obs_at,
-      ST_AsGeoJSON(geometry)::json AS geometry_geojson,
+      public.place_outline(geometry) AS geometry_geojson,
       ST_AsGeoJSON(ST_Centroid(geometry::geometry))::json AS centroid_geojson
     FROM public.places
     WHERE slug = p_slug
@@ -8622,7 +9149,7 @@ AS $$
   FROM (
     SELECT json_build_object(
       'type',       'Feature',
-      'geometry',   ST_AsGeoJSON(geometry)::json,
+      'geometry',   public.place_outline(geometry),
       'properties', json_build_object(
         'id',            id,
         'slug',          slug,
@@ -9150,6 +9677,16 @@ GRANT EXECUTE ON FUNCTION public.recheck_pending_research_grade() TO service_rol
 -- (non-concurrent, fine on an empty MV) runs at apply time so the view is
 -- queryable immediately. Subsequent refreshes use CONCURRENTLY thanks to
 -- the unique index on user_id.
+-- Private profiles are left out too. A view built before that rule is
+-- rebuilt once (no other object depends on it).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_matviews
+              WHERE schemaname = 'public' AND matviewname = 'karma_leaderboard_30d'
+                AND position('private' IN definition) = 0) THEN
+    DROP MATERIALIZED VIEW public.karma_leaderboard_30d;
+  END IF;
+END $$;
+
 CREATE MATERIALIZED VIEW IF NOT EXISTS public.karma_leaderboard_30d AS
 SELECT
   u.id                                                                AS user_id,
@@ -9166,6 +9703,7 @@ LEFT JOIN public.karma_events ke
   ON ke.user_id = u.id
  AND ke.created_at >= now() - interval '30 days'
 WHERE u.hide_from_leaderboards = false
+  AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private'
 GROUP BY u.id;
 
 CREATE UNIQUE INDEX IF NOT EXISTS karma_leaderboard_30d_user_id_uidx
@@ -9717,6 +10255,23 @@ CREATE TRIGGER sponsor_credentials_endpoint_guard
   BEFORE INSERT OR UPDATE OF endpoint, kind ON public.sponsor_credentials
   FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_endpoint_guard();
 
+-- Claude subscription tokens are not accepted (the sponsorships function
+-- refuses them first): no new credential of that kind, and no credential
+-- turned into one. Rows already stored are kept and skipped by the resolvers.
+CREATE OR REPLACE FUNCTION public.sponsor_credentials_refuse_subscription_token()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.kind = 'oauth_token' AND (TG_OP = 'INSERT' OR OLD.kind IS DISTINCT FROM NEW.kind) THEN
+    RAISE EXCEPTION 'sponsor_credentials: Claude subscription tokens are not accepted; add an API key'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS sponsor_credentials_refuse_subscription_token ON public.sponsor_credentials;
+CREATE TRIGGER sponsor_credentials_refuse_subscription_token
+  BEFORE INSERT OR UPDATE OF kind ON public.sponsor_credentials
+  FOR EACH ROW EXECUTE FUNCTION public.sponsor_credentials_refuse_subscription_token();
+
 -- Per-pool per-user usage ledger. pool_consumption is keyed by (user_id, day)
 -- and has no pool_id (the daily-cap check spans pools); pool_usage_daily is
 -- keyed by (pool_id, day) and has no user_id (privacy-aggregate). Neither
@@ -9777,10 +10332,12 @@ BEGIN
    WHERE sp.status = 'active'
      AND sp.used < sp.total_cap
      AND sp.deleted_at IS NULL
-     -- Never hand out a pool whose credential has been revoked.
+     -- Never hand out a pool whose credential has been revoked, or is a
+     -- Claude subscription token (no longer used).
      AND NOT EXISTS (
        SELECT 1 FROM public.sponsor_credentials c
-        WHERE c.id = sp.credential_id AND c.revoked_at IS NOT NULL
+        WHERE c.id = sp.credential_id
+          AND (c.revoked_at IS NOT NULL OR c.kind = 'oauth_token')
      )
    ORDER BY sp.created_at ASC
    FOR UPDATE SKIP LOCKED
@@ -9902,6 +10459,7 @@ BEGIN
        WHERE s.beneficiary_id = v_uid
          AND s.status = 'active'
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_sponsor,
     EXISTS (
       SELECT 1
@@ -9911,6 +10469,7 @@ BEGIN
          AND sp.used   < sp.total_cap
          AND sp.deleted_at IS NULL
          AND c.revoked_at IS NULL
+         AND c.kind <> 'oauth_token'
     ) AS has_pool,
     COALESCE(
       (SELECT count FROM public.pool_consumption
@@ -9980,7 +10539,10 @@ LANGUAGE sql STABLE PARALLEL SAFE AS $$
     FROM public.observations o
     JOIN public.users u ON u.id = o.observer_id
    WHERE o.sync_status = 'synced'
-     AND o.observed_at >= date_trunc('day', now() AT TIME ZONE 'UTC')
+     -- The last 24 hours: one window for everyone, whatever their zone
+     -- (a country can span several); "today" would differ per reader.
+     AND o.observed_at > now() - interval '24 hours'
+     AND o.observed_at <= now()
      AND u.hide_from_leaderboards = false
      AND (p_country IS NULL OR u.country_code = p_country);
 $$;
@@ -10739,8 +11301,32 @@ GRANT SELECT, INSERT ON public.surprise_events TO authenticated;
 
 -- ---- Helpers --------------------------------------------------------------
 
--- Today's count for the calling user. Used by the client to short-circuit
--- the picker before it hits any other RPC. Cheap (covered by the index).
+-- Surprises shown on the member's own day (member_day: their zone, else
+-- solar time where they last observed), for the 1-per-day cap.
+CREATE OR REPLACE FUNCTION public.surprises_on_member_day(p_user_id uuid)
+RETURNS integer
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_zone text := public.member_day_zone(p_user_id);
+  v_lng  double precision;
+BEGIN
+  IF v_zone IS NULL THEN v_lng := public.member_day_longitude(p_user_id); END IF;
+  RETURN (SELECT COUNT(*)::int
+            FROM public.surprise_events e
+           WHERE e.user_id = p_user_id
+             AND e.shown_at > now() - interval '2 days'
+             AND public.local_day(e.shown_at, v_zone, v_lng) = public.local_day(now(), v_zone, v_lng));
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.surprises_on_member_day(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.surprises_on_member_day(uuid) TO service_role;
+
+-- Today's count for the calling user (their own day). Used by the client
+-- to short-circuit the picker before it hits any other RPC.
 CREATE OR REPLACE FUNCTION public.surprise_count_today()
 RETURNS integer
 LANGUAGE sql
@@ -10748,10 +11334,7 @@ STABLE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
-  SELECT COUNT(*)::int
-    FROM public.surprise_events
-   WHERE user_id = auth.uid()
-     AND shown_at >= date_trunc('day', now() AT TIME ZONE 'UTC');
+  SELECT CASE WHEN auth.uid() IS NULL THEN 0 ELSE public.surprises_on_member_day(auth.uid()) END;
 $$;
 
 REVOKE ALL ON FUNCTION public.surprise_count_today() FROM PUBLIC;
@@ -10794,11 +11377,8 @@ BEGIN
     RAISE EXCEPTION 'Unknown surprise kind: %', p_kind;
   END IF;
 
-  -- 1×/day cap
-  SELECT COUNT(*) INTO v_count
-    FROM public.surprise_events
-   WHERE user_id = v_uid
-     AND shown_at >= date_trunc('day', now() AT TIME ZONE 'UTC');
+  -- 1×/day cap, on the member's own day
+  v_count := public.surprises_on_member_day(v_uid);
   IF v_count >= 1 THEN
     RETURN NULL;
   END IF;
@@ -12209,11 +12789,6 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.prune_old_notifications() FROM authenticated;
 GRANT  EXECUTE ON FUNCTION public.prune_old_notifications() TO service_role;
 
--- merge_user_accounts() rewrites any two users' data and trusts its p_actor
--- argument, so only the admin dispatcher (service_role) may call it.
-REVOKE EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
-GRANT  EXECUTE ON FUNCTION public.merge_user_accounts(uuid, uuid, uuid, text) TO service_role;
-
 -- recheck_pending_research_grade() is the daily research-grade catch-up
 -- (cron-only).
 REVOKE EXECUTE ON FUNCTION public.recheck_pending_research_grade() FROM PUBLIC, anon, authenticated;
@@ -12465,7 +13040,8 @@ GRANT SELECT, INSERT, UPDATE ON public.job_heartbeats TO service_role;
 -- report a job that simply has not had its first run yet; a job that never
 -- writes is reported one window later. Later applies change nothing.
 INSERT INTO public.job_heartbeats (job, last_ok_at)
-VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now())
+VALUES ('enrich-environment-nightly', now()), ('github-scheduler-watch', now()), ('nom059-lists-daily', now()),
+       ('retention-sweep-nightly', now())
 ON CONFLICT (job) DO NOTHING;
 
 -- Daily, from pg_cron (plain SQL, no Edge Function): is GitHub's scheduler
@@ -12532,8 +13108,9 @@ GRANT EXECUTE ON FUNCTION public.check_github_scheduler_heartbeat(interval) TO s
 
 -- ====================================================================
 -- #852 — daily_challenge_for_user RPC
--- Returns ONE taxon per UTC day per user: region-filtered, rarity<=3,
--- deterministic via md5 seeding so device-refreshes get same result.
+-- Returns ONE taxon per day per user (the member's own day, member_day()):
+-- region-filtered, rarity<=3, deterministic via md5 seeding so
+-- device-refreshes get same result.
 -- ====================================================================
 CREATE OR REPLACE FUNCTION public.daily_challenge_for_user(p_user_id uuid)
 RETURNS TABLE (
@@ -12552,7 +13129,8 @@ SET search_path = public, extensions, pg_temp
 AS $$
 DECLARE
   v_country_code text;
-  v_doy          int := EXTRACT(DOY FROM CURRENT_DATE)::int;
+  -- The member's own day, so the challenge changes at their midnight.
+  v_doy          int := EXTRACT(DOY FROM public.member_day(p_user_id))::int;
 BEGIN
   -- SECURITY DEFINER over a caller-supplied id: a signed-in user may only
   -- ask for their own challenge (the result reveals which taxa that user
@@ -12587,6 +13165,7 @@ BEGIN
            AND mo.obscure_level <> 'full'
            AND mo.content_sensitive = false
            AND mo.vital_status IS DISTINCT FROM 'dead'
+           AND NOT public.profile_closed_to(mo.observer_id, (SELECT auth.uid()))
          LIMIT 1) AS thumbnail_url,
       CASE t.kingdom
         WHEN 'Animalia' THEN COALESCE(t.common_name_es, t.scientific_name) || ' — animal de la región'
@@ -12807,8 +13386,9 @@ AS $$
     (SELECT count(DISTINCT primary_taxon_id)::int FROM observations
        WHERE sync_status='synced' AND observed_at >= now() - interval '30 days'
          AND primary_taxon_id IS NOT NULL),
+    -- Who used the app: when an observation was saved, not when it was seen.
     (SELECT count(DISTINCT observer_id)::int FROM observations
-       WHERE sync_status='synced' AND observed_at >= now() - interval '30 days');
+       WHERE sync_status='synced' AND created_at >= now() - interval '30 days');
 $$;
 GRANT EXECUTE ON FUNCTION public.home_pulse_stats() TO anon, authenticated;
 
@@ -13094,8 +13674,12 @@ ALTER TABLE public.species_lists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.species_list_items ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS species_lists_public_read ON public.species_lists;
+-- A private profile's public lists open to its followers and staff only;
+-- species_list_items reads the list under RLS, so its items follow.
 CREATE POLICY species_lists_public_read ON public.species_lists FOR SELECT
-  USING (visibility = 'public' OR (SELECT auth.uid()) = user_id);
+  USING ((visibility = 'public'
+          AND user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))))
+         OR (SELECT auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS species_lists_owner_write ON public.species_lists;
 CREATE POLICY species_lists_owner_write ON public.species_lists FOR ALL
@@ -13308,7 +13892,8 @@ AS $$
      AND f.status = 'accepted'
      AND public.can_see_facet(f.followee_id, 'observations', p_uid)
      AND public.can_see_facet(f.followee_id, 'activity_feed', p_uid)
-     -- A block either way hides them (blocking keeps the follow row).
+     -- A block either way hides them (blocks made before blocks deleted
+     -- follows may still have one).
      AND NOT EXISTS (
        SELECT 1 FROM public.blocks b
         WHERE (b.blocker_id = f.followee_id AND b.blocked_id = p_uid)
@@ -13369,14 +13954,24 @@ DECLARE
   v_freezes_used      integer;
   v_prev_current      integer;
   v_freeze_consumed   boolean := false;
+  -- The member's own days (member_day_zone / local_day), not UTC ones.
+  v_zone      text := public.member_day_zone(p_user_id);
+  v_lng       double precision;
+  v_today     date;
 BEGIN
-  SELECT array_agg(DISTINCT (observed_at AT TIME ZONE 'UTC')::date ORDER BY (observed_at AT TIME ZONE 'UTC')::date DESC)
+  IF v_zone IS NULL THEN v_lng := public.member_day_longitude(p_user_id); END IF;
+  v_today := public.local_day(now(), v_zone, v_lng);
+
+  SELECT array_agg(DISTINCT q.day ORDER BY q.day DESC)
   INTO qualifying_days
-  FROM public.observations o
-  JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
-  WHERE o.observer_id = p_user_id
-    AND o.sync_status = 'synced'
-    AND COALESCE(i.confidence, 0) >= 0.4;
+  FROM (
+    SELECT public.local_day(o.observed_at, v_zone, COALESCE(ST_X(o.location::geometry), v_lng)) AS day
+    FROM public.observations o
+    JOIN public.identifications i ON i.observation_id = o.id AND i.is_primary
+    WHERE o.observer_id = p_user_id
+      AND o.sync_status = 'synced'
+      AND COALESCE(i.confidence, 0) >= 0.4
+  ) q;
 
   IF qualifying_days IS NULL THEN
     -- Edge case: no qualifying observations right now (never logged, all
@@ -13418,7 +14013,7 @@ BEGIN
     d := qualifying_days[i];
     IF prev - d = 1 THEN
       cur := cur + 1;
-    ELSIF prev - d = 2 AND NOT uses_grace AND (CURRENT_DATE - prev) <= 30 THEN
+    ELSIF prev - d = 2 AND NOT uses_grace AND (v_today - prev) <= 30 THEN
       cur := cur + 1;
       uses_grace := true;
     ELSE
@@ -13436,9 +14031,15 @@ BEGIN
   INTO v_prev_current, v_freezes_available, v_freezes_used
   FROM public.user_streaks s
   WHERE s.user_id = p_user_id;
+  -- No row yet (a member's first streak): nothing used, nothing available.
+  -- Without this the insert below writes NULL into NOT NULL columns and the
+  -- first recompute of anyone who already has observations fails.
+  v_prev_current      := COALESCE(v_prev_current, 0);
+  v_freezes_available := COALESCE(v_freezes_available, 0);
+  v_freezes_used      := COALESCE(v_freezes_used, 0);
 
   -- If today's not in the list and yesterday was the most recent, streak is at risk.
-  IF (CURRENT_DATE - last_q) > 1 THEN
+  IF (v_today - last_q) > 1 THEN
     -- Missed day detected: try to consume a freeze before resetting.
     IF v_freezes_available > 0 AND v_prev_current > 0 THEN
       -- Consume one freeze: preserve cur from what we computed above (streak alive).
@@ -14059,7 +14660,7 @@ INSERT INTO public.karma_thresholds (privilege, min_karma, description_en, descr
 VALUES
   ('validation_suggest', 0,    'Suggest species IDs on others'' observations',
                                 'Sugerir identificaciones de especie en observaciones ajenas'),
-  ('expert_application', 1000, 'Apply for expert status in a taxon group',
+  ('expert_application', 0,    'Apply for expert status in a taxon group',
                                 'Solicitar estatus de experto en un grupo taxonómico')
 ON CONFLICT (privilege) DO NOTHING;
 
@@ -14067,11 +14668,18 @@ ON CONFLICT (privilege) DO NOTHING;
 -- Only the old seed value moves; any other value an operator sets stays.
 UPDATE public.karma_thresholds SET min_karma = 0
  WHERE privilege = 'validation_suggest' AND min_karma = 100;
+-- Applying to be an expert needs no karma: the owner reviews every
+-- application. As above, only the old seed value moves.
+UPDATE public.karma_thresholds SET min_karma = 0
+ WHERE privilege = 'expert_application' AND min_karma = 1000;
 -- Reporting is a safety feature and is never gated on karma (see
 -- reports_owner_write below), so it has no threshold.
 DELETE FROM public.karma_thresholds WHERE privilege = 'observation_flag';
 
 -- Helper function: check if a user has a privilege by karma.
+-- A threshold of 0 means no karma gate at all: karma can go below zero
+-- (identifications the community overturns take it back), and that must
+-- not lock anyone out of a privilege that has no minimum.
 CREATE OR REPLACE FUNCTION public.has_karma_privilege(
   p_uid       uuid,
   p_privilege text
@@ -14079,7 +14687,7 @@ CREATE OR REPLACE FUNCTION public.has_karma_privilege(
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, pg_temp AS $$
   SELECT COALESCE((
-    SELECT u.karma_total >= kt.min_karma
+    SELECT kt.min_karma <= 0 OR u.karma_total >= kt.min_karma
       FROM public.users u
       JOIN public.karma_thresholds kt ON kt.privilege = p_privilege
      WHERE u.id = p_uid
@@ -14109,7 +14717,7 @@ CREATE POLICY "id_validator_insert" ON public.identifications
       WHERE o.id = observation_id
         AND o.observer_id <> validated_by
         AND o.sync_status = 'synced'
-        AND o.obscure_level IN ('none','0.1deg','0.2deg','5km')
+        AND o.obscure_level IN ('none','1km','0.1deg','0.2deg','5km')
     )
   );
 
@@ -14127,6 +14735,31 @@ CREATE POLICY "expert_apps_insert_own" ON public.expert_applications
     user_id = auth.uid()
     AND public.has_karma_privilege(auth.uid(), 'expert_application')
   );
+
+-- With no karma minimum, one account could file applications without end.
+-- One pending at a time and at most 3 in 30 days; the advisory lock makes
+-- two inserts at once count each other.
+CREATE OR REPLACE FUNCTION public.expert_application_limit()
+RETURNS trigger LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('expert_application:' || NEW.user_id::text, 0));
+  IF EXISTS (SELECT 1 FROM public.expert_applications
+              WHERE user_id = NEW.user_id AND status = 'pending') THEN
+    RAISE EXCEPTION 'an expert application is already pending' USING ERRCODE = 'unique_violation';
+  END IF;
+  IF (SELECT count(*) FROM public.expert_applications
+       WHERE user_id = NEW.user_id AND created_at > now() - interval '30 days') >= 3 THEN
+    RAISE EXCEPTION 'too many expert applications in 30 days' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS expert_application_limit_trigger ON public.expert_applications;
+CREATE TRIGGER expert_application_limit_trigger
+  BEFORE INSERT ON public.expert_applications
+  FOR EACH ROW EXECUTE FUNCTION public.expert_application_limit();
 
 
 -- #932: one-time backfill of rarity_tier from observation counts
@@ -14157,9 +14790,13 @@ ALTER TABLE public.trails ENABLE ROW LEVEL SECURITY;
 
 -- Public trails are readable by anyone; owner can always read their own
 DROP POLICY IF EXISTS trails_public_read ON public.trails;
+-- A private profile's public trails (waypoints can be a GPS track) open to
+-- its followers and staff only.
 CREATE POLICY trails_public_read ON public.trails
   FOR SELECT
-  USING (visibility = 'public' OR (SELECT auth.uid()) = creator_id);
+  USING ((visibility = 'public'
+          AND creator_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))))
+         OR (SELECT auth.uid()) = creator_id);
 
 -- Owners can insert/update/delete their own trails
 DROP POLICY IF EXISTS trails_owner_write ON public.trails;
@@ -14217,20 +14854,30 @@ SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
 BEGIN
+  -- The member's own day (member_day_zone / local_day), for "today" and for
+  -- the observation alike.
   RETURN QUERY
-    SELECT DISTINCT u.id
-      FROM public.users u
-     WHERE u.birthday IS NOT NULL
-       AND EXTRACT(MONTH FROM (now() AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date) = EXTRACT(MONTH FROM u.birthday)
-       AND EXTRACT(DAY   FROM (now() AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date) = EXTRACT(DAY   FROM u.birthday)
+    SELECT DISTINCT b.id
+      FROM (
+        SELECT u.id, u.birthday, z.zone,
+               CASE WHEN z.zone IS NULL THEN public.member_day_longitude(u.id) END AS lng
+          FROM public.users u
+          CROSS JOIN LATERAL (SELECT public.member_day_zone(u.id) AS zone) z
+         WHERE u.birthday IS NOT NULL
+           AND (p_user_id IS NULL OR u.id = p_user_id)
+      ) b
+     -- Today or yesterday: badges-nightly runs at 07:30 UTC, the start of the
+     -- day in the Americas, so a birthday is judged the morning after too.
+     CROSS JOIN LATERAL (SELECT public.local_day(now(), b.zone, b.lng) - n AS day
+                           FROM (VALUES (0), (1)) AS back(n)) t
+     WHERE EXTRACT(MONTH FROM t.day) = EXTRACT(MONTH FROM b.birthday)
+       AND EXTRACT(DAY   FROM t.day) = EXTRACT(DAY   FROM b.birthday)
        AND EXISTS (
          SELECT 1 FROM public.observations o
-          WHERE o.observer_id = u.id
+          WHERE o.observer_id = b.id
             AND o.sync_status = 'synced'
-            AND (o.observed_at AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date
-                = (now() AT TIME ZONE COALESCE(u.timezone, 'UTC'))::date
-       )
-       AND (p_user_id IS NULL OR u.id = p_user_id);
+            AND public.local_day(o.observed_at, b.zone, COALESCE(ST_X(o.location::geometry), b.lng)) = t.day
+       );
 END
 $$;
 
@@ -14272,10 +14919,11 @@ DROP POLICY IF EXISTS "institutions_public_read" ON public.institutions;
 CREATE POLICY "institutions_public_read" ON public.institutions
   FOR SELECT USING (true);
 
--- Affiliations readable by everyone (institutional credibility is public)
+-- Affiliations readable by everyone (institutional credibility is public),
+-- except a private profile's, which open to its followers and staff only.
 DROP POLICY IF EXISTS "affiliations_public_read" ON public.institutional_affiliations;
 CREATE POLICY "affiliations_public_read" ON public.institutional_affiliations
-  FOR SELECT USING (true);
+  FOR SELECT USING (user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))));
 
 GRANT SELECT ON public.institutions TO authenticated, anon;
 GRANT SELECT ON public.institutional_affiliations TO authenticated, anon;
@@ -14388,7 +15036,10 @@ ALTER TABLE public.notifications
     'vertex_token_expiring',
     'ban_received','ban_lifted','appeal_rejected',
     'expert_id_lottery_win',
-    'ops_watch_stale'
+    'ops_watch_stale',
+    -- a project handed to its longest-standing member when its owner
+    -- deletes their account (delete_account)
+    'project_owner'
   ));
 
 -- One lottery winner per ISO week, enforced by the database: the EF's own
@@ -14428,8 +15079,11 @@ ALTER TABLE public.featured_observers ENABLE ROW LEVEL SECURITY;
 
 -- Publicly readable
 DROP POLICY IF EXISTS "featured_observers_public_read" ON public.featured_observers;
+-- A private profile is never featured, for anyone (as in every ranking).
 CREATE POLICY "featured_observers_public_read" ON public.featured_observers
-  FOR SELECT USING (true);
+  FOR SELECT USING (
+    user_id NOT IN (SELECT u.id FROM public.users u WHERE u.profile_privacy ->> 'profile' = 'private')
+  );
 
 GRANT SELECT ON public.featured_observers TO authenticated, anon;
 -- Only service_role (admin console) can insert/update
@@ -14686,6 +15340,7 @@ AS $$
       o.sync_status = 'synced'
       AND NOT o.hidden
       AND o.location_public IS NOT NULL
+      AND NOT public.profile_closed_to(o.observer_id, (SELECT auth.uid()))
       AND ST_DWithin(
             o.location_public,
             ref.pt,
@@ -15032,6 +15687,7 @@ BEGIN
     'public.observation_project_for(uuid,text,geography)',
     'public.observation_project_allowed(uuid,uuid,text,geography)',
     'public.prune_orphan_auto_places(uuid)',
+    'public.refresh_place_stats()',
     'public.digest_unsubscribe(uuid)',
     'public.digest_followee_observations(uuid,integer)',
     'public.add_karma_simple(uuid,numeric,text)',
@@ -15165,7 +15821,7 @@ GRANT INSERT (
 GRANT UPDATE (status) ON public.sponsor_pools TO authenticated;
 
 -- media_files: every column but the photo's own GPS position (gps_lat,
--- gps_lng), which observations already publish coarsened and only to the
+-- gps_lng, gps_alt), which observations already publish coarsened and only to the
 -- right readers. Same column-list pattern as observations below, after the
 -- blanket table grant that re-grants on each apply. Any new media_files
 -- column must be added here too; client code selects explicit columns.
@@ -15183,7 +15839,6 @@ GRANT SELECT (
   sample_rate_hz,
   resolution_px,
   exif_data,
-  gps_alt,
   captured_at,
   device_make,
   device_model,
@@ -15231,7 +15886,6 @@ GRANT SELECT (
   location_obscured,
   location_public,
   accuracy_m,
-  altitude_m,
   location_source,
   state_province,
   municipality,
@@ -15279,7 +15933,8 @@ GRANT SELECT (
   is_range_extension,
   life_stage,
   vital_status
-  -- country_code is deliberately omitted: it is derived from the precise
+  -- altitude_m is deliberately omitted: it belongs to the precise point.
+  -- country_code is omitted too: it is derived from the precise
   -- location (fill_observation_country_code), which clients may not read.
   -- locality and camera_station_id are omitted too: column grants cannot
   -- depend on the row, and on an obscured row both say more than its
@@ -16223,6 +16878,7 @@ GRANT  EXECUTE ON FUNCTION public.get_my_profile() TO authenticated, service_rol
 -- (auth-users-3) and scripts/db-sentinel.sql.
 GRANT UPDATE (notification_prefs, onboarding_completed_at, last_observation_defaults)
   ON public.users TO authenticated;
+
 
 -- ════════════════════════════════════════════════════════════════════════
 -- AUTHENTICATED: USERS COLUMN-LEVEL SELECT (2026-12-21)
@@ -21966,6 +22622,80 @@ REVOKE ALL ON public.nom059_unhide_candidates FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.nom059_unhide_candidates TO service_role;
 
 -- ════════════════════════════════════════════════════════════════════════
+-- APPROXIMATE BY DEFAULT (2026-12) — existing observations, once
+-- ════════════════════════════════════════════════════════════════════════
+-- New observations are public at about 1 km unless their observer marks
+-- them exact (observation_location_privacy). Existing ones get the same
+-- default once: every row whose requested level is none becomes 1km (or,
+-- without a position yet, not chosen: the default applies when one is
+-- added), unless the latest admin decision on it set none (a choice).
+-- The precise point is never changed. The previous value is kept in
+-- observation_location_backfill, so the change can be reverted
+-- (docs/runbooks/location-precision.md). The run is recorded in
+-- location_default_backfill_run and never repeats: a later 'none' is
+-- somebody's choice. Places, projects, centroids and the public
+-- aggregates follow in the next section.
+CREATE TABLE IF NOT EXISTS public.observation_location_backfill (
+  observation_id     uuid PRIMARY KEY REFERENCES public.observations(id) ON DELETE CASCADE,
+  previous_requested text NOT NULL,
+  backfilled_at      timestamptz NOT NULL DEFAULT now()
+);
+-- RLS on, no client policy, no client grant: only the service role.
+ALTER TABLE public.observation_location_backfill ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.observation_location_backfill FROM PUBLIC, anon, authenticated;
+
+CREATE TABLE IF NOT EXISTS public.location_default_backfill_run (
+  run          boolean PRIMARY KEY DEFAULT true CHECK (run),
+  ran_at       timestamptz NOT NULL DEFAULT now(),
+  observations integer NOT NULL
+);
+ALTER TABLE public.location_default_backfill_run ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.location_default_backfill_run FROM PUBLIC, anon, authenticated;
+
+-- Returns how many observations it moved to 1km; NULL if it already ran.
+CREATE OR REPLACE FUNCTION public.location_default_backfill()
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  n integer;
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.location_default_backfill_run) THEN
+    RETURN NULL;
+  END IF;
+  INSERT INTO public.observation_location_backfill (observation_id, previous_requested)
+  SELECT o.id, coalesce(o.obscure_level_requested, 'none')
+    FROM public.observations o
+   WHERE coalesce(o.obscure_level_requested, o.obscure_level, 'none') = 'none'
+     -- Already not chosen (no position, nothing requested): nothing to do.
+     AND (o.location IS NOT NULL OR o.obscure_level_requested IS NOT NULL)
+     AND NOT coalesce((SELECT a.op = 'observation_force_unobscure'
+                              OR coalesce(a.after ->> 'obscure_level_requested', a.after ->> 'obscure_level') = 'none'
+                         FROM public.admin_audit a
+                        WHERE a.op IN ('observation_obscure', 'observation_force_unobscure')
+                          AND a.target_id = o.id::text
+                        ORDER BY a.created_at DESC
+                        LIMIT 1), false)
+  ON CONFLICT (observation_id) DO NOTHING;
+  -- With a position: approximate. Without one: not chosen yet, so the
+  -- default applies when a position is added.
+  UPDATE public.observations o
+     SET obscure_level_requested = CASE WHEN o.location IS NULL THEN NULL ELSE '1km' END
+    FROM public.observation_location_backfill b
+   WHERE b.observation_id = o.id
+     AND coalesce(o.obscure_level_requested, 'none') = 'none';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  INSERT INTO public.location_default_backfill_run (observations) VALUES (n);
+  RETURN n;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.location_default_backfill() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.location_default_backfill() TO service_role;
+
+SELECT public.location_default_backfill();
+
+-- ════════════════════════════════════════════════════════════════════════
 -- LOCATION PRIVACY BACKFILL (2026-12) — consistent public points
 -- ════════════════════════════════════════════════════════════════════════
 -- Brings existing rows in line with the rules above (public_point,
@@ -21980,7 +22710,8 @@ GRANT SELECT ON public.nom059_unhide_candidates TO service_role;
 --    current value is what the observer or an admin set.
 UPDATE public.observations
    SET obscure_level_requested = obscure_level
- WHERE obscure_level_requested IS NULL;
+ WHERE obscure_level_requested IS NULL
+   AND (location IS NOT NULL OR obscure_level <> 'none');
 
 -- 2. Level and obscured point (the privacy trigger recomputes both; the
 --    no-op SET only fires it). Rows whose level changes also get their
@@ -22046,3 +22777,935 @@ UPDATE public.users u
 --    full rebuilds).
 SELECT public.recompute_probable_taxa_cache();
 SELECT public.refresh_taxon_ranges();
+
+-- ============================================================
+-- Retention sweep
+-- ============================================================
+-- Deletes rows older than each table's limit. Dry run is the default: it
+-- only counts. Deleting needs p_apply => true from service_role; the one
+-- caller that passes it is retention_sweep_nightly() below, run daily by
+-- pg_cron ('retention-sweep-nightly', cron-schedules.sql). Member content
+-- (observations, photos, identifications, comments) is never in scope.
+-- A guard against a bad run (a wrong clock, a wrong limit, a long pause): a
+-- table loses none of its rows (deleted is NULL for it), and the nightly
+-- job reports it as held, which turns its heartbeat red, when it has more
+-- than 100 rows more than 7 days past their limit and those are more than a
+-- quarter of the table, or when the run would delete more than
+-- retention_max_rows() rows. A nightly run never leaves rows a week past
+-- their limit, so a burst that expires together passes; many such rows
+-- mean something is wrong. ai_usage goes by whole months: there it is rows
+-- more than one month and 7 days past the month boundary. After a long
+-- pause a person may release named tables for one session
+-- (rastrum.retention_release, docs/runbooks/data-retention.md); the
+-- absolute ceiling still applies to them.
+-- Not swept, on purpose: karma_events (recompute_consensus
+-- checks first_in_rastrum against all history, so deleting would award
+-- karma again), dwc_export_log (Wrapped and the impact page list every
+-- export), notifications (prune_old_notifications already runs),
+-- ai_usage_monthly (the monthly totals that outlive ai_usage),
+-- pool_usage_daily and pool_user_usage (the pool ledger: a sponsor's
+-- beneficiaries since the pool began are counted from it). Kept inside
+-- swept tables: errors and anomalies nobody acknowledged, audit rows a
+-- proposal points to, and taxon_conservation_set audit rows
+-- (nom059_status_set_by_hand reads the latest one with no time limit).
+-- ai_usage goes in whole months, after its monthly totals are rewritten
+-- from the rows (the nightly rollup only ever adds one day). Months are UTC
+-- months, as in the rollup, whatever the caller's session time zone.
+
+-- The most rows one sweep may delete from one table, whatever its share: an
+-- absolute ceiling above the relative guard. A session may change it
+-- (rastrum.retention_max_rows), for tests or a release.
+CREATE OR REPLACE FUNCTION public.retention_max_rows()
+RETURNS bigint
+LANGUAGE sql STABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT coalesce(nullif(current_setting('rastrum.retention_max_rows', true), '')::bigint, 100000);
+$$;
+REVOKE ALL ON FUNCTION public.retention_max_rows() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_max_rows() TO service_role;
+
+CREATE OR REPLACE FUNCTION public.retention_sweep(p_apply boolean DEFAULT false)
+RETURNS TABLE (table_name text, keep_for interval, older_rows bigint, deleted bigint)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+SET timezone = 'UTC'
+AS $retention_sweep$
+DECLARE
+  r record;
+  v_where text;
+  v_n bigint;
+  v_far bigint;
+  v_total bigint;
+  v_max bigint := public.retention_max_rows();
+  v_release text[] := string_to_array(nullif(current_setting('rastrum.retention_release', true), ''), ',');
+BEGIN
+  FOR r IN
+    SELECT * FROM (VALUES
+      ('function_errors',          'created_at',   interval '90 days',  'acknowledged_at IS NOT NULL'),
+      ('admin_webhook_deliveries', 'attempted_at', interval '90 days',  NULL),
+      ('gc_orphan_media_log',      'run_at',       interval '90 days',  NULL),
+      ('api_usage',                'date',         interval '90 days',  NULL),
+      ('admin_anomalies',          'created_at',   interval '90 days',  'acknowledged_at IS NOT NULL'),
+      ('rate_limit_buckets',       'updated_at',   interval '30 days',  NULL),
+      ('surprise_events',          'shown_at',     interval '30 days',  NULL),
+      ('activity_events',          'created_at',   interval '1 year',   NULL),
+      ('ai_usage',                 'occurred_at',  interval '13 months',
+         'date_trunc(''month'', t.occurred_at) < date_trunc(''month'', now() - interval ''13 months'')'),
+      ('admin_audit',              'created_at',   interval '2 years',
+         't.op <> ''taxon_conservation_set'' AND '
+         'NOT EXISTS (SELECT 1 FROM public.admin_action_proposals p WHERE p.executed_audit_id = t.id)')
+    ) AS v(tbl, col, keep, extra)
+  LOOP
+    v_where := format('t.%I < now() - %L::interval', r.col, r.keep)
+            || COALESCE(' AND ' || r.extra, '');
+    EXECUTE format('SELECT count(*) FROM public.%I t WHERE %s', r.tbl, v_where) INTO v_n;
+    table_name := r.tbl;
+    keep_for   := r.keep;
+    older_rows := v_n;
+    deleted    := 0;
+    v_far := 0;
+    IF p_apply AND v_n > 100 THEN
+      EXECUTE format('SELECT count(*) FROM public.%I t WHERE %s', r.tbl,
+        CASE WHEN r.tbl = 'ai_usage'
+             THEN format('t.occurred_at < date_trunc(''month'', now() - %L::interval) - interval ''1 month 7 days''', r.keep)
+             ELSE format('t.%I < now() - %L::interval - interval ''7 days''', r.col, r.keep)
+                  || COALESCE(' AND ' || r.extra, '')
+        END) INTO v_far;
+      EXECUTE format('SELECT count(*) FROM public.%I', r.tbl) INTO v_total;
+    END IF;
+    -- Held: this table keeps every row, and deleted is NULL.
+    IF p_apply AND v_n > 0 AND (
+         v_n > v_max
+         OR (v_far > 100 AND v_far * 4 > v_total AND NOT r.tbl = ANY (coalesce(v_release, '{}')))) THEN
+      deleted := NULL;
+    ELSIF p_apply AND v_n > 0 THEN
+      IF r.tbl = 'ai_usage' THEN
+        EXECUTE format(
+          'INSERT INTO public.ai_usage_monthly (sponsorship_id, year_month, calls, tokens_in, tokens_out)
+           SELECT t.sponsorship_id, date_trunc(''month'', t.occurred_at)::date,
+                  count(*), sum(t.tokens_in), sum(t.tokens_out)
+             FROM public.ai_usage t WHERE %s GROUP BY 1, 2
+           ON CONFLICT (sponsorship_id, year_month) DO UPDATE
+             SET calls = EXCLUDED.calls, tokens_in = EXCLUDED.tokens_in, tokens_out = EXCLUDED.tokens_out',
+          v_where);
+      END IF;
+      EXECUTE format('DELETE FROM public.%I t WHERE %s', r.tbl, v_where);
+      GET DIAGNOSTICS deleted = ROW_COUNT;
+    END IF;
+    RETURN NEXT;
+  END LOOP;
+END;
+$retention_sweep$;
+
+REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
+
+-- The nightly run ('retention-sweep-nightly'): deletes, then leaves its
+-- job_heartbeats row with counts per table and the tables held back by the
+-- guard (deleted NULL). A held table makes the ops heartbeat report the job
+-- (scripts/sql/heartbeat-stale-artefacts.sql). Counts and names only.
+CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  r       record;
+  v_max   bigint := public.retention_max_rows();
+  v_tbls  jsonb := '{}'::jsonb;
+  v_held  text[] := '{}';
+  v_out   jsonb;
+BEGIN
+  FOR r IN SELECT * FROM public.retention_sweep(true) LOOP
+    v_tbls := v_tbls || jsonb_build_object(r.table_name,
+                jsonb_build_object('older', r.older_rows, 'deleted', r.deleted));
+    IF r.deleted IS NULL THEN
+      v_held := v_held || r.table_name;
+    END IF;
+  END LOOP;
+  v_out := jsonb_build_object('tables', v_tbls, 'held', to_jsonb(v_held), 'max_rows', v_max);
+  INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
+  VALUES ('retention-sweep-nightly', now(), v_out)
+  ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;
+  RETURN v_out;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.retention_sweep_nightly() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.retention_sweep_nightly() TO service_role;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Delete my account (docs/runbooks/account-deletion.md).
+--
+-- former_member_id(): one fixed account that cannot sign in (no identity, no
+-- email). It owns observations kept anonymous after their observer deleted
+-- their account, and stands in for "who did this" columns in moderation
+-- history. Its profile is public with every facet closed, so anonymised
+-- observations stay visible; it is left out of leaderboards, karma, badges,
+-- streaks, notifications, follows and blocks.
+-- ═══════════════════════════════════════════════════════════════════════════
+-- public.former_member_id() is defined above, before its first use.
+
+DO $former_member$
+DECLARE
+  fm CONSTANT uuid := public.former_member_id();
+  v_col text;
+  v_val text;
+  v_signed_in CONSTANT text := 'authenticated';
+  v_instance  CONSTANT text := '00000000-0000-0000-0000-000000000000';
+BEGIN
+  INSERT INTO auth.users (id) VALUES (fm) ON CONFLICT (id) DO NOTHING;
+  -- Supabase's auth.users has banned_until; CI's stand-in does not.
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'auth' AND table_name = 'users' AND column_name = 'banned_until') THEN
+    EXECUTE 'UPDATE auth.users SET banned_until = ''2999-01-01'' WHERE id = $1 AND banned_until IS DISTINCT FROM ''2999-01-01''' USING fm;
+  END IF;
+  -- Supabase Auth reads these as non-null text: a row made here must not
+  -- hold NULL in them, or listing users fails. Only columns that exist.
+  -- Empty text for the token and change columns; the audience and the
+  -- database role of an ordinary signed-in user; the default instance.
+  FOR v_col, v_val IN
+    SELECT c.column_name,
+           CASE WHEN c.column_name IN ('aud', 'role') THEN v_signed_in
+                WHEN c.column_name = 'instance_id' THEN v_instance
+                ELSE '' END
+      FROM information_schema.columns c
+     WHERE c.table_schema = 'auth' AND c.table_name = 'users' AND c.is_generated = 'NEVER'
+       AND c.column_name = ANY (ARRAY['confirmation_token', 'recovery_token', 'email_change_token_new',
+                                      'email_change_token_current', 'email_change', 'phone_change',
+                                      'phone_change_token', 'reauthentication_token',
+                                      'aud', 'role', 'instance_id'])
+  LOOP
+    EXECUTE format('UPDATE auth.users SET %1$I = %2$L WHERE id = $1 AND %1$I IS NULL', v_col, v_val) USING fm;
+  END LOOP;
+  -- handle_new_user() made the profile row; this is what it should hold.
+  -- The name is reserved (below); someone who took it before keeps it, and
+  -- this account keeps its generated name.
+  INSERT INTO public.users (id) VALUES (fm) ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET username = 'former_member'
+   WHERE id = fm AND username IS DISTINCT FROM 'former_member'
+     AND NOT EXISTS (SELECT 1 FROM public.users u WHERE lower(u.username) = 'former_member' AND u.id <> fm);
+  UPDATE public.users
+     SET display_name = NULL,
+         bio = NULL,
+         avatar_url = NULL,
+         profile_public = true,
+         profile_privacy = (SELECT jsonb_object_agg(k, CASE WHEN k = 'profile' THEN 'public' ELSE 'private' END)
+                              FROM jsonb_object_keys(
+                                '{"bio":1,"goals":1,"badges":1,"streak":1,"pokedex":1,"profile":1,"location":1,"obs_list":1,"expertise":1,"real_name":1,"watchlist":1,"karma_total":1,"top_species":1,"stats_counts":1,"activity_feed":1,"validation_rep":1,"observation_map":1,"taxonomic_donut":1,"calendar_heatmap":1}'::jsonb) k),
+         hide_from_leaderboards = true,
+         gamification_opt_in = false,
+         streak_digest_opt_in = false,
+         surprises_opt_in = false,
+         email_notifications_enabled = false
+   WHERE id = fm;
+END
+$former_member$;
+
+-- Nobody else may take a name that reads as the former-member account.
+CREATE OR REPLACE FUNCTION public.users_reserved_username()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.id <> public.former_member_id()
+     AND lower(coalesce(NEW.username, '')) LIKE 'former\_member%'
+     AND (TG_OP = 'INSERT' OR NEW.username IS DISTINCT FROM OLD.username) THEN
+    RAISE EXCEPTION 'users: that username is reserved' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS users_reserved_username ON public.users;
+CREATE TRIGGER users_reserved_username BEFORE INSERT OR UPDATE OF username ON public.users
+  FOR EACH ROW EXECUTE FUNCTION public.users_reserved_username();
+
+-- Nothing is owed to, sent to or taken from the former-member account.
+CREATE OR REPLACE FUNCTION public.former_member_skip_row()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF NEW.user_id = public.former_member_id() THEN RETURN NULL; END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS former_member_skip ON public.notifications;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.notifications
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+DROP TRIGGER IF EXISTS former_member_skip ON public.karma_events;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.karma_events
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+DROP TRIGGER IF EXISTS former_member_skip ON public.user_badges;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.user_badges
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+DROP TRIGGER IF EXISTS former_member_skip ON public.user_streaks;
+CREATE TRIGGER former_member_skip BEFORE INSERT ON public.user_streaks
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_skip_row();
+
+CREATE OR REPLACE FUNCTION public.former_member_no_follow()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF public.former_member_id() IN (NEW.follower_id, NEW.followee_id) THEN
+    RAISE EXCEPTION 'follows: the former-member account cannot be followed' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS former_member_no_follow ON public.follows;
+CREATE TRIGGER former_member_no_follow BEFORE INSERT OR UPDATE ON public.follows
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_no_follow();
+
+CREATE OR REPLACE FUNCTION public.former_member_no_block()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public, extensions, pg_temp AS $$
+BEGIN
+  IF public.former_member_id() IN (NEW.blocker_id, NEW.blocked_id) THEN
+    RAISE EXCEPTION 'blocks: the former-member account cannot be blocked' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS former_member_no_follow ON public.blocks;
+DROP TRIGGER IF EXISTS former_member_no_block ON public.blocks;
+CREATE TRIGGER former_member_no_block BEFORE INSERT OR UPDATE ON public.blocks
+  FOR EACH ROW EXECUTE FUNCTION public.former_member_no_block();
+
+-- What is left to remove after the database step: R2 objects and the auth
+-- account. Object keys and the account id only, no name or email. Written in
+-- the same transaction as the database step, drained by delete-account right
+-- away and by account-deletion-drain (cron) until empty; a row goes once its
+-- work is done. Service role only.
+CREATE TABLE IF NOT EXISTS public.account_deletion_queue (
+  id          bigserial PRIMARY KEY,
+  batch       uuid NOT NULL,
+  kind        text NOT NULL CHECK (kind IN ('r2_object', 'storage_object', 'r2_move', 'storage_move', 'auth_user')),
+  value       text NOT NULL,
+  attempts    integer NOT NULL DEFAULT 0,
+  last_error  text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS account_deletion_queue_batch_idx ON public.account_deletion_queue (batch);
+ALTER TABLE public.account_deletion_queue DROP CONSTRAINT IF EXISTS account_deletion_queue_kind_check;
+ALTER TABLE public.account_deletion_queue ADD CONSTRAINT account_deletion_queue_kind_check
+  CHECK (kind IN ('r2_object', 'storage_object', 'r2_move', 'storage_move', 'auth_user'));
+ALTER TABLE public.account_deletion_queue ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_deletion_queue FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_deletion_queue TO service_role;
+REVOKE ALL ON SEQUENCE public.account_deletion_queue_id_seq FROM PUBLIC, anon, authenticated;
+GRANT USAGE, SELECT ON SEQUENCE public.account_deletion_queue_id_seq TO service_role;
+
+DO $$ BEGIN
+  ALTER TYPE public.audit_op ADD VALUE IF NOT EXISTS 'account_delete';
+EXCEPTION WHEN others THEN NULL; END $$;
+
+-- The R2 key behind a stored media URL: the path on Rastrum's media host
+-- (current or retired), or a bare key; NULL for any other host or a path
+-- that climbs (..). Mirrors r2KeyFromUrl in _shared/r2-media-keys.ts.
+CREATE OR REPLACE FUNCTION public.media_url_key(p_url text)
+RETURNS text LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE WHEN k IS NULL OR k = '' OR k LIKE '%..%' THEN NULL ELSE k END
+    FROM (SELECT CASE
+                   WHEN p_url IS NULL THEN NULL
+                   WHEN p_url ~* '^https?://' THEN
+                     substring(p_url FROM '^[Hh][Tt][Tt][Pp][Ss]?://(?:media\.rastrum\.(?:org|app)|pub-[0-9a-f]+\.r2\.dev)/([^?#]+)')
+                   WHEN p_url LIKE '%/%' THEN ltrim(p_url, '/')
+                 END AS k) s;
+$$;
+
+-- The key in the Supabase Storage 'media' bucket behind a public URL (the
+-- early upload fallback, src/lib/upload.ts); NULL for anything else.
+CREATE OR REPLACE FUNCTION public.media_storage_key(p_url text)
+RETURNS text LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE WHEN k IS NULL OR k = '' OR k LIKE '%..%' THEN NULL ELSE k END
+    FROM (SELECT substring(p_url FROM '^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/media/([^?#]+)') AS k) s;
+$$;
+
+-- Whether observations/<p_folder>/ is a deleted account's kept folder: a
+-- media row of a former-member observation points into it (R2, r2.dev or
+-- Storage address). Kept photos stay under the account's old id, which an
+-- observation id can be made to equal, so the upload, delete and gc
+-- functions ask this before treating such a folder as the caller's. Only
+-- former-member rows count: anyone can store any address on their own
+-- observation, and no client can create a former-member row. Service role
+-- only.
+CREATE OR REPLACE FUNCTION public.media_folder_kept(p_folder uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.media_files m
+      JOIN public.observations o ON o.id = m.observation_id
+      CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(u)
+     WHERE o.observer_id = public.former_member_id()
+       AND x.u IS NOT NULL
+       AND coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) LIKE 'observations/' || p_folder::text || '/%');
+$$;
+REVOKE ALL ON FUNCTION public.media_folder_kept(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.media_folder_kept(uuid) TO service_role;
+
+-- Whether an object key is still in use (exact key, as media_url_key /
+-- media_storage_key read it) by something members cannot write: a kept
+-- (former-member) media row's url or thumbnail_url, or a staff-set image
+-- (featured photo, institution logo, badge art). Members' own media rows and
+-- avatars never count: anyone can store any address, and that must not keep
+-- a photo at an address that names its old account. The account-deletion
+-- drain asks before deleting the old key of a moved photo. Service role only.
+CREATE OR REPLACE FUNCTION public.media_key_in_use(p_key text)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT EXISTS (
+           SELECT 1 FROM public.media_files m
+             JOIN public.observations o ON o.id = m.observation_id
+            CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(u)
+            WHERE o.observer_id = public.former_member_id() AND x.u IS NOT NULL
+              AND coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) = p_key)
+      OR EXISTS (SELECT 1 FROM public.featured_observers WHERE public.media_url_key(custom_photo_url) = p_key)
+      OR EXISTS (SELECT 1 FROM public.institutions WHERE public.media_url_key(logo_url) = p_key)
+      OR EXISTS (SELECT 1 FROM public.badges WHERE public.media_url_key(art_url) = p_key);
+$$;
+REVOKE ALL ON FUNCTION public.media_key_in_use(text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.media_key_in_use(text) TO service_role;
+
+-- Matching a deleted person in other people's records. Each pattern has
+-- whole-word boundaries for its kind, so a longer name or address that
+-- contains theirs is never taken for theirs:
+--   email     not after [alnum . _ % + -], not before [alnum -] or ".letter"
+--             (case-insensitive);
+--   @username the username charset ([A-Za-z0-9_]) on both sides, and not
+--             inside an address; exact case (usernames are unique only
+--             case-sensitively: ana and Ana are two people);
+--   name      a display name as a whole word (exact case).
+-- Group 1 is the character before the match, kept by the replacement.
+CREATE OR REPLACE FUNCTION public.account_deletion_rx(p_kind text, p_term text)
+RETURNS text LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT CASE
+    WHEN coalesce(p_term, '') = '' THEN NULL
+    WHEN p_kind = 'email' THEN
+      '(^|[^[:alnum:]._%+-])' || regexp_replace(p_term, '([^[:alnum:][:space:]])', '\\\1', 'g')
+        || '(?=$|[^[:alnum:].-]|\.(?![[:alpha:]]))'
+    WHEN p_kind = 'at' THEN
+      '(^|[^[:alnum:]._%+@-])@' || regexp_replace(p_term, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?![[:alnum:]_])'
+    WHEN p_kind = 'name' THEN
+      '(^|[^[:alnum:]_])' || regexp_replace(p_term, '([^[:alnum:][:space:]])', '\\\1', 'g') || '(?![[:alnum:]_])'
+  END;
+$$;
+REVOKE ALL ON FUNCTION public.account_deletion_rx(text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_rx(text, text) TO service_role;
+
+-- Whether free text names them: their id, their email or their @username.
+CREATE OR REPLACE FUNCTION public.account_deletion_names_text(p_text text, p_id text, p_email text, p_name text)
+RETURNS boolean LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p_text IS NOT NULL AND (
+    strpos(p_text, p_id) > 0
+    OR coalesce(p_text ~* public.account_deletion_rx('email', p_email), false)
+    OR coalesce(p_text ~ public.account_deletion_rx('at', p_name), false));
+$$;
+REVOKE ALL ON FUNCTION public.account_deletion_names_text(text, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_names_text(text, text, text, text) TO service_role;
+
+-- Whether a json value names them: as free text above, or their username
+-- as the value of a key that carries one (username, *_username, handle).
+-- Never by a bare string anywhere: a username can equal a key or a word.
+CREATE OR REPLACE FUNCTION public.account_deletion_names_json(p jsonb, p_id text, p_email text, p_name text)
+RETURNS boolean LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT p IS NOT NULL AND (
+    public.account_deletion_names_text(p::text, p_id, p_email, p_name)
+    OR (coalesce(p_name, '') <> '' AND jsonb_path_exists(p,
+          '$.** ? (@.type() == "object").keyvalue() ? (@.key like_regex "(^|_)(username|handle)$" && @.value == $u)',
+          jsonb_build_object('u', p_name))));
+$$;
+REVOKE ALL ON FUNCTION public.account_deletion_names_json(jsonb, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_names_json(jsonb, text, text, text) TO service_role;
+
+-- Free text with their email and @username, and (p_shown, only for a
+-- record already tied to them) their display name, read "former member".
+CREATE OR REPLACE FUNCTION public.account_deletion_scrub(p_text text, p_email text, p_name text, p_shown text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_out text := p_text;
+  v_rx  text;
+BEGIN
+  IF v_out IS NULL THEN RETURN NULL; END IF;
+  v_rx := public.account_deletion_rx('email', p_email);
+  IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'gi'); END IF;
+  v_rx := public.account_deletion_rx('at', p_name);
+  IF v_rx IS NOT NULL THEN v_out := regexp_replace(v_out, v_rx, '\1former member', 'g'); END IF;
+  IF length(coalesce(p_shown, '')) >= 3 THEN
+    v_out := regexp_replace(v_out, public.account_deletion_rx('name', p_shown), '\1former member', 'g');
+  END IF;
+  RETURN v_out;
+END $$;
+REVOKE ALL ON FUNCTION public.account_deletion_scrub(text, text, text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_deletion_scrub(text, text, text, text) TO service_role;
+
+-- delete_account(user, mode): the database step of deleting an account, in
+-- one transaction. mode 'delete' removes their observations; 'anonymous'
+-- keeps them under the former-member account, at their public location and
+-- without notes or device data. Both remove their identifications on other
+-- people's observations (and recompute those observations' consensus), their
+-- comments (one others replied to stays, emptied, under former member), and
+-- everything else of theirs. Projects they own go to the longest-standing
+-- member, else to former member if observations are still in them (others',
+-- or their own kept ones in anonymous mode), else they are deleted. Who-did-this columns in moderation history point at
+-- former member. Writes the R2 keys and the auth account to
+-- account_deletion_queue and an audit row without personal data.
+-- Called only by the delete-account Edge Function, with the id of the
+-- signed-in caller; a second call for the same id returns already_deleted.
+CREATE OR REPLACE FUNCTION public.delete_account(p_user_id uuid, p_mode text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  fm       CONSTANT uuid := public.former_member_id();
+  v_batch  uuid := gen_random_uuid();
+  v_obs    uuid[];
+  v_others uuid[];
+  r        record;
+  v_heir   uuid;
+  n_obs    integer := 0;
+  n_ids    integer := 0;
+  n_proj_kept integer := 0;
+  n_proj_deleted integer := 0;
+  v_edits  jsonb;
+  v_license text;
+  v_id      CONSTANT text := p_user_id::text;
+  v_name    text;
+  v_shown   text;
+  v_email   text;
+BEGIN
+  IF p_mode NOT IN ('delete', 'anonymous') THEN
+    RAISE EXCEPTION 'invalid_mode' USING ERRCODE = '22023';
+  END IF;
+  IF p_user_id IS NULL OR p_user_id = fm THEN
+    RAISE EXCEPTION 'invalid_user' USING ERRCODE = '22023';
+  END IF;
+  -- Lock the row: two calls for one account run one after the other.
+  PERFORM 1 FROM public.users WHERE id = p_user_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 'already_deleted');
+  END IF;
+
+  -- The last admin stays until someone else is one. Admins leaving at the
+  -- same time take turns (the lock), so the second sees the first gone.
+  IF public.has_role(p_user_id, 'admin') THEN
+    PERFORM public.lock_admin_roster();
+  END IF;
+  IF public.has_role(p_user_id, 'admin') AND NOT public.other_admin_exists(p_user_id) THEN
+    RAISE EXCEPTION 'last_admin' USING ERRCODE = 'P0001';
+  END IF;
+
+  SELECT observer_license, username, display_name INTO v_license, v_name, v_shown
+    FROM public.users WHERE id = p_user_id;
+  SELECT email INTO v_email FROM auth.users WHERE id = p_user_id;
+  SELECT coalesce(array_agg(id), '{}') INTO v_obs FROM public.observations WHERE observer_id = p_user_id;
+  n_obs := cardinality(v_obs);
+
+  -- R2: their avatar and the share cards of their observations (the cards
+  -- show their name); in delete mode also their photos. Only keys in their
+  -- own folders: avatars/<them>/, observations/<them>/, and
+  -- observations/<observation>/ unless that id is some user's id (then the
+  -- folder is that user's). Anything left unreferenced in those folders is
+  -- removed by gc-orphan-media after its orphan window.
+  WITH media AS (
+    -- delete mode: every photo of theirs; anonymous: the ones they had
+    -- already deleted (gc-orphan-media would no longer take them for theirs).
+    SELECT x.url, m.observation_id AS obs
+      FROM public.media_files m
+      CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(url)
+     WHERE m.observation_id = ANY (v_obs)
+       AND (p_mode = 'delete' OR m.deleted_at IS NOT NULL)
+  ), keys AS (
+    SELECT 'r2_object' AS kind, public.media_url_key(u.avatar_url) AS key, NULL::uuid AS obs
+      FROM public.users u WHERE u.id = p_user_id
+    UNION ALL
+    SELECT 'r2_object', 'og/' || o || '.png', o FROM unnest(v_obs) o
+    UNION ALL
+    SELECT 'r2_object', public.media_url_key(url), obs FROM media
+    UNION ALL
+    SELECT 'storage_object', public.media_storage_key(url), obs FROM media
+  )
+  -- A folder observations/<id>/ is theirs only when <id> is their user id
+  -- or one of their observations, and it is not a deleted account's kept
+  -- folder (kept photos live under the old id, which an observation id can
+  -- be made to equal). Other people's own rows are not asked: anyone can
+  -- store any address, and that must not keep someone's photo.
+  INSERT INTO public.account_deletion_queue (batch, kind, value)
+  SELECT DISTINCT v_batch, k.kind, k.key FROM keys k
+  WHERE k.key IS NOT NULL
+    AND (k.key = 'og/' || k.obs || '.png'
+      OR k.key LIKE 'avatars/' || p_user_id || '/%'
+      OR ((k.key LIKE 'observations/' || p_user_id || '/%'
+           OR (k.obs IS NOT NULL AND k.key LIKE 'observations/' || k.obs || '/%'
+               AND NOT EXISTS (SELECT 1 FROM public.users u2 WHERE u2.id = k.obs)))
+          AND NOT coalesce(public.media_folder_kept(
+                CASE WHEN split_part(k.key, '/', 2) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                     THEN split_part(k.key, '/', 2)::uuid END), false)))
+    -- Never a key a kept (former-member) photo uses.
+    AND NOT EXISTS (
+      SELECT 1 FROM public.media_files m3
+       JOIN public.observations o3 ON o3.id = m3.observation_id
+       CROSS JOIN LATERAL (VALUES (m3.url), (m3.thumbnail_url)) y(u)
+       WHERE o3.observer_id = fm AND y.u IS NOT NULL
+         AND coalesce(public.media_url_key(y.u), public.media_storage_key(y.u)) = k.key);
+  INSERT INTO public.account_deletion_queue (batch, kind, value) VALUES (v_batch, 'auth_user', p_user_id::text);
+
+  -- Their identifications on other people's observations go; consensus there
+  -- is recomputed. On their own observations (anonymous mode) they stay,
+  -- under former member.
+  SELECT coalesce(array_agg(DISTINCT i.observation_id), '{}') INTO v_others
+    FROM public.identifications i JOIN public.observations o ON o.id = i.observation_id
+   WHERE i.validated_by = p_user_id AND o.observer_id <> p_user_id;
+  DELETE FROM public.identifications i
+   USING public.observations o
+   WHERE o.id = i.observation_id AND i.validated_by = p_user_id AND o.observer_id <> p_user_id;
+  GET DIAGNOSTICS n_ids = ROW_COUNT;
+  FOR r IN SELECT unnest(v_others) AS id LOOP
+    PERFORM public.recompute_consensus(r.id);
+  END LOOP;
+
+  -- Comments: one with another person's reply anywhere below it stays,
+  -- emptied, under former member (deleting it would take that reply with it).
+  WITH RECURSIVE threads AS (
+    SELECT DISTINCT observation_id FROM public.observation_comments WHERE author_id = p_user_id
+  ), above AS (
+    SELECT k.parent_id AS id
+      FROM public.observation_comments k
+     WHERE k.author_id <> p_user_id AND k.parent_id IS NOT NULL
+       AND k.observation_id IN (SELECT observation_id FROM threads)
+    UNION
+    SELECT c.parent_id FROM public.observation_comments c JOIN above ON c.id = above.id
+     WHERE c.parent_id IS NOT NULL
+  )
+  UPDATE public.observation_comments c
+     SET body = '[deleted]', deleted_at = coalesce(c.deleted_at, now()), author_id = fm
+   WHERE c.author_id = p_user_id AND c.id IN (SELECT id FROM above);
+  DELETE FROM public.observation_comments WHERE author_id = p_user_id;
+
+  -- Projects they own (decided before their observations change).
+  FOR r IN SELECT p.id, p.slug FROM public.projects p WHERE p.owner_user_id = p_user_id LOOP
+    SELECT pm.user_id INTO v_heir FROM public.project_members pm
+     WHERE pm.project_id = r.id AND pm.user_id NOT IN (p_user_id, fm)
+     ORDER BY pm.added_at ASC, pm.user_id LIMIT 1;
+    IF v_heir IS NOT NULL THEN
+      UPDATE public.projects SET owner_user_id = v_heir, updated_at = now() WHERE id = r.id;
+      INSERT INTO public.notifications (user_id, kind, payload)
+      VALUES (v_heir, 'project_owner', jsonb_build_object('project_id', r.id, 'slug', r.slug));
+      n_proj_kept := n_proj_kept + 1;
+    -- Others' observations, or (anonymous mode) their own kept ones: the
+    -- project stays with them, under former member.
+    ELSIF EXISTS (SELECT 1 FROM public.observations o
+                   WHERE o.project_id = r.id
+                     AND (p_mode = 'anonymous' OR o.observer_id <> p_user_id)) THEN
+      UPDATE public.projects SET owner_user_id = fm, updated_at = now() WHERE id = r.id;
+      n_proj_kept := n_proj_kept + 1;
+    ELSE
+      DELETE FROM public.projects WHERE id = r.id;
+      n_proj_deleted := n_proj_deleted + 1;
+    END IF;
+  END LOOP;
+
+  IF p_mode = 'delete' THEN
+    DELETE FROM public.observations WHERE observer_id = p_user_id;
+  ELSE
+    UPDATE public.identifications i SET validated_by = fm
+      FROM public.observations o
+     WHERE o.id = i.observation_id AND o.observer_id = p_user_id AND i.validated_by = p_user_id;
+    DELETE FROM public.media_files WHERE observation_id = ANY (v_obs) AND deleted_at IS NOT NULL;
+    -- What passes to former member makes its folder a kept folder, so only
+    -- photos in their own folders pass: a row whose address is on our
+    -- storage but in someone else's folder (any address can be stored on
+    -- one's own observation) is deleted instead. Outside addresses stay.
+    -- Before the observations change hands, so their folders are not yet
+    -- kept ones.
+    DELETE FROM public.media_files m
+     WHERE m.observation_id = ANY (v_obs)
+       AND EXISTS (
+         SELECT 1
+           FROM (VALUES (m.url), (m.thumbnail_url)) x(u)
+           CROSS JOIN LATERAL (SELECT coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) AS k) kk
+          WHERE kk.k IS NOT NULL
+            AND NOT (kk.k LIKE 'observations/' || p_user_id || '/%'
+                     OR (kk.k LIKE 'observations/' || m.observation_id || '/%'
+                         AND NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = m.observation_id)
+                         AND NOT public.media_folder_kept(m.observation_id))));
+    UPDATE public.media_files m
+       SET exif_data = NULL, device_make = NULL, device_model = NULL, original_filename = NULL,
+           gps_lat = NULL, gps_lng = NULL, gps_alt = NULL, gps_direction_deg = NULL
+      FROM public.observations o
+     WHERE o.id = m.observation_id AND o.observer_id = p_user_id;
+    -- A kept observation stays in its private project: former member joins
+    -- it (the link needs the observer to be owner or member).
+    INSERT INTO public.project_members (project_id, user_id, role)
+    SELECT DISTINCT o.project_id, fm, 'member'
+      FROM public.observations o JOIN public.projects p ON p.id = o.project_id
+     WHERE o.observer_id = p_user_id AND p.visibility <> 'public' AND p.owner_user_id <> fm
+    ON CONFLICT (project_id, user_id) DO NOTHING;
+    -- The precise point is replaced by the public one (none for 'full').
+    -- A kept photo's address under observations/<their id>/ would still
+    -- name them: the drain copies it to observations/<a new folder per
+    -- observation>/ (derived from this deletion's random batch, so nothing
+    -- links it back), points the row there, and only then queues the old
+    -- key for deletion. Value: media id, column, from key, to key (tabs).
+    INSERT INTO public.account_deletion_queue (batch, kind, value)
+    SELECT DISTINCT v_batch,
+           CASE WHEN public.media_url_key(x.u) IS NOT NULL THEN 'r2_move' ELSE 'storage_move' END,
+           m.id::text || E'\t' || x.col || E'\t' || kk.k || E'\t'
+             || 'observations/' || md5(v_batch::text || m.observation_id::text)::uuid::text || '/'
+             || substr(kk.k, length('observations/' || p_user_id::text || '/') + 1)
+      FROM public.media_files m
+      CROSS JOIN LATERAL (VALUES ('url', m.url), ('thumbnail_url', m.thumbnail_url)) x(col, u)
+      CROSS JOIN LATERAL (SELECT coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) AS k) kk
+     WHERE m.observation_id = ANY (v_obs)
+       AND kk.k LIKE 'observations/' || p_user_id::text || '/%';
+    -- That move is not an edit, and must not link an observation to a
+    -- project it was not in (the link trigger would now judge it as former
+    -- member): project_id and last_material_edit_at are put back after.
+    SELECT jsonb_object_agg(id, jsonb_build_object('e', last_material_edit_at, 'p', project_id)) INTO v_edits
+      FROM public.observations WHERE observer_id = p_user_id;
+    UPDATE public.observations o
+       SET observer_id = fm,
+           -- Their licence choice stays with the observation (an empty one
+           -- would otherwise take former member's default).
+           license = coalesce(o.license, v_license),
+           location = o.location_public,
+           -- A place name says more than an obscured point.
+           locality = CASE WHEN o.obscure_level = 'none' THEN o.locality END,
+           accuracy_m = CASE WHEN o.obscure_level = 'none' THEN o.accuracy_m END,
+           altitude_m = CASE WHEN o.obscure_level = 'none' THEN o.altitude_m END,
+           notes = NULL, device_make = NULL, device_model = NULL, device_os = NULL,
+           app_version = NULL, gps_direction_deg = NULL, hidden_by = CASE WHEN o.hidden_by = p_user_id THEN fm ELSE o.hidden_by END
+     WHERE o.observer_id = p_user_id;
+    UPDATE public.observations o
+       SET project_id = (v_edits->o.id::text->>'p')::uuid
+     WHERE o.id = ANY (v_obs)
+       AND o.project_id IS DISTINCT FROM (v_edits->o.id::text->>'p')::uuid;
+    UPDATE public.observations o
+       SET last_material_edit_at = (v_edits->o.id::text->>'e')::timestamptz
+     WHERE o.id = ANY (v_obs)
+       AND o.last_material_edit_at IS DISTINCT FROM (v_edits->o.id::text->>'e')::timestamptz;
+  END IF;
+
+
+  -- Sponsoring, in this order (credential_id is ON DELETE RESTRICT), and
+  -- their stored secrets (Vault does not cascade).
+  DELETE FROM public.sponsorships WHERE sponsor_id = p_user_id OR beneficiary_id = p_user_id;
+  DELETE FROM public.sponsorship_requests WHERE requester_id = p_user_id OR target_sponsor_id = p_user_id;
+  DELETE FROM public.sponsor_pools WHERE sponsor_id = p_user_id;
+  DELETE FROM public.pool_donation_awards WHERE sponsor_id = p_user_id;
+  FOR r IN SELECT id, vault_secret_id FROM public.sponsor_credentials WHERE user_id = p_user_id LOOP
+    PERFORM public.delete_vault_secret(r.vault_secret_id);
+  END LOOP;
+  DELETE FROM public.sponsor_credentials WHERE user_id = p_user_id;
+
+  -- Other people's notifications, feed items, surprises and cached
+  -- summaries that name them go (they would point at nobody).
+  DELETE FROM public.notifications WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.activity_events WHERE subject_id = p_user_id OR public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.surprise_events WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.wrapped_cache WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name);
+  DELETE FROM public.rate_limit_buckets WHERE actor_id = p_user_id;
+  DELETE FROM public.sync_failures WHERE user_id = p_user_id;
+  DELETE FROM public.ai_errors_log WHERE beneficiary_id = p_user_id;
+  UPDATE public.function_errors SET actor_id = NULL WHERE actor_id = p_user_id;
+  UPDATE public.admin_action_proposals SET status = 'expired'
+   WHERE status = 'pending' AND target_id = v_id;
+
+  -- Moderation and admin records about them stay, without them. Only a
+  -- record tied to them (they are its target, or it holds their id, email,
+  -- @username or their username under a username key) is touched: their id
+  -- reads former member, snapshots and payloads about them are cleared, and
+  -- their email, @username and display name in its staff-written text read
+  -- "former member". Op, time, actor and the rest of the text stay. Other
+  -- people's own words (an appeal's message) stay as written.
+  UPDATE public.admin_audit
+     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END,
+         before = CASE WHEN target_id = v_id OR public.account_deletion_names_json(before, v_id, v_email, v_name) OR public.account_deletion_names_json(after, v_id, v_email, v_name) THEN NULL ELSE before END,
+         after  = CASE WHEN target_id = v_id OR public.account_deletion_names_json(before, v_id, v_email, v_name) OR public.account_deletion_names_json(after, v_id, v_email, v_name) THEN NULL ELSE after END,
+         reason = public.account_deletion_scrub(reason, v_email, v_name, v_shown)
+   WHERE target_id = v_id OR public.account_deletion_names_json(before, v_id, v_email, v_name) OR public.account_deletion_names_json(after, v_id, v_email, v_name) OR public.account_deletion_names_text(reason, v_id, v_email, v_name);
+  UPDATE public.admin_action_proposals
+     SET target_id = CASE WHEN target_id = v_id THEN fm::text ELSE target_id END,
+         payload = CASE WHEN target_id = v_id OR public.account_deletion_names_json(payload, v_id, v_email, v_name) THEN '{}'::jsonb ELSE payload END,
+         reason = public.account_deletion_scrub(reason, v_email, v_name, v_shown)
+   WHERE target_id = v_id OR public.account_deletion_names_json(payload, v_id, v_email, v_name) OR public.account_deletion_names_text(reason, v_id, v_email, v_name);
+  UPDATE public.admin_anomalies
+     SET details = CASE WHEN public.account_deletion_names_json(details, v_id, v_email, v_name) THEN '{}'::jsonb ELSE details END,
+         ack_notes = public.account_deletion_scrub(ack_notes, v_email, v_name, v_shown)
+   WHERE public.account_deletion_names_json(details, v_id, v_email, v_name) OR public.account_deletion_names_text(ack_notes, v_id, v_email, v_name);
+  UPDATE public.admin_webhook_deliveries
+     SET payload = CASE WHEN public.account_deletion_names_json(payload, v_id, v_email, v_name) THEN '{}'::jsonb ELSE payload END,
+         error = public.account_deletion_scrub(error, v_email, v_name, v_shown)
+   WHERE public.account_deletion_names_json(payload, v_id, v_email, v_name) OR public.account_deletion_names_text(error, v_id, v_email, v_name);
+  UPDATE public.function_errors
+     SET context = CASE WHEN public.account_deletion_names_json(context, v_id, v_email, v_name) THEN '{}'::jsonb ELSE context END,
+         error_message = public.account_deletion_scrub(error_message, v_email, v_name, v_shown),
+         ack_notes = public.account_deletion_scrub(ack_notes, v_email, v_name, v_shown)
+   WHERE public.account_deletion_names_json(context, v_id, v_email, v_name) OR public.account_deletion_names_text(error_message, v_id, v_email, v_name) OR public.account_deletion_names_text(ack_notes, v_id, v_email, v_name);
+  UPDATE public.reports
+     SET target_id = CASE WHEN target_type = 'user' AND target_id = p_user_id THEN fm ELSE target_id END,
+         note = public.account_deletion_scrub(note, v_email, v_name, v_shown)
+   WHERE (target_type = 'user' AND target_id = p_user_id) OR public.account_deletion_names_text(note, v_id, v_email, v_name);
+  UPDATE public.ban_appeals SET reviewer_note = public.account_deletion_scrub(reviewer_note, v_email, v_name, v_shown)
+   WHERE appellant_id <> p_user_id AND public.account_deletion_names_text(reviewer_note, v_id, v_email, v_name);
+  UPDATE public.user_bans
+     SET reason = public.account_deletion_scrub(reason, v_email, v_name, v_shown), revoke_reason = public.account_deletion_scrub(revoke_reason, v_email, v_name, v_shown)
+   WHERE user_id <> p_user_id AND (public.account_deletion_names_text(reason, v_id, v_email, v_name) OR public.account_deletion_names_text(revoke_reason, v_id, v_email, v_name));
+
+  -- Who did this, in moderation and admin history: former member.
+  UPDATE public.observations SET hidden_by = fm WHERE hidden_by = p_user_id;
+  UPDATE public.user_expertise SET verified_by = fm WHERE verified_by = p_user_id;
+  UPDATE public.user_roles SET granted_by = fm WHERE granted_by = p_user_id;
+  UPDATE public.user_bans SET banned_by = fm WHERE banned_by = p_user_id;
+  UPDATE public.user_bans SET revoked_by = fm WHERE revoked_by = p_user_id;
+  UPDATE public.ban_appeals SET reviewer_id = fm WHERE reviewer_id = p_user_id;
+  UPDATE public.expert_applications SET reviewer_id = fm WHERE reviewer_id = p_user_id;
+  UPDATE public.institutional_affiliations SET verified_by_admin = fm WHERE verified_by_admin = p_user_id;
+  UPDATE public.featured_observers SET picked_by_admin = fm WHERE picked_by_admin = p_user_id;
+  UPDATE public.app_feature_flags SET updated_by = fm WHERE updated_by = p_user_id;
+  UPDATE public.karma_config SET updated_by = fm WHERE updated_by = p_user_id;
+  UPDATE public.users SET credentialed_by = fm WHERE credentialed_by = p_user_id;
+  UPDATE public.admin_anomalies SET actor_id = fm WHERE actor_id = p_user_id;
+  UPDATE public.admin_anomalies SET acknowledged_by = fm WHERE acknowledged_by = p_user_id;
+  UPDATE public.function_errors SET acknowledged_by = fm WHERE acknowledged_by = p_user_id;
+  UPDATE public.admin_action_proposals SET approver_id = fm WHERE approver_id = p_user_id;
+  UPDATE public.admin_webhooks SET created_by = fm WHERE created_by = p_user_id;
+  UPDATE public.admin_audit SET actor_id = fm, ip = NULL, user_agent = NULL WHERE actor_id = p_user_id;
+  -- Content other people use stays, without their name on it.
+  UPDATE public.places SET created_by = NULL WHERE created_by = p_user_id;
+  UPDATE public.events SET organiser_id = NULL WHERE organiser_id = p_user_id;
+  UPDATE public.trails SET creator_id = NULL WHERE creator_id = p_user_id;
+  UPDATE public.community_themes SET creator_id = NULL WHERE creator_id = p_user_id;
+  UPDATE public.taxon_traits SET updated_by = NULL WHERE updated_by = p_user_id;
+  -- Tables in the archive schema (leftovers kept for recovery, present only
+  -- where they were moved) are found through the catalog, not named: a
+  -- reference to a user that neither cascades nor nulls goes to former
+  -- member.
+  FOR r IN
+    SELECT c.conrelid::regclass AS rel, a.attname AS col
+      FROM pg_catalog.pg_constraint c
+      JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+     WHERE c.contype = 'f' AND c.confrelid = 'public.users'::regclass
+       AND c.confdeltype NOT IN ('c', 'n')
+       AND c.connamespace::regnamespace::text = 'archive'
+  LOOP
+    EXECUTE format('UPDATE %s SET %I = $1 WHERE %I = $2', r.rel, r.col, r.col) USING fm, p_user_id;
+  END LOOP;
+
+  -- Everything else of theirs goes with the profile (ON DELETE CASCADE).
+  DELETE FROM public.users WHERE id = p_user_id;
+  -- The auth account waits in the queue; until then it cannot sign in
+  -- (signing in would re-create a profile).
+  UPDATE auth.users SET banned_until = '2999-01-01' WHERE id = p_user_id;
+
+  INSERT INTO public.admin_audit (actor_id, op, target_type, target_id, reason, after)
+  VALUES (fm, 'account_delete', 'user', NULL, 'self_service',
+          jsonb_build_object('mode', p_mode, 'observations', n_obs,
+                             'identifications_on_others', n_ids,
+                             'projects_kept', n_proj_kept, 'projects_deleted', n_proj_deleted));
+
+  RETURN jsonb_build_object('status', 'deleted', 'batch', v_batch, 'mode', p_mode,
+                            'observations', n_obs, 'identifications_on_others', n_ids);
+END;
+$$;
+REVOKE ALL ON FUNCTION public.delete_account(uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_account(uuid, text) TO service_role;
+
+-- ============================================================
+-- Names and emails copied into old rows
+-- ============================================================
+-- Two kinds of old row held a copy of a person's name or email:
+--   1. notifications.payload: actor_display_name and actor_handle, read by an
+--      earlier inbox. Nothing writes them now; the inbox shows the actor's
+--      current name through member_names() (tests/unit/no-copied-names.test.ts).
+--   2. admin_audit rows of user_pii_read written before the audit kept field
+--      names only: after (or before) held the email values read. Those values
+--      go; who looked (actor_id), at whom (target_type, target_id), when
+--      (created_at), why (reason) and which fields were seen stay, the last as
+--      fields_read, the list the rows written today carry.
+-- Only those keys and those rows change: read_at, created_at and every other
+-- key or column stay as they are. A row without them is not touched, so a
+-- replay changes nothing. admin_audit has no client write grant and no trigger
+-- on UPDATE; this runs as the table owner and changes no grant or policy.
+-- Returns counts only. tests/sql/copied-names.sql.
+CREATE OR REPLACE FUNCTION public.pii_read_without_values(snap jsonb)
+RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH k(pii) AS (SELECT ARRAY['email', 'display_name', 'full_name', 'name', 'username']),
+  ids AS (
+    SELECT CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN snap -> 'identities' ELSE '[]'::jsonb END AS a
+     WHERE jsonb_typeof(snap) = 'object'
+  )
+  SELECT CASE
+    WHEN snap IS NULL OR jsonb_typeof(snap) <> 'object' OR snap ? 'fields_read' THEN snap
+    WHEN NOT (snap ?| k.pii OR EXISTS (
+           SELECT 1 FROM jsonb_array_elements(ids.a) e
+            WHERE jsonb_typeof(e) = 'object' AND e ?| k.pii)) THEN snap
+    ELSE (snap - k.pii)
+      || CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN jsonb_build_object('identities', (
+           SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(e) = 'object' THEN e - k.pii ELSE e END ORDER BY o), '[]'::jsonb)
+             FROM jsonb_array_elements(ids.a) WITH ORDINALITY AS x(e, o))) ELSE '{}'::jsonb END
+      || jsonb_build_object('fields_read', coalesce((
+           SELECT jsonb_agg(f ORDER BY coalesce(array_position(ARRAY[
+                    'email', 'email_confirmed_at', 'created_at', 'last_sign_in_at',
+                    'identities.provider', 'identities.email', 'identities.created_at',
+                    'identities.last_sign_in_at'], f), 1000), f)
+             FROM (
+               SELECT key AS f FROM jsonb_object_keys(snap) key WHERE key NOT IN ('id', 'identities')
+               UNION
+               SELECT 'identities.' || key
+                 FROM jsonb_array_elements(ids.a) e,
+                      jsonb_object_keys(CASE WHEN jsonb_typeof(e) = 'object' THEN e ELSE '{}'::jsonb END) key
+             ) fields), '[]'::jsonb))
+  END
+  FROM k LEFT JOIN ids ON true
+$$;
+
+CREATE OR REPLACE FUNCTION public.remove_copied_names()
+RETURNS jsonb
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  copied_keys CONSTANT text[] := ARRAY['actor_display_name', 'actor_handle'];
+  n_notifications int;
+  n_audit int;
+BEGIN
+  UPDATE public.notifications
+     SET payload = payload - copied_keys
+   WHERE jsonb_typeof(payload) = 'object' AND payload ?| copied_keys;
+  GET DIAGNOSTICS n_notifications = ROW_COUNT;
+
+  UPDATE public.admin_audit
+     SET before = public.pii_read_without_values(before),
+         after  = public.pii_read_without_values(after)
+   WHERE op = 'user_pii_read'
+     AND (public.pii_read_without_values(before) IS DISTINCT FROM before
+          OR public.pii_read_without_values(after) IS DISTINCT FROM after);
+  GET DIAGNOSTICS n_audit = ROW_COUNT;
+
+  RETURN jsonb_build_object('notifications', n_notifications, 'admin_audit', n_audit);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pii_read_without_values(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.remove_copied_names() FROM PUBLIC, anon, authenticated;
+
+DO $copied_names$
+DECLARE r jsonb;
+BEGIN
+  r := public.remove_copied_names();
+  RAISE NOTICE 'copied names removed: % notification(s), % audit row(s)',
+    r ->> 'notifications', r ->> 'admin_audit';
+END
+$copied_names$;

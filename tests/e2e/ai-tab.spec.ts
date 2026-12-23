@@ -70,8 +70,7 @@ test.describe('AI tab — EN load', () => {
       ).toBeVisible();
     }
 
-    // SpeciesNet must NOT be present because PUBLIC_SPECIESNET_WEIGHTS_URL is
-    // not set in the test build (model_not_bundled → filtered by paintRegistry).
+    // The SpeciesNet plugin was removed; its card must not come back.
     await expect(
       page.locator('[data-toggle-plugin="speciesnet_distilled"]'),
     ).toHaveCount(0);

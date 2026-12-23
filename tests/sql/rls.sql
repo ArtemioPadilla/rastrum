@@ -1106,8 +1106,10 @@ RESET ROLE;
 -- sensitive obs (…0003, obscure_level=5km) with precise + obscured points.
 DO $$
 BEGIN
+  -- Its observer chose exact for it (the default is approximate).
   UPDATE public.observations
-     SET location = ST_SetSRID(ST_MakePoint(-99.1332, 19.4326), 4326)::geography
+     SET location = ST_SetSRID(ST_MakePoint(-99.1332, 19.4326), 4326)::geography,
+         obscure_level_requested = 'none'
    WHERE id = 'aaaaaaaa-0000-0000-0000-000000000001';
 
   INSERT INTO public.observations
@@ -1427,6 +1429,262 @@ END $$;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
+-- A member's own day (member_day_zone / local_day / member_day): streaks
+-- count the day where the person was, not UTC. Mexico (UTC-6, no DST since
+-- 2022) is the case that broke: 18:00-24:00 there is the next UTC day.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$ BEGIN IF current_user <> session_user THEN RAISE EXCEPTION 'ROLE GUARD: expected session user %, running as %', session_user, current_user; END IF; END $$;
+
+DO $$
+DECLARE
+  mx  constant text := 'America/Mexico_City';
+  lng constant double precision := -99.13;  -- Mexico City
+  c record;
+BEGIN
+  -- 18:00-24:00 in Mexico, on both sides of midnight UTC, with a zone and
+  -- in solar time at the longitude: all the 21st, as the person lived it.
+  FOR c IN SELECT * FROM (VALUES
+    ('2026-12-21 17:30:00-06'::timestamptz, 'before midnight UTC (23:30Z)'),
+    ('2026-12-21 18:00:00-06'::timestamptz, '18:00 local is 00:00Z on the 22nd'),
+    ('2026-12-21 19:00:00-06'::timestamptz, 'after midnight UTC (01:00Z on the 22nd)'),
+    ('2026-12-21 23:50:00-06'::timestamptz, 'late evening (05:50Z on the 22nd)')
+  ) AS t(at, what) LOOP
+    IF public.local_day(c.at, mx, NULL) <> date '2026-12-21' THEN
+      RAISE EXCEPTION 'FAIL [member-day zone]: % is %', c.what, public.local_day(c.at, mx, NULL);
+    END IF;
+    IF public.local_day(c.at, NULL, lng) <> date '2026-12-21' THEN
+      RAISE EXCEPTION 'FAIL [member-day solar]: % is %', c.what, public.local_day(c.at, NULL, lng);
+    END IF;
+  END LOOP;
+  -- Past midnight local it is the 22nd with a zone. Solar time runs ~37 min
+  -- behind the clock in Mexico City, so just after midnight it is still the
+  -- 21st: the documented edge of the rule without a zone.
+  IF public.local_day('2026-12-22 00:10:00-06', mx, NULL) <> date '2026-12-22' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: 00:10 local on the 22nd is not the 22nd';
+  END IF;
+  IF public.local_day('2026-12-22 00:50:00-06', NULL, lng) <> date '2026-12-22' THEN
+    RAISE EXCEPTION 'FAIL [member-day solar]: 00:50 local on the 22nd is not the 22nd';
+  END IF;
+  -- No zone and no place: UTC.
+  IF public.local_day('2026-12-21 19:00:00-06', NULL, NULL) <> date '2026-12-22' THEN
+    RAISE EXCEPTION 'FAIL [member-day utc]: without zone or place the day is not UTC''s';
+  END IF;
+  RAISE NOTICE 'member-day: local_day boundaries passed';
+END $$;
+
+DO $$
+DECLARE
+  v_uid uuid := '88880000-0000-0000-0000-0000000000d1';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (v_uid, 'member_day_zone@example.test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (v_uid, 'member_day_zone', 'Zone') ON CONFLICT (id) DO NOTHING;
+
+  IF public.member_day_zone(v_uid) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: a member with no zone got one';
+  END IF;
+  -- A device's zone, from its push subscription.
+  INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth, tz, last_seen_at)
+  VALUES (v_uid, 'https://push.test/old', 'k', 'a', 'America/Bogota', now() - interval '2 days'),
+         (v_uid, 'https://push.test/new', 'k', 'a', 'America/Cancun', now());
+  IF public.member_day_zone(v_uid) IS DISTINCT FROM 'America/Cancun' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: the most recent device zone was not used (got %)', public.member_day_zone(v_uid);
+  END IF;
+  -- A zone Postgres does not know is skipped, never an error.
+  UPDATE public.users SET timezone = 'Mars/Olympus' WHERE id = v_uid;
+  IF public.member_day_zone(v_uid) IS DISTINCT FROM 'America/Cancun' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: an unknown profile zone was not skipped';
+  END IF;
+  -- The person's own choice wins.
+  UPDATE public.users SET timezone = 'America/Tijuana' WHERE id = v_uid;
+  IF public.member_day_zone(v_uid) IS DISTINCT FROM 'America/Tijuana' THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: the profile zone did not win';
+  END IF;
+  -- Only zones Postgres knows by region name; a POSIX string reads its sign backwards.
+  IF public.known_zone('America/Mexico_City') IS DISTINCT FROM 'America/Mexico_City'
+     OR public.known_zone('UTC') IS DISTINCT FROM 'UTC'
+     OR public.known_zone('-06') IS NOT NULL
+     OR public.known_zone('EST') IS NOT NULL  -- an abbreviation: a fixed offset, not a place's clock
+     OR public.known_zone('Etc/GMT+6') IS NOT NULL
+     OR public.known_zone('Mars/Olympus') IS NOT NULL
+     OR public.known_zone('') IS NOT NULL
+     OR public.known_zone(NULL) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-day zone]: known_zone accepts or refuses the wrong names';
+  END IF;
+  -- "Now" without a zone is judged where they last observed, among synced
+  -- observations: an unsynced one elsewhere does not move their day.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  VALUES (gen_random_uuid(), v_uid, now() - interval '1 hour', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+         (gen_random_uuid(), v_uid, now(), ST_SetSRID(ST_MakePoint(100.5, 13.75), 4326)::geography, 'pending');
+  IF public.member_day_longitude(v_uid) IS DISTINCT FROM -99.13::double precision THEN
+    RAISE EXCEPTION 'FAIL [member-day longitude]: % is not where they last observed (synced)', public.member_day_longitude(v_uid);
+  END IF;
+  RAISE NOTICE 'member-day: zone precedence passed';
+END $$;
+
+DO $$
+DECLARE
+  v_uid  uuid := '88880000-0000-0000-0000-0000000000d2';
+  v_tz   uuid := '88880000-0000-0000-0000-0000000000d3';
+  mx     constant text := 'America/Mexico_City';
+  -- "Today" for an observer in Mexico City: solar time there with no zone
+  -- saved, the clock with one (they differ in the first minutes after midnight).
+  v_solar date := public.local_day(now(), NULL, -99.13);
+  v_clock date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  v_d    date;
+  r      record;
+  u      uuid;
+BEGIN
+  FOREACH u IN ARRAY ARRAY[v_uid, v_tz] LOOP
+    v_d := CASE WHEN u = v_tz THEN v_clock ELSE v_solar END;
+    INSERT INTO auth.users (id, email) VALUES (u, u || '@example.test') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username, display_name) VALUES (u, 'md_' || left(u::text, 4) || right(u::text, 2), 'Day') ON CONFLICT (id) DO NOTHING;
+    -- Two days before yesterday at 19:00 (01:00 UTC the next day) and
+    -- yesterday at 10:00, Mexico City: two days the person observed, which
+    -- UTC days counted as one.
+    INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+    VALUES (gen_random_uuid(), u, ((v_d - 2) + time '19:00') AT TIME ZONE mx,
+            ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+           (gen_random_uuid(), u, ((v_d - 1) + time '10:00') AT TIME ZONE mx,
+            ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced');
+    INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary)
+    SELECT o.id, 'Quercus rugosa', 0.9, 'human', true FROM public.observations o WHERE o.observer_id = u;
+  END LOOP;
+  UPDATE public.users SET timezone = mx WHERE id = v_tz;
+
+  FOREACH u IN ARRAY ARRAY[v_uid, v_tz] LOOP
+    v_d := CASE WHEN u = v_tz THEN v_clock ELSE v_solar END;
+    PERFORM public.recompute_streak(u);
+    SELECT current_days, last_qualifying_day INTO r FROM public.user_streaks WHERE user_id = u;
+    IF r.current_days IS DISTINCT FROM 2 THEN
+      RAISE EXCEPTION 'FAIL [member-day streak]: Monday 19:00 and Tuesday 10:00 in Mexico are 2 days, got % (zone %)', r.current_days, public.member_day_zone(u);
+    END IF;
+    IF r.last_qualifying_day IS DISTINCT FROM v_d - 1 THEN
+      RAISE EXCEPTION 'FAIL [member-day streak]: last day % is not yesterday %', r.last_qualifying_day, v_d - 1;
+    END IF;
+  END LOOP;
+  -- "Today" as the page and the reminder see it is the streak's own.
+  IF public.member_day(v_uid) <> v_solar THEN
+    RAISE EXCEPTION 'FAIL [member-day today]: member_day % is not solar today % where they last observed', public.member_day(v_uid), v_solar;
+  END IF;
+  IF (SELECT day FROM public.members_day(ARRAY[v_tz]) ) <> (now() AT TIME ZONE mx)::date THEN
+    RAISE EXCEPTION 'FAIL [member-day today]: members_day does not use the saved zone';
+  END IF;
+  RAISE NOTICE 'member-day: streak counts the observer''s own days';
+END $$;
+
+-- Birthday badge on the member's own day. Kiritimati (UTC+14) and Pago Pago
+-- (UTC-11) are on either side of UTC: at any hour at least one of them is
+-- on another date than UTC, so a UTC rule always misses one. Their zones
+-- come from a push subscription; one profile zone is not a real one.
+DO $$
+DECLARE
+  z  record;
+  hit uuid[];
+BEGIN
+  FOR z IN SELECT * FROM (VALUES
+    ('88880000-0000-0000-0000-0000000000e1'::uuid, 'Pacific/Kiritimati', NULL::text),
+    ('88880000-0000-0000-0000-0000000000e2'::uuid, 'Pacific/Pago_Pago', 'Mars/Olympus')
+  ) AS t(id, tz, profile_tz) LOOP
+    INSERT INTO auth.users (id, email) VALUES (z.id, z.id || '@example.test') ON CONFLICT (id) DO NOTHING;
+    INSERT INTO public.users (id, username, display_name, timezone, birthday)
+    VALUES (z.id, 'bday_' || right(z.id::text, 2), 'B', z.profile_tz,
+            make_date(2000, extract(month FROM (now() AT TIME ZONE z.tz))::int, extract(day FROM (now() AT TIME ZONE z.tz))::int))
+    ON CONFLICT (id) DO UPDATE SET timezone = EXCLUDED.timezone, birthday = EXCLUDED.birthday;
+    INSERT INTO public.push_subscriptions (user_id, endpoint, p256dh, auth, tz)
+    VALUES (z.id, 'https://push.test/' || z.id, 'k', 'a', z.tz);
+    INSERT INTO public.observations (id, observer_id, observed_at, sync_status)
+    VALUES (gen_random_uuid(), z.id, now(), 'synced');
+  END LOOP;
+  SELECT array_agg(x) INTO hit FROM public.badge_eligible_birthday_observation() AS x
+   WHERE x IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  IF cardinality(hit) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [member-day birthday]: on their own birthday, observing today, only % of 2 eligible', COALESCE(cardinality(hit), 0);
+  END IF;
+  -- The morning after still counts: badges-nightly runs at 07:30 UTC, the
+  -- start of the day in the Americas. Birthday yesterday, observed then.
+  UPDATE public.users u
+     SET birthday = make_date(2000, extract(month FROM (now() - interval '1 day') AT TIME ZONE p.tz)::int,
+                                    extract(day   FROM (now() - interval '1 day') AT TIME ZONE p.tz)::int)
+    FROM public.push_subscriptions p
+   WHERE p.user_id = u.id AND u.id IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  UPDATE public.observations SET observed_at = now() - interval '1 day'
+   WHERE observer_id IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  SELECT array_agg(x) INTO hit FROM public.badge_eligible_birthday_observation() AS x
+   WHERE x IN ('88880000-0000-0000-0000-0000000000e1', '88880000-0000-0000-0000-0000000000e2');
+  IF cardinality(hit) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [member-day birthday]: the morning after their birthday, only % of 2 eligible', COALESCE(cardinality(hit), 0);
+  END IF;
+  RAISE NOTICE 'member-day: birthday badge counts the member''s own day';
+END $$;
+
+-- Who may ask: a member asks only for their own day; the per-member
+-- functions are the service role's.
+DO $$
+DECLARE
+  f text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.member_day_zone(uuid)', 'public.member_day_longitude(uuid)',
+                           'public.member_day(uuid,timestamp with time zone)', 'public.members_day(uuid[])'] LOOP
+    IF has_function_privilege('anon', f::regprocedure, 'EXECUTE') OR has_function_privilege('authenticated', f::regprocedure, 'EXECUTE') THEN
+      RAISE EXCEPTION 'FAIL [member-day grants]: % is callable by browser roles', f;
+    END IF;
+  END LOOP;
+  IF has_function_privilege('anon', 'public.my_local_day()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [member-day grants]: anon can call my_local_day()';
+  END IF;
+END $$;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+-- The two birthday members above: at any hour one of their days is not UTC's.
+SET LOCAL "request.jwt.claim.sub" = '88880000-0000-0000-0000-0000000000e1';
+DO $$
+BEGIN
+  IF public.my_local_day() IS DISTINCT FROM (now() AT TIME ZONE 'Pacific/Kiritimati')::date THEN
+    RAISE EXCEPTION 'FAIL [member-day my_local_day]: % is not the caller''s own day (Kiritimati)', public.my_local_day();
+  END IF;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = '88880000-0000-0000-0000-0000000000e2';
+DO $$
+BEGIN
+  IF public.my_local_day() IS DISTINCT FROM (now() AT TIME ZONE 'Pacific/Pago_Pago')::date THEN
+    RAISE EXCEPTION 'FAIL [member-day my_local_day]: % is not the caller''s own day (Pago Pago)', public.my_local_day();
+  END IF;
+  RAISE NOTICE 'member-day: my_local_day answers the caller''s own day';
+END $$;
+RESET ROLE;
+
+-- Who used the app counts when an observation was saved: an old photo
+-- uploaded today counts, a recent one saved long ago does not.
+DO $$
+DECLARE
+  v_uid    uuid := '88880000-0000-0000-0000-0000000000d4';
+  v_other  uuid := '88880000-0000-0000-0000-0000000000d5';
+  before_n int;
+  after_n  int;
+BEGIN
+  SELECT active_observers_30d INTO before_n FROM public.home_pulse_stats();
+  INSERT INTO auth.users (id, email) VALUES (v_uid, 'active_old_photo@example.test'), (v_other, 'active_saved_long_ago@example.test') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES (v_uid, 'active_old_photo', 'A'), (v_other, 'active_saved_ago', 'B') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  VALUES (gen_random_uuid(), v_uid, now() - interval '2 years', now(), 'synced');
+  SELECT active_observers_30d INTO after_n FROM public.home_pulse_stats();
+  IF after_n - before_n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [active-by-created_at]: an old photo saved today does not count (% more)', after_n - before_n;
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  VALUES (gen_random_uuid(), v_other, now() - interval '1 day', now() - interval '40 days', 'synced');
+  SELECT active_observers_30d INTO before_n FROM public.home_pulse_stats();
+  IF before_n <> after_n THEN
+    RAISE EXCEPTION 'FAIL [active-by-created_at]: an observation saved 40 days ago counts as active';
+  END IF;
+  RAISE NOTICE 'member-day: active observers counted by when they saved';
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
 -- ai_accuracy view + ai_accuracy_weekly snapshot (autonomy plan 2.7)
 -- service_role only: RLS on the table with NO policy, and both objects
 -- REVOKEd from anon/authenticated. There is deliberately no policy to cover.
@@ -1655,58 +1913,22 @@ RESET ROLE;
 ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
--- merge_user_accounts(): service_role only. It is SECURITY DEFINER, rewrites
--- any two users' data and trusts its p_actor argument.
+-- merge_user_accounts() is retired: an apply drops it, and nothing can call
+-- it. Its 'user.merge' audit_op value stays for the audit rows it wrote.
 -- ────────────────────────────────────────────────────────────────────────────
-BEGIN;
-
--- Test merge_user_accounts-1: anon cannot execute it.
-SET LOCAL ROLE anon;
-DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+-- Test merge_user_accounts-1: the function is gone; the enum value is not.
 DO $$
 BEGIN
-  BEGIN
-    PERFORM public.merge_user_accounts(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'rls test');
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-1]: anon executed merge_user_accounts()';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-END $$;
-RESET ROLE;
-
--- Test merge_user_accounts-2: authenticated cannot execute it.
-SET LOCAL ROLE authenticated;
-DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
-SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
-DO $$
-BEGIN
-  BEGIN
-    PERFORM public.merge_user_accounts(gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'rls test');
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-2]: authenticated executed merge_user_accounts()';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-END $$;
-RESET ROLE;
-
--- Test merge_user_accounts-3: grants as intended; search_path pins pg_temp.
-DO $$
-BEGIN
-  IF has_function_privilege('anon', 'public.merge_user_accounts(uuid, uuid, uuid, text)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.merge_user_accounts(uuid, uuid, uuid, text)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-3]: anon or authenticated holds EXECUTE on merge_user_accounts()';
-  END IF;
-  IF NOT has_function_privilege('service_role', 'public.merge_user_accounts(uuid, uuid, uuid, text)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-3]: service_role lost EXECUTE on merge_user_accounts()';
+  IF to_regprocedure('public.merge_user_accounts(uuid, uuid, uuid, text)') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [merge_user_accounts-1]: merge_user_accounts() still exists after apply';
   END IF;
   IF NOT EXISTS (
-    SELECT 1 FROM pg_proc
-     WHERE oid = 'public.merge_user_accounts(uuid, uuid, uuid, text)'::regprocedure
-       AND 'search_path=public, auth, pg_temp' = ANY (proconfig)
+    SELECT 1 FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+     WHERE t.typname = 'audit_op' AND e.enumlabel = 'user.merge'
   ) THEN
-    RAISE EXCEPTION 'FAIL [merge_user_accounts-3]: search_path is not public, auth, pg_temp';
+    RAISE EXCEPTION 'FAIL [merge_user_accounts-1]: audit_op lost user.merge, so old audit rows would break';
   END IF;
 END $$;
-
-ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- Signed-in-only SECURITY DEFINER functions are not executable by anon (the
@@ -2127,6 +2349,131 @@ BEGIN
   IF got IS NOT NULL THEN
     RAISE EXCEPTION 'FAIL [pools2-5]: consume_pool_slot handed out a pool whose credential is revoked';
   END IF;
+END $$;
+
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Claude subscription tokens (kind oauth_token) are kept but no longer used:
+-- resolve_sponsorship() and consume_pool_slot() skip them as if absent and
+-- fall through to an API-key credential when there is one.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  sub_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000001';
+  key_sponsor CONSTANT uuid := 'cf000000-0000-0000-0000-000000000002';
+  member      CONSTANT uuid := 'cf000000-0000-0000-0000-000000000003';
+  lone        CONSTANT uuid := 'cf000000-0000-0000-0000-000000000004';
+  c_sub CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c1';
+  c_key CONSTANT uuid := 'cf000000-0000-0000-0000-0000000000c2';
+  got_cred uuid;
+  got_pool uuid;
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (sub_sponsor, 'oat-sub@test.rastrum'), (key_sponsor, 'oat-key@test.rastrum'),
+    (member, 'oat-member@test.rastrum'), (lone, 'oat-lone@test.rastrum')
+    ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (sub_sponsor, 'rls_oat_sub', 'Sub'), (key_sponsor, 'rls_oat_key', 'Key'),
+    (member, 'rls_oat_member', 'Member'), (lone, 'rls_oat_lone', 'Lone')
+    ON CONFLICT (id) DO NOTHING;
+  -- Test oat-0: no new subscription token, and no credential turned into one.
+  BEGIN
+    INSERT INTO public.sponsor_credentials (user_id, provider, kind, label, vault_secret_id)
+      VALUES (sub_sponsor, 'anthropic', 'oauth_token', 'new-subscription', gen_random_uuid());
+    RAISE EXCEPTION 'FAIL [oat-0]: a subscription token was stored';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_key, key_sponsor, 'anthropic', 'api_key', 'key', gen_random_uuid());
+  BEGIN
+    UPDATE public.sponsor_credentials SET kind = 'oauth_token' WHERE id = c_key;
+    RAISE EXCEPTION 'FAIL [oat-0]: a credential was turned into a subscription token';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+
+  -- One stored before the change (the guard is lifted only to set it up).
+  ALTER TABLE public.sponsor_credentials DISABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  INSERT INTO public.sponsor_credentials (id, user_id, provider, kind, label, vault_secret_id) VALUES
+    (c_sub, sub_sponsor, 'anthropic', 'oauth_token', 'subscription', gen_random_uuid());
+  ALTER TABLE public.sponsor_credentials ENABLE TRIGGER sponsor_credentials_refuse_subscription_token;
+  -- A stored one can still be updated (only a change to that kind is refused).
+  UPDATE public.sponsor_credentials SET label = 'subscription' WHERE id = c_sub;
+
+  -- Test oat-1: the subscription-token sponsorship ranks first, yet the
+  -- API-key one is resolved.
+  INSERT INTO public.sponsorships (sponsor_id, beneficiary_id, credential_id, provider, monthly_call_cap, priority) VALUES
+    (sub_sponsor, member, c_sub, 'anthropic', 100, 1),
+    (key_sponsor, member, c_key, 'anthropic', 100, 2),
+    (sub_sponsor, lone,   c_sub, 'anthropic', 100, 1);
+  SELECT credential_id INTO got_cred FROM public.resolve_sponsorship(member, 'anthropic');
+  IF got_cred IS DISTINCT FROM c_key THEN
+    RAISE EXCEPTION 'FAIL [oat-1]: resolve_sponsorship gave %, expected the API-key credential', got_cred;
+  END IF;
+
+  -- Test oat-2: only a subscription-token sponsorship -> nothing resolved.
+  SELECT count(*) INTO n FROM public.resolve_sponsorship(lone, 'anthropic');
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-2]: resolve_sponsorship resolved a subscription token';
+  END IF;
+
+  -- Test oat-3: the older pool on a subscription token is skipped, and its
+  -- counters are untouched; the API-key pool serves.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE status = 'active';
+  INSERT INTO public.sponsor_pools (id, sponsor_id, credential_id, total_cap, status, created_at) VALUES
+    ('cf000000-0000-0000-0000-0000000000a1', sub_sponsor, c_sub, 100, 'active', now() - interval '2 days'),
+    ('cf000000-0000-0000-0000-0000000000a2', key_sponsor, c_key, 100, 'active', now() - interval '1 day');
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS DISTINCT FROM 'cf000000-0000-0000-0000-0000000000a2'::uuid THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: consume_pool_slot gave pool %, expected the API-key pool', got_pool;
+  END IF;
+  SELECT used INTO n FROM public.sponsor_pools WHERE id = 'cf000000-0000-0000-0000-0000000000a1';
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [oat-3]: the subscription-token pool was charged';
+  END IF;
+
+  -- Test oat-4: only the subscription-token pool left -> no slot.
+  UPDATE public.sponsor_pools SET status = 'paused' WHERE id = 'cf000000-0000-0000-0000-0000000000a2';
+  got_pool := NULL;
+  SELECT pool_id INTO got_pool FROM public.consume_pool_slot(member);
+  IF got_pool IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [oat-4]: consume_pool_slot handed out a subscription-token pool';
+  END IF;
+
+  -- Test oat-5: the stored credential itself is kept.
+  SELECT count(*) INTO n FROM public.sponsor_credentials WHERE id = c_sub AND revoked_at IS NULL;
+  IF n <> 1 THEN
+    RAISE EXCEPTION 'FAIL [oat-5]: the subscription-token credential was changed';
+  END IF;
+END $$;
+
+-- Test oat-6: claude_eligibility() does not count a subscription-token
+-- sponsorship or pool (only those are left for 'lone').
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as % (SET LOCAL ROLE outside a transaction is a no-op)', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'cf000000-0000-0000-0000-000000000004';
+DO $$
+DECLARE
+  e record;
+BEGIN
+  SELECT * INTO e FROM public.claude_eligibility();
+  IF e.has_sponsor OR e.has_pool THEN
+    RAISE EXCEPTION 'FAIL [oat-6]: claude_eligibility counted a subscription token (sponsor %, pool %)', e.has_sponsor, e.has_pool;
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Test oat-7: a stored one can still be revoked by a write that names its
+-- kind unchanged, and rotated to an API key.
+DO $$
+BEGIN
+  UPDATE public.sponsor_credentials SET kind = 'oauth_token', revoked_at = now()
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
+  UPDATE public.sponsor_credentials SET kind = 'api_key', revoked_at = NULL
+   WHERE id = 'cf000000-0000-0000-0000-0000000000c1';
 END $$;
 
 ROLLBACK;
@@ -3573,9 +3920,9 @@ DECLARE
   s3 CONSTANT uuid := 'd1000000-0000-0000-0003-000000000003';
   v_place uuid;
 BEGIN
-  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status)
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested)
   VALUES (s3, 'd1000000-0000-0000-0000-0000000000a1', now(),
-          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced');
+          ST_SetSRID(ST_MakePoint(-110.4567, 24.1234), 4326)::geography, 'synced', 'none');
   SELECT place_id INTO v_place FROM public.observations WHERE id = s3;
   IF v_place IS NULL THEN RAISE EXCEPTION 'FAIL [location-sentinel-14]: an exact row got no cell'; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.places WHERE id = v_place AND source = 'auto_h3'
@@ -4106,9 +4453,10 @@ DECLARE
   v_obs CONSTANT uuid := 'd2000000-0000-0000-0000-0000000000a1';
   p1 geography := ST_SetSRID(ST_MakePoint(-99.137, 19.437), 4326)::geography;
 BEGIN
-  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id) VALUES
-    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1'),
-    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5');
+  -- Exact by the observer's choice, so only the taxon decides.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level_requested) VALUES
+    ('d2000000-0000-0000-0001-000000000001', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c1', 'none'),
+    ('d2000000-0000-0000-0001-000000000002', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'none');
   INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, primary_taxon_id, obscure_level) VALUES
     ('d2000000-0000-0000-0001-000000000003', v_obs, now(), p1, 'synced', 'd2000000-0000-0000-0000-0000000000c5', 'full');
   IF (SELECT obscure_level FROM public.observations WHERE id = 'd2000000-0000-0000-0001-000000000001') <> '0.2deg' THEN
@@ -5337,4 +5685,1389 @@ BEGIN
   END LOOP;
   IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [material-edit-1]: %', bad; END IF;
 END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- karma-gates: suggesting a species and applying to be an expert need no
+-- karma (threshold 0), even for someone whose karma went below zero. A
+-- threshold an operator raises above 0 still gates. With no minimum, an
+-- applicant writes only the form's columns, has one pending application at
+-- a time and at most 3 in 30 days.
+-- policy:public.identifications.id_validator_insert
+-- policy:public.expert_applications.expert_apps_insert_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg-owner@example.test'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg-neg@example.test'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg-busy@example.test'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg-some@example.test'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg-zero@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a4000000-0000-0000-0000-0000000000a1', 'kg_owner'),
+    ('a4000000-0000-0000-0000-0000000000b2', 'kg_neg'),
+    ('a4000000-0000-0000-0000-0000000000c3', 'kg_busy'),
+    ('a4000000-0000-0000-0000-0000000000d4', 'kg_some'),
+    ('a4000000-0000-0000-0000-0000000000e5', 'kg_zero')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET karma_total = -5 WHERE id = 'a4000000-0000-0000-0000-0000000000b2';
+  UPDATE public.users SET karma_total = 20 WHERE id = 'a4000000-0000-0000-0000-0000000000d4';
+  UPDATE public.users SET karma_total = 0  WHERE id IN ('a4000000-0000-0000-0000-0000000000c3', 'a4000000-0000-0000-0000-0000000000e5');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom) VALUES
+    ('a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 'species', 'Animalia');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-0000000000a1', now(),
+     'SRID=4326;POINT(-99.1 19.4)', 'synced');
+  -- kg_busy was turned down three times this month.
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, status, created_at)
+  SELECT 'a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Earlier try', 'rejected', now() - make_interval(days => g)
+    FROM generate_series(1, 3) g;
+
+  SELECT count(*) INTO n FROM public.karma_thresholds
+   WHERE privilege IN ('validation_suggest', 'expert_application') AND min_karma = 0;
+  IF n <> 2 THEN RAISE EXCEPTION 'FAIL [karma-gates]: % of the 2 thresholds are 0', n; END IF;
+END $$;
+
+-- Below zero karma: may still suggest and apply, once, and only as an applicant.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000b2';
+DO $$
+DECLARE
+  st text;
+BEGIN
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+          'a4000000-0000-0000-0000-0000000000b2', now());
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials, status, reviewer_id, reviewed_at)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Self-approved', 'approved',
+            'a4000000-0000-0000-0000-0000000000a1', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: an applicant wrote the review columns';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  INSERT INTO public.expert_applications (user_id, taxa, credentials, institution, orcid)
+  VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Aves'], 'Field ornithologist', 'UNAM', '0000-0002-1825-0097');
+  SELECT status INTO st FROM public.expert_applications WHERE user_id = 'a4000000-0000-0000-0000-0000000000b2';
+  IF st IS DISTINCT FROM 'pending' THEN RAISE EXCEPTION 'FAIL [karma-gates]: new application is %, expected pending', st; END IF;
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000b2', ARRAY['Fungi'], 'A second one');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a second pending application was accepted';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+END $$;
+
+-- Three this month already: refused.
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000c3', ARRAY['Aves'], 'Fourth try');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a fourth application in 30 days was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Signed out: neither.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Signed out');
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor applied';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+    VALUES ('a4000000-0000-0000-0000-00000000d001', 'a4000000-0000-0000-0000-00000000c001', 'Testus karmanullus', 0.7, 'human', false,
+            'a4000000-0000-0000-0000-0000000000e5', now());
+    RAISE EXCEPTION 'FAIL [karma-gates]: a signed-out visitor suggested';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An operator raises the expert threshold to 10: 0 karma is refused, 20 is not.
+UPDATE public.karma_thresholds SET min_karma = 10 WHERE privilege = 'expert_application';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000e5';
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.expert_applications (user_id, taxa, credentials)
+    VALUES ('a4000000-0000-0000-0000-0000000000e5', ARRAY['Aves'], 'Below a raised threshold');
+    RAISE EXCEPTION 'FAIL [karma-gates]: applied below a raised threshold';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a4000000-0000-0000-0000-0000000000d4';
+DO $$
+BEGIN
+  INSERT INTO public.expert_applications (user_id, taxa, credentials)
+  VALUES ('a4000000-0000-0000-0000-0000000000d4', ARRAY['Aves'], 'Above a raised threshold');
+END $$;
+ROLLBACK;
+
+-- ─────────────────────────────────────────────────────────────────────
+-- location-precision: a new observation is public at about 1 km unless
+-- its observer marks it exact (per observation, or by profile default).
+-- Owner: the exact point (get_own_observation_locations). Follower,
+-- stranger, signed-out visitor and credentialed researcher: the same
+-- public point, never `location`. Protected species stay coarser.
+-- policy:public.observations.obs_public_read
+-- policy:public.observations.obs_owner
+-- policy:public.observations.obs_credentialed_read
+-- policy:public.user_location_prefs.user_location_prefs_own
+-- ─────────────────────────────────────────────────────────────────────
+BEGIN;
+DO $$
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'lp-owner@example.test'),
+    ('a5000000-0000-0000-0000-0000000000b2', 'lp-follower@example.test'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'lp-stranger@example.test'),
+    ('a5000000-0000-0000-0000-0000000000d4', 'lp-researcher@example.test'),
+    ('a5000000-0000-0000-0000-0000000000e5', 'lp-exact@example.test')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES
+    ('a5000000-0000-0000-0000-0000000000a1', 'lp_owner'), ('a5000000-0000-0000-0000-0000000000b2', 'lp_follower'),
+    ('a5000000-0000-0000-0000-0000000000c3', 'lp_stranger'), ('a5000000-0000-0000-0000-0000000000d4', 'lp_researcher'),
+    ('a5000000-0000-0000-0000-0000000000e5', 'lp_exact')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users SET credentialed_researcher = true WHERE id = 'a5000000-0000-0000-0000-0000000000d4';
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000e5', 'exact');
+  INSERT INTO public.follows (follower_id, followee_id, status)
+  VALUES ('a5000000-0000-0000-0000-0000000000b2', 'a5000000-0000-0000-0000-0000000000a1', 'accepted');
+  INSERT INTO public.taxa (id, scientific_name, taxon_rank, kingdom, family) VALUES
+    ('a5000000-0000-0000-0000-00000000c001', 'Orchis precisa', 'species', 'Plantae', 'Orchidaceae');
+END $$;
+
+-- The owner writes three observations the way the app does: no level
+-- (the default), explicitly exact, and explicitly exact on an orchid.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  -- No preference row: approximate.
+  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: the owner sees a preference row they do not have';
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1337 19.4321)', 'synced');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.2337 19.5321)', 'synced', 'none');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested, primary_taxon_id) VALUES
+    ('a5000000-0000-0000-0000-00000000d003', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.3337 19.6321)', 'synced', 'none',
+     'a5000000-0000-0000-0000-00000000c001');
+END $$;
+
+-- The owner: the exact point of every one, through the owner reader.
+DO $$
+DECLARE
+  n int;
+BEGIN
+  SELECT count(*) INTO n FROM public.get_own_observation_locations(ARRAY[
+    'a5000000-0000-0000-0000-00000000d001', 'a5000000-0000-0000-0000-00000000d002', 'a5000000-0000-0000-0000-00000000d003']::uuid[]) g
+   WHERE (g.observation_id = 'a5000000-0000-0000-0000-00000000d001' AND abs(g.lat - 19.4321) < 1e-9 AND abs(g.lng + 99.1337) < 1e-9)
+      OR (g.observation_id = 'a5000000-0000-0000-0000-00000000d002' AND abs(g.lat - 19.5321) < 1e-9)
+      OR (g.observation_id = 'a5000000-0000-0000-0000-00000000d003' AND abs(g.lat - 19.6321) < 1e-9);
+  IF n <> 3 THEN RAISE EXCEPTION 'FAIL [location-precision]: owner reads % of 3 exact points', n; END IF;
+END $$;
+
+-- What belongs to the exact point goes with it: no client reads the
+-- altitude, and its owner still writes it (a new row, and a retry).
+DO $$
+DECLARE
+  n int;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, altitude_m, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d009', 'a5000000-0000-0000-0000-0000000000a1', now(), 'SRID=4326;POINT(-99.1337 19.4321)', 2244.7, 'synced');
+  WITH retry AS (
+    UPDATE public.observations SET altitude_m = 2245.1 WHERE id = 'a5000000-0000-0000-0000-00000000d009' RETURNING id
+  ) SELECT count(*) INTO n FROM retry;
+  IF n <> 1 THEN RAISE EXCEPTION 'FAIL [location-precision]: the owner could not save an altitude again'; END IF;
+  DELETE FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d009';
+
+  SELECT count(*) INTO n
+    FROM (VALUES ('public.observations', 'location'), ('public.observations', 'altitude_m'),
+                 ('public.observations', 'country_code'), ('public.observations', 'locality'),
+                 ('public.media_files', 'gps_lat'), ('public.media_files', 'gps_lng'), ('public.media_files', 'gps_alt')) c(tbl, col),
+         (VALUES ('anon'), ('authenticated')) r(who)
+   WHERE has_column_privilege(r.who, c.tbl, c.col, 'SELECT');
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: a client role reads % columns that belong to an exact point', n; END IF;
+END $$;
+
+-- Each other reader: the same public points, and never `location`.
+CREATE TEMP TABLE lp_seen (reader text, id uuid, level text, lat double precision, lng double precision) ON COMMIT DROP;
+GRANT INSERT, SELECT ON lp_seen TO anon, authenticated;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000b2';
+INSERT INTO lp_seen SELECT 'follower', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000c3';
+INSERT INTO lp_seen SELECT 'stranger', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000d4';
+INSERT INTO lp_seen SELECT 'researcher', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE
+  n int;
+BEGIN
+  -- The researcher has no precise reader either.
+  SELECT count(*) INTO n FROM public.get_own_observation_locations(ARRAY['a5000000-0000-0000-0000-00000000d001']::uuid[]);
+  IF n <> 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: a researcher read a precise point through the owner reader'; END IF;
+  BEGIN
+    PERFORM location FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [location-precision]: a researcher read observations.location';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Nobody else reads someone's default.
+  IF EXISTS (SELECT 1 FROM public.user_location_prefs) THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: a researcher read another person''s preference';
+  END IF;
+END $$;
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO lp_seen SELECT 'signed-out', id, obscure_level, ST_Y(location_public::geometry), ST_X(location_public::geometry) FROM public.observations WHERE observer_id = 'a5000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  BEGIN
+    PERFORM location FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d001';
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read observations.location';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM 1 FROM public.user_location_prefs;
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor read the preferences table';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
+    RAISE EXCEPTION 'FAIL [location-precision]: a signed-out visitor wrote a preference';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+DO $$
+DECLARE
+  r record;
+  bad text[] := '{}';
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('a5000000-0000-0000-0000-00000000d001'::uuid, '1km',    19.4321, -99.1337, 1000.0),
+    ('a5000000-0000-0000-0000-00000000d002'::uuid, 'none',   19.5321, -99.2337, 0.0),
+    ('a5000000-0000-0000-0000-00000000d003'::uuid, '0.2deg', 19.6321, -99.3337, 30000.0)
+  ) v(id, level, lat, lng, max_m) LOOP
+    IF (SELECT count(*) FROM lp_seen s WHERE s.id = r.id) <> 4 THEN
+      bad := bad || format('%s: seen by %s of 4 readers', r.level, (SELECT count(*) FROM lp_seen s WHERE s.id = r.id));
+    END IF;
+    IF EXISTS (SELECT 1 FROM lp_seen s WHERE s.id = r.id AND s.level IS DISTINCT FROM r.level) THEN
+      bad := bad || format('%s: a reader saw another level', r.level);
+    END IF;
+    -- Every reader sees the same point: snapped (not the exact one) unless exact.
+    IF (SELECT count(DISTINCT (s.lat, s.lng)) FROM lp_seen s WHERE s.id = r.id) <> 1 THEN
+      bad := bad || format('%s: readers saw different points', r.level);
+    END IF;
+    IF EXISTS (SELECT 1 FROM lp_seen s WHERE s.id = r.id AND (
+         (r.max_m = 0 AND (abs(s.lat - r.lat) > 1e-9 OR abs(s.lng - r.lng) > 1e-9))
+      OR (r.max_m > 0 AND abs(s.lat - r.lat) < 1e-6 AND abs(s.lng - r.lng) < 1e-6)
+      OR ST_Distance(ST_SetSRID(ST_MakePoint(s.lng, s.lat), 4326)::geography,
+                     ST_SetSRID(ST_MakePoint(r.lng, r.lat), 4326)::geography) > greatest(r.max_m, 1))) THEN
+      bad := bad || format('%s: public point wrong for its level', r.level);
+    END IF;
+  END LOOP;
+  IF cardinality(bad) > 0 THEN RAISE EXCEPTION 'FAIL [location-precision]: %', bad; END IF;
+END $$;
+
+-- An observer whose profile says exact: a new observation without a level is exact.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000e5';
+DO $$
+DECLARE
+  lvl text;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status) VALUES
+    ('a5000000-0000-0000-0000-00000000d005', 'a5000000-0000-0000-0000-0000000000e5', now(), 'SRID=4326;POINT(-98.1 19.1)', 'synced');
+  SELECT obscure_level INTO lvl FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d005';
+  IF lvl IS DISTINCT FROM 'none' THEN RAISE EXCEPTION 'FAIL [location-precision]: an exact-by-default observer got %', lvl; END IF;
+  -- ...and approximate when chosen for this one.
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a5000000-0000-0000-0000-00000000d006', 'a5000000-0000-0000-0000-0000000000e5', now(), 'SRID=4326;POINT(-98.2 19.2)', 'synced', '1km');
+  SELECT obscure_level INTO lvl FROM public.observations WHERE id = 'a5000000-0000-0000-0000-00000000d006';
+  IF lvl IS DISTINCT FROM '1km' THEN RAISE EXCEPTION 'FAIL [location-precision]: chosen approximate got %', lvl; END IF;
+  -- The owner changes their own default (the upsert Profile → Edit sends); nobody else's.
+  INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000e5', 'approx')
+  ON CONFLICT (user_id) DO UPDATE SET location_precision = EXCLUDED.location_precision;
+  IF (SELECT location_precision FROM public.user_location_prefs) <> 'approx' THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: own default not saved';
+  END IF;
+  BEGIN
+    INSERT INTO public.user_location_prefs (user_id, location_precision) VALUES ('a5000000-0000-0000-0000-0000000000a1', 'exact');
+    RAISE EXCEPTION 'FAIL [location-precision]: a user set someone else''s default';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- An approximate observation can be suggested on and is in the queue.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a5000000-0000-0000-0000-0000000000c3';
+DO $$
+BEGIN
+  INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a5000000-0000-0000-0000-00000000d001', 'Testus approximatus', 0.7, 'human', false, 'a5000000-0000-0000-0000-0000000000c3', now());
+  IF NOT EXISTS (SELECT 1 FROM public.validation_queue q WHERE q.observation_id = 'a5000000-0000-0000-0000-00000000d001') THEN
+    RAISE EXCEPTION 'FAIL [location-precision]: an approximate observation is not in the validation queue';
+  END IF;
+END $$;
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- Private profiles (profile_privacy.profile = 'private'): approved followers
+-- only. profile_closed_to() is the one predicate; every reader below must
+-- agree with it. P is private; F follows P (accepted); Q asked (pending);
+-- S is a stranger; R a credentialed researcher; M a moderator; U public.
+-- policy:public.observations.obs_public_read
+-- policy:public.observations.obs_credentialed_read
+-- policy:public.observations.obs_collaborator_read
+-- policy:public.observations.obs_private_profile_gate
+-- policy:public.featured_observers.featured_observers_public_read
+-- policy:public.institutional_affiliations.affiliations_public_read
+-- policy:public.species_lists.species_lists_public_read
+-- policy:public.species_list_items.species_list_items_read
+-- policy:public.trails.trails_public_read
+-- policy:public.follows.follows_read
+-- policy:public.follows.follows_public_read
+-- policy:public.user_badges.user_badges_public_read
+-- policy:public.user_streaks.streaks_public_read
+-- policy:public.activity_events.activity_public_read
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  p uuid := 'a7000000-0000-0000-0000-0000000000a1';
+  f uuid := 'a7000000-0000-0000-0000-0000000000a2';
+  q uuid := 'a7000000-0000-0000-0000-0000000000a3';
+  s uuid := 'a7000000-0000-0000-0000-0000000000a4';
+  r uuid := 'a7000000-0000-0000-0000-0000000000a5';
+  m uuid := 'a7000000-0000-0000-0000-0000000000a6';
+  u uuid := 'a7000000-0000-0000-0000-0000000000a7';
+  c uuid := 'a7000000-0000-0000-0000-0000000000a8';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (p, 'pp-p@test.rastrum'), (f, 'pp-f@test.rastrum'), (q, 'pp-q@test.rastrum'),
+    (s, 'pp-s@test.rastrum'), (r, 'pp-r@test.rastrum'), (m, 'pp-m@test.rastrum'),
+    (u, 'pp-u@test.rastrum'), (c, 'pp-c@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name) VALUES
+    (p, 'pp_private', 'Private Person'), (f, 'pp_follower', 'F'), (q, 'pp_pending', 'Q'),
+    (s, 'pp_stranger', 'S'), (r, 'pp_researcher', 'R'), (m, 'pp_moderator', 'M'),
+    (u, 'pp_public', 'U'), (c, 'pp_collab', 'C')
+  ON CONFLICT (id) DO NOTHING;
+  UPDATE public.users
+     SET profile_privacy = jsonb_set(coalesce(profile_privacy, '{}'::jsonb), '{profile}', '"private"')
+   WHERE id = p;
+  UPDATE public.users
+     SET profile_privacy = jsonb_set(coalesce(profile_privacy, '{}'::jsonb), '{profile}', '"public"')
+   WHERE id = u;
+  UPDATE public.users SET credentialed_researcher = true WHERE id = r;
+  -- The legacy flag still says public (a write that set only the matrix):
+  -- the private setting wins anyway.
+  UPDATE public.users SET profile_public = true, gamification_opt_in = true WHERE id IN (p, u);
+  INSERT INTO public.user_badges (user_id, badge_key) VALUES (p, 'first_plant');
+  INSERT INTO public.user_streaks (user_id, current_days, longest_days) VALUES (p, 3, 5)
+  ON CONFLICT (user_id) DO NOTHING;
+  INSERT INTO public.activity_events (actor_id, kind, visibility) VALUES (p, 'observation_created', 'public');
+  INSERT INTO public.institutions (id, short_name, long_name, kind) VALUES
+    ('a7000000-0000-0000-0000-0000000000b1', 'PPT', 'Private profile test institute', 'academic')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.institutional_affiliations (user_id, institution_id, role) VALUES
+    (p, 'a7000000-0000-0000-0000-0000000000b1', 'Investigador'),
+    (u, 'a7000000-0000-0000-0000-0000000000b1', 'Investigador')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.species_lists (id, user_id, slug, visibility) VALUES
+    ('a7000000-0000-0000-0000-0000000000b2', p, 'pp-private-list', 'public');
+  INSERT INTO public.trails (id, creator_id, name, visibility) VALUES
+    ('a7000000-0000-0000-0000-0000000000b3', p, 'pp private trail', 'public');
+  INSERT INTO public.featured_observers (month_date, user_id) VALUES
+    ('2099-01-01', p), ('2099-02-01', u)
+  ON CONFLICT (month_date) DO NOTHING;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES (m, 'moderator', now(), m)
+  ON CONFLICT DO NOTHING;
+
+  -- Seeded as the superuser (no auth.uid()), so the approval guard keeps the
+  -- statuses as written.
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES
+    (f, p, 'accepted'), (q, p, 'pending'), (p, u, 'accepted')
+  ON CONFLICT DO NOTHING;
+  -- C was P's collaborator until P blocked them. The block was made before
+  -- blocks deleted follows, so the row is still there: the rule closes it.
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (p, c);
+  INSERT INTO public.follows (follower_id, followee_id, status, tier) VALUES (c, p, 'accepted', 'collaborator')
+  ON CONFLICT DO NOTHING;
+  -- A ranking leaves private profiles out.
+  INSERT INTO public.taxa (id, scientific_name, kingdom) VALUES
+    ('a7000000-0000-0000-0000-0000000000f1', 'Testus rankus', 'Plantae')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.species_list_items (list_id, taxon_id) VALUES
+    ('a7000000-0000-0000-0000-0000000000b2', 'a7000000-0000-0000-0000-0000000000f1');
+  INSERT INTO public.user_expertise (user_id, taxon_id, score) VALUES
+    (p, 'a7000000-0000-0000-0000-0000000000f1', 5), (u, 'a7000000-0000-0000-0000-0000000000f1', 5)
+  ON CONFLICT DO NOTHING;
+  -- S is U's collaborator: collaborators read rows the public cannot.
+  INSERT INTO public.follows (follower_id, followee_id, status, tier) VALUES (s, u, 'accepted', 'collaborator')
+  ON CONFLICT DO NOTHING;
+  IF (SELECT status FROM public.follows WHERE follower_id = f AND followee_id = p) <> 'accepted' THEN
+    RAISE EXCEPTION 'SETUP [private-profile]: F''s follow is not accepted';
+  END IF;
+
+  INSERT INTO public.places (id, slug, name, place_type, geometry, source, country_code) VALUES
+    ('a7000000-0000-0000-0000-0000000000e1', 'pp-test-place', 'Private profile test place', 'protected_area',
+     ST_GeogFromText('POLYGON((-99.7 19.4, -99.4 19.4, -99.4 19.7, -99.7 19.7, -99.7 19.4))'), 'wdpa', 'MX');
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a7000000-0000-0000-0000-0000000000d1', p, now(), 'SRID=4326;POINT(-99.5 19.5)', 'synced', 'none'),
+    ('a7000000-0000-0000-0000-0000000000d2', u, now(), 'SRID=4326;POINT(-99.6 19.6)', 'synced', 'none'),
+    ('a7000000-0000-0000-0000-0000000000d3', u, now(), 'SRID=4326;POINT(-99.6 19.6)', 'synced', 'none');
+  UPDATE public.observations SET hidden = true WHERE id = 'a7000000-0000-0000-0000-0000000000d3';
+  UPDATE public.observations SET place_id = 'a7000000-0000-0000-0000-0000000000e1'
+   WHERE id IN ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000d2');
+  -- P's identification and comment on U's public observation (D-ids).
+  INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+  VALUES ('a7000000-0000-0000-0000-0000000000d2', 'Testus privatus', 0.8, 'human', false, p, now());
+  INSERT INTO public.observation_comments (id, observation_id, author_id, body) VALUES
+    ('a7000000-0000-0000-0000-0000000000c1', 'a7000000-0000-0000-0000-0000000000d1', f, 'follower comment'),
+    ('a7000000-0000-0000-0000-0000000000c2', 'a7000000-0000-0000-0000-0000000000d2', p, 'private person comment');
+
+  REFRESH MATERIALIZED VIEW public.karma_leaderboard_30d;
+  IF EXISTS (SELECT 1 FROM public.karma_leaderboard_30d WHERE user_id = p) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is on the karma leaderboard';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.karma_leaderboard_30d WHERE user_id = u) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from the karma leaderboard';
+  END IF;
+END $$;
+
+-- Signed out.
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a private profile''s observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out misses a public observation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                 OR followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a private profile''s connections';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is listed in community_observers';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'stats_counts', NULL) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out sees a private profile''s stats facet';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.nearby_observations(19.5, -99.5, 5, 50) n
+              WHERE n.id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: nearby_observations returns a private profile''s observation to signed out';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.place_top_observers('a7000000-0000-0000-0000-0000000000e1', 50) t
+              WHERE t.user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in a place''s top observers';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.place_top_observers('a7000000-0000-0000-0000-0000000000e1', 50) t
+                  WHERE t.user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from a place''s top observers';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in the expertise ranking';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public profile is missing from the expertise ranking';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is observer of the month';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a public observer of the month is missing';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.species_lists WHERE id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.species_list_items WHERE list_id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.trails WHERE id = 'a7000000-0000-0000-0000-0000000000b3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a private profile''s public list or trail';
+  END IF;
+  -- Identifications and comments the private person gave others stay, under their account.
+  IF NOT EXISTS (SELECT 1 FROM public.identifications
+                  WHERE observation_id = 'a7000000-0000-0000-0000-0000000000d2'
+                    AND validated_by = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private person''s identification on a public observation is gone';
+  END IF;
+  -- Nothing hangs off the hidden observation either.
+  IF EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: signed out reads a comment on a private profile''s observation';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Stranger, signed in.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a4';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s observation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                 OR followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s connections';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers_with_centroid WHERE id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is listed in community_observers_with_centroid';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private person''s comment on a public observation is gone for a stranger';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_badges WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR EXISTS (SELECT 1 FROM public.user_streaks WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR EXISTS (SELECT 1 FROM public.activity_events WHERE actor_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s badges, streak or activity';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a4') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger opens a private profile';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a collaborator cannot read the hidden observation of the member they collaborate with';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s affiliations';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger misses a public profile''s affiliations';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.species_lists WHERE id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.species_list_items WHERE list_id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR EXISTS (SELECT 1 FROM public.trails WHERE id = 'a7000000-0000-0000-0000-0000000000b3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s public list or trail';
+  END IF;
+  -- Probing someone else's follow tells nothing.
+  IF public.accepted_follower_of('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: accepted_follower_of answers about another member''s follow';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.profiles_closed_to('a7000000-0000-0000-0000-0000000000a6') c
+              WHERE c = 'a7000000-0000-0000-0000-0000000000a1') IS NOT TRUE THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: profiles_closed_to answers about another member''s role';
+  END IF;
+  IF NOT public.profile_closed_to('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: profile_closed_to answers about another viewer''s follow';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.nearby_observations(19.5, -99.5, 5, 50) n
+              WHERE n.id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: nearby_observations returns a private profile''s observation to a stranger';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.validation_queue WHERE observation_id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile''s observation is in a stranger''s validation queue';
+  END IF;
+  -- Writes on the observation are refused.
+  BEGIN
+    INSERT INTO public.observation_comments (observation_id, author_id, body)
+    VALUES ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000a4', 'stranger comment');
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger commented on a private profile''s observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+    VALUES ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000a4', 'fave');
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reacted to a private profile''s observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.identifications (observation_id, scientific_name, confidence, source, is_primary, validated_by, validated_at)
+    VALUES ('a7000000-0000-0000-0000-0000000000d1', 'Testus intrusus', 0.6, 'human', false, 'a7000000-0000-0000-0000-0000000000a4', now());
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger identified a private profile''s observation';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- A report to moderators still goes through.
+  INSERT INTO public.reports (reporter_id, target_type, target_id, reason)
+  VALUES ('a7000000-0000-0000-0000-0000000000a4', 'observation', 'a7000000-0000-0000-0000-0000000000d1', 'other');
+END $$;
+RESET ROLE;
+
+-- Pending follower: sees their own request, nothing else.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a3';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending follower reads a private profile''s observation';
+  END IF;
+  IF (SELECT count(*) FROM public.follows WHERE followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending follower sees other than their own request';
+  END IF;
+  IF public.accepted_follower_of('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending request counts as an accepted follow';
+  END IF;
+  -- Accepting their own request does nothing: it stays pending.
+  UPDATE public.follows SET status = 'accepted'
+   WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3' AND followee_id = 'a7000000-0000-0000-0000-0000000000a1';
+  IF (SELECT status FROM public.follows
+       WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3' AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 'pending' THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a pending follower accepted their own request';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Accepted follower: sees the observation, its comments and the connections.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the comments';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.follows
+                  WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                    AND followee_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read whom the profile follows';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower reads someone else''s pending request';
+  END IF;
+  IF NOT public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot open the profile';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.nearby_observations(19.5, -99.5, 5, 50) n
+                  WHERE n.id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: nearby_observations misses the observation for an accepted follower';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.user_badges WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR NOT EXISTS (SELECT 1 FROM public.user_streaks WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1')
+     OR NOT EXISTS (SELECT 1 FROM public.activity_events WHERE actor_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the badges, streak or activity';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a non-collaborator reads a hidden observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the affiliations';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.species_lists WHERE id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR NOT EXISTS (SELECT 1 FROM public.species_list_items WHERE list_id = 'a7000000-0000-0000-0000-0000000000b2')
+     OR NOT EXISTS (SELECT 1 FROM public.trails WHERE id = 'a7000000-0000-0000-0000-0000000000b3') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the public list or trail';
+  END IF;
+  -- Still out of lists, even for a follower.
+  IF EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is observer of the month for a follower';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_expertise_regional WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is in the expertise ranking for a follower';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a private profile is listed for a follower';
+  END IF;
+  INSERT INTO public.observation_reactions (observation_id, user_id, kind)
+  VALUES ('a7000000-0000-0000-0000-0000000000d1', 'a7000000-0000-0000-0000-0000000000a2', 'fave');
+END $$;
+RESET ROLE;
+
+-- Blocking an accepted follower removes them: the follow is deleted both
+-- ways, so unblocking does not bring them back. A third person's follow is
+-- untouched, and the counters match the rows.
+INSERT INTO public.follows (follower_id, followee_id, status)
+VALUES ('a7000000-0000-0000-0000-0000000000a7', 'a7000000-0000-0000-0000-0000000000a2', 'accepted');
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2');
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a2'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a block left the blocked person''s follow';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.follows
+                  WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a7'
+                    AND followee_id = 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a block removed a third person''s follow';
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.users u
+     WHERE u.id IN ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2')
+       AND (u.follower_count  <> (SELECT count(*) FROM public.follows f WHERE f.followee_id = u.id AND f.status = 'accepted')
+         OR u.following_count <> (SELECT count(*) FROM public.follows f WHERE f.follower_id = u.id AND f.status = 'accepted'))) THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: follower counters do not match the rows after a block';
+  END IF;
+END $$;
+-- A pending request goes too: P blocks Q, who asked to follow.
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a3');
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a3'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a block left a pending request';
+  END IF;
+END $$;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a7000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a7000000-0000-0000-0000-0000000000a3';
+-- And the other way: P blocks U, whom P follows; P's own follow ends too.
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a7');
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.follows
+              WHERE follower_id = 'a7000000-0000-0000-0000-0000000000a1'
+                AND followee_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a block left the blocker''s follow';
+  END IF;
+END $$;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a7000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a7000000-0000-0000-0000-0000000000a7';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked follower still reads the observation';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked follower still opens the profile';
+  END IF;
+  BEGIN
+    INSERT INTO public.follows (follower_id, followee_id, status)
+    VALUES ('a7000000-0000-0000-0000-0000000000a2', 'a7000000-0000-0000-0000-0000000000a1', 'pending');
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked person followed again while the block stands';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+-- Unblocked: still no follow, still closed.
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a7000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a7000000-0000-0000-0000-0000000000a2';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: unblocking brought a removed follower back';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- A collaborator the private owner blocked reads nothing of theirs.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a8';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a blocked collaborator still reads the observation';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Credentialed researcher without a follow: no exception for research.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a5';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a credentialed researcher reads a private profile''s observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d2') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a credentialed researcher misses a public observation';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Moderator: access unchanged (reads the observation and its comments, and
+-- the reports filed on it); the profile page itself stays as before.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a6';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator cannot read a private profile''s observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.observation_comments WHERE id = 'a7000000-0000-0000-0000-0000000000c1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator cannot read the comments';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.reports
+                  WHERE target_id = 'a7000000-0000-0000-0000-0000000000d1' AND target_type = 'observation') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator cannot read a report on a private profile''s observation';
+  END IF;
+  IF public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'profile', 'a7000000-0000-0000-0000-0000000000a6') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a moderator now opens a private profile page (access changed)';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Owner: everything of their own.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a7000000-0000-0000-0000-0000000000a1';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner cannot read their own observation';
+  END IF;
+  -- F and Q were removed by blocks; C's edge (blocked earlier) remains.
+  IF (SELECT count(*) FROM public.follows WHERE followee_id = 'a7000000-0000-0000-0000-0000000000a1') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner does not see their remaining follower';
+  END IF;
+  IF NOT public.can_see_facet('a7000000-0000-0000-0000-0000000000a1', 'stats_counts', 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: the owner cannot see their own stats facet';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- The former-member account (account deletion, anonymous mode) is public
+-- with every other facet closed, so the private-profile rule never hides the
+-- observations kept under it, and it stays out of lists.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+BEGIN
+  IF (SELECT profile_privacy ->> 'profile' FROM public.users WHERE id = public.former_member_id()) IS DISTINCT FROM 'public' THEN
+    RAISE EXCEPTION 'FAIL [former-member]: the former-member profile is not public';
+  END IF;
+  INSERT INTO public.observations (id, observer_id, observed_at, location, sync_status, obscure_level_requested) VALUES
+    ('a9000000-0000-0000-0000-0000000000d1', public.former_member_id(), now(), 'SRID=4326;POINT(-99.1 19.1)', 'synced', 'none');
+END $$;
+
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a9000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [former-member]: signed out cannot read an observation kept under the former member';
+  END IF;
+  IF public.former_member_id() IN (SELECT public.profiles_closed_to(NULL)) THEN
+    RAISE EXCEPTION 'FAIL [former-member]: the former member is closed by the private-profile rule';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.community_observers WHERE id = public.former_member_id()) THEN
+    RAISE EXCEPTION 'FAIL [former-member]: the former member is listed in community_observers';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = '00000000-0000-0000-0000-000000000003';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a9000000-0000-0000-0000-0000000000d1') THEN
+    RAISE EXCEPTION 'FAIL [former-member]: a signed-in reader cannot read an observation kept under the former member';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- member_profiles(): profile fields as the caller may see them. A profile
+-- closed to the caller gives id, username and avatar only; a visitor gets
+-- no display name. P is private, F follows P, S is a stranger, M a
+-- moderator, U public with a public name.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+
+DO $$
+DECLARE
+  p uuid := 'a8000000-0000-0000-0000-0000000000a1';
+  f uuid := 'a8000000-0000-0000-0000-0000000000a2';
+  s uuid := 'a8000000-0000-0000-0000-0000000000a4';
+  m uuid := 'a8000000-0000-0000-0000-0000000000a6';
+  u uuid := 'a8000000-0000-0000-0000-0000000000a7';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (p, 'mp-p@test.rastrum'), (f, 'mp-f@test.rastrum'), (s, 'mp-s@test.rastrum'),
+    (m, 'mp-m@test.rastrum'), (u, 'mp-u@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, display_name, bio, region_primary, country_code, karma_total, observation_count) VALUES
+    (p, 'mp_private', 'Private Name', 'private bio', 'Oaxaca', 'MX', 42, 7),
+    (f, 'mp_follower', 'F', NULL, NULL, NULL, 0, 0),
+    (s, 'mp_stranger', 'S', NULL, NULL, NULL, 0, 0),
+    (m, 'mp_moderator', 'M', NULL, NULL, NULL, 0, 0),
+    (u, 'mp_public', 'Public Name', 'public bio', 'Puebla', 'MX', 5, 3)
+  -- auth.users already created each row (with a generated username).
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, display_name = EXCLUDED.display_name,
+    bio = EXCLUDED.bio, region_primary = EXCLUDED.region_primary, country_code = EXCLUDED.country_code,
+    karma_total = EXCLUDED.karma_total, observation_count = EXCLUDED.observation_count;
+  UPDATE public.users SET profile_privacy = jsonb_set(coalesce(profile_privacy, '{}'::jsonb), '{profile}', '"private"') WHERE id = p;
+  UPDATE public.users SET profile_privacy = coalesce(profile_privacy, '{}'::jsonb) || '{"profile":"public","real_name":"public"}'::jsonb WHERE id = u;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES (m, 'moderator', now(), m)
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES (f, p, 'accepted')
+  ON CONFLICT DO NOTHING;
+END $$;
+
+-- 201 members, to ask for more than the cap allows.
+INSERT INTO auth.users (id, email)
+SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid, 'mp-many-' || g || '@test.rastrum'
+  FROM generate_series(1, 201) g
+ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id, username)
+SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid, 'mp_many_' || g
+  FROM generate_series(1, 201) g
+ON CONFLICT (id) DO NOTHING;
+
+-- Signed out: closed profile blanked, open one shown, no names.
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid]);
+  IF r.username IS DISTINCT FROM 'mp_private' OR r.bio IS NOT NULL OR r.region_primary IS NOT NULL
+     OR r.karma_total IS NOT NULL OR r.observation_count IS NOT NULL OR r.country_code IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: signed out sees a closed profile''s fields (or misses its username)';
+  END IF;
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid]);
+  IF r.bio IS DISTINCT FROM 'public bio' OR r.karma_total IS DISTINCT FROM 5 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: signed out misses an open profile''s fields';
+  END IF;
+  IF r.display_name IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: signed out gets a display name';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Stranger: closed profile blanked; the open profile's public name shown.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a4';
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid]);
+  IF r.bio IS NOT NULL OR r.display_name IS NOT NULL OR r.follower_count IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a stranger sees a closed profile''s fields';
+  END IF;
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid]);
+  IF r.display_name IS DISTINCT FROM 'Public Name' THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a stranger misses a public name';
+  END IF;
+  IF (SELECT count(*) FROM public.member_profiles(ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 600)))) <> 0 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: unknown ids returned rows';
+  END IF;
+  -- A two-dimensional array gets past p_ids[1:200]: the rows are capped too.
+  IF (SELECT count(*) FROM public.member_profiles(
+        ARRAY[ARRAY(SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid FROM generate_series(1, 101) g),
+              ARRAY(SELECT ('a8100000-0000-0000-0000-' || lpad(to_hex(g), 12, '0'))::uuid FROM generate_series(101, 201) g)])) > 200 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: more than 200 rows from a two-dimensional array';
+  END IF;
+  -- At most 200 ids per call: P is the 201st and does not come back.
+  IF EXISTS (SELECT 1 FROM public.member_profiles(
+               ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 200))
+               || ARRAY['a8000000-0000-0000-0000-0000000000a7'::uuid])) THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: more than 200 ids answered in one call';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Accepted follower, moderator and owner see the private profile's fields.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT bio FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS DISTINCT FROM 'private bio' THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: an accepted follower misses the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+-- A follower the member blocked gets the closed answer, like a stranger.
+-- (Seeded as the superuser with no caller, as a block made before blocks
+-- deleted follows: the follow row is still there.)
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO public.blocks (blocker_id, blocked_id)
+VALUES ('a8000000-0000-0000-0000-0000000000a1', 'a8000000-0000-0000-0000-0000000000a2');
+INSERT INTO public.follows (follower_id, followee_id, status)
+VALUES ('a8000000-0000-0000-0000-0000000000a2', 'a8000000-0000-0000-0000-0000000000a1', 'accepted')
+ON CONFLICT DO NOTHING;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a2';
+DO $$
+BEGIN
+  IF (SELECT bio FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a blocked follower sees the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+DELETE FROM public.blocks
+ WHERE blocker_id = 'a8000000-0000-0000-0000-0000000000a1' AND blocked_id = 'a8000000-0000-0000-0000-0000000000a2';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a6';
+DO $$
+BEGIN
+  IF (SELECT karma_total FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid])) IS DISTINCT FROM 42 THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: a moderator misses the private profile''s fields';
+  END IF;
+END $$;
+RESET ROLE;
+CREATE TEMP TABLE _mp_counts ON COMMIT DROP AS
+  SELECT (SELECT count(*) FROM public.notifications) AS n_notif, (SELECT count(*) FROM public.karma_events) AS n_karma;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a8000000-0000-0000-0000-0000000000a1';
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a8000000-0000-0000-0000-0000000000a1'::uuid]);
+  IF r.bio IS DISTINCT FROM 'private bio' OR r.observation_count IS DISTINCT FROM 7 OR r.display_name IS DISTINCT FROM 'Private Name' THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: the owner misses their own fields';
+  END IF;
+END $$;
+-- Remove follower (the follow function's `remove`, as the followee): the
+-- follow goes, and no notification or karma event is written (counted as
+-- the superuser, who sees every row).
+DO $$
+BEGIN
+  DELETE FROM public.follows
+   WHERE follower_id = 'a8000000-0000-0000-0000-0000000000a2' AND followee_id = 'a8000000-0000-0000-0000-0000000000a1';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: the followee could not remove a follower';
+  END IF;
+END $$;
+RESET ROLE;
+DO $$
+BEGIN
+  IF (SELECT count(*) FROM public.notifications) <> (SELECT n_notif FROM pg_temp._mp_counts)
+     OR (SELECT count(*) FROM public.karma_events) <> (SELECT n_karma FROM pg_temp._mp_counts) THEN
+    RAISE EXCEPTION 'FAIL [member-profiles]: removing a follower wrote a notification or karma event';
+  END IF;
+END $$;
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- A suspended member reads their own notice and ban, and sends an appeal;
+-- another member reads none of it and cannot appeal for them. A is
+-- suspended (by the admin function, here the superuser), B is someone else.
+-- policy:public.notifications.notif_owner_read
+-- policy:public.user_bans.user_bans_mod_read
+-- policy:public.ban_appeals.ban_appeals_self_insert
+-- policy:public.ban_appeals.ban_appeals_self_read
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  a uuid := 'a9000000-0000-4000-8000-0000000000a1';
+  b uuid := 'a9000000-0000-4000-8000-0000000000b1';
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (a, 'sb-a@test.rastrum'), (b, 'sb-b@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username) VALUES (a, 'sb_suspended'), (b, 'sb_other')
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username;
+  INSERT INTO public.user_bans (id, user_id, reason, expires_at)
+  VALUES ('a9000000-0000-4000-8000-00000000ba01', a, 'spam links', now() + interval '7 days');
+  -- A revoked one: not appealable.
+  INSERT INTO public.user_bans (id, user_id, reason, revoked_at)
+  VALUES ('a9000000-0000-4000-8000-00000000ba02', a, 'old', now());
+  INSERT INTO public.notifications (user_id, kind, payload)
+  VALUES (a, 'ban_received', jsonb_build_object('ban_id', 'a9000000-0000-4000-8000-00000000ba01', 'reason', 'spam links', 'appealable', true));
+END $$;
+
+-- The suspended member.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9000000-0000-4000-8000-0000000000a1';
+DO $$
+BEGIN
+  IF (SELECT payload->>'reason' FROM public.notifications WHERE kind = 'ban_received') IS DISTINCT FROM 'spam links' THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot read their own suspension notice and its reason';
+  END IF;
+  IF (SELECT reason FROM public.user_bans WHERE id = 'a9000000-0000-4000-8000-00000000ba01') IS DISTINCT FROM 'spam links' THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot read their own ban (the appeal page needs it)';
+  END IF;
+  -- The notice can be marked read.
+  UPDATE public.notifications SET read_at = now() WHERE kind = 'ban_received';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot mark their notice read';
+  END IF;
+  INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+  VALUES ('a9000000-0000-4000-8000-00000000ba01', 'a9000000-0000-4000-8000-0000000000a1',
+          'These were links to my own field notes, not spam.');
+  IF (SELECT count(*) FROM public.ban_appeals) <> 1 THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: cannot read back the appeal they sent';
+  END IF;
+  BEGIN
+    INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+    VALUES ('a9000000-0000-4000-8000-00000000ba02', 'a9000000-0000-4000-8000-0000000000a1',
+            'Appealing a suspension that was already lifted.');
+    RAISE EXCEPTION 'FAIL [suspended-member]: appealed a lifted suspension';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
+
+-- Someone else.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9000000-0000-4000-8000-0000000000b1';
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.notifications WHERE user_id = 'a9000000-0000-4000-8000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member reads the suspension notice';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.user_bans WHERE user_id = 'a9000000-0000-4000-8000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member reads the ban';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.ban_appeals) THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member reads the appeal';
+  END IF;
+  BEGIN
+    INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+    VALUES ('a9000000-0000-4000-8000-00000000ba01', 'a9000000-0000-4000-8000-0000000000a1',
+            'Sending an appeal in someone else''s name.');
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member sent an appeal as the suspended one';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.ban_appeals (ban_id, appellant_id, message)
+    VALUES ('a9000000-0000-4000-8000-00000000ba01', 'a9000000-0000-4000-8000-0000000000b1',
+            'Appealing a suspension that is not mine.');
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member appealed a suspension that is not theirs';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  UPDATE public.notifications SET read_at = now() WHERE user_id = 'a9000000-0000-4000-8000-0000000000a1';
+  IF FOUND THEN
+    RAISE EXCEPTION 'FAIL [suspended-member]: another member changed the suspension notice';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- [own-day] The daily challenge, the once-a-day surprise cap and the
+-- member's own heatmap follow the member's own day (member_day), on both
+-- sides of midnight UTC; the active-observers count is the last 24 hours.
+-- now() is fixed in a transaction, so times are placed on the member's
+-- local today and yesterday: Mexico (UTC-6) puts 18:00-24:00 on the next
+-- UTC day, Tokyo (UTC+9) puts 00:00-09:00 on the UTC day before.
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  mx  uuid := 'a9100000-0000-4000-8000-0000000000a1';  -- America/Mexico_City
+  tk  uuid := 'a9100000-0000-4000-8000-0000000000a2';  -- Asia/Tokyo
+  ki  uuid := 'a9100000-0000-4000-8000-0000000000a3';  -- Pacific/Kiritimati (UTC+14)
+  pp  uuid := 'a9100000-0000-4000-8000-0000000000a4';  -- Pacific/Pago_Pago (UTC-11)
+  mx_today date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  tk_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES
+    (mx, 'od-mx@test.rastrum'), (tk, 'od-tk@test.rastrum'), (ki, 'od-ki@test.rastrum'), (pp, 'od-pp@test.rastrum')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, timezone, surprises_opt_in, country_code, hide_from_leaderboards) VALUES
+    (mx, 'od_mx', 'America/Mexico_City', true, 'MX', false),
+    (tk, 'od_tk', 'Asia/Tokyo', true, 'JP', false),
+    (ki, 'od_ki', 'Pacific/Kiritimati', false, NULL, false),
+    (pp, 'od_pp', 'Pacific/Pago_Pago', false, NULL, false)
+  ON CONFLICT (id) DO UPDATE SET timezone = EXCLUDED.timezone, surprises_opt_in = EXCLUDED.surprises_opt_in,
+    country_code = EXCLUDED.country_code, hide_from_leaderboards = EXCLUDED.hide_from_leaderboards;
+
+  -- Mexico: yesterday 17:30 (23:30Z, that UTC day) and 19:00 (01:00Z, the
+  -- next UTC day) are both yesterday; one a minute ago is today.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (mx, ((mx_today - 1) + time '17:30') AT TIME ZONE 'America/Mexico_City', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+    (mx, ((mx_today - 1) + time '19:00') AT TIME ZONE 'America/Mexico_City', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced'),
+    (mx, now() - interval '1 minute', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced');
+  -- Tokyo: today 00:30 (15:30Z the UTC day before) is today.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+    (tk, LEAST(now(), (tk_today + time '00:30') AT TIME ZONE 'Asia/Tokyo'), ST_SetSRID(ST_MakePoint(139.69, 35.69), 4326)::geography, 'synced');
+
+  -- Surprises: Mexico's yesterday 23:00 (05:00Z today) is not today; Tokyo's
+  -- today 00:00:01 (the UTC day before) is.
+  INSERT INTO public.surprise_events (user_id, kind, shown_at) VALUES
+    (mx, 'dato_curioso', ((mx_today - 1) + time '23:00') AT TIME ZONE 'America/Mexico_City'),
+    (tk, 'dato_curioso', LEAST(now(), (tk_today + time '00:00:01') AT TIME ZONE 'Asia/Tokyo'));
+
+  -- Challenge candidates (no country: any region).
+  INSERT INTO public.taxa (scientific_name, kingdom, rarity_tier)
+  SELECT 'Odtest species ' || g, 'Animalia', 1 FROM generate_series(1, 25) g;
+END $$;
+
+DO $$
+DECLARE
+  mx  uuid := 'a9100000-0000-4000-8000-0000000000a1';
+  tk  uuid := 'a9100000-0000-4000-8000-0000000000a2';
+  mx_today date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+  tk_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+  r record;
+  expected uuid;
+BEGIN
+  -- The surprise cap counts the member's own day.
+  IF public.surprises_on_member_day(mx) <> 0 THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: a surprise on Mexico''s yesterday evening (today in UTC) counts as today';
+  END IF;
+  IF public.surprises_on_member_day(tk) <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: a surprise just after Tokyo''s midnight (the UTC day before) does not count as today';
+  END IF;
+
+  -- The challenge changes at the member's midnight: Kiritimati (UTC+14) and
+  -- Pago Pago (UTC-11) are on different days from UTC, between them at any
+  -- hour, and each gets the pick of its own day.
+  FOR r IN SELECT * FROM (VALUES ('a9100000-0000-4000-8000-0000000000a3'::uuid), ('a9100000-0000-4000-8000-0000000000a4'::uuid)) AS t(u) LOOP
+    SELECT t.id INTO expected FROM public.taxa t
+     WHERE (t.rarity_tier IS NULL OR t.rarity_tier <= 3)
+     ORDER BY md5(r.u::text || EXTRACT(DOY FROM public.member_day(r.u))::int::text || t.id::text)
+     LIMIT 1;
+    IF (SELECT taxon_id FROM public.daily_challenge_for_user(r.u)) IS DISTINCT FROM expected THEN
+      RAISE EXCEPTION 'FAIL [own-day challenge]: % did not get the challenge of their own day', r.u;
+    END IF;
+  END LOOP;
+
+  -- Active observers: the last 24 hours, the same for everyone. Each
+  -- country here has one member; one more in Chile only observed 25 hours ago.
+  INSERT INTO auth.users (id, email) VALUES ('a9100000-0000-4000-8000-0000000000a5', 'od-cl@test.rastrum') ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, country_code, hide_from_leaderboards)
+  VALUES ('a9100000-0000-4000-8000-0000000000a5', 'od_cl', 'CL', false)
+  ON CONFLICT (id) DO UPDATE SET country_code = 'CL', hide_from_leaderboards = false;
+  INSERT INTO public.observations (observer_id, observed_at, sync_status)
+  VALUES ('a9100000-0000-4000-8000-0000000000a5', now() - interval '25 hours', 'synced');
+  IF public.community_active_observers_today('JP') <> 1 OR public.community_active_observers_today('MX') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day active]: an observation in the last 24 hours is not counted';
+  END IF;
+  IF public.community_active_observers_today('CL') <> 0 THEN
+    RAISE EXCEPTION 'FAIL [own-day active]: an observation 25 hours ago still counts';
+  END IF;
+  INSERT INTO public.observations (observer_id, observed_at, sync_status)
+  VALUES ('a9100000-0000-4000-8000-0000000000a5', now() - interval '23 hours', 'synced');
+  IF public.community_active_observers_today('CL') <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day active]: an observation 23 hours ago is not counted';
+  END IF;
+END $$;
+
+-- The member's own heatmap, as the member.
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a1';
+DO $$
+DECLARE
+  mx_today date := (now() AT TIME ZONE 'America/Mexico_City')::date;
+BEGIN
+  IF (SELECT daily_count FROM public.my_calendar_buckets(7) WHERE bucket_date = mx_today - 1) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: Mexico''s yesterday 17:30 and 19:00 are not both yesterday';
+  END IF;
+  IF (SELECT daily_count FROM public.my_calendar_buckets(7) WHERE bucket_date = mx_today) IS DISTINCT FROM 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: an observation a minute ago is not today';
+  END IF;
+  IF (SELECT count(*) FROM public.my_calendar_buckets(7)) <> 2 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: days other than yesterday and today, or another member''s';
+  END IF;
+  IF public.my_local_day() IS DISTINCT FROM mx_today THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: the page''s today is not the member''s';
+  END IF;
+  -- A one-day window is today only: the challenge's "done today".
+  IF (SELECT array_agg(bucket_date) FROM public.my_calendar_buckets(1)) IS DISTINCT FROM ARRAY[mx_today] THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: a one-day window is not today';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a2';
+DO $$
+DECLARE
+  tk_today date := (now() AT TIME ZONE 'Asia/Tokyo')::date;
+BEGIN
+  IF (SELECT array_agg(bucket_date) FROM public.my_calendar_buckets(2)) IS DISTINCT FROM ARRAY[tk_today] THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: Tokyo''s 00:30 (the UTC day before) is not today, or Mexico''s days show';
+  END IF;
+  -- The cap the page and the server share: one already today.
+  IF public.surprise_count_today() <> 1 THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: surprise_count_today does not count Tokyo''s today';
+  END IF;
+  IF public.record_surprise_event(NULL, 'rarito', '{}'::jsonb) IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: a second surprise on Tokyo''s today was recorded';
+  END IF;
+END $$;
+RESET ROLE;
+
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a1';
+DO $$
+BEGIN
+  -- Mexico's surprise was yesterday: today's is still allowed.
+  IF public.record_surprise_event(NULL, 'rarito', '{}'::jsonb) IS NULL THEN
+    RAISE EXCEPTION 'FAIL [own-day surprise]: Mexico''s yesterday-evening surprise blocked today''s';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- No zone: each observation is dated at its own longitude, and none goes
+-- missing when one far east falls on the day after "today" where they are now.
+SET LOCAL "request.jwt.claim.sub" = '';
+INSERT INTO auth.users (id, email) VALUES ('a9100000-0000-4000-8000-0000000000a6', 'od-nz@test.rastrum') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.users (id, username) VALUES ('a9100000-0000-4000-8000-0000000000a6', 'od_nozone')
+ON CONFLICT (id) DO UPDATE SET timezone = NULL;
+INSERT INTO public.observations (observer_id, observed_at, location, sync_status) VALUES
+  ('a9100000-0000-4000-8000-0000000000a6', now() - interval '20 minutes', ST_SetSRID(ST_MakePoint(139.69, 35.69), 4326)::geography, 'synced'),
+  ('a9100000-0000-4000-8000-0000000000a6', now() - interval '1 minute', ST_SetSRID(ST_MakePoint(-99.13, 19.43), 4326)::geography, 'synced');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+SET LOCAL "request.jwt.claim.sub" = 'a9100000-0000-4000-8000-0000000000a6';
+DO $$
+BEGIN
+  IF (SELECT sum(daily_count) FROM public.my_calendar_buckets(7)) IS DISTINCT FROM 2 THEN
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: an observation dated at its own longitude went missing';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- Signed out: no heatmap of anyone.
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.my_calendar_buckets(7);
+    RAISE EXCEPTION 'FAIL [own-day heatmap]: a visitor can call my_calendar_buckets';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+RESET ROLE;
 ROLLBACK;

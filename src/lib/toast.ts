@@ -17,6 +17,8 @@ export interface ToastOptions {
   variant?: ToastVariant;
   /** 0 = sticky (manual dismiss only). Default 4000ms. */
   durationMs?: number;
+  /** A link after the sentence, to where the person can act on it. */
+  link?: { href: string; label: string };
 }
 
 export const TOAST_CONTAINER_ID = 'rastrum-toast-container';
@@ -47,7 +49,7 @@ function resolveContainer(): HTMLElement {
     container = document.createElement('div');
     container.id = TOAST_CONTAINER_ID;
     container.className =
-      'fixed left-1/2 -translate-x-1/2 bottom-[calc(5rem+env(safe-area-inset-bottom))] sm:bottom-4 z-50 flex flex-col items-center gap-2 pointer-events-none';
+      'fixed left-1/2 -translate-x-1/2 toast-offset z-50 flex flex-col items-center gap-2 pointer-events-none';
     container.setAttribute('role', 'status');
     container.setAttribute('aria-live', 'polite');
     document.body.appendChild(container);
@@ -74,6 +76,13 @@ export function showToast(opts: ToastOptions): void {
   const text = document.createElement('span');
   text.className = 'flex-1';
   text.textContent = opts.message;
+  if (opts.link) {
+    const a = document.createElement('a');
+    a.href = opts.link.href;
+    a.textContent = opts.link.label;
+    a.className = 'ml-1 underline font-semibold';
+    text.append(' ', a);
+  }
   el.appendChild(text);
 
   const dismissBtn = document.createElement('button');
@@ -81,7 +90,7 @@ export function showToast(opts: ToastOptions): void {
   dismissBtn.textContent = '×';
   dismissBtn.setAttribute('aria-label', dismissLabel);
   dismissBtn.className =
-    'shrink-0 -mr-1 px-1 leading-none text-lg opacity-80 hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-white/60 rounded';
+    'shrink-0 -mr-1 px-1 leading-none text-lg opacity-80 hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-white/60 rounded-sm';
   el.appendChild(dismissBtn);
 
   el.style.opacity = '0';

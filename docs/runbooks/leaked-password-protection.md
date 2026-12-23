@@ -84,8 +84,10 @@ should surface a user-friendly message such as:
 > "This password has appeared in a data breach. Please choose a
 > different password."
 
-See `tests/unit/leaked-password-protection.test.ts` for the validated
-error-handling behaviour.
+Today Rastrum has no password sign-up or password change (sign-in is by
+magic link, one-time code, OAuth or passkey), so no component calls
+`signUp()` or `updateUser({ password })` and there is no such handling to
+test yet. Add it, with a test, if a password flow is ever added.
 
 ## Privacy note
 
@@ -111,6 +113,4 @@ curl -X PATCH \
 
 - Supabase docs: [Password security](https://supabase.com/docs/guides/auth/password-security)
 - [Have I Been Pwned API](https://haveibeenpwned.com/API/v3#PwnedPasswords) — k-anonymity model
-- `tests/unit/leaked-password-protection.test.ts` — unit test for the
-  error-handling path
 - `docs/runbooks/rotate-secret.md` — related credential hygiene runbook

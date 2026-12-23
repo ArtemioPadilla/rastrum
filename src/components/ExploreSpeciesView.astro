@@ -57,6 +57,8 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
   data-label-iucn={page.iucn_label}
   data-label-description-source={page.description_source}
   data-label-taxonomy={page.taxonomy}
+  data-label-ranks={JSON.stringify({ kingdom: tr.species_page.rank_kingdom, phylum: tr.species_page.rank_phylum, class: tr.species_page.rank_class, order: tr.species_page.rank_order, family: tr.species_page.rank_family, genus: tr.species_page.rank_genus })}
+  data-label-no-common={tr.species_page.no_common_name}
   data-label-distribution={page.distribution}
   data-label-recent-photos={page.recent_photos}
   data-label-no-coords={page.no_coordinates}
@@ -165,7 +167,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
         <span class="sr-only">{page.search_placeholder}</span>
         <input
           type="search"
-          class="es-search w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm placeholder:text-zinc-600 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          class="es-search w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm placeholder:text-zinc-600 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
           placeholder={page.search_placeholder}
           autocomplete="off"
         />
@@ -309,9 +311,9 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
     return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]);
   }
 
+  /** The name in the page's language only, as the static species pages do: another language's name would read as this one's. */
   function commonName(t: Pick<Taxon, 'common_name_es' | 'common_name_en'>, lang: Lang): string {
-    if (lang === 'es') return t.common_name_es ?? t.common_name_en ?? '';
-    return t.common_name_en ?? t.common_name_es ?? '';
+    return (lang === 'es' ? t.common_name_es : t.common_name_en) ?? '';
   }
 
   function pluralise(n: number, one: string, other: string): string {
@@ -1376,10 +1378,7 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
 
     if (sciEl) sciEl.textContent = taxon.scientific_name;
     const common = commonName(taxon, lang);
-    if (commonEl) {
-      if (common) commonEl.textContent = common;
-      else commonEl.classList.add('hidden');
-    }
+    if (commonEl) commonEl.textContent = common || (root.dataset.labelNoCommon ?? '');
 
     const titleTpl = root.dataset.labelPageTitle ?? '{name} — Rastrum';
     document.title = titleTpl.replaceAll('{name}', taxon.scientific_name);
@@ -1435,14 +1434,10 @@ const observeBase = lang === 'es' ? '/es/observar/' : '/en/observe/';
 
     if (taxonomyEl) {
       const chain: { rank: string; name: string }[] = [];
-      const ranks: { key: keyof Taxon; label: string }[] = [
-        { key: 'kingdom', label: 'Kingdom' },
-        { key: 'phylum',  label: 'Phylum' },
-        { key: 'class',   label: 'Class' },
-        { key: 'order',   label: 'Order' },
-        { key: 'family',  label: 'Family' },
-        { key: 'genus',   label: 'Genus' },
-      ];
+      let rankLabels: Record<string, string> = {};
+      try { rankLabels = JSON.parse(root.dataset.labelRanks ?? '{}') as Record<string, string>; } catch { /* keep the names below */ }
+      const ranks: { key: keyof Taxon; label: string }[] = (['kingdom', 'phylum', 'class', 'order', 'family', 'genus'] as const)
+        .map((key) => ({ key, label: rankLabels[key] ?? key }));
       for (const r of ranks) {
         const v = taxon[r.key];
         if (typeof v === 'string' && v) chain.push({ rank: r.label, name: v });

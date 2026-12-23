@@ -361,7 +361,7 @@
       "title": "Governance and licensing",
       "lede": "Decisions are made in the open, by the people who do the work.",
       "license_title": "License",
-      "license_body": "Code is MIT-licensed. The server (deployed Edge Functions) is AGPL-3.0 — if you run a public Rastrum instance with modifications, you must share those modifications. Each observation carries its own Creative Commons license, chosen by the contributor (CC BY, CC BY-NC, or CC0).",
+      "license_body": "All the code is MIT-licensed: you can use, change and share it, keeping the licence notice. Each observation carries its own Creative Commons license, chosen by the contributor (CC BY, CC BY-NC, or CC0).",
       "decisions_title": "How decisions get made",
       "decisions_body": "Roadmap items live as GitHub Issues with public labels. Anyone can open an issue, comment, or send a pull request. Architectural changes go through a written spec under docs/specs/modules/ before code lands. The maintainer has the final call when no consensus emerges, but the bias is always toward shipping the most-debated path.",
       "contribute_title": "How to contribute",
@@ -384,7 +384,7 @@
     }
   },
   "footer": {
-    "license": "AGPL-3.0 License",
+    "license": "MIT License",
     "source": "Source on GitHub",
     "tagline": "Biodiversity, observed in your language.",
     "description_short": "Open-source biodiversity observation for Latin America.",
@@ -397,7 +397,7 @@
     "links": {
       "github_issues": "Issues ↗",
       "github_discussions": "Discussions ↗",
-      "license_summary": "MIT (code) · AGPL-3.0 (server) · CC observations",
+      "license_summary": "MIT (code) · CC observations",
       "privacy": "Privacy",
       "terms": "Terms",
       "faq": "FAQ",
@@ -446,7 +446,11 @@
     "download_cancelled": "Download cancelled.",
     "download_no_webgpu": "This browser can't run on-device AI (it needs WebGPU).",
     "download_no_storage": "This browser can't keep downloads for offline use.",
-    "download_unavailable": "This download isn't available yet."
+    "download_unavailable": "This download isn't available yet.",
+    "account_menu": "Account menu",
+    "breadcrumb": "Breadcrumb",
+    "tour_language": "Tour language",
+    "tour_progress": "Tour progress"
   },
   "offline": {
     "banner": {
@@ -473,10 +477,10 @@
     "continue_with_google": "Continue with Google",
     "continue_with_github": "Continue with GitHub",
     "or_with_email": "or with email",
-    "send_code": "Send code",
+    "send_code": "Email me a sign-in link",
     "code_sent_title": "Check your inbox",
-    "code_sent_body": "We sent a 6-digit code to {email}. Paste it below — or click the magic link in the email.",
-    "verification_code": "Verification code",
+    "code_sent_body": "We sent an email to {email}. Open its link in this same browser or, if it has a 6-digit code, type it here.",
+    "verification_code": "6-digit code (if your email has one)",
     "code_placeholder": "123456",
     "verify": "Verify",
     "verifying": "Verifying…",
@@ -550,12 +554,19 @@
     "onnx_base_not_downloaded": "Not downloaded",
     "onnx_base_attribution": "Model: TensorFlow Model Garden (Apache-2.0). ImageNet labels are English common names — treat results as hints, not research-grade IDs.",
     "onnx_base_weights_url_missing": "Weights are not hosted yet — set PUBLIC_ONNX_BASE_URL to enable.",
-    "speciesnet_section": "SpeciesNet (species classifier, on-device)",
-    "speciesnet_hint": "Distilled species classifier (~100 MB) for camera-trap photos. Pairs with MegaDetector — detector finds animals, SpeciesNet identifies the species. Runs entirely on this device.",
-    "speciesnet_download": "Download SpeciesNet (~100 MB)",
-    "speciesnet_delete": "Delete from device",
-    "speciesnet_attribution": "Distilled SpeciesNet ONNX. License depends on training data.",
-    "speciesnet_weights_url_missing": "Weights are not hosted yet — set PUBLIC_SPECIESNET_WEIGHTS_URL to enable."
+    "errors": {
+      "rate_limited": "Too many attempts. Wait a few minutes, then try again.",
+      "bad_code": "That code is wrong or has expired. Check it, or send a new one.",
+      "offline": "No connection. Check your internet and try again.",
+      "bad_email": "That email address doesn't look right. Check it and try again.",
+      "no_passkey": "This account has no passkey yet. Sign in with your email, then add one in Settings.",
+      "cancelled": "Sign-in was cancelled. Try again when you're ready.",
+      "other": "We couldn't sign you in. Try again in a moment, or use another way to sign in."
+    },
+    "guest_waiting_one": "You have 1 observation saved in this browser that is not uploaded yet.",
+    "guest_waiting_many": "You have {n} observations saved in this browser that are not uploaded yet.",
+    "guest_waiting_how": "To keep them, sign in right here, in this browser: with Google, GitHub or a passkey, or by typing on this page the code from the email if it has one. The link in the email also works if it opens in this same browser; in another browser or app, they are not there.",
+    "code_sent_spam": "It should arrive in about 30 seconds; check spam if not."
   },
   "signin": {
     "confirm": {
@@ -701,6 +712,10 @@
     "username": "Username",
     "username_hint": "3–30 chars, letters/numbers/underscore only",
     "display_name": "Display name",
+    "display_name_placeholder": "Add the name you want others to see",
+    "display_name_hint": "Optional. Without one, people see your @username.",
+    "display_name_from_email": "This name was taken from your email address when you signed up. You can keep it, change it or clear it.",
+    "display_name_from_email_dismiss": "Got it",
     "bio": "Bio",
     "bio_placeholder": "A few words about you (optional)",
     "region_primary": "Primary region",
@@ -770,7 +785,6 @@
     "my_observations_sync_report_bug": "Report bug",
     "my_observations_retry_ok": "Synced.",
     "my_observations_last_sync": "Last sync: {when}",
-    "my_observations_last_sync_never": "Nothing has synced on this device yet.",
     "my_observations_last_sync_now": "just now",
     "my_observations_last_sync_minutes": "{n} min ago",
     "my_observations_last_sync_hours": "{n} h ago",
@@ -796,6 +810,8 @@
     "country_inferred_title": "We guessed this from your region. Pick a country to override.",
     "community_visible": "Show me in community discovery and leaderboards",
     "community_visible_hint": "When on, your public profile can appear on the Community page and in leaderboards. Turn off any time.",
+    "location_precision_default": "Location others see on new observations",
+    "location_precision_default_hint": "You can still choose for each observation. You always see your exact points, and protected species are hidden more whatever you choose.",
     "community_visible_disabled": "Make your profile public to enable community discovery.",
     "identities_heading": "Sign-in methods",
     "identities_hint": "Link another sign-in method to avoid accidentally creating duplicate accounts.",
@@ -831,7 +847,8 @@
       "unit_habitats": "types",
       "unit_validations": "IDs",
       "unit_spread": "km²"
-    }
+    },
+    "my_observations_elsewhere": "If you saved observations before signing in, in another browser or app, they are still there: open Rastrum in that browser and sign in."
   },
   "observe": {
     "local_fallback_sponsored": "No on-device photo model — using sponsored.",
@@ -897,10 +914,10 @@
       "no_attempts": "No identification attempts yet."
     },
     "active_banner": {
-      "today_n": "Today {count} people are observing in {region} · join in",
-      "today_one": "Today 1 person is observing in {region} · join in",
-      "empty": "No observations in {region} yet today — open the season",
-      "aria_label": "Active observers today",
+      "today_n": "In the last 24 hours, {count} people observed in {region} · join in",
+      "today_one": "In the last 24 hours, 1 person observed in {region} · join in",
+      "empty": "No observations in {region} in the last 24 hours — open the season",
+      "aria_label": "Active observers in the last 24 hours",
       "cta_join": "Join in",
       "cta_open": "Open the season"
     },
@@ -971,6 +988,12 @@
     "saved_not_uploaded": "Saved on this device. It hasn't uploaded yet; we'll keep trying.",
     "media_rejected_too_large": "One file wasn't uploaded because it is too large. The rest of the observation was saved and synced; the file stays on this device.",
     "media_rejected_unsupported": "One file wasn't uploaded because its type isn't supported. The rest of the observation was saved and synced; the file stays on this device.",
+    "precision_legend": "Location others see",
+    "precision_approx": "Approximate (about 1 km)",
+    "precision_exact": "Exact",
+    "precision_hint": "With Approximate, others see a point within about 1 km of where you were; you always see the exact one. Protected species are hidden more, whatever you choose.",
+    "media_rejected_location": "One photo or video wasn't uploaded because it carries location data that can't be removed from it. The rest of the observation was saved and synced; the file stays on this device. A screenshot of it, or a copy shared without location, can be added instead.",
+    "identify_location_unclearable": "This photo carries location data that can't be removed from it, so it wasn't sent for identification. A screenshot of it, or a copy shared without location, can be identified.",
     "identify_failed": "We couldn't identify this photo right now. You can try again or name it yourself.",
     "signout_unsynced_title": "Observations not uploaded yet",
     "signout_unsynced_body_one": "This device holds 1 observation that hasn't uploaded yet. If you sign out and this browser's data is cleared, it is lost. Stay signed in until it has uploaded.",
@@ -1045,9 +1068,9 @@
     "share_copied": "Link copied to clipboard.",
     "share_failed": "Could not share — try copying the URL.",
     "draft_save_button": "Save draft",
-    "guest_saved_local": "It is saved on this phone only. Sign in to publish it and get help from the community.",
+    "guest_saved_local": "It is saved in this browser only. Sign in here to publish it and get help from the community.",
     "guest_saved_cta": "Create account or sign in",
-    "draft_saved_offline": "Saved as draft. Add a location later to sync.",
+    "draft_saved_offline": "Saved on this device without a place. Add where you saw it to upload it.",
     "draft_no_media": "Add at least one photo, audio, or video before saving a draft.",
     "photo_dedupe_warn": "You uploaded a similar photo on {date}. Continue or replace?",
     "photo_dedupe_continue": "Continue",
@@ -1098,7 +1121,65 @@
     "obs_hidden_by_mod_no_reason": "No reason provided.",
     "obs_hidden_by_mod_appeal_link": "View reason / Appeal",
     "exposure_label": "Exposure",
-    "exposure_aria": "Adjust exposure"
+    "exposure_aria": "Adjust exposure",
+    "audio_no_mic": "The microphone could not be used here. You can add a recording you already have.",
+    "audio_pick_file": "Choose an audio file",
+    "outlier": {
+      "title": "~{km} km from the known range",
+      "message": "This record is ~{km} km from the range known in GBIF and Rastrum. Is that right? It could be a discovery (a range extension), an escaped or cultivated specimen, or a mistaken identification.",
+      "confirm": "It is right, save it",
+      "review": "Review"
+    },
+    "dedupe": {
+      "similar": "You saved a similar photo on {date}.",
+      "keep": "Keep it",
+      "remove": "Remove this photo",
+      "confirm_title": "Remove this photo?",
+      "confirm_message": "The notes and name you entered for this observation are cleared too.",
+      "confirm_yes": "Remove it",
+      "confirm_no": "Go back"
+    },
+    "when_where": {
+      "date_label": "Date",
+      "date_now": "Now, when you save",
+      "from_photo": "from the photo",
+      "from_you": "set by you",
+      "from_gps": "where you are now",
+      "from_map": "picked on the map",
+      "change": "Change",
+      "change_date_aria": "Change the date",
+      "date_input_label": "Date and time of the observation",
+      "date_invalid": "Pick a date between 1970 and now.",
+      "ask": "This photo is from {date} and doesn't say where it was taken. Was it here?",
+      "ask_here": "Yes, here",
+      "ask_map": "Pick on the map",
+      "no_place": "No place yet",
+      "finding_here": "Finding where you are…",
+      "dates_differ": "These photos were taken on different days; the date is from the first one.",
+      "places_differ": "These photos were taken more than 1 km apart; the place is from the first one."
+    },
+    "draft_place_add": "Add a place",
+    "draft_place_became": "An observation needs a place: its photo is old and has no location, so where you were when you saved it was not used.",
+    "draft_place_row": "Needs a place",
+    "draft_place_missing_no_fix": "No place yet: this device had no location when you saved it. Add where you saw it to upload it.",
+    "draft_place_missing_photo": "No place yet: the photo is old and carries no location, and where you were when you saved it may not be where it was taken. Add where you saw it to upload it.",
+    "draft_place_reading": "Waiting to read its photos' date and place. It uploads on its own.",
+    "draft_place_heading": "Where did you see it?",
+    "draft_place_here": "Use my location",
+    "draft_place_map": "Pick on the map",
+    "draft_place_typed_label": "Or type its coordinates (latitude, longitude)",
+    "draft_place_typed_save": "Save place",
+    "draft_place_typed_invalid": "That isn't a place. Write latitude and longitude, for example 17.0650, -96.7236.",
+    "draft_place_locating": "Getting your location…",
+    "draft_place_no_gps": "This device couldn't give your location. Pick it on the map or type it.",
+    "draft_place_uploading": "Place saved. Uploading…",
+    "draft_place_uploaded": "Place saved and observation uploaded.",
+    "draft_place_offline": "Place saved. It uploads when there is a connection.",
+    "draft_place_guest": "Place saved in this browser. It uploads when you sign in here.",
+    "draft_place_waiting": "Place saved. It uploads with the next sync.",
+    "draft_place_save_failed": "Couldn't save the place on this device. Try again.",
+    "signout_unsynced_place_one": "1 observation here has no place yet, so it can't upload: add its place before signing out. If this browser's data is cleared, it is lost.",
+    "signout_unsynced_place_other": "{n} observations here have no place yet, so they can't upload: add their places before signing out. If this browser's data is cleared, they are lost."
   },
   "obs_detail": {
     "tabs": {
@@ -1115,6 +1196,7 @@
       "establishment": "Origin",
       "observer": "Observed by",
       "sensitive": "This observation is of a sensitive species. Precise coordinates are obscured to protect it.",
+      "approximate_note": "The location is shown about 1 km from where it was observed.",
       "report_btn": "Report observation",
       "reactions_help": "Tap the heart to favorite this observation.",
       "community_ids": "Community suggestions",
@@ -1137,6 +1219,7 @@
       "privacy_show": "Show precise coordinates",
       "privacy_10km": "Coarsen to ~10 km",
       "privacy_20km": "Coarsen to ~20 km",
+      "privacy_1km": "Approximate (about 1 km)",
       "privacy_5km": "Coarsen to ~5 km",
       "privacy_hide": "Hide location entirely",
       "delete_obs": "Delete observation",
@@ -1212,7 +1295,7 @@
     "location": {
       "current_heading": "Current location",
       "no_location": "This observation has no coordinates set.",
-      "edit_intro": "Drag the pin or type coordinates. If the species is sensitive, the public map will still show only a coarsened area.",
+      "edit_intro": "Open the map with Edit location, then tap it or drag the pin. If the species is sensitive, the public map will still show only a coarsened area.",
       "edit_button": "Edit location",
       "saving": "Saving location…"
     },
@@ -1536,7 +1619,11 @@
     "gbif_include_multimedia": "Include multimedia extension (image URLs)",
     "gbif_download": "Download DwC-A ZIP",
     "gbif_empty": "No observation can go in this archive: it holds only what the site shows the public, so nothing from a private profile, nothing hidden and no fully withheld location. The CSV above has all of yours.",
-    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI."
+    "gbif_footer": "The archive holds what the site shows the public: protected species at their generalized point, and people by username. Upload the ZIP to your GBIF IPT instance to mint a DOI.",
+    "error_sign_in": "Your session has ended. Sign in again, then download.",
+    "error_bad_filter": "Check the dates and the bounding box (west,south,east,north), then try again.",
+    "error_offline": "No connection. Check your internet and try again.",
+    "error_other": "We couldn't make the file. Try again in a moment."
   },
   "vision": {
     "title": "Our Vision",
@@ -1602,7 +1689,7 @@
   },
   "team": {
     "title": "Open Source",
-    "description": "Rastrum is AGPL-3.0-licensed and community-driven. Every observation, every validation, every line of code strengthens the global biodiversity knowledge commons."
+    "description": "Rastrum is MIT-licensed and community-driven. Every observation, every validation, every line of code strengthens the global biodiversity knowledge commons."
   },
   "how_it_works": {
     "title": "How It Works",
@@ -1700,7 +1787,13 @@
       "collaborator_accepted": "You're a close collaborator",
       "unfollow_confirm": "Unfollow {{handle}}?",
       "approve": "Approve",
-      "decline": "Decline"
+      "decline": "Decline",
+      "remove_follower": "Remove",
+      "remove_follower_title": "Remove @{{handle}} from your followers?",
+      "remove_follower_body": "They stop seeing what you show only to followers. They are not told, and they can ask to follow again.",
+      "remove_follower_done": "They no longer follow you.",
+      "remove_follower_aria": "Remove @{{handle}}",
+      "remove_follower_failed": "Could not remove — try again."
     },
     "reactions": {
       "fave": "Favorite",
@@ -1727,6 +1820,7 @@
       "kind_follow_accepted": "{{actor}} accepted your follow request",
       "kind_reaction": "{{actor}} reacted to your observation",
       "kind_vertex_token_expiring": "Your Vertex AI access token expires in a few minutes — open Sponsoring to rotate it",
+      "kind_project_owner": "You are now the owner of a project: its owner left Rastrum",
       "kind_ops_watch_stale": "GitHub has not run the ops heartbeat for over a day, so Rastrum's scheduled checks may have stopped. Open GitHub Actions to look.",
       "kind_validator_thanks": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week you were drawn among {{n}}. No action needed.",
       "kind_validator_thanks_no_count": "Thank you for your validations. Each week we draw one validator at random among those with 3 or more accepted IDs in the last 7 days; this week it was you. No action needed.",
@@ -1739,7 +1833,19 @@
       "request_reject_aria": "Reject {{actor}}'s follow request",
       "request_accepted": "You accepted {{actor}}'s request",
       "request_rejected": "You rejected {{actor}}'s request",
-      "request_failed": "Could not update this request. Please try again."
+      "request_failed": "Could not update this request. Please try again.",
+      "kind_comment": "{{actor}} commented on your observation",
+      "kind_comment_reply": "{{actor}} replied to your comment",
+      "kind_mention": "{{actor}} mentioned you",
+      "kind_identification": "There is a new identification on your observation",
+      "kind_badge": "You earned a new badge. See it on your profile",
+      "kind_digest": "Your summary is ready. See it on your profile",
+      "kind_ban_received": "Your account is suspended. Reason: {{reason}}. Open this to see the details and to appeal.",
+      "kind_ban_received_no_reason": "Your account is suspended. Open this to see the details and to appeal.",
+      "kind_ban_lifted": "Your suspension has been lifted. You can take part again.",
+      "kind_appeal_rejected": "Your appeal was reviewed and the suspension stays. Reviewer's note: {{note}}",
+      "kind_appeal_rejected_no_note": "Your appeal was reviewed and the suspension stays. Open this to see your appeals.",
+      "kind_unknown": "You have a new notice."
     },
     "report": {
       "button": "Report",
@@ -1774,7 +1880,7 @@
     },
     "cards": {
       "more_actions": "More actions",
-      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. You can undo this in Settings → Privacy.",
+      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. Any follow between you ends, and unblocking does not restore it. You can unblock in Settings → Privacy.",
       "block_user_confirm_title": "Block this user?",
       "block_user_success": "User blocked.",
       "block_user_error": "Could not block. Try again.",
@@ -1794,10 +1900,12 @@
     "creds_load_failed": "Could not load credentials.",
     "add_credential_first": "Add a credential first.",
     "three_strike_msg": "Three-strike: revoke and recreate.",
+    "subscription_token_refused": "Claude subscription tokens (sk-ant-oat…) cannot be used here. Add an Anthropic API key (sk-ant-api03-…).",
+    "subscription_token_stored": "Subscription token: no longer used. Rotate it to an API key to keep sponsoring.",
     "report_dialog_unavailable": "Report dialog unavailable — please reload the page.",
     "credential_label": "Label",
     "credential_label_help": "A friendly name to recognize this credential later.",
-    "credential_secret": "API key or long-lived token",
+    "credential_secret": "API key",
     "secret_help": "Stored encrypted in Supabase Vault. Decrypted only at call time inside the Edge Function. Never logged.",
     "validate_btn": "Save & validate",
     "test_btn": "Test",
@@ -1808,7 +1916,6 @@
     "test_not_supported": "Not testable for this provider — will validate on first use",
     "test_paste_first": "Paste a key first",
     "kind_api_key": "API key",
-    "kind_oauth_token": "Long-lived token (OAuth)",
     "rotate_btn": "Rotate",
     "revoke_btn": "Revoke",
     "validated_at": "Validated {when}",
@@ -1940,7 +2047,23 @@
     "donate_error": "Could not complete the donation. Please try again.",
     "donate_no_pools": "There are no active pools accepting donations right now.",
     "donate_no_credentials": "You need a validated credential before you can donate. Add one in the sponsoring console.",
-    "donate_sign_in": "Sign in to donate calls to a platform pool."
+    "donate_sign_in": "Sign in to donate calls to a platform pool.",
+    "errors": {
+      "sign_in": "Your session has ended. Sign in again, then try once more.",
+      "label_taken": "You already have a key with this name. Pick another name.",
+      "key_refused": "The provider didn't accept this key. Check that you copied all of it and chose the right provider.",
+      "bad_endpoint": "Check the endpoint address: it should be the https address your provider shows.",
+      "bad_model": "Check the model name: copy it exactly as your provider lists it.",
+      "no_such_member": "No member has that username. Check the spelling.",
+      "self": "You can't sponsor yourself.",
+      "already_exists": "This already exists: you sponsor this person, or a request is waiting.",
+      "limits": "Check the limits: they are outside the allowed range.",
+      "key_revoked": "This key was revoked. Choose another key or add a new one.",
+      "three_strike": "This key failed three times in a row. Revoke it and add a new one.",
+      "not_allowed": "Only the person this belongs to can do that.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "That didn't go through. Try again in a moment."
+    }
   },
   "ai_personal_credential": {
     "toggle_label": "Use for my own identifications",
@@ -1988,7 +2111,7 @@
       "Algae": "Algae"
     },
     "credentialed_badge": "Credentialed researcher",
-    "credentialed_hint": "You can read precise coordinates of sensitive species, subject to BC/TK notices."
+    "credentialed_hint": "You see other people's observations at the same public points as everyone; only observers see their own exact points."
   },
   "admin": {
     "experts": {
@@ -2113,7 +2236,7 @@
   },
   "surprises": {
     "section_title": "Field surprises",
-    "section_hint": "Occasionally show a card after a synced observation: a fact, a rare-species call-out, or how many other observers were active today. Off by default. Capped at 1 per day. Rules are public.",
+    "section_hint": "Occasionally show a card after a synced observation: a fact, a rare-species call-out, or how many other observers were active in the last 24 hours. Off by default. Capped at 1 per day. Rules are public.",
     "toggle_label": "Enable field surprises",
     "toggle_off_status": "Off — no surprises will be shown.",
     "toggle_on_status": "On — at most one surprise per day.",
@@ -2125,7 +2248,7 @@
     "kinds": {
       "dato_curioso_title": "Did you know?",
       "rarito_title": "Rare find!",
-      "comunidad_activa_hoy_title": "Community active today"
+      "comunidad_activa_hoy_title": "Community active in the last 24 hours"
     }
   },
   "docs": {
@@ -2227,7 +2350,7 @@
     "what_body": "Rastrum lets community members share their AI provider credentials so everyone can identify species — even without their own API key.",
     "sponsor_heading": "Become a sponsor",
     "sponsor_body": "Go to Profile → Sponsorships, add your API credential, then invite beneficiaries or donate to a platform pool.",
-    "sponsor_step_1": "Go to Profile → AI Sponsoring and add an Anthropic credential (API key sk-ant-api03-… or long-lived token sk-ant-oat01-…).",
+    "sponsor_step_1": "Go to Profile → AI Sponsoring and add an Anthropic API key (sk-ant-api03-…).",
     "sponsor_step_2": "The credential is stored encrypted in Supabase Vault. Only the Rastrum Edge Function can decrypt it at call time. Never appears in logs or in the browser.",
     "sponsor_step_3": "Add your friends by username, set a monthly cap (default 200 calls/month, max 10,000), and pick a priority if you have multiple credentials.",
     "sponsor_step_4": "When a friend identifies a photo, Rastrum uses your credential automatically. You earn social karma for sharing.",
@@ -2244,7 +2367,7 @@
     "privacy_mutual_optin": "For the relationship to be publicly visible, both parties have to opt-in.",
     "cost_heading": "Cost estimates",
     "cost_body": "Costs depend on the model. Claude Haiku 4.5 costs ~$0.30 per 100 calls. See the model picker for current estimates.",
-    "cost_detail": "Identifications count against your Anthropic quota, not against Rastrum. If you use a long-lived token (OAT) against your Pro/Max subscription, calls are effectively free within your plan.",
+    "cost_detail": "Identifications count against your Anthropic quota, not against Rastrum.",
     "rules_heading": "Usage rules",
     "rule_byo_wins": "BYO always wins",
     "rule_byo_wins_detail": "If a user configures their own API key, that's used first. Sponsorship only applies when there's no BYO.",
@@ -2346,7 +2469,13 @@
     "revoke_confirm": "Revoke this token? This cannot be undone.",
     "cancel": "Cancel",
     "revoke_failed": "Failed to revoke token.",
-    "create_failed_tmpl": "Failed to create token: {msg}"
+    "create_failed": {
+      "sign_in": "Your session has ended. Sign in again, then create the token.",
+      "scopes": "Choose at least one of the listed scopes, then try again.",
+      "admin_only": "The admin scope is for admins only. Untick it and try again.",
+      "offline": "No connection. Check your internet and try again.",
+      "other": "We couldn't create the token. Try again in a moment."
+    }
   },
   "explore_pages": {
     "recent": {
@@ -2416,25 +2545,30 @@
     },
     "places": {
       "title": "Places",
-      "subtitle": "Browse protected areas, H3 zones, and community places on Rastrum.",
+      "subtitle": "Browse protected areas, map zones, and community places on Rastrum.",
       "search_placeholder": "Search by name…",
       "filter_label": "Place type",
       "filter_all": "All types",
       "filter_protected_area": "Protected areas",
-      "filter_h3_cell": "H3 zones",
+      "filter_h3_cell": "Map zones",
       "filter_custom": "Custom",
       "filter_community": "Community",
       "empty": "No places match your search.",
+      "empty_zones": "No zones yet. A zone appears where someone shares an observation with its exact location; approximate ones (the default) do not make zones.",
       "loading": "Loading places…",
       "obs_count": "{count} obs",
       "species_count": "{count} spp",
       "type_protected_area": "Protected area",
-      "type_h3_cell": "H3 zone",
+      "type_h3_cell": "Map zone",
       "type_custom": "Custom",
       "type_community": "Community",
       "prev": "Previous",
       "next": "Next",
-      "page_of": "Page {page} of {total}"
+      "page_of": "Page {page} of {total}",
+      "credit": {
+        "lead": "Outlines of Mexico's federal protected areas:",
+        "source": "CONANP, open data"
+      }
     },
     "species_profile": {
       "page_title": "{name} — Rastrum",
@@ -2727,7 +2861,29 @@
       "import_camera_trap_link": "Open camera-trap importer",
       "export_title": "Export",
       "export_subtitle": "Download your observations as Darwin Core CSV or DwC-A ZIP for GBIF.",
-      "export_link": "Open exporter"
+      "export_link": "Open exporter",
+      "delete_title": "Delete my account",
+      "delete_intro": "This removes your account and your personal data: profile, sign-in, API tokens, saved keys, sponsorships, follows, comments, reactions and notifications. If you want a copy, download your data first.",
+      "delete_export_link": "Download my data",
+      "delete_choice_label": "Your observations",
+      "delete_choice_delete": "Delete them, with their photos and the identifications and comments other people left on them.",
+      "delete_choice_anonymous": "Keep them without my name. They stay public under “former member”, at their public location, without notes or device details.",
+      "delete_ids_note": "Either way, identifications you made on other people's observations are deleted and no longer count toward their community ID.",
+      "delete_final": "This can't be undone. Backup copies, where any are kept, age out within 90 days.",
+      "delete_username_label": "Type your username to confirm",
+      "delete_button": "Delete my account",
+      "delete_working": "Deleting…",
+      "delete_reauth": "For your safety, sign in again and come back here within 10 minutes.",
+      "delete_reauth_link": "Sign in again",
+      "delete_mismatch": "That isn't your username.",
+      "delete_no_username": "Choose a username in your profile first, then come back.",
+      "delete_last_admin": "You are the only permanent admin. Give someone else the admin role with no expiry date (Console → Roles), then try again.",
+      "delete_rate_limited": "Too many tries. Wait a few minutes and try again.",
+      "delete_failed": "Your account could not be deleted, and nothing was changed. Try again later.",
+      "delete_unknown": "We could not confirm the deletion. Try again in a few minutes: if it went through, trying again finishes it.",
+      "delete_probably_done": "We could not confirm it, and your session is no longer accepted: your account was most likely deleted. If you can still sign in, try again.",
+      "delete_choose": "Choose what happens to your observations.",
+      "delete_done": "Your account has been deleted."
     },
     "developer": {
       "tokens_title": "API Tokens",
@@ -2763,11 +2919,11 @@
     "preview_hidden": "hidden",
     "nuclear_button": "Make my entire profile private",
     "nuclear_confirm_title": "Hide everything?",
-    "nuclear_confirm_body": "This sets every facet to private and your profile to signed-in only. Other naturalists can still verify your account exists when reviewing community votes, but no widget will be visible.",
+    "nuclear_confirm_body": "This sets every facet to private and your profile to private: only followers you approve (and moderators) see your profile and observations, and your observations leave the community validation queue. People who already follow you stay followers.",
     "nuclear_confirm_confirm": "Yes, hide everything",
     "nuclear_confirm_cancel": "Cancel",
     "private_profile_empty_title": "This profile is private",
-    "private_profile_empty_body": "The owner has not made any public information available. Try a different observer, or browse public observations.",
+    "private_profile_empty_body": "Only followers this person approves can see it. You can ask to follow.",
     "not_found_title": "Profile not found",
     "not_found_body": "We couldn't find an observer with that username. Check the spelling, or browse public observations to discover others.",
     "not_found_cta": "Browse recent observations →",
@@ -2776,6 +2932,13 @@
     "saved_toast": "Privacy saved",
     "save_failed_toast": "Could not save — try again",
     "owner_only_badge": "Only you see this",
+    "profile_private_lines": [
+      "Only your followers see your observations, stats and connections. The moderation team can too.",
+      "You leave leaderboards and search. The monthly ranking can take up to 6 hours to update.",
+      "People who follow you now stay; you can remove any of them from your followers page. New followers need your approval.",
+      "Your observations leave other people's validation queue, so only your followers can identify them.",
+      "Identifications you give others still show your username."
+    ],
     "facet": {
       "profile": {
         "label": "Public profile",
@@ -3006,6 +3169,7 @@
     "obs_obscure_none": "Public",
     "obs_obscure_01deg": "0.1°",
     "obs_obscure_02deg": "0.2°",
+    "obs_obscure_1km": "1 km",
     "obs_obscure_5km": "5 km",
     "obs_obscure_full": "Full",
     "obs_license_any": "Any license",
@@ -3549,7 +3713,13 @@
         "reasonNoLongerNeeded": "No longer needed",
         "reasonMisconfigured": "Misconfigured subscription",
         "reasonRetryFailedDelivery": "Retry failed delivery"
-      }
+      },
+      "listHeading": "Webhooks",
+      "enabledOn": "on",
+      "enabledOff": "off",
+      "deliveriesLoading": "Loading deliveries…",
+      "selectEvent": "Select at least one event.",
+      "inFlight": "Another action is in flight."
     },
     "plantnetQuota": {
       "title": "PlantNet Quota",
@@ -3644,7 +3814,9 @@
       },
       "bulk": {
         "doneCount": "Acknowledged {count} rows.",
-        "capHit": "Hit the 1000-row cap. Re-run to acknowledge more."
+        "capHit": "Hit the 1000-row cap. Re-run to acknowledge more.",
+        "scope": "Filters: {filters}",
+        "scopeAll": "No filters set — will scope to ALL unacknowledged rows."
       },
       "topCodes": "Top codes",
       "filterByCode": "Filter by code"
@@ -3721,7 +3893,9 @@
       "colMime": "MIME",
       "colSize": "Size",
       "colState": "State",
-      "drillR2Url": "R2 URL"
+      "drillR2Url": "R2 URL",
+      "cellDeleted": "deleted",
+      "cellActive": "active"
     },
     "followsView": {
       "title": "Follows",
@@ -3772,7 +3946,8 @@
       "colArea": "Area (km²)",
       "colObsCount": "Observations",
       "drillView": "Open project",
-      "drillObs": "Tagged observations"
+      "drillObs": "Tagged observations",
+      "drillSpecies": "Species list"
     },
     "taxonChangesView": {
       "title": "Taxon changes",
@@ -3854,7 +4029,93 @@
     "expert_apps_approve": "Approve",
     "expert_apps_reject": "Reject",
     "expert_apps_approved_toast": "Application approved.",
-    "expert_apps_rejected_toast": "Application rejected."
+    "expert_apps_rejected_toast": "Application rejected.",
+    "api_col_date": "Date",
+    "api_col_provider": "Provider",
+    "api_used_of_quota": "Used / Quota",
+    "api_pct_remaining": "{pct}% used · {remaining} remaining",
+    "api_7d_usage": "7-day usage",
+    "badges_retired": "retired",
+    "bans_active": "active",
+    "bans_lifted": "lifted",
+    "placeholder_user_id": "User ID",
+    "comments_hidden": "Hidden",
+    "comments_locked": "Locked",
+    "comments_visible": "Visible",
+    "role_admin": "Admin",
+    "role_moderator": "Moderator",
+    "role_expert": "Expert",
+    "role_researcher": "Researcher",
+    "role_researcher_short": "researcher",
+    "role_revoke": "Revoke",
+    "credentials_heading": "Researcher credential",
+    "activity_research_grade": "Research grade",
+    "activity_trust_score": "Trust score",
+    "users_email_confirmed": "(confirmed {date})",
+    "users_identity_dates": "added {added} · last sign-in {last}",
+    "users_identity_unavailable": "Identity info unavailable",
+    "cron_empty": "No cron jobs found. Check that pg_cron is enabled and rastrum jobs are scheduled.",
+    "cron_force_run": "Force run",
+    "text_session_expired": "Session expired. Sign in again.",
+    "text_not_signed_in": "Not signed in.",
+    "text_user_id_required": "User ID is required.",
+    "text_reason_min_chars": "Reason must be at least 5 characters.",
+    "text_action_failed": "Action failed.",
+    "obs_hidden_chip": "hidden",
+    "obs_hidden_by_admin": "Hidden by admin",
+    "obs_visible_public": "Visible to public",
+    "placeholder_user": "ID or @username",
+    "ev_open_in_queue": "Open in queue →",
+    "flagq_type_user": "Person",
+    "flagq_type_observation": "Observation",
+    "flagq_type_photo": "Photo",
+    "flagq_type_identification": "Identification",
+    "flagq_type_comment": "Comment",
+    "karma_bucket_n": "Bucket {bucket}",
+    "nav_soon": "soon",
+    "sync_filter_error_placeholder": "Filter by error text…",
+    "sync_days_one": "{n} day",
+    "sync_days_other": "{n} days",
+    "badges_award_missing": "Fill in the target user ID and a reason (at least 5 characters).",
+    "taxa_protected": "protected",
+    "taxa_endemic_mx": "endemic MX",
+    "taxa_cites_appendix": "Appendix {n}",
+    "taxa_flag_cites": "CITES Appendix (I/II/III)",
+    "taxa_flag_iucn": "IUCN Category (EX/EW/CR/EN/VU/NT/LC/DD/NE)",
+    "audit_reason_label": "Reason:",
+    "audit_before": "Before",
+    "audit_after": "After",
+    "onboarding": {
+      "steps": [
+        {
+          "title": "Welcome to the Console!",
+          "body": "This is your control center for managing Rastrum. Here you can manage users, observations, badges, and more."
+        },
+        {
+          "title": "Sidebar",
+          "body": "The left sidebar shows all available sections based on your role (admin, moderator, expert). Click any tab to navigate."
+        },
+        {
+          "title": "Roles",
+          "body": "The role pills at the top let you switch between admin, moderator, and expert views. Each role has its own set of tabs."
+        },
+        {
+          "title": "Keyboard shortcuts",
+          "body": "Press ? at any time to see keyboard shortcuts. Use g + letter to navigate quickly (e.g., g a → Audit)."
+        },
+        {
+          "title": "All set!",
+          "body": "You can now explore the console. This walkthrough won't show again, but you can access help with ? at any time."
+        }
+      ],
+      "skip": "Skip",
+      "next": "Next",
+      "start": "Get started"
+    },
+    "audit_empty": "No audit entries match the current filters.",
+    "more_pages": "More pages",
+    "kb_help_more": "More pages",
+    "expert_apps_close": "Close"
   },
   "projects": {
     "title": "Projects",
@@ -3957,7 +4218,6 @@
   },
   "observe2": {
     "heading": "Log observation",
-    "classic_link": "Use classic form",
     "pipeline_heading": "Processing your files",
     "pipeline_ready": "Ready to save",
     "pipeline_processing": "Identifying species...",
@@ -3978,7 +4238,12 @@
     "quick_camera": "Open camera",
     "quick_confirm": "Confirm & save",
     "quick_edit": "Edit in full form",
-    "quick_discard": "Discard"
+    "quick_discard": "Discard",
+    "handoff_unusable": "Rastrum can't use {files}: it takes photos, sounds and videos.",
+    "handoff_more": "{n} more shared files were not added: Observe takes 50 at a time.",
+    "handoff_waiting": "Files you shared to Rastrum earlier are waiting.",
+    "handoff_add": "Add them",
+    "handoff_discard": "Discard"
   },
   "quick_observe": {
     "heading": "Quick capture",
@@ -4205,53 +4470,6 @@
     "settings_status_off": "Analytics are off.",
     "settings_dnt": "Your browser asks sites not to track you (Do Not Track), so analytics stay off."
   },
-  "trail_detail": {
-    "not_found": "Trail not found.",
-    "created": "Created",
-    "public": "Public",
-    "private": "Private",
-    "species": "Species",
-    "observations": "Observations",
-    "waypoints_stat": "Waypoints",
-    "name": "Name",
-    "obs": "Obs",
-    "no_waypoints": "No waypoints recorded yet.",
-    "field_guide": "Field Guide"
-  },
-  "field_guide": {
-    "page_title": "Field Guide — Rastrum",
-    "print_button": "Print / Save as PDF",
-    "back_link": "Back to trail",
-    "loading": "Loading field guide…",
-    "not_found": "Trail not found.",
-    "subtitle": "Rastrum · Field Guide",
-    "created": "Created",
-    "species": "Species",
-    "observations": "Observations",
-    "waypoints": "Waypoints",
-    "km": "km",
-    "waypoints_heading": "Trail Waypoints",
-    "notes_heading": "Field Notes",
-    "col_num": "#",
-    "col_name": "Name",
-    "col_lat": "Lat",
-    "col_lng": "Lng",
-    "col_obs": "Obs",
-    "no_waypoints": "No waypoints recorded.",
-    "footer_generated": "Rastrum · Field guide generated",
-    "footer_suffix": "· rastrum.org",
-    "title_suffix": "— Field Guide | Rastrum"
-  },
-  "pit_landing": {
-    "meta_title_detail": "Rastrum — Territorial Information Point",
-    "meta_description_detail": "You've arrived at a Rastrum Territorial Information Point. Record your biodiversity observation here.",
-    "meta_title_index": "Rastrum — Territorial Information Points",
-    "meta_description_index": "Territorial Information Points (PITs) are scannable QR-coded landmarks that let visitors record biodiversity observations on the spot.",
-    "not_found": "PIT not found.",
-    "back_to_explore": "Explore Rastrum",
-    "no_slug_heading": "No PIT specified",
-    "no_slug_body": "Open this page by scanning a PIT's QR code, or pick one from the Explore page."
-  },
   "user_list_detail": {
     "loading": "Loading…",
     "not_found": "List not found.",
@@ -4420,5 +4638,33 @@
       "long": "the List of Species at Risk of NOM-059-SEMARNAT-2026 (DOF, 21 December 2026)",
       "source": "Mexico's NOM-059-SEMARNAT-2026 list"
     }
+  },
+  "hidden_features": {
+    "donations_closed": "Rastrum no longer takes new donations of AI identifications from one person to another. Sponsorships that already exist keep working, and the people in them can still view, pause or revoke them here.",
+    "pools_closed": "Rastrum no longer takes new donations to the community pool. Pools that already exist keep working until they are used up, and their donors can still pause them here.",
+    "own_key_only": "You can still use a saved key for your own identifications.",
+    "saved_keys_label": "Keys saved on the server and existing sponsorships:",
+    "saved_keys_link": "Manage",
+    "sponsoring_subtitle": "Your AI keys saved on the server, and the sponsorships and pools you already have.",
+    "pool_cap_no_raise": "The total can be lowered, not raised: Rastrum no longer takes new donations to the pool.",
+    "personal_not_set": "Key saved. To use it for your own identifications, tick “Use for my own identifications” on it."
+  },
+  "privacy_presets": {
+    "desc": {
+      "open_scientist": "Anyone can see your profile, your observations, your name and your activity.",
+      "researcher": "Anyone can see your observations; your name, area and activity only people who are signed in.",
+      "private_observer": "Only followers you approve (and moderators) see your profile and observations, and they leave the community validation queue."
+    },
+    "keep_current": "Your current settings stay as they are unless you pick one"
+  },
+  "offline_page": {
+    "title": "This page needs a connection",
+    "body": "You are offline and this page has not been opened on this device before, so there is no copy of it here.",
+    "works_heading": "What works now",
+    "observe": "Log an observation: the photo is kept on this device and uploads when you are back online.",
+    "observe_link": "Observe",
+    "opened_heading": "Pages you already opened here",
+    "retry": "Try again",
+    "auto": "This page reloads by itself when the connection returns."
   }
 }

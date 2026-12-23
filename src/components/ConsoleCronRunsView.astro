@@ -5,19 +5,27 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-5xl" data-load-failed-label={tr.console.cron_load_failed}>
+<section
+  class="max-w-5xl"
+  data-load-failed-label={tr.console.cron_load_failed}
+  data-status-succeeded={tr.console.cron_status_succeeded}
+  data-status-running={tr.console.cron_status_running}
+  data-status-failed={tr.console.cron_status_failed}
+  data-force-run={tr.console.cron_force_run}
+  data-force-run-soon={tr.console.cron_force_run_pr4}
+>
   <h1 class="text-xl font-semibold mb-1">{tr.console.cron_heading}</h1>
   <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">{tr.console.cron_intro}</p>
 
-  <div id="cron-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+  <div id="cron-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
   <div id="cron-shell" class="hidden space-y-4">
     <div id="cron-loading" class="text-sm text-zinc-600 dark:text-zinc-300 italic">{tr.console.loading}</div>
 
-    <div id="cron-empty" class="hidden rounded border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">
-      No cron jobs found. Check that pg_cron is enabled and rastrum jobs are scheduled.
+    <div id="cron-empty" class="hidden rounded-sm border border-dashed border-zinc-300 dark:border-zinc-700 p-4 text-sm text-zinc-600 dark:text-zinc-300">
+      {tr.console.cron_empty}
     </div>
 
     <div id="cron-table-wrap" class="hidden overflow-x-auto">
@@ -59,6 +67,8 @@ const tr = t(lang);
 
   function show(id: string) { document.getElementById(id)?.classList.remove('hidden'); }
   function hide(id: string) { document.getElementById(id)?.classList.add('hidden'); }
+  const cronLabels = document.querySelector<HTMLElement>('section[data-load-failed-label]')?.dataset ?? {};
+
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
   }
@@ -66,13 +76,13 @@ const tr = t(lang);
   function statusBadge(status: string | null): string {
     const s = status ?? 'unknown';
     if (s === 'succeeded') {
-      return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300">succeeded</span>`;
+      return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300">${escHtml(cronLabels.statusSucceeded ?? s)}</span>`;
     }
     if (s === 'running') {
-      return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-300">running</span>`;
+      return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-300">${escHtml(cronLabels.statusRunning ?? s)}</span>`;
     }
     if (s === 'failed') {
-      return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300">failed</span>`;
+      return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300">${escHtml(cronLabels.statusFailed ?? s)}</span>`;
     }
     return `<span class="inline-block rounded-full px-2 py-0.5 text-xs font-medium bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400">${escHtml(s)}</span>`;
   }
@@ -141,7 +151,7 @@ const tr = t(lang);
         <td class="px-3 py-2 text-xs text-right">${r.runs_today}</td>
         <td class="px-3 py-2 text-xs text-right">${r.runs_today > 0 ? (r.success_rate_24h * 100).toFixed(0) + '%' : '—'}</td>
         <td class="px-3 py-2">
-          <button disabled title="Force run — coming in PR4" class="rounded px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">Force run</button>
+          <button disabled title="${escHtml(cronLabels.forceRunSoon ?? '')}" class="rounded-sm px-2 py-0.5 text-xs border border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 cursor-not-allowed">${escHtml(cronLabels.forceRun ?? '')}</button>
         </td>
       </tr>
     `).join('');

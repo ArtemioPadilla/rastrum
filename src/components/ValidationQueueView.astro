@@ -80,13 +80,14 @@ const sharePathBase = '/share/obs/';
   <p id="vq-empty"   class="hidden text-sm text-zinc-600 dark:text-zinc-300 text-center py-8 rounded-lg border border-dashed border-zinc-300 dark:border-zinc-700">{v.queue_empty}</p>
   <LoadError id="vq-error" lang={lang} class="my-8" />
 
-  <div id="vq-toast" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg" role="status" aria-live="polite"></div>
 </div>
 
 <SuggestIdModal lang={lang} />
 
 <script>
+  import { showToast as showStackedToast } from '../lib/toast';
   import { getCachedUser, getSupabase } from '../lib/supabase';
+  import { memberProfileResult } from '../lib/member-profile';
   import { logLoadFailure, showLoadError } from '../lib/load-error';
   import { memberNames } from '../lib/member-name';
   import { sourceTrustRank } from '../lib/source-trust';
@@ -170,13 +171,13 @@ const sharePathBase = '/share/obs/';
         : '';
 
       const reviewBadge = r.review_requested
-        ? `<span class="inline-block rounded bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelReviewRequested)}</span>`
+        ? `<span class="inline-block rounded-sm bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelReviewRequested)}</span>`
         : '';
       const expertiseBadge = inMyExpertise(r)
-        ? `<span class="inline-block rounded bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelExpertise)}</span>`
+        ? `<span class="inline-block rounded-sm bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-200 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(labels.labelExpertise)}</span>`
         : '';
       const sourceBadge = r.current_source
-        ? `<span class="inline-block rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(r.current_source)}</span>`
+        ? `<span class="inline-block rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 text-[10px] px-1.5 py-0.5 mr-1">${escapeText(r.current_source)}</span>`
         : '';
 
       let cta = '';
@@ -213,13 +214,9 @@ const sharePathBase = '/share/obs/';
       </li>`;
     }
 
+    // The shared toast stack (src/lib/toast.ts), so it never covers another toast.
     function showToast(msg: string) {
-      const el = document.getElementById('vq-toast');
-      if (!el) return;
-      el.textContent = msg;
-      el.className = 'fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg text-sm shadow-lg bg-emerald-700 text-white';
-      el.classList.remove('hidden');
-      setTimeout(() => el.classList.add('hidden'), 4000);
+      showStackedToast({ message: msg, variant: 'success' });
     }
 
     function visibleRows(): ValidationQueueRow[] {
@@ -309,7 +306,7 @@ const sharePathBase = '/share/obs/';
         if (!userId) document.getElementById('vq-signin')?.classList.remove('hidden');
 
         if (userId) {
-          const { data: me, error: meError } = await supabase.from('users').select('expert_taxa').eq('id', userId).maybeSingle();
+          const { data: me, error: meError } = await memberProfileResult(userId);
           // Without the expert's taxa the "my taxa" chip stays hidden (it
           // needs them) and the queue still lists.
           if (meError) logLoadFailure('validation queue expert taxa', meError);

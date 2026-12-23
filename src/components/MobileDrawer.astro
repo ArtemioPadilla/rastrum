@@ -1,5 +1,6 @@
 ---
 import { t, getLocalizedPath, getDocPath, getAlternateLocale, getAlternateUrl, routes, docPages, type Locale } from '../i18n/utils';
+import { isDocListed, isHidden } from '../lib/hidden-features';
 import RastrumLogo from './RastrumLogo.astro';
 
 interface Props {
@@ -132,7 +133,7 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
           <a href={getDocPath(lang)} class="block py-1 text-zinc-700 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400">
             {tr.docs.back_to_docs}
           </a>
-          {docPages.map(page => (
+          {docPages.filter(isDocListed).map(page => (
             <a
               href={getDocPath(lang, page)}
               class="block py-1 text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400"
@@ -155,11 +156,15 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
       <a href={profileExportPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.profile.export}</a>
       <a href={profileImportPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{(tr as unknown as { import: { title: string } }).import.title}</a>
       <a href={settingsPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.profile.settings_link} ▸</a>
-      <a href={sponsoringPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.page_title}</a>
-      <a href={sponsoredByPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.quota_nav_label}</a>
+      {!isHidden('thirdPartySponsorship') && (
+        <>
+          <a href={sponsoringPath}  class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.page_title}</a>
+          <a href={sponsoredByPath} class="block py-1.5 hover:text-emerald-700 dark:hover:text-emerald-400">{tr.sponsoring.quota_nav_label}</a>
+        </>
+      )}
       <a id="mobile-console-link"
          href={getLocalizedPath(lang, routes.console[locale] + '/')}
-         class="hidden block px-3 py-2 text-sm rounded hover:bg-zinc-100 dark:hover:bg-zinc-900">
+         class="hidden block px-3 py-2 text-sm rounded-sm hover:bg-zinc-100 dark:hover:bg-zinc-900">
         {tr.console.nav}
       </a>
       <button id="drawer-sign-out" class="block w-full text-left py-1.5 text-red-600 dark:text-red-400 hover:text-red-700">{tr.auth.sign_out}</button>
@@ -180,14 +185,14 @@ const getDocLabel = (key: string) => (tr.docs.sections as Record<string, string>
           href={altHref}
           data-target-lang={alt}
           id="drawer-lang-toggle"
-          class="text-xs px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700"
+          class="text-xs px-2 py-1 rounded-sm border border-zinc-300 dark:border-zinc-700"
         >
           {alt.toUpperCase()}
         </a>
       </div>
       <div class="flex items-center justify-between py-1.5">
         <span>{tr.nav.drawer.theme}</span>
-        <button id="drawer-theme-toggle" class="p-1.5 rounded hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label={tr.nav.drawer.toggle_theme}>
+        <button id="drawer-theme-toggle" class="p-1.5 rounded-sm hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label={tr.nav.drawer.toggle_theme}>
           <svg aria-hidden="true" class="w-5 h-5 hidden dark:block" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
           <svg aria-hidden="true" class="w-5 h-5 block dark:hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
         </button>

@@ -13,8 +13,18 @@ const { lang } = Astro.props;
 const tr = t(lang);
 ---
 
-<section class="max-w-6xl">
-  <div id="obs-not-auth" class="hidden rounded border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+<section
+  class="max-w-6xl"
+  data-obs-labels
+  data-title-hide={tr.console.obs_action_hide}
+  data-title-unhide={tr.console.obs_action_unhide}
+  data-title-obscure={tr.console.obs_action_obscure}
+  data-title-license={tr.console.obs_action_license}
+  data-label-hidden-chip={tr.console.obs_hidden_chip}
+  data-label-hidden-by-admin={tr.console.obs_hidden_by_admin}
+  data-label-visible-public={tr.console.obs_visible_public}
+>
+  <div id="obs-not-auth" class="hidden rounded-sm border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
     {tr.console.not_authorized}
   </div>
 
@@ -23,29 +33,30 @@ const tr = t(lang);
 
     <!-- Filter row -->
     <div class="flex flex-wrap gap-2 mb-3">
-      <select id="obs-filter-status" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="obs-filter-status" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.obs_status_all}</option>
         <option value="pending">{tr.console.obs_status_draft}</option>
         <option value="synced">{tr.console.obs_status_synced}</option>
       </select>
 
-      <select id="obs-filter-obscure" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="obs-filter-obscure" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.obs_obscure_any}</option>
         <option value="none">{tr.console.obs_obscure_none}</option>
         <option value="0.1deg">{tr.console.obs_obscure_01deg}</option>
         <option value="0.2deg">{tr.console.obs_obscure_02deg}</option>
+        <option value="1km">{tr.console.obs_obscure_1km}</option>
         <option value="5km">{tr.console.obs_obscure_5km}</option>
         <option value="full">{tr.console.obs_obscure_full}</option>
       </select>
 
-      <select id="obs-filter-license" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="obs-filter-license" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.obs_license_any}</option>
         <option value="CC BY 4.0">CC BY 4.0</option>
         <option value="CC BY-NC 4.0">CC BY-NC 4.0</option>
         <option value="CC0">CC0</option>
       </select>
 
-      <select id="obs-filter-hidden" class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="obs-filter-hidden" class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="">{tr.console.obs_hidden_all}</option>
         <option value="false">{tr.console.obs_hidden_visible}</option>
         <option value="true">{tr.console.obs_hidden_hidden}</option>
@@ -55,7 +66,7 @@ const tr = t(lang);
         id="obs-filter-owner"
         type="search"
         placeholder={tr.console.obs_filter_owner}
-        class="rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
+        class="rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm w-48"
       />
       <p id="obs-search-hint" class="hidden text-xs text-zinc-600 dark:text-zinc-300" role="status">{tr.console.search_min_chars}</p>
     </div>
@@ -74,7 +85,7 @@ const tr = t(lang);
       </div>
       <div id="obs-detail" class="hidden border border-zinc-200 dark:border-zinc-800 rounded-lg p-4 overflow-y-auto space-y-4">
         <div id="obs-detail-photo" class="hidden">
-          <img id="obs-detail-img" src="" alt="" loading="lazy" class="max-h-48 rounded object-cover" />
+          <img id="obs-detail-img" src="" alt="" loading="lazy" class="max-h-48 rounded-sm object-cover" />
         </div>
 
         <div>
@@ -104,16 +115,16 @@ const tr = t(lang);
 
         <!-- Action chips -->
         <div class="flex flex-wrap gap-2 pt-1">
-          <button id="obs-action-hide" class="px-3 py-1.5 rounded text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50">
+          <button id="obs-action-hide" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50">
             {tr.console.obs_chip_hide}
           </button>
-          <button id="obs-action-unhide" class="hidden px-3 py-1.5 rounded text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900/50">
+          <button id="obs-action-unhide" class="hidden px-3 py-1.5 rounded-sm text-xs font-medium bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-900/50">
             {tr.console.obs_chip_unhide}
           </button>
-          <button id="obs-action-obscure" class="px-3 py-1.5 rounded text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/50">
+          <button id="obs-action-obscure" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 hover:bg-amber-200 dark:hover:bg-amber-900/50">
             {tr.console.obs_chip_obscure}
           </button>
-          <button id="obs-action-license" class="px-3 py-1.5 rounded text-xs font-medium bg-sky-100 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 hover:bg-sky-200 dark:hover:bg-sky-900/50">
+          <button id="obs-action-license" class="px-3 py-1.5 rounded-sm text-xs font-medium bg-sky-100 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 hover:bg-sky-200 dark:hover:bg-sky-900/50">
             {tr.console.obs_chip_license}
           </button>
         </div>
@@ -140,10 +151,11 @@ const tr = t(lang);
   <div id="slideover-obs-obscure-fields" class="hidden space-y-2">
     <label class="block">
       <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.obs_obscure_level_label}</span>
-      <select id="slideover-obs-obscure-select" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="slideover-obs-obscure-select" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="none">{tr.console.obs_obscure_none}</option>
         <option value="0.1deg">{tr.console.obs_obscure_01deg}</option>
         <option value="0.2deg">{tr.console.obs_obscure_02deg}</option>
+        <option value="1km">{tr.console.obs_obscure_1km}</option>
         <option value="5km">{tr.console.obs_obscure_5km}</option>
         <option value="full">{tr.console.obs_obscure_full}</option>
       </select>
@@ -154,7 +166,7 @@ const tr = t(lang);
   <div id="slideover-obs-license-fields" class="hidden space-y-2">
     <label class="block">
       <span class="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1">{tr.console.obs_license_label}</span>
-      <select id="slideover-obs-license-select" class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
+      <select id="slideover-obs-license-select" class="w-full rounded-sm border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1.5 text-sm">
         <option value="CC BY 4.0">CC BY 4.0</option>
         <option value="CC BY-NC 4.0">CC BY-NC 4.0</option>
         <option value="CC0">CC0</option>
@@ -164,6 +176,7 @@ const tr = t(lang);
 </ConsoleSlideOver>
 
 <script>
+  import { consoleText } from '../lib/console-text';
   import { findMemberIds, memberNames, MIN_SEARCH } from '../lib/member-name';
   import { getCachedSession, getSupabase } from '../lib/supabase';
   import { logLoadFailure } from '../lib/load-error';
@@ -194,6 +207,8 @@ const tr = t(lang);
   function effectiveLicense(o: ObsRow): string {
     return o.license ?? o.users?.observer_license ?? 'CC BY 4.0';
   }
+
+  const obsLabels = document.querySelector<HTMLElement>('section[data-obs-labels]')?.dataset ?? {};
 
   function escHtml(s: string): string {
     return s.replace(/[<>&'"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;',"'":'&#39;','"':'&quot;'}[c]!));
@@ -312,15 +327,15 @@ const tr = t(lang);
       const uname = o.users?.username ? `@${o.users.username}` : (o.users?.display_name ?? '');
       const isSelected = o.id === selectedId ? 'bg-zinc-100 dark:bg-zinc-800/60' : '';
       const hiddenChip = o.hidden
-        ? `<span class="inline-block text-[9px] rounded bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">hidden</span>`
+        ? `<span class="inline-block text-[9px] rounded-sm bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300 px-1 py-0.5">${escHtml(obsLabels.labelHiddenChip ?? '')}</span>`
         : '';
       const obscureChip = o.obscure_level !== 'none'
-        ? `<span class="inline-block text-[9px] rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(o.obscure_level)}</span>`
+        ? `<span class="inline-block text-[9px] rounded-sm bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 px-1 py-0.5">${escHtml(o.obscure_level)}</span>`
         : '';
       return `<li data-obs-id="${escHtml(o.id)}" class="px-3 py-2 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/40 ${isSelected}">
         <div class="font-medium text-sm italic text-zinc-900 dark:text-zinc-100 truncate">${escHtml(taxon)}</div>
         <div class="text-xs text-zinc-600 dark:text-zinc-300 truncate">${escHtml(uname)} · ${escHtml(fmtDate(o.created_at))}</div>
-        <div class="mt-1 flex flex-wrap gap-1">${hiddenChip}${obscureChip}<span class="inline-block text-[9px] rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 px-1 py-0.5">${escHtml(effectiveLicense(o))}</span></div>
+        <div class="mt-1 flex flex-wrap gap-1">${hiddenChip}${obscureChip}<span class="inline-block text-[9px] rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 px-1 py-0.5">${escHtml(effectiveLicense(o))}</span></div>
       </li>`;
     }).join('');
   }
@@ -356,7 +371,7 @@ const tr = t(lang);
     licenseEl.textContent = effectiveLicense(o);
 
     if (o.hidden) {
-      hiddenEl.textContent = 'Hidden by admin';
+      hiddenEl.textContent = obsLabels.labelHiddenByAdmin ?? '';
       hiddenEl.className = 'font-medium text-red-600 dark:text-red-400';
       hideBtn.classList.add('hidden');
       unhideBtn.classList.remove('hidden');
@@ -367,7 +382,7 @@ const tr = t(lang);
         hiddenReasonRow.classList.add('hidden');
       }
     } else {
-      hiddenEl.textContent = 'Visible to public';
+      hiddenEl.textContent = obsLabels.labelVisiblePublic ?? '';
       hiddenEl.className = 'font-medium text-emerald-700 dark:text-emerald-400';
       hideBtn.classList.remove('hidden');
       unhideBtn.classList.add('hidden');
@@ -391,7 +406,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Hide observation',
+          title: obsLabels.titleHide ?? '',
           action: 'observation.hide',
           payload: { observation_id: selectedId },
         },
@@ -406,7 +421,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Unhide observation',
+          title: obsLabels.titleUnhide ?? '',
           action: 'observation.unhide',
           payload: { observation_id: selectedId },
         },
@@ -424,7 +439,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Change privacy level',
+          title: obsLabels.titleObscure ?? '',
           action: 'observation.obscure',
           payload: { observation_id: selectedId, obscure_level: current },
         },
@@ -443,7 +458,7 @@ const tr = t(lang);
       document.dispatchEvent(new CustomEvent('console:slideover-open', {
         detail: {
           id: 'console-slideover-obs',
-          title: 'Override license',
+          title: obsLabels.titleLicense ?? '',
           action: 'observation.license_override',
           payload: { observation_id: selectedId, license: current },
         },
@@ -460,7 +475,7 @@ const tr = t(lang);
 
     const session = await getCachedSession();
     if (!session?.access_token) {
-      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: 'Session expired.' } }));
+      document.dispatchEvent(new CustomEvent('console:slideover-done', { detail: { id, ok: false, error: consoleText('sessionExpired') } }));
       return;
     }
 
@@ -471,7 +486,7 @@ const tr = t(lang);
         await adminClient.observation.unhide({ observation_id: payload.observation_id }, reason, session.access_token);
       } else if (action === 'observation.obscure') {
         const sel = document.getElementById('slideover-obs-obscure-select') as HTMLSelectElement | null;
-        const level = (sel?.value ?? payload.obscure_level) as 'none' | '0.1deg' | '0.2deg' | '5km' | 'full';
+        const level = (sel?.value ?? payload.obscure_level) as 'none' | '1km' | '0.1deg' | '0.2deg' | '5km' | 'full';
         await adminClient.observation.obscure({ observation_id: payload.observation_id, obscure_level: level }, reason, session.access_token);
       } else if (action === 'observation.license_override') {
         const sel = document.getElementById('slideover-obs-license-select') as HTMLSelectElement | null;

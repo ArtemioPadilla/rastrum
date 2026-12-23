@@ -37,12 +37,13 @@ const privacyHref = getLocalizedPath(lang, routes.privacy[lang] + '/');
   aria-live="polite"
   aria-label={lang === 'es' ? 'Banner de consentimiento de analíticas' : 'Analytics consent banner'}
   data-collapsed="false"
-  class="rastrum-consent fixed z-[9000] hidden"
+  data-toast-floor
+  class="rastrum-consent fixed z-9000 hidden"
 >
   <div
     class="rastrum-consent-sheet mx-auto max-w-3xl px-4 py-2 sm:py-3 rounded-t-xl shadow-xl border border-b-0 border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 flex flex-row items-center gap-3"
   >
-    <p class="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 flex-1 leading-tight">
+    <p class="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 flex-1 leading-tight sm:leading-5">
       {tr.banner_text}
       <a href={privacyHref} class="underline text-emerald-700 dark:text-emerald-400">{tr.banner_more}</a>
     </p>

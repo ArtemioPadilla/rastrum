@@ -7,6 +7,7 @@ const { lang } = Astro.props;
 const isEs = lang === 'es';
 const nom059 = (t(lang).nom059_lists as Record<string, { long: string }>)[nom059ListInForce().id];
 const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
+const deleteHref = getLocalizedPath(lang, routes.profileSettingsData[lang] + '/') + '#delete-account';
 ---
 
 <article class="prose prose-zinc dark:prose-invert max-w-3xl">
@@ -186,11 +187,6 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
         <td>{isEs ? 'Tu IP y el modelo' : 'Your IP and the model'}</td>
       </tr>
       <tr>
-        <td>goQR.me (api.qrserver.com)</td>
-        <td>{isEs ? 'Al generar el código QR de un punto de observación (PIT)' : 'When making the QR code of an observation point (PIT)'}</td>
-        <td>{isEs ? 'Tu IP y el enlace del punto' : 'Your IP and the point\'s link'}</td>
-      </tr>
-      <tr>
         <td>Google, GitHub</td>
         <td>{isEs ? 'Solo si eliges iniciar sesión con ellos' : 'Only if you choose to sign in with them'}</td>
         <td>{isEs ? 'Que inicias sesión en Rastrum' : 'That you are signing in to Rastrum'}</td>
@@ -215,6 +211,9 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
   </div>
   <p>{isEs ? 'Las fotos y videos que publicas se guardan sin la ubicación que la cámara escribe dentro del archivo.' : 'Photos and videos you publish are stored without the location the camera writes inside the file.'}</p>
 
+  <h2>{isEs ? 'Dónde ven los demás tus observaciones' : 'Where others see your observations'}</h2>
+  <p>{isEs ? 'Por defecto, los demás ven cada observación tuya en un punto aproximado, a menos de 1 km de donde estabas; tú siempre ves el exacto. Puedes elegir "Exacta" en cada observación, o cambiar el valor por defecto en tu perfil, y las especies en riesgo se aproximan más elijas lo que elijas.' : 'By default, others see each of your observations at an approximate point, within about 1 km of where you were; you always see the exact one. You can choose "Exact" on each observation, or change the default in your profile, and species at risk are coarsened more whatever you choose.'}</p>
+
   <h2>{isEs ? 'Especies sensibles y oscurecimiento de coordenadas' : 'Sensitive species and coordinate obscuration'}</h2>
   <p>
     {isEs
@@ -229,7 +228,7 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
     <li>{isEs ? 'La base de datos calcula el punto público cada vez que cambia la observación o su especie, así que una consulta pública nunca recibe el exacto. Los niveles automáticos solo suben: nunca se relajan solos.' : 'The database computes the public point whenever the observation or its species changes, so a public query never receives the exact one. Automatic levels only go up: they are never relaxed on their own.'}</li>
     <li>{isEs ? 'El nivel depende de la especie identificada: se aplica a especies que Rastrum ya tiene en su catálogo (con su familia, para cactus y orquídeas). Una especie de la lista oficial entra al catálogo en cuanto alguien la identifica; mientras una observación no tenga especie, su punto no se aproxima automáticamente.' : 'The level follows the identified species: it applies to species already in Rastrum\'s catalogue (with their family, for cacti and orchids). A species on the official list enters the catalogue as soon as someone identifies it; while an observation has no species, its point is not coarsened automatically.'}</li>
   </ul>
-  <p>{isEs ? 'También puedes aproximar cualquier observación tuya, sensible o no: en la página de la observación, en "Gestiona tu observación", pestaña Detalles, elige un nivel en "Privacidad de ubicación" (~5 km, ~10 km, ~20 km u ocultarla). La opción está en ese panel de edición, no en el formulario de observación. Tu elección se conserva, y para una especie sensible se aplica la más estricta entre la tuya y la de la especie.' : 'You can also coarsen any observation of your own, sensitive or not: on the observation\'s page, under "Manage your observation", Details tab, pick a level in "Location privacy" (~5 km, ~10 km, ~20 km or hidden). The option is in that edit panel, not in the observation form. Your choice is kept, and for a sensitive species the stricter of yours and the species\' level applies.'}</p>
+  <p>{isEs ? 'También puedes aproximar cualquier observación tuya, sensible o no: en la página de la observación, en "Gestiona tu observación", pestaña Detalles, elige un nivel en "Privacidad de ubicación" (exacta, ~1 km, ~5 km, ~10 km, ~20 km u ocultarla). Al crear la observación eliges entre aproximada y exacta. Tu elección se conserva, y para una especie sensible se aplica la más estricta entre la tuya y la de la especie.' : 'You can also coarsen any observation of your own, sensitive or not: on the observation\'s page, under "Manage your observation", Details tab, pick a level in "Location privacy" (exact, ~1 km, ~5 km, ~10 km, ~20 km or hidden). When you create the observation you choose between approximate and exact. Your choice is kept, and for a sensitive species the stricter of yours and the species\' level applies.'}</p>
 
   <h2>{isEs ? 'Datos indígenas y CARE / FPIC' : 'Indigenous data and CARE / FPIC'}</h2>
   <p>{isEs ? 'Para observaciones realizadas en territorio indígena o que documentan especies culturalmente significativas, Rastrum se compromete a:' : 'For observations made on Indigenous territory, or that document culturally-significant species, Rastrum is committed to:'}</p>
@@ -242,13 +241,26 @@ const exportHref = getLocalizedPath(lang, routes.profileExport[lang] + '/');
 
   <h2 id="delete">{isEs ? 'Eliminar tus datos' : 'Deleting your data'}</h2>
   <p>{isEs ? 'Puedes eliminar tú mismo cualquier observación o foto tuya: abre la observación y ve a "Gestiona tu observación".' : 'You can delete any observation or photo of yours: open the observation and go to "Manage your observation".'}</p>
-  <p>{isEs ? 'Todavía no hay un botón para eliminar la cuenta completa; se hace a mano, a petición tuya:' : 'There is no button to delete a whole account yet; it is done by hand, when you ask:'}</p>
+  <p>{isEs ? 'Para eliminar tu cuenta completa, ve a ' : 'To delete your whole account, go to '}<a href={deleteHref}>{isEs ? 'Ajustes → Datos → Eliminar mi cuenta' : 'Settings → Data → Delete my account'}</a>{isEs ? '. Eliges si tus observaciones se eliminan o se quedan sin tu nombre, y escribes tu nombre de usuario para confirmar. No se puede deshacer.' : '. You choose whether your observations are deleted or kept without your name, and type your username to confirm. It cannot be undone.'}</p>
+  <p>{isEs ? 'Lo que se queda: las observaciones que decidas conservar, como “exmiembro”; y los registros de moderación y administración (por ejemplo, un reporte o una decisión sobre una observación), sin tu nombre.' : 'What stays: the observations you choose to keep, under “former member”; and moderation and admin records (a report, or a decision about an observation, for example), without your name.'}</p>
+  <p>{isEs ? 'Si ya no puedes iniciar sesión, se hace a mano, a petición tuya:' : 'If you can no longer sign in, it is done by hand, when you ask:'}</p>
   <ol>
-    <li>{isEs ? 'Si quieres conservar tus datos, descárgalos primero en ' : 'If you want to keep your data, download it first at '}<a href={exportHref}>{isEs ? 'Exportar' : 'Export'}</a>{isEs ? ' (Darwin Core, en CSV o ZIP). Las fotos no van incluidas.' : ' (Darwin Core, as CSV or ZIP). Photos are not included.'}</li>
+    <li>{isEs ? 'Si quieres conservar tus datos y aún tienes acceso, descárgalos primero en ' : 'If you want to keep your data and still have access, download it first at '}<a href={exportHref}>{isEs ? 'Exportar' : 'Export'}</a>{isEs ? ' (Darwin Core, en CSV o ZIP). Las fotos no van incluidas.' : ' (Darwin Core, as CSV or ZIP). Photos are not included.'}</li>
     <li><a href="https://github.com/ArtemioPadilla/rastrum/issues" target="_blank" rel="noopener">{isEs ? 'Abre un issue en GitHub' : 'Open an issue on GitHub'}</a>{isEs ? ' con tu nombre de usuario de Rastrum y nada más: los issues son públicos, así que no escribas tu correo ni otros datos personales.' : ' with your Rastrum username and nothing else: issues are public, so do not write your email or other personal details.'}</li>
     <li>{isEs ? 'Di si quieres que tus observaciones se eliminen o que se queden sin tu nombre. Antes de borrar comprobamos que la cuenta es tuya.' : 'Say whether you want your observations deleted or kept without your name. Before deleting we check that the account is yours.'}</li>
   </ol>
   <p>{isEs ? 'Lo que otras personas ya descargaron bajo la licencia que elegiste no podemos retirarlo.' : 'We cannot take back what other people already downloaded under the licence you chose.'}</p>
+
+  <h2 id="retention">{isEs ? 'Cuánto tiempo guardamos los registros' : 'How long records are kept'}</h2>
+  <p>{isEs ? 'Tus observaciones, fotos, identificaciones y comentarios se guardan hasta que tú los elimines. Estos registros se eliminan solos, cada noche, al cumplir su plazo:' : 'Your observations, photos, identifications and comments are kept until you delete them. These records are deleted automatically, every night, once they reach their limit:'}</p>
+  <ul>
+    <li>{isEs ? 'Registros técnicos (errores ya revisados, límites de uso, entregas y limpiezas, conteos diarios de servicios externos, sorpresas mostradas): de 30 a 90 días.' : 'Technical records (errors already reviewed, usage limits, deliveries and clean-ups, daily counts of outside services, surprises shown): 30 to 90 days.'}</li>
+    <li>{isEs ? 'Actividad en los feeds: 1 año.' : 'Activity in the feeds: 1 year.'}</li>
+    <li>{isEs ? 'Uso de IA: 13 meses; los totales por mes se conservan.' : 'AI usage: 13 months; the monthly totals are kept.'}</li>
+    <li>{isEs ? 'Registros de administración: 2 años.' : 'Admin records: 2 years.'}</li>
+  </ul>
+  <p>{isEs ? 'Se guardan más tiempo los errores que nadie ha revisado todavía y los pocos registros de administración que siguen haciendo falta (una decisión aprobada por dos personas, un estado NOM-059 puesto a mano).' : 'Kept longer: errors nobody has reviewed yet, and the few admin records still needed (a decision approved by two people, a NOM-059 status set by hand).'}</p>
+  <p>{isEs ? 'Las notificaciones se eliminan 90 días después de que las leas. Lo demás (tu perfil y ajustes, tus puntos e insignias, las exportaciones que hiciste y los totales mensuales de uso de IA) se guarda mientras exista tu cuenta.' : 'Notifications are deleted 90 days after you read them. Everything else (your profile and settings, your points and badges, the exports you made and the monthly AI usage totals) is kept while your account exists.'}</p>
 
   <h2>{isEs ? 'Cookies y almacenamiento local' : 'Cookies and local storage'}</h2>
   <p>{isEs ? 'Rastrum usa ' : 'Rastrum uses '}<code>localStorage</code>{isEs ? ' (no cookies) para:' : ' (not cookies) for:'}</p>

@@ -144,7 +144,7 @@ describe('cron jobs that ran but left no result', () => {
     const wf = readFileSync(join(ROOT, '.github/workflows/db-validate.yml'), 'utf8');
     const job = wf.slice(wf.indexOf('\n  contracts:'));
     expect(job).toContain('tests/sql/heartbeat-stale-artefacts-fixture.sql');
-    expect(job).toContain('want="admin-health-digest-weekly enrich-environment-nightly gc_orphan_media plantnet-quota-daily refresh-taxon-rarity-nightly"');
+    expect(job).toContain('want="admin-health-digest-weekly enrich-environment-nightly gc_orphan_media plantnet-quota-daily refresh-taxon-rarity-nightly retention-sweep-nightly"');
   });
 });
 

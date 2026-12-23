@@ -90,9 +90,9 @@ export function hashSeed(input: string): number {
 }
 
 /**
- * Date key used for the daily cap. ISO yyyy-mm-dd in the user's local
- * timezone — surprises are a "field-trip moment" not a server-clock
- * thing, so local-day matches user expectations.
+ * The device's date (yyyy-mm-dd), the fallback day key for the daily cap.
+ * The trigger passes the member's own day (my_local_day(), as the server's
+ * cap counts it) whenever it can read it, so the two never disagree.
  */
 export function todayKey(now: Date = new Date()): string {
   const y = now.getFullYear();
@@ -107,20 +107,20 @@ export interface DailyState {
   kinds: SurpriseKind[];
 }
 
-export function readDailyState(now: Date = new Date()): DailyState {
+export function readDailyState(day: string = todayKey()): DailyState {
   if (typeof localStorage === 'undefined') {
-    return { date: todayKey(now), count: 0, kinds: [] };
+    return { date: day, count: 0, kinds: [] };
   }
   try {
     const raw = localStorage.getItem(TODAY_KEY);
-    if (!raw) return { date: todayKey(now), count: 0, kinds: [] };
+    if (!raw) return { date: day, count: 0, kinds: [] };
     const parsed = JSON.parse(raw) as DailyState;
-    if (parsed.date !== todayKey(now)) {
-      return { date: todayKey(now), count: 0, kinds: [] };
+    if (parsed.date !== day) {
+      return { date: day, count: 0, kinds: [] };
     }
     return parsed;
   } catch {
-    return { date: todayKey(now), count: 0, kinds: [] };
+    return { date: day, count: 0, kinds: [] };
   }
 }
 
@@ -130,12 +130,12 @@ export function writeDailyState(state: DailyState): void {
   catch { /* full storage — fine */ }
 }
 
-export function dailyCapReached(now: Date = new Date()): boolean {
-  return readDailyState(now).count >= MAX_SURPRISES_PER_DAY;
+export function dailyCapReached(day: string = todayKey()): boolean {
+  return readDailyState(day).count >= MAX_SURPRISES_PER_DAY;
 }
 
-export function recordShown(kind: SurpriseKind, now: Date = new Date()): void {
-  const state = readDailyState(now);
+export function recordShown(kind: SurpriseKind, day: string = todayKey()): void {
+  const state = readDailyState(day);
   state.count += 1;
   state.kinds.push(kind);
   writeDailyState(state);
@@ -211,10 +211,10 @@ export function pickSurprise(
   // 2) comunidad_activa_hoy — deterministic, needs 2+ observers
   const n = inputs.activeObserversToday ?? 0;
   if (n >= 2 && inputs.regionLabel) {
-    const title = lang === 'es' ? 'Comunidad activa hoy' : 'Community active today';
+    const title = lang === 'es' ? 'Comunidad activa en las últimas 24 horas' : 'Community active in the last 24 hours';
     const body = lang === 'es'
-      ? `Fuiste 1 de ${n} observadores activos hoy en ${inputs.regionLabel}.`
-      : `You were 1 of ${n} active observers today in ${inputs.regionLabel}.`;
+      ? `Fuiste 1 de ${n} observadores activos en ${inputs.regionLabel} en las últimas 24 horas.`
+      : `You were 1 of ${n} active observers in ${inputs.regionLabel} in the last 24 hours.`;
     return {
       kind: 'comunidad_activa_hoy',
       payload: { count: n, region: inputs.regionLabel },

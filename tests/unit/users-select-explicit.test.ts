@@ -164,7 +164,7 @@ describe('public.users reads', () => {
     const m = block.match(/GRANT SELECT \(([^)]*)\) ON public\.users TO authenticated;/);
     expect(m, 'end-of-file grant to authenticated').toBeTruthy();
     expect(m![1].split(',').map((c) => c.trim()).filter(Boolean)).toEqual([...pub, 'centroid_geog', 'observer_license']);
-    expect(anonGrant()).toEqual(pub);
+    expect(anonGrant()).toEqual(pub.filter((c) => c !== 'display_name'));
   });
 
   it('the early narrowing block grants the same lists and runs right after the blanket grants', () => {

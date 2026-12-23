@@ -225,6 +225,7 @@ export function makeClaudeRunner(locale: Locale): IdentifierRunner {
   return async (file, signal) => {
     const { key } = await resolveAnthropicKey();
     if (!key) throw new Error('No Anthropic key');
+    // A LocationNotClearedError is not sent; identifyFailedMessage says why.
     const dataUrl = await fileToDataUrl(await withoutLocation(file));
     const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
     if (!m) throw new Error('decode failed');

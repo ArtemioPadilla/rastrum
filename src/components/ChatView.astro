@@ -89,7 +89,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         {tr.chat.consent_open_settings}
       </a>
     </div>
-    <p id="chat-dl-progress" class="hidden mt-3 text-xs text-zinc-700 dark:text-zinc-300 font-mono"></p>
+    <p id="chat-dl-progress" class="hidden mt-3 text-xs text-zinc-700 dark:text-zinc-300 font-mono" data-failure-text={JSON.stringify({ cancelled: tr.common.download_cancelled, no_webgpu: tr.common.download_no_webgpu, no_storage: tr.common.download_no_storage, unavailable: tr.common.download_unavailable, other: tr.common.action_error })}></p>
   </div>
 
   <!-- Scrollable message list -->
@@ -105,16 +105,11 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     CHAT_SYSTEM_PROMPT,
     type Locale as ChatLocale,
   } from '../lib/local-ai-helpers';
-  import {
-    buildCascadeInterpretationPrompt,
-    buildVisionFallbackPrompt,
-    buildPendingObservation,
-    buildChatSuggestions,
-    pluginIdToObservationSource,
-    PENDING_OBSERVATION_KEY,
-    type CascadeCandidate,
-    type ChatSuggestion,
-  } from '../lib/chat-attachment-helpers';
+  import type { CascadeCandidate, ChatSuggestion } from '../lib/chat-attachment-helpers';
+  // Loaded beside the page script rather than in it (the page has a size
+  // budget). The suggestion chips appear once it is here.
+  const attachmentHelpers = () => import('../lib/chat-attachment-helpers');
+  let helpersMod: Awaited<ReturnType<typeof attachmentHelpers>> | null = null;
   import { withoutLocation } from '../lib/media-location';
   import {
     appendTurn,
@@ -211,6 +206,8 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   const downloadBtn     = document.getElementById('chat-download-btn') as HTMLButtonElement | null;
   const downloadLabel   = downloadBtn?.querySelector('[data-cdl]') as HTMLElement | null;
   const dlProgress      = document.getElementById('chat-dl-progress');
+  // Loaded only when a download fails: it is not needed to open the chat.
+  const dlFailed = (err: unknown) => import('../lib/download-failure').then((m) => m.showDownloadFailure(dlProgress, 'chat model download', err));
   const historyEl       = document.getElementById('chat-history');
   const emptyState      = document.getElementById('chat-empty');
   const formEl          = document.getElementById('chat-form') as HTMLFormElement | null;
@@ -303,7 +300,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     return `
       <div class="${align} max-w-[85%] sm:max-w-[75%]" data-bubble="${idx}">
         <p class="text-[10px] uppercase tracking-wider text-zinc-600 dark:text-zinc-400 mb-0.5 ${isUser ? 'text-right' : ''}">${escapeHtml(role)}</p>
-        <div data-bubble-body class="${bg} rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words">
+        <div data-bubble-body class="${bg} rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap wrap-break-word">
           ${attachmentHtml}
           <span data-bubble-text>${bodyContent}</span>
         </div>
@@ -351,11 +348,12 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     const commonName = best
       ? (isEs ? best.common_name_es ?? best.common_name_en ?? null : best.common_name_en ?? best.common_name_es ?? null)
       : null;
-    const suggestions = buildChatSuggestions({
+    const suggestions = helpersMod?.buildChatSuggestions({
       locale: docLocale,
       scientificName: best?.scientific_name ?? null,
       commonName,
-    });
+    }) ?? [];
+    if (suggestions.length === 0) return '';
     const label = i18nGet('suggestions-label');
     const chips = suggestions.map((s, sIdx) => `
       <button
@@ -378,11 +376,11 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     const commonName = best
       ? (isEs ? best.common_name_es ?? best.common_name_en ?? null : best.common_name_en ?? best.common_name_es ?? null)
       : null;
-    return buildChatSuggestions({
+    return helpersMod?.buildChatSuggestions({
       locale: docLocale,
       scientificName: best?.scientific_name ?? null,
       commonName,
-    });
+    }) ?? [];
   }
 
   function renderAttachmentPreview(att: ChatAttachment): string {
@@ -416,23 +414,20 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 
   function wireBubbleActions() {
     historyEl?.querySelectorAll<HTMLButtonElement>('button[data-save-obs]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
         const idx = Number(btn.dataset.saveObs);
         const turn = conversation[idx];
         if (!turn?.cascadeResult) return;
         const best = turn.cascadeResult.best;
-        const payload = buildPendingObservation({
-          blob_url: turn.cascadeResult.attachmentBlobUrl,
-          mime_type: turn.cascadeResult.attachmentMime,
-          scientific_name: best?.scientific_name ?? '',
-          confidence: best?.confidence ?? 0,
-          source: best ? pluginIdToObservationSource(best.source) : 'human',
-          common_name: best ? (isEs ? best.common_name_es ?? best.common_name_en ?? null : best.common_name_en ?? best.common_name_es ?? null) : null,
-          kind: turn.cascadeResult.attachmentKind,
-        });
-        try { sessionStorage.setItem(PENDING_OBSERVATION_KEY, payload); } catch { /* private mode */ }
         const observePath = i18nGet('observe-path') || (isEs ? '/es/observar/' : '/en/observe/');
-        window.location.href = observePath;
+        window.location.href = await (await attachmentHelpers()).handOffToObserve({
+          blobUrl: turn.cascadeResult.attachmentBlobUrl,
+          mime: turn.cascadeResult.attachmentMime,
+          kind: turn.cascadeResult.attachmentKind,
+          scientificName: best?.scientific_name,
+          commonName: best ? (isEs ? best.common_name_es ?? best.common_name_en : best.common_name_en ?? best.common_name_es) : null,
+          observePath,
+        });
       });
     });
 
@@ -722,6 +717,10 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     }
   }
   refreshState();
+  void attachmentHelpers().then((m) => {
+    helpersMod = m;
+    if (conversation.length) paintConversation();
+  }, () => { /* best effort: the chips stay hidden */ });
 
   /**
    * Load the Phi-vision engine silently when its weights are already cached.
@@ -831,7 +830,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = errorMessage(err);
+      await dlFailed(err);
     } finally {
       downloadBtn.disabled = false;
       downloadLabel.textContent = DL_DEFAULT;
@@ -857,7 +856,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = errorMessage(err);
+      await dlFailed(err);
     } finally {
       gemmaDownloadBtn.disabled = false;
     }
@@ -987,9 +986,18 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     };
   }
 
-  /** Convert a Blob to a data URL — needed for Phi-3.5-vision and Claude vision payloads. */
-  async function blobToDataUrl(blob: Blob): Promise<string> {
-    const file = await withoutLocation(blob);
+  /**
+   * Convert a Blob to a data URL — needed for Phi-3.5-vision and Claude vision
+   * payloads. Null for a photo whose location cannot be removed: it is not sent.
+   */
+  async function blobToDataUrl(blob: Blob): Promise<string | null> {
+    let file: Blob;
+    try {
+      file = await withoutLocation(blob);
+    } catch (err) {
+      if ((err as Error)?.name === 'LocationNotClearedError') return null;
+      throw err;
+    }
     return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result as string);
@@ -1031,11 +1039,12 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
     }
     onUpdate(i18nGet('looking-more-carefully'));
     const rawDataUrl = await blobToDataUrl(att.blob);
+    if (!rawDataUrl) return null;
     // Phi-3.5-vision MLC needs a 336×336 single-crop input. See
     // src/lib/local-ai.ts → prepareImageForPhi.
     const dataUrl = await lib.prepareImageForPhi(rawDataUrl, 336);
     const engine = await lib.loadVisionEngine(() => {});
-    const prompt = buildVisionFallbackPrompt({ userText, locale: docLocale });
+    const prompt = (await attachmentHelpers()).buildVisionFallbackPrompt({ userText, locale: docLocale });
     const reply = await engine.chat.completions.create({
       messages: [{
         role: 'user',
@@ -1058,10 +1067,11 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       const { key } = await resolveAnthropicKey();
       if (!key) return null;
       const dataUrl = await blobToDataUrl(att.blob);
+      if (!dataUrl) return null;
       const m = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
       if (!m) return null;
       const [, mediaType, base64] = m;
-      const prompt = buildVisionFallbackPrompt({ userText, locale: docLocale });
+      const prompt = (await attachmentHelpers()).buildVisionFallbackPrompt({ userText, locale: docLocale });
       const ac = new AbortController();
       const t = setTimeout(() => ac.abort(), 25_000);
       const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -1378,7 +1388,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   ): Promise<void> {
     const lib = await import('../lib/local-ai');
     const engine = await lib.loadTextEngine(() => {});
-    const prompt = buildCascadeInterpretationPrompt({
+    const prompt = (await attachmentHelpers()).buildCascadeInterpretationPrompt({
       kind: att.kind, userText, locale: docLocale, best, alternates,
     });
     let assembled = '';
@@ -1609,7 +1619,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 
     /** This chat page with ?attach=<kind>:<id>, to come back to after sign-in. */
     function returnPathFor(target: { kind: string; id: string }): string {
-      // Same shape as AskRastrumButton's links: kind:id, each part encoded.
+      // kind:id, each part encoded.
       return `${location.pathname}?attach=${encodeURIComponent(target.kind)}:${encodeURIComponent(target.id)}`;
     }
 
@@ -1689,6 +1699,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 </script>
 
 <style>
+  @reference "../styles/tailwind.css";
   .chat-chip {
     @apply min-h-11 inline-flex items-center justify-center rounded-full border px-2.5 py-1 leading-none;
   }

@@ -6,11 +6,13 @@
  * "Try again"; it is never shown as "place not found" or "no species".
  */
 import LoadError from './LoadError.astro';
+import { t } from '../i18n/utils';
 // MapLibre's own stylesheet, version-matched and self-hosted (was unpkg @4).
 import maplibreCssUrl from 'maplibre-gl/dist/maplibre-gl.css?url';
 
 interface Props { lang: 'en' | 'es' }
 const { lang } = Astro.props;
+const credit = t(lang).explore_pages.places.credit;
 
 const s = lang === 'es'
   ? {
@@ -30,13 +32,13 @@ const s = lang === 'es'
   <div class="flex flex-col sm:flex-row gap-3 mb-8">
     <div class="relative flex-1">
       <input id="slug-a" type="text" autocomplete="off" placeholder={s.searchA} aria-label={s.searchA}
-        class="w-full rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-zinc-900 pl-7 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        class="w-full rounded-lg border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-zinc-900 pl-7 pr-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-emerald-500" />
       <span class="absolute left-2.5 top-2 text-emerald-700 dark:text-emerald-400 font-bold text-xs pointer-events-none">A</span>
       <ul id="ac-a" class="hidden absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg overflow-hidden max-h-48 overflow-y-auto" role="listbox"></ul>
     </div>
     <div class="relative flex-1">
       <input id="slug-b" type="text" autocomplete="off" placeholder={s.searchB} aria-label={s.searchB}
-        class="w-full rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 pl-7 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        class="w-full rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 pl-7 pr-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
       <span class="absolute left-2.5 top-2 text-amber-700 dark:text-amber-400 font-bold text-xs pointer-events-none">B</span>
       <ul id="ac-b" class="hidden absolute z-50 top-full left-0 right-0 mt-1 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-lg overflow-hidden max-h-48 overflow-y-auto" role="listbox"></ul>
     </div>
@@ -52,7 +54,8 @@ const s = lang === 'es'
   <LoadError id="compare-load-error" lang={lang} class="my-4" />
 
   <div id="compare-results" class="hidden">
-    <div id="compare-map" class="rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800 mb-6" style="height:300px"></div>
+    <div id="compare-map" class="rounded-lg overflow-hidden border border-zinc-200 dark:border-zinc-800" style="height:300px"></div>
+    <p class="mt-2 mb-6 text-xs text-zinc-600 dark:text-zinc-300">{credit.lead} <a href="https://sig.conanp.gob.mx/shape" target="_blank" rel="noopener" class="underline">{credit.source}</a></p>
 
     <div class="grid grid-cols-2 gap-4 mb-6">
       <div class="rounded-xl border border-emerald-200 dark:border-emerald-800 p-4">
@@ -94,15 +97,18 @@ const s = lang === 'es'
 <script>
   import { getSupabase } from '../lib/supabase';
   import { escapeHtml } from '../lib/escape';
+  import { geometryBounds } from '../lib/geo';
+  import { placeLabel, placePattern } from '../lib/place-label';
   import { hideLoadError, logLoadFailure, showLoadError } from '../lib/load-error';
 
   type Place = {
-    id: string; name: string; obs_count: number | null; species_count: number | null; observer_count: number | null;
+    id: string; slug: string; name: string; obs_count: number | null; species_count: number | null; observer_count: number | null;
     geometry_geojson: object | null; centroid_geojson: { coordinates: [number, number] } | null;
   };
   type TopSpecies = { scientific_name: string; obs_count: number };
 
   const root = document.getElementById('place-compare')!;
+  const isEs = document.documentElement.lang === 'es';
 
   function wireAC(inputId: string, acId: string, onSelect: (slug: string) => void) {
     const input = document.getElementById(inputId) as HTMLInputElement;
@@ -118,14 +124,14 @@ const s = lang === 'es'
       timer = setTimeout(async () => {
         const { data, error } = await getSupabase()
           .from('places').select('slug, name, place_type, obs_count')
-          .ilike('name', `${val}%`).order('obs_count', { ascending: false }).limit(5);
+          .filter('name', 'imatch', placePattern(val)).order('obs_count', { ascending: false }).limit(5);
         // Suggestions only: without them the typed text is used as the slug.
         if (error) { logLoadFailure('place suggestions', error); ac.classList.add('hidden'); return; }
         if (!data?.length) { ac.classList.add('hidden'); return; }
         ac.innerHTML = data.map((p) =>
-          `<li data-slug="${escapeHtml(p.slug)}" data-name="${escapeHtml(p.name)}"
+          `<li data-slug="${escapeHtml(p.slug)}" data-name="${escapeHtml(placeLabel(p, isEs))}"
             class="px-3 py-2 text-sm cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800 border-b border-zinc-100 dark:border-zinc-800 last:border-0 flex justify-between">
-            <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(p.name)}</span>
+            <span class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(placeLabel(p, isEs))}</span>
             <span class="text-xs text-zinc-600 dark:text-zinc-300">${Number(p.obs_count ?? 0)} ${escapeHtml(root.dataset.labelObs ?? 'obs')}</span>
           </li>`,
         ).join('');
@@ -249,8 +255,8 @@ const s = lang === 'es'
     }
 
     const count = (n: number | null) => (n ?? 0).toLocaleString();
-    document.getElementById('name-a')!.textContent = placeA.name;
-    document.getElementById('name-b')!.textContent = placeB.name;
+    document.getElementById('name-a')!.textContent = placeLabel(placeA, isEs);
+    document.getElementById('name-b')!.textContent = placeLabel(placeB, isEs);
     document.getElementById('obs-a')!.textContent = count(placeA.obs_count);
     document.getElementById('obs-b')!.textContent = count(placeB.obs_count);
     document.getElementById('spp-a')!.textContent = count(placeA.species_count);
@@ -280,6 +286,8 @@ const s = lang === 'es'
         map.addLayer({ id: `fill-${id}`, type: 'fill', source: `place-${id}`, paint: { 'fill-color': fill, 'fill-opacity': 0.2 } });
         map.addLayer({ id: `outline-${id}`, type: 'line', source: `place-${id}`, paint: { 'line-color': line, 'line-width': 2 } });
       }
+      const bounds = geometryBounds({ coordinates: layers.map(([p]) => (p.geometry_geojson as { coordinates?: unknown } | null)?.coordinates) });
+      if (bounds) map.fitBounds(bounds, { padding: 40, maxZoom: 13, animate: false });
     });
   }
 </script>
