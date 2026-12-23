@@ -40,6 +40,21 @@ their observations; everything else of theirs is removed.
 7. The page signs out and clears the offline outbox and `rastrum.*` storage.
 
 The last admin is refused (`last_admin`) until someone else holds the role.
+Admins leaving at the same time take turns on an advisory lock, so the second
+sees the first gone and is refused.
+
+**Whose objects.** A key goes to the queue only from the person's own folders,
+`avatars/<their id>/` and `observations/<their id or one of their
+observations>/`, and never when a media row of anyone else's observation
+points into that folder or uses that key. A deleted account's kept photos stay
+under `observations/<its old id>/`, an id no user has any more; an observation
+id can be made to equal it, so `media_folder_used_by_others(folder, user)`
+decides. get-upload-url, delete-observation and gc-orphan-media ask it too
+before treating such a folder as the caller's.
+
+When the auth account goes, the drain also removes the rate-limit bucket a
+retry may have written and clears `function_errors.actor_id` for it (neither
+has a foreign key).
 
 ## What happens to what
 

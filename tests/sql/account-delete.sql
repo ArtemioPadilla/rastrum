@@ -612,3 +612,79 @@ BEGIN
     RAISE EXCEPTION 'FAIL [count-1]: former member counted among users';
   END IF;
 END $$;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- A deleted account's kept photos stay under observations/<its old id>/.
+-- Someone who gives their own observation that id (ids are client-chosen)
+-- and points a media row at a kept photo must not get it deleted with their
+-- account, in either mode.
+-- ────────────────────────────────────────────────────────────────────────────
+CREATE OR REPLACE FUNCTION pg_temp.kept_photo_case(p_mode text) RETURNS void
+LANGUAGE plpgsql AS $kp$
+DECLARE
+  a    CONSTANT uuid := 'ad000000-0000-4000-8000-00000000000a';
+  fm   CONSTANT uuid := public.former_member_id();
+  old  CONSTANT uuid := 'ad000000-0000-4000-8000-0000000000ee';   -- no user now
+  kept CONSTANT uuid := 'ad000000-0000-4000-8000-0000000000e7';
+  pt   CONSTANT text := 'SRID=4326;POINT(-99.1 19.4)';
+  res  jsonb;
+BEGIN
+  INSERT INTO public.observations (id, observer_id, observed_at, location, obscure_level, sync_status)
+  VALUES (kept, fm, now() - interval '9 days', pt::geography, 'none', 'synced'),
+         (old, a, now() - interval '1 day', pt::geography, 'none', 'synced');
+  INSERT INTO public.media_files (observation_id, media_type, url, thumbnail_url) VALUES
+    (kept, 'photo', 'https://media.rastrum.org/observations/' || old || '/kept.jpg',
+                    'https://media.rastrum.org/observations/' || old || '/kept-thumb.jpg');
+  INSERT INTO public.media_files (observation_id, media_type, url, thumbnail_url, deleted_at) VALUES
+    (old, 'photo', 'https://media.rastrum.org/observations/' || old || '/kept.jpg', NULL,
+     CASE WHEN p_mode = 'anonymous' THEN now() END),
+    (old, 'photo', 'https://media.rastrum.org/observations/' || old || '/mine.jpg', NULL,
+     CASE WHEN p_mode = 'anonymous' THEN now() END);
+
+  -- Test kept-1: the folder reads as someone else's to A; an unused one
+  -- as nobody's.
+  IF NOT public.media_folder_used_by_others(old, a)
+     OR public.media_folder_used_by_others('ad000000-0000-4000-8000-0000000000ef', a) THEN
+    RAISE EXCEPTION 'FAIL [kept-1 %]: media_folder_used_by_others is wrong', p_mode;
+  END IF;
+
+  res := public.delete_account(a, p_mode);
+  -- Test kept-2: nothing in that folder is queued; the kept photo's rows stay.
+  IF EXISTS (SELECT 1 FROM public.account_deletion_queue
+              WHERE batch = (res->>'batch')::uuid AND value LIKE 'observations/' || old || '/%')
+     OR (SELECT count(*) FROM public.media_files WHERE observation_id = kept) <> 1 THEN
+    RAISE EXCEPTION 'FAIL [kept-2 %]: a key in a folder another account''s photos use was queued', p_mode;
+  END IF;
+END;
+$kp$;
+
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+SELECT pg_temp.account_delete_fixture();
+SELECT pg_temp.kept_photo_case('delete');
+ROLLBACK;
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+SELECT pg_temp.account_delete_fixture();
+SELECT pg_temp.kept_photo_case('anonymous');
+ROLLBACK;
+
+-- An admin leaving takes the last-admin lock, so two admins leaving at once
+-- take turns and the second sees the first gone (the two-connection run is
+-- tests/sql/account-delete-admins.sh in db-validate).
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS vault;
+CREATE TABLE IF NOT EXISTS vault.secrets (id uuid PRIMARY KEY);
+SELECT pg_temp.account_delete_fixture();
+DO $$
+BEGIN
+  PERFORM public.delete_account('ad000000-0000-4000-8000-00000000000a', 'delete');
+  IF NOT EXISTS (SELECT 1 FROM pg_locks
+                  WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+                    AND objid = (hashtext('delete_account:last_admin')::bigint & 4294967295)::oid) THEN
+    RAISE EXCEPTION 'FAIL [admins-1]: an admin''s deletion does not take the last-admin lock';
+  END IF;
+END $$;
+ROLLBACK;

@@ -22558,6 +22558,28 @@ AS $$
     FROM (SELECT substring(p_url FROM '^https://[a-z0-9]+\.supabase\.co/storage/v1/object/public/media/([^?#]+)') AS k) s;
 $$;
 
+-- Whether any media row of an observation p_user does not own points into
+-- observations/<p_folder>/ (R2, r2.dev or Storage address). A folder named
+-- after an observation id or a user id that is gone (a deleted account's
+-- kept photos stay under observations/<their old id>/) belongs to whoever
+-- still uses it: the upload, delete and gc functions ask this before
+-- treating the folder as the caller's. Service role only.
+CREATE OR REPLACE FUNCTION public.media_folder_used_by_others(p_folder uuid, p_user uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+      FROM public.media_files m
+      JOIN public.observations o ON o.id = m.observation_id
+      CROSS JOIN LATERAL (VALUES (m.url), (m.thumbnail_url)) x(u)
+     WHERE o.observer_id IS DISTINCT FROM p_user
+       AND x.u IS NOT NULL
+       AND coalesce(public.media_url_key(x.u), public.media_storage_key(x.u)) LIKE 'observations/' || p_folder::text || '/%');
+$$;
+REVOKE ALL ON FUNCTION public.media_folder_used_by_others(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.media_folder_used_by_others(uuid, uuid) TO service_role;
+
 -- Matching a deleted person in other people's records. Each pattern has
 -- whole-word boundaries for its kind, so a longer name or address that
 -- contains theirs is never taken for theirs:
@@ -22686,7 +22708,11 @@ BEGIN
     RETURN jsonb_build_object('status', 'already_deleted');
   END IF;
 
-  -- The last admin stays until someone else is one.
+  -- The last admin stays until someone else is one. Admins leaving at the
+  -- same time take turns (the lock), so the second sees the first gone.
+  IF public.has_role(p_user_id, 'admin') THEN
+    PERFORM pg_advisory_xact_lock(hashtext('delete_account:last_admin'));
+  END IF;
   IF public.has_role(p_user_id, 'admin') AND NOT EXISTS (
     SELECT 1 FROM public.user_roles ur
      WHERE ur.role = 'admin' AND ur.user_id <> p_user_id AND ur.user_id <> fm
@@ -22725,14 +22751,27 @@ BEGIN
     UNION ALL
     SELECT 'storage_object', public.media_storage_key(url), obs FROM media
   )
+  -- A folder observations/<id>/ is theirs only when <id> is their user id
+  -- or one of their observations, and no media row of anyone else's
+  -- observation points into it (a deleted account's kept photos live under
+  -- its old id, which an observation id can be made to equal).
   INSERT INTO public.account_deletion_queue (batch, kind, value)
   SELECT DISTINCT v_batch, k.kind, k.key FROM keys k
   WHERE k.key IS NOT NULL
     AND (k.key = 'og/' || k.obs || '.png'
       OR k.key LIKE 'avatars/' || p_user_id || '/%'
-      OR k.key LIKE 'observations/' || p_user_id || '/%'
-      OR (k.obs IS NOT NULL AND k.key LIKE 'observations/' || k.obs || '/%'
-          AND NOT EXISTS (SELECT 1 FROM public.users u2 WHERE u2.id = k.obs)));
+      OR ((k.key LIKE 'observations/' || p_user_id || '/%'
+           OR (k.obs IS NOT NULL AND k.key LIKE 'observations/' || k.obs || '/%'
+               AND NOT EXISTS (SELECT 1 FROM public.users u2 WHERE u2.id = k.obs)))
+          AND NOT public.media_folder_used_by_others(
+                CASE WHEN split_part(k.key, '/', 2) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                     THEN split_part(k.key, '/', 2)::uuid END, p_user_id)))
+    -- Never a key that a media row of anyone else's observation uses.
+    AND NOT EXISTS (
+      SELECT 1 FROM public.media_files m3
+       CROSS JOIN LATERAL (VALUES (m3.url), (m3.thumbnail_url)) y(u)
+       WHERE NOT (m3.observation_id = ANY (v_obs)) AND y.u IS NOT NULL
+         AND coalesce(public.media_url_key(y.u), public.media_storage_key(y.u)) = k.key);
   INSERT INTO public.account_deletion_queue (batch, kind, value) VALUES (v_batch, 'auth_user', p_user_id::text);
 
   -- Their identifications on other people's observations go; consensus there
