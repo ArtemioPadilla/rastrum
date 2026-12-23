@@ -23226,3 +23226,94 @@ END;
 $$;
 REVOKE ALL ON FUNCTION public.delete_account(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_account(uuid, text) TO service_role;
+
+-- ============================================================
+-- Names and emails copied into old rows
+-- ============================================================
+-- Two kinds of old row held a copy of a person's name or email:
+--   1. notifications.payload: actor_display_name and actor_handle, read by an
+--      earlier inbox. Nothing writes them now; the inbox shows the actor's
+--      current name through member_names() (tests/unit/no-copied-names.test.ts).
+--   2. admin_audit rows of user_pii_read written before the audit kept field
+--      names only: after (or before) held the email values read. Those values
+--      go; who looked (actor_id), at whom (target_type, target_id), when
+--      (created_at), why (reason) and which fields were seen stay, the last as
+--      fields_read, the list the rows written today carry.
+-- Only those keys and those rows change: read_at, created_at and every other
+-- key or column stay as they are. A row without them is not touched, so a
+-- replay changes nothing. admin_audit has no client write grant and no trigger
+-- on UPDATE; this runs as the table owner and changes no grant or policy.
+-- Returns counts only. tests/sql/copied-names.sql.
+CREATE OR REPLACE FUNCTION public.pii_read_without_values(snap jsonb)
+RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+SET search_path = public, extensions, pg_temp
+AS $$
+  WITH k(pii) AS (SELECT ARRAY['email', 'display_name', 'full_name', 'name', 'username']),
+  ids AS (
+    SELECT CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN snap -> 'identities' ELSE '[]'::jsonb END AS a
+     WHERE jsonb_typeof(snap) = 'object'
+  )
+  SELECT CASE
+    WHEN snap IS NULL OR jsonb_typeof(snap) <> 'object' OR snap ? 'fields_read' THEN snap
+    WHEN NOT (snap ?| k.pii OR EXISTS (
+           SELECT 1 FROM jsonb_array_elements(ids.a) e
+            WHERE jsonb_typeof(e) = 'object' AND e ?| k.pii)) THEN snap
+    ELSE (snap - k.pii)
+      || CASE WHEN jsonb_typeof(snap -> 'identities') = 'array' THEN jsonb_build_object('identities', (
+           SELECT coalesce(jsonb_agg(CASE WHEN jsonb_typeof(e) = 'object' THEN e - k.pii ELSE e END ORDER BY o), '[]'::jsonb)
+             FROM jsonb_array_elements(ids.a) WITH ORDINALITY AS x(e, o))) ELSE '{}'::jsonb END
+      || jsonb_build_object('fields_read', coalesce((
+           SELECT jsonb_agg(f ORDER BY coalesce(array_position(ARRAY[
+                    'email', 'email_confirmed_at', 'created_at', 'last_sign_in_at',
+                    'identities.provider', 'identities.email', 'identities.created_at',
+                    'identities.last_sign_in_at'], f), 1000), f)
+             FROM (
+               SELECT key AS f FROM jsonb_object_keys(snap) key WHERE key NOT IN ('id', 'identities')
+               UNION
+               SELECT 'identities.' || key
+                 FROM jsonb_array_elements(ids.a) e,
+                      jsonb_object_keys(CASE WHEN jsonb_typeof(e) = 'object' THEN e ELSE '{}'::jsonb END) key
+             ) fields), '[]'::jsonb))
+  END
+  FROM k LEFT JOIN ids ON true
+$$;
+
+CREATE OR REPLACE FUNCTION public.remove_copied_names()
+RETURNS jsonb
+LANGUAGE plpgsql
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  copied_keys CONSTANT text[] := ARRAY['actor_display_name', 'actor_handle'];
+  n_notifications int;
+  n_audit int;
+BEGIN
+  UPDATE public.notifications
+     SET payload = payload - copied_keys
+   WHERE jsonb_typeof(payload) = 'object' AND payload ?| copied_keys;
+  GET DIAGNOSTICS n_notifications = ROW_COUNT;
+
+  UPDATE public.admin_audit
+     SET before = public.pii_read_without_values(before),
+         after  = public.pii_read_without_values(after)
+   WHERE op = 'user_pii_read'
+     AND (public.pii_read_without_values(before) IS DISTINCT FROM before
+          OR public.pii_read_without_values(after) IS DISTINCT FROM after);
+  GET DIAGNOSTICS n_audit = ROW_COUNT;
+
+  RETURN jsonb_build_object('notifications', n_notifications, 'admin_audit', n_audit);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.pii_read_without_values(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.remove_copied_names() FROM PUBLIC, anon, authenticated;
+
+DO $copied_names$
+DECLARE r jsonb;
+BEGIN
+  r := public.remove_copied_names();
+  RAISE NOTICE 'copied names removed: % notification(s), % audit row(s)',
+    r ->> 'notifications', r ->> 'admin_audit';
+END
+$copied_names$;
