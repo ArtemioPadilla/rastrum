@@ -1,6 +1,5 @@
 ---
 import DropZone from "./DropZone.astro";
-import PhotoCropModal from "./PhotoCropModal.astro";
 import PipelineStepper from "./PipelineStepper.astro";
 import MapPicker from "./MapPicker.astro";
 import LocationPrecisionField from "./LocationPrecisionField.astro";
@@ -382,7 +381,6 @@ const weathers = WEATHERS;
 </div>
 
 <!-- Photo crop/rotate modal (#787) — single global instance, triggered by DropZone edit buttons -->
-<PhotoCropModal lang={lang} />
 
 <script>
 import type { PipelineFile, PipelineNode, PipelineState } from '../lib/pipeline-engine';
