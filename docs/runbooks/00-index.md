@@ -39,6 +39,7 @@ high-level system view.
 | [`projects-anp.md`](projects-anp.md) | M29 — ANP polygons, auto-tag trigger, `upsert_project` SECURITY DEFINER. |
 | [`protected-areas.md`](protected-areas.md) | CONANP's official protected areas: source, terms, monthly import. |
 | [`cli-batch-import.md`](cli-batch-import.md) | M30 — `rastrum-import` CLI for camera-trap memory cards. |
+| [`private-profiles.md`](private-profiles.md) | A private profile opens to approved followers and staff only: the rule, every reader it covers, limits (photo addresses, caches), the read-only count. |
 | [`location-precision.md`](location-precision.md) | Approximate public location by default: who decides, who reads what, the one-time backfill and how to revert it. |
 | [`media-location.md`](media-location.md) | Camera position removed from published photos and videos; refused files; read-only sampling of served files. |
 | [`camera-stations.md`](camera-stations.md) | M31 — camera station schema + `station_trap_nights()` for sampling effort. |

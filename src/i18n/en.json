@@ -1792,7 +1792,7 @@
     },
     "cards": {
       "more_actions": "More actions",
-      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. You can undo this in Settings → Privacy.",
+      "block_user_confirm": "Block @{{handle}}? They'll disappear from your feeds and you won't see each other's reactions. Any follow between you ends, and unblocking does not restore it. You can unblock in Settings → Privacy.",
       "block_user_confirm_title": "Block this user?",
       "block_user_success": "User blocked.",
       "block_user_error": "Could not block. Try again.",
@@ -2791,7 +2791,7 @@
     "nuclear_confirm_confirm": "Yes, hide everything",
     "nuclear_confirm_cancel": "Cancel",
     "private_profile_empty_title": "This profile is private",
-    "private_profile_empty_body": "The owner has not made any public information available. Try a different observer, or browse public observations.",
+    "private_profile_empty_body": "Only followers this person approves can see it. You can ask to follow.",
     "not_found_title": "Profile not found",
     "not_found_body": "We couldn't find an observer with that username. Check the spelling, or browse public observations to discover others.",
     "not_found_cta": "Browse recent observations →",
@@ -2800,6 +2800,13 @@
     "saved_toast": "Privacy saved",
     "save_failed_toast": "Could not save — try again",
     "owner_only_badge": "Only you see this",
+    "profile_private_lines": [
+      "Only your followers see your observations, stats and connections. The moderation team can too.",
+      "You leave leaderboards and search. The monthly ranking can take up to 6 hours to update.",
+      "People who follow you now stay; block someone to remove them. New followers need your approval.",
+      "Your observations leave other people's validation queue, so only your followers can identify them.",
+      "Identifications you give others still show your username."
+    ],
     "facet": {
       "profile": {
         "label": "Public profile",
