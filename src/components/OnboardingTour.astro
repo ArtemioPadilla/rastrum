@@ -115,6 +115,7 @@ const firstObsDemoTryCta = onb.first_obs_demo_try_cta ?? 'Try it yourself \u2192
 const presetOpen = onb.preset_open_scientist ?? 'Open scientist';
 const presetResearcher = onb.preset_researcher_recommended ?? 'Researcher (recommended)';
 const presetPrivate = onb.preset_private_observer ?? 'Private observer';
+const presetDesc = tr.privacy_presets.desc;
 ---
 
 <!--
@@ -139,6 +140,9 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   data-label-preset-open={presetOpen}
   data-label-preset-researcher={presetResearcher}
   data-label-preset-private={presetPrivate}
+  data-desc-preset-open={presetDesc.open_scientist}
+  data-desc-preset-researcher={presetDesc.researcher}
+  data-desc-preset-private={presetDesc.private_observer}
   data-step-count="7"
   data-label-first-obs-demo-cascade={firstObsDemoCascadeLabel}
   data-label-first-obs-demo-plantnet={firstObsDemoPlantnet}
@@ -559,36 +563,16 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
   }
 
   const PRESET_KEYS = ['open_scientist', 'researcher', 'private_observer'] as const;
-  const PRESET_DEFS: Record<typeof PRESET_KEYS[number], Record<string, 'public' | 'signed_in' | 'private'>> = {
-    open_scientist: {
-      profile: 'public', real_name: 'public', bio: 'public', location: 'public',
-      stats_counts: 'public', observation_map: 'public', calendar_heatmap: 'public',
-      taxonomic_donut: 'public', top_species: 'public', streak: 'public',
-      badges: 'public', activity_feed: 'public', validation_rep: 'public',
-      obs_list: 'public', watchlist: 'private', goals: 'private',
-      karma_total: 'public', expertise: 'public', pokedex: 'public',
-    },
-    researcher: {
-      profile: 'public', real_name: 'signed_in', bio: 'public', location: 'signed_in',
-      stats_counts: 'public', observation_map: 'public', calendar_heatmap: 'public',
-      taxonomic_donut: 'public', top_species: 'public', streak: 'signed_in',
-      badges: 'public', activity_feed: 'signed_in', validation_rep: 'public',
-      obs_list: 'public', watchlist: 'private', goals: 'private',
-      karma_total: 'public', expertise: 'public', pokedex: 'public',
-    },
-    private_observer: {
-      profile: 'signed_in', real_name: 'private', bio: 'private', location: 'private',
-      stats_counts: 'private', observation_map: 'private', calendar_heatmap: 'private',
-      taxonomic_donut: 'private', top_species: 'private', streak: 'private',
-      badges: 'private', activity_feed: 'private', validation_rep: 'private',
-      obs_list: 'private', watchlist: 'private', goals: 'private',
-      karma_total: 'private', expertise: 'private', pokedex: 'private',
-    },
-  };
   const PRESET_LABELS = {
     open_scientist:   dialog.dataset.labelPresetOpen       ?? 'Open scientist',
     researcher:       dialog.dataset.labelPresetResearcher ?? 'Researcher (recommended)',
     private_observer: dialog.dataset.labelPresetPrivate    ?? 'Private observer',
+  } as const;
+  // Who sees what under each preset, shown before choosing.
+  const PRESET_DESCS = {
+    open_scientist:   dialog.dataset.descPresetOpen       ?? '',
+    researcher:       dialog.dataset.descPresetResearcher ?? '',
+    private_observer: dialog.dataset.descPresetPrivate    ?? '',
   } as const;
   const PRIVACY_PRESET_KEY = 'rastrum.onboarding.privacyPreset';
   let chosenPreset: typeof PRESET_KEYS[number] = 'researcher';
@@ -602,7 +586,9 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       // Warm the session before PATCH (#1155 pattern).
       const session = await getCachedSession();
       if (!session) return;
-      const { error } = await sb.from('users').update({ profile_privacy: PRESET_DEFS[preset] }).eq('id', session.user.id);
+      // The matrices live in one place (privacy-presets.ts), loaded on the pick.
+      const { PRESETS } = await import('../lib/privacy-presets');
+      const { error } = await sb.from('users').update({ profile_privacy: PRESETS[preset] }).eq('id', session.user.id);
       // The person chose who sees their profile: if that wasn't saved, say so.
       if (error) {
         logLoadFailure('onboarding privacy preset', error);
@@ -611,7 +597,12 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       }
       invalidateMyProfile();
       persistOnboardingDone().catch(() => { /* env not configured */ });
-    } catch { /* env not configured / column missing — fail closed */ }
+    } catch (err) {
+      // A thrown save (offline, or the preset module failed to load) is
+      // just as unsaved as a refused one.
+      logLoadFailure('onboarding privacy preset', err);
+      showToast({ message: dialog.dataset.labelActionError ?? '', variant: 'error' });
+    }
   }
 
   function setPresetButtonActive(btn: HTMLButtonElement, active: boolean): void {
@@ -646,9 +637,16 @@ const presetPrivate = onb.preset_private_observer ?? 'Private observer';
       btn.type = 'button';
       btn.dataset.preset = key;
       btn.className = 'text-left text-xs px-3 py-2 rounded-md border transition-colors flex items-center justify-between gap-2';
+      const text = document.createElement('span');
+      text.className = 'flex flex-col';
       const labelSpan = document.createElement('span');
       labelSpan.textContent = PRESET_LABELS[key];
-      btn.appendChild(labelSpan);
+      const descSpan = document.createElement('span');
+      descSpan.dataset.presetDesc = '';
+      descSpan.className = 'mt-0.5 text-[11px] leading-snug font-normal text-zinc-600 dark:text-zinc-300';
+      descSpan.textContent = PRESET_DESCS[key];
+      text.append(labelSpan, descSpan);
+      btn.appendChild(text);
       // The recommended pick wears a check mark even when it isn't the
       // *selected* one, so the affordance reads "this is the suggested
       // default" without ambiguity.

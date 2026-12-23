@@ -232,38 +232,3 @@ export function groupActivityByWeek(rows: ActivityRow[], now: Date = new Date())
 
   return [groups.this_week, groups.last_week, groups.older].filter((g) => g.rows.length > 0);
 }
-
-/* ------------------------------------------------------------------------- */
-/* Privacy presets — temporary inline copy until v1.2.0's                    */
-/* `src/lib/privacy-presets.ts` lands. TODO(v1.2.1 cleanup): delete this     */
-/* block and re-export from `src/lib/privacy-presets.ts`.                     */
-/* ------------------------------------------------------------------------- */
-
-export type PresetKey = 'open_scientist' | 'researcher' | 'private_observer';
-
-export const PRIVACY_PRESETS: Record<PresetKey, FacetMatrix> = {
-  open_scientist: {
-    profile: 'public', real_name: 'public', bio: 'public', location: 'public',
-    stats_counts: 'public', observation_map: 'public', calendar_heatmap: 'public',
-    taxonomic_donut: 'public', top_species: 'public', streak: 'public',
-    badges: 'public', activity_feed: 'public', validation_rep: 'public',
-    obs_list: 'public', watchlist: 'private', goals: 'private',
-    karma_total: 'public', expertise: 'public', pokedex: 'public',
-  },
-  researcher: {
-    profile: 'public', real_name: 'signed_in', bio: 'public', location: 'signed_in',
-    stats_counts: 'public', observation_map: 'public', calendar_heatmap: 'public',
-    taxonomic_donut: 'public', top_species: 'public', streak: 'signed_in',
-    badges: 'public', activity_feed: 'signed_in', validation_rep: 'public',
-    obs_list: 'public', watchlist: 'private', goals: 'private',
-    karma_total: 'public', expertise: 'public', pokedex: 'public',
-  },
-  private_observer: {
-    profile: 'signed_in', real_name: 'private', bio: 'private', location: 'private',
-    stats_counts: 'private', observation_map: 'private', calendar_heatmap: 'private',
-    taxonomic_donut: 'private', top_species: 'private', streak: 'private',
-    badges: 'private', activity_feed: 'private', validation_rep: 'private',
-    obs_list: 'private', watchlist: 'private', goals: 'private',
-    karma_total: 'private', expertise: 'private', pokedex: 'private',
-  },
-};

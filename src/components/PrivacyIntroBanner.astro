@@ -38,7 +38,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
 
 <script>
   import { getCachedUser, getSupabase } from '../lib/supabase';
-  import { PRIVACY_PRESETS } from '../lib/profile-widgets';
+  import { PRESETS } from '../lib/privacy-presets';
   import { getMyProfile, invalidateMyProfile } from '../lib/my-profile';
   import { logLoadFailure } from '../lib/load-error';
   import { showToast } from '../lib/toast';
@@ -74,7 +74,7 @@ const settingsHref = lang === 'es' ? '/es/perfil/ajustes/privacy/' : '/en/profil
         const { error } = await supabase
           .from('users')
           .update({
-            profile_privacy: PRIVACY_PRESETS.researcher,
+            profile_privacy: PRESETS.researcher,
             dismissed_privacy_intro_at: new Date().toISOString(),
           })
           .eq('id', user.id);

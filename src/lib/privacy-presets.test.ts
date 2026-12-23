@@ -61,13 +61,19 @@ describe('privacy presets', () => {
     expect(m.goals).toBe('private');
   });
 
-  it('applyPreset(private_observer) is signed_in profile with everything else private', () => {
+  it('applyPreset(private_observer) makes the profile private (approved followers only) and every facet private', () => {
     const m = applyPreset('private_observer');
-    expect(m.profile).toBe('signed_in');
-    for (const key of FACET_KEYS) {
-      if (key === 'profile') continue;
-      expect(m[key]).toBe('private');
-    }
+    expect(m.profile).toBe('private');
+    for (const key of FACET_KEYS) expect(m[key]).toBe('private');
+  });
+
+  it('a matrix saved under the old private preset (profile signed_in) now reads as custom, not as a preset nobody chose', () => {
+    const old = { ...applyPreset('private_observer'), profile: 'signed_in' as const };
+    expect(detectPreset(old)).toBe('custom');
+  });
+
+  it('the default stays Researcher', () => {
+    expect(detectPreset(DEFAULT_MATRIX)).toBe('researcher');
   });
 
   it('applyPreset returns a fresh object each call (no aliasing)', () => {
@@ -146,12 +152,29 @@ describe('normalizeMatrix', () => {
 });
 
 describe('nuclearPrivateMatrix', () => {
-  it('mirrors private_observer (profile signed_in, rest private)', () => {
+  it('mirrors private_observer: everything private, the profile included', () => {
     const m: PrivacyMatrix = nuclearPrivateMatrix();
-    expect(m.profile).toBe('signed_in');
-    for (const key of FACET_KEYS) {
-      if (key === 'profile') continue;
-      expect(m[key]).toBe('private');
-    }
+    expect(m).toEqual(applyPreset('private_observer'));
+    for (const key of FACET_KEYS) expect(m[key]).toBe('private');
+  });
+});
+
+describe('one source for the preset matrices', () => {
+  it('no other file in src/ spells out a preset matrix', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const files: string[] = [];
+    const walk = (d: string) => {
+      for (const f of readdirSync(d)) {
+        const p = join(d, f);
+        if (statSync(p).isDirectory()) walk(p);
+        else if (/\.(ts|astro|mjs|js)$/.test(f) && !/\.test\.ts$/.test(f)) files.push(p);
+      }
+    };
+    walk('src');
+    // A matrix literal: a facet key with a level, for keys no other object uses.
+    const matrixLiteral = /\bpokedex\s*:\s*['"](public|signed_in|private)['"]/;
+    const offenders = files.filter((f) => !f.endsWith('privacy-presets.ts') && matrixLiteral.test(readFileSync(f, 'utf8')));
+    expect(offenders).toEqual([]);
   });
 });

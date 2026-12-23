@@ -1,9 +1,10 @@
 /**
  * Module 25 — privacy preset definitions and detection helper.
  *
- * Pure TypeScript: no DOM, no Supabase. Imported by PrivacyMatrix.astro
- * for runtime preset application + by privacy-presets.test.ts for the
- * unit suite. Keep this module side-effect-free so the test runner
+ * Pure TypeScript: no DOM, no Supabase. The only definition of the
+ * preset matrices: PrivacyMatrix.astro, the welcome tour and the privacy
+ * intro banner all read them from here (privacy-presets.test.ts checks
+ * that nothing else defines one). Keep this module side-effect-free so the test runner
  * doesn't pull in browser globals.
  */
 
@@ -112,8 +113,10 @@ const RESEARCHER: PrivacyMatrix = {
   pokedex:          'public',
 };
 
+// profile 'private': the profile and observations open to approved
+// followers and staff only (docs/runbooks/private-profiles.md).
 const PRIVATE_OBSERVER: PrivacyMatrix = {
-  profile:          'signed_in',
+  profile:          'private',
   real_name:        'private',
   bio:              'private',
   location:         'private',
@@ -178,11 +181,7 @@ export function detectPreset(matrix: PrivacyMatrix): PresetKey | 'custom' {
   return 'custom';
 }
 
-/**
- * Nuclear option: every facet private except `profile = signed_in`,
- * so other validators can still see the account exists when reviewing
- * community votes (matches the behaviour described in the spec).
- */
+/** "Make everything private": the Private observer matrix. */
 export function nuclearPrivateMatrix(): PrivacyMatrix {
   return { ...PRIVATE_OBSERVER };
 }
