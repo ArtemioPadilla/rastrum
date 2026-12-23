@@ -14577,10 +14577,11 @@ DROP POLICY IF EXISTS "institutions_public_read" ON public.institutions;
 CREATE POLICY "institutions_public_read" ON public.institutions
   FOR SELECT USING (true);
 
--- Affiliations readable by everyone (institutional credibility is public)
+-- Affiliations readable by everyone (institutional credibility is public),
+-- except a private profile's, which open to its followers and staff only.
 DROP POLICY IF EXISTS "affiliations_public_read" ON public.institutional_affiliations;
 CREATE POLICY "affiliations_public_read" ON public.institutional_affiliations
-  FOR SELECT USING (true);
+  FOR SELECT USING (user_id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid()))));
 
 GRANT SELECT ON public.institutions TO authenticated, anon;
 GRANT SELECT ON public.institutional_affiliations TO authenticated, anon;

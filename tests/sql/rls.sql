@@ -5772,6 +5772,7 @@ ROLLBACK;
 -- policy:public.observations.obs_collaborator_read
 -- policy:public.observations.obs_private_profile_gate
 -- policy:public.featured_observers.featured_observers_public_read
+-- policy:public.institutional_affiliations.affiliations_public_read
 -- policy:public.follows.follows_read
 -- policy:public.follows.follows_public_read
 -- policy:public.user_badges.user_badges_public_read
@@ -5815,6 +5816,13 @@ BEGIN
   INSERT INTO public.user_streaks (user_id, current_days, longest_days) VALUES (p, 3, 5)
   ON CONFLICT (user_id) DO NOTHING;
   INSERT INTO public.activity_events (actor_id, kind, visibility) VALUES (p, 'observation_created', 'public');
+  INSERT INTO public.institutions (id, short_name, long_name, kind) VALUES
+    ('a7000000-0000-0000-0000-0000000000b1', 'PPT', 'Private profile test institute', 'academic')
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.institutional_affiliations (user_id, institution_id, role) VALUES
+    (p, 'a7000000-0000-0000-0000-0000000000b1', 'Investigador'),
+    (u, 'a7000000-0000-0000-0000-0000000000b1', 'Investigador')
+  ON CONFLICT DO NOTHING;
   INSERT INTO public.featured_observers (month_date, user_id) VALUES
     ('2099-01-01', p), ('2099-02-01', u)
   ON CONFLICT (month_date) DO NOTHING;
@@ -5961,6 +5969,12 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d3') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a collaborator cannot read the hidden observation of the member they collaborate with';
   END IF;
+  IF EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger reads a private profile''s affiliations';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a7') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: a stranger misses a public profile''s affiliations';
+  END IF;
   -- Probing someone else's follow tells nothing.
   IF public.accepted_follower_of('a7000000-0000-0000-0000-0000000000a1', 'a7000000-0000-0000-0000-0000000000a2') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: accepted_follower_of answers about another member''s follow';
@@ -6065,6 +6079,9 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM public.observations WHERE id = 'a7000000-0000-0000-0000-0000000000d3') THEN
     RAISE EXCEPTION 'FAIL [private-profile]: a non-collaborator reads a hidden observation';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.institutional_affiliations WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
+    RAISE EXCEPTION 'FAIL [private-profile]: an accepted follower cannot read the affiliations';
   END IF;
   -- Still out of lists, even for a follower.
   IF EXISTS (SELECT 1 FROM public.featured_observers WHERE user_id = 'a7000000-0000-0000-0000-0000000000a1') THEN
