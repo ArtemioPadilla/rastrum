@@ -457,6 +457,10 @@ export interface GcStore {
   stillSoftDeleted(mediaId: string, cutoff: Date): Promise<boolean>;
   /** Is this id a users.id? Throws on error. */
   isUserId(id: string): Promise<boolean>;
+  /** Do media rows of observations `owner` does not own point into
+   *  observations/<folder>/ (a deleted account's kept photos)? Throws on
+   *  error. */
+  folderUsedByOthers(folder: string, owner: string | null): Promise<boolean>;
   /** Hard-deletes only rows still soft-deleted at or before the cutoff. */
   hardDeleteRows(ids: string[], cutoff: Date): Promise<number>;
   /** Does any media_files row (any state) belong to this observation id?
@@ -547,7 +551,8 @@ export async function runGc(
       let failed = false;
       let restoredMidRow = false;
       for (const k of keys) {
-        if (k.via === 'observation' && k.folderId !== row.observer_id && await store.isUserId(k.folderId)) {
+        if (k.via === 'observation' && k.folderId !== row.observer_id
+            && (await store.isUserId(k.folderId) || await store.folderUsedByOthers(k.folderId, row.observer_id))) {
           sd.foreign_url++;
           continue;
         }
@@ -731,6 +736,11 @@ export function supabaseStore(db: Db): GcStore {
       const { count, error } = await db.from('users').select('id', { count: 'exact', head: true }).eq('id', id);
       if (error || typeof count !== 'number') throw new Error('user check failed');
       return count > 0;
+    },
+    async folderUsedByOthers(folder, owner) {
+      const { data, error } = await db.rpc('media_folder_used_by_others', { p_folder: folder, p_user: owner });
+      if (error || typeof data !== 'boolean') throw new Error('folder check failed');
+      return data;
     },
     async observationHasMedia(id) {
       const { count, error } = await db.from('media_files').select('id', { count: 'exact', head: true }).eq('observation_id', id);

@@ -49,6 +49,8 @@ interface World {
   restored?: string[];
   /** ids that are users.id values. */
   userIds?: string[];
+  /** folders other people's media rows point into. */
+  othersFolders?: string[];
   objects?: Record<string, R2Object[]>;
   failRefs?: boolean;
   failRemove?: string[];
@@ -72,6 +74,7 @@ function setup(w: World) {
     },
     stillSoftDeleted: (id) => Promise.resolve(!(w.restored ?? []).includes(id)),
     isUserId: (id) => Promise.resolve((w.userIds ?? []).includes(id)),
+    folderUsedByOthers: (folder) => Promise.resolve((w.othersFolders ?? []).includes(folder)),
     hardDeleteRows: (ids) => { hardDeleted.push(ids); return Promise.resolve(ids.length); },
     observationHasMedia: (id) => Promise.resolve(w.observationIds ? w.observationIds.includes(id) : true),
   };
@@ -192,6 +195,20 @@ Deno.test('phase 1: an observation folder named after another user is foreign (s
   });
   await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, own.store, own.storage);
   assertEquals(own.removed, ['observations/attacker/mine.jpg']);
+});
+
+Deno.test('phase 1: a folder other people\'s photos use is foreign, though no user has that id', async () => {
+  // A deleted account's kept photos stay under its old id; an observation
+  // can be given that id.
+  const kept = 'old-account-id';
+  const w = setup({
+    soft: [row('r1', `observations/${kept}/other.jpg`, 9, undefined, { observation_id: kept, observer_id: 'attacker' })],
+    userIds: ['attacker'],
+    othersFolders: [kept],
+  });
+  const report = await runGc({ mode: 'delete', now: NOW, maxDeletes: 500 }, w.store, w.storage);
+  assertEquals(w.removed, []);
+  assertEquals(report.soft_deleted.foreign_url, 1);
 });
 
 Deno.test('phase 1 never touches a URL the row does not own (other host, other folder)', async () => {
