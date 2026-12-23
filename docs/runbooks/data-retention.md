@@ -35,13 +35,19 @@ Changing a limit is a schema change to the `VALUES` list in
 `retention_sweep()`, the table above, the privacy page (EN/ES) and
 `tests/sql/retention.sql`.
 
-## The cap
+## The guard
 
 A bad run (a clock far in the future, a limit typed wrong) would empty a
-table. So one run deletes at most `retention_max_rows()` rows from a table
-(100 000; far above a night's worth at this database's size). A table that
-would lose more loses nothing; the others are swept as usual, and the job's
-heartbeat lists the table under `held`.
+table. So a run holds a table back, deleting nothing from it, when it would
+delete:
+
+- more than 100 rows **and** more than a quarter of the table's rows, or
+- more than `retention_max_rows()` rows (100 000), whatever the share.
+
+A normal night removes a few percent of a table (a 30-day table about
+3 %), so the guard only stops something that is wrong. The other tables
+are swept as usual; the held one is listed under `held` in the heartbeat,
+with `deleted` null.
 
 ## Heartbeat
 
@@ -56,13 +62,23 @@ when the row is older than 26 hours or when `held` is not empty.
 
 1. Run the dry run (`Retention dry run` workflow, manual): it prints, per
    table, the limit and the rows past it, without deleting.
-2. If the count is wrong (a clock, a wrong limit), fix the cause; the next
-   run deletes nothing from that table until the count is back under the cap.
-3. If the count is right (a first run after a long pause, a burst of
-   records), the owner decides. With their yes, raise the cap for one
-   session and run the job once:
-   `SET rastrum.retention_max_rows = <count + margin>; SELECT public.retention_sweep_nightly();`
-   Note what you did in the ops-alert issue.
+2. If the count is wrong (a clock, a wrong limit), fix the cause. Until
+   then every run holds the table again and the heartbeat stays red.
+3. If the count is right, the usual cause is a long pause: after weeks
+   without a run, a short-limit table can legitimately be more than a
+   quarter old. The owner decides. With their yes, release that table for
+   one session and run the job once:
+
+   ```sql
+   SET rastrum.retention_release = 'rate_limit_buckets';  -- comma-separated table names
+   SELECT public.retention_sweep_nightly();
+   ```
+
+   A release lifts only the quarter rule; the 100 000 ceiling still holds.
+   If the count is over that too, also raise it for the same session
+   (`SET rastrum.retention_max_rows = <count + margin>;`). The setting ends
+   with the session; nothing is stored. Note what you did in the
+   ops-alert issue. The next nightly run writes a clean heartbeat.
 
 ## Pausing it
 
@@ -75,9 +91,12 @@ off, remove it there.
 
 ## Tests
 
-- `tests/sql/retention.sql` (db-validate): a row one day inside each limit
-  stays and one day past goes; member content is never touched; the cap
-  holds a table back and the heartbeat shows it.
+- `tests/sql/retention.sql` (db-validate): the approved limits; a row one
+  day inside each limit stays and one day past goes; member content is
+  never touched; a small table where everything looks old is held, a table
+  with 100 old rows or fewer and a normal night on a large table are swept;
+  a release lifts the quarter rule but not the ceiling; the heartbeat shows
+  a held table.
 - `tests/unit/retention-sweep-callers.test.ts`: the nightly function is the
   only caller that deletes, and only pg_cron schedules it.
 - `tests/sql/heartbeat-stale-artefacts-fixture.sql`: a held table is

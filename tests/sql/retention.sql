@@ -7,8 +7,10 @@
 -- whole months after rewriting their monthly totals; only service_role may
 -- call it. Then the nightly job, retention_sweep_nightly(): a row one day
 -- inside each limit stays and one day past goes; member content is never in
--- scope; a table over the cap keeps every row and is reported as held in
--- the heartbeat. Run in db-validate after schema apply, rolled back.
+-- scope; a table the guard holds (over the absolute cap, or more than 100
+-- rows and more than a quarter of the table) keeps every row and is
+-- reported as held in the heartbeat; a person can release a table for one
+-- session. Run in db-validate after schema apply, rolled back.
 
 \set ON_ERROR_STOP on
 \timing off
@@ -309,7 +311,7 @@ BEGIN
   IF d->'held' IS DISTINCT FROM '["activity_events"]'::jsonb THEN
     RAISE EXCEPTION 'nightly: held = %, want ["activity_events"]', d->'held';
   END IF;
-  IF d->'tables'->'activity_events' IS DISTINCT FROM '{"older": 2, "deleted": 0}'::jsonb
+  IF d->'tables'->'activity_events' IS DISTINCT FROM '{"older": 2, "deleted": null}'::jsonb
      OR d->'tables'->'function_errors' IS DISTINCT FROM '{"older": 1, "deleted": 1}'::jsonb
      OR (d->>'max_rows')::bigint <> 1 THEN
     RAISE EXCEPTION 'nightly: counts %', d;
@@ -350,6 +352,76 @@ RESET rastrum.retention_max_rows;
 DO $t$
 BEGIN
   IF public.retention_max_rows() <> 100000 THEN RAISE EXCEPTION 'default cap is %, want 100000', public.retention_max_rows(); END IF;
+END
+$t$;
+ROLLBACK;
+
+-- ── The relative guard, at the real ceiling ────────────────────────────────
+BEGIN;
+SET LOCAL timezone = 'UTC';
+INSERT INTO auth.users (id, email) VALUES
+  ('a9000000-0000-0000-0000-0000000000d3', 'ret-guard@example.test')
+ON CONFLICT (id) DO NOTHING;
+DELETE FROM public.gc_orphan_media_log;
+DELETE FROM public.surprise_events;
+DELETE FROM public.activity_events;
+-- A small table where everything looks old (a wrong clock): 101 rows, all
+-- past the limit.
+INSERT INTO public.gc_orphan_media_log (prefix, scanned, run_at)
+SELECT 'ret-guard', 0, now() - interval '91 days' - g * interval '1 minute' FROM generate_series(1, 101) g;
+-- 100 rows, all past the limit: not more than 100, so swept.
+INSERT INTO public.surprise_events (user_id, kind, shown_at)
+SELECT 'a9000000-0000-0000-0000-0000000000d3', 'rarito', now() - interval '31 days' - g * interval '1 minute'
+  FROM generate_series(1, 100) g;
+-- A normal night on a large table: 150 of 1000 rows past the limit (15 %).
+INSERT INTO public.activity_events (actor_id, kind, created_at)
+SELECT 'a9000000-0000-0000-0000-0000000000d3', 'badge_earned',
+       CASE WHEN g <= 150 THEN now() - interval '1 year' - interval '1 day' ELSE now() - interval '1 day' END
+  FROM generate_series(1, 1000) g;
+
+DO $t$
+DECLARE
+  d jsonb := public.retention_sweep_nightly();
+  n bigint;
+BEGIN
+  IF d->'held' IS DISTINCT FROM '["gc_orphan_media_log"]'::jsonb THEN
+    RAISE EXCEPTION 'guard: held = %, want ["gc_orphan_media_log"]', d->'held';
+  END IF;
+  SELECT count(*) INTO n FROM public.gc_orphan_media_log;
+  IF n <> 101 THEN RAISE EXCEPTION 'guard: the held table lost rows (% left, want 101)', n; END IF;
+  IF d->'tables'->'gc_orphan_media_log' IS DISTINCT FROM '{"older": 101, "deleted": null}'::jsonb THEN
+    RAISE EXCEPTION 'guard: gc_orphan_media_log counts %', d->'tables'->'gc_orphan_media_log';
+  END IF;
+  SELECT count(*) INTO n FROM public.surprise_events;
+  IF n <> 0 THEN RAISE EXCEPTION 'guard: 100 old rows were not swept (% left)', n; END IF;
+  SELECT count(*) INTO n FROM public.activity_events;
+  IF n <> 850 THEN RAISE EXCEPTION 'guard: a normal night on a large table left % rows, want 850', n; END IF;
+END
+$t$;
+
+-- Released for this session (after a long pause): swept, unless it is over
+-- the absolute ceiling, which a release does not lift.
+SET LOCAL rastrum.retention_release = 'gc_orphan_media_log';
+SET LOCAL rastrum.retention_max_rows = 100;
+DO $t$
+DECLARE
+  d jsonb := public.retention_sweep_nightly();
+BEGIN
+  IF d->'held' IS DISTINCT FROM '["gc_orphan_media_log"]'::jsonb THEN
+    RAISE EXCEPTION 'release: the ceiling no longer holds a released table (held = %)', d->'held';
+  END IF;
+END
+$t$;
+SET LOCAL rastrum.retention_max_rows = 100000;
+DO $t$
+DECLARE
+  d jsonb := public.retention_sweep_nightly();
+  n bigint;
+BEGIN
+  SELECT count(*) INTO n FROM public.gc_orphan_media_log;
+  IF n <> 0 OR d->'held' IS DISTINCT FROM '[]'::jsonb THEN
+    RAISE EXCEPTION 'release: % rows left, held = %', n, d->'held';
+  END IF;
 END
 $t$;
 ROLLBACK;

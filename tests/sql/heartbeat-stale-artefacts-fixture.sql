@@ -20,7 +20,7 @@ INSERT INTO public.api_usage (date, provider) VALUES (current_date - 5, 'plantne
 -- seeds both rows, so these overwrite them)
 INSERT INTO public.job_heartbeats (job, last_ok_at) VALUES ('enrich-environment-nightly', now() - interval '2 days')
 ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at;
--- stale: the retention sweep ran an hour ago but held a table back over its cap
+-- stale: the retention sweep ran an hour ago but its guard held a table back
 INSERT INTO public.job_heartbeats (job, last_ok_at, detail)
 VALUES ('retention-sweep-nightly', now() - interval '1 hour', '{"held":["activity_events"],"tables":{},"max_rows":1}')
 ON CONFLICT (job) DO UPDATE SET last_ok_at = EXCLUDED.last_ok_at, detail = EXCLUDED.detail;

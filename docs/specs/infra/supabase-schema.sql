@@ -22478,8 +22478,13 @@ SELECT public.refresh_taxon_ranges();
 -- pg_cron ('retention-sweep-nightly', cron-schedules.sql). Member content
 -- (observations, photos, identifications, comments) is never in scope.
 -- A guard against a bad run (a wrong clock, a wrong limit): a table that
--- would lose more than retention_max_rows() rows loses none, and the
--- nightly job reports it as held, which turns its heartbeat red.
+-- would lose more than 100 rows and more than a quarter of its rows, or more
+-- than retention_max_rows() rows, loses none (deleted is NULL for it), and
+-- the nightly job reports it as held, which turns its heartbeat red. A
+-- normal night removes a few percent of a table. After a long pause a
+-- person may release named tables for one session
+-- (rastrum.retention_release, docs/runbooks/data-retention.md); the
+-- absolute ceiling still applies to them.
 -- Not swept, on purpose: karma_events (recompute_consensus
 -- checks first_in_rastrum against all history, so deleting would award
 -- karma again), dwc_export_log (Wrapped and the impact page list every
@@ -22494,9 +22499,9 @@ SELECT public.refresh_taxon_ranges();
 -- from the rows (the nightly rollup only ever adds one day). Months are UTC
 -- months, as in the rollup, whatever the caller's session time zone.
 
--- The most rows one sweep may delete from one table: far more than a day's
--- worth of any swept table at this database's size, far less than a whole
--- table. A session may lower it (rastrum.retention_max_rows) for tests.
+-- The most rows one sweep may delete from one table, whatever its share: an
+-- absolute ceiling above the relative guard. A session may change it
+-- (rastrum.retention_max_rows), for tests or a release.
 CREATE OR REPLACE FUNCTION public.retention_max_rows()
 RETURNS bigint
 LANGUAGE sql STABLE
@@ -22517,7 +22522,9 @@ DECLARE
   r record;
   v_where text;
   v_n bigint;
+  v_total bigint;
   v_max bigint := public.retention_max_rows();
+  v_release text[] := string_to_array(nullif(current_setting('rastrum.retention_release', true), ''), ',');
 BEGIN
   FOR r IN
     SELECT * FROM (VALUES
@@ -22543,8 +22550,15 @@ BEGIN
     keep_for   := r.keep;
     older_rows := v_n;
     deleted    := 0;
-    -- Over the cap: this table keeps every row, and deleted stays 0.
-    IF p_apply AND v_n > 0 AND v_n <= v_max THEN
+    IF p_apply AND v_n > 0 THEN
+      EXECUTE format('SELECT count(*) FROM public.%I', r.tbl) INTO v_total;
+    END IF;
+    -- Held: this table keeps every row, and deleted is NULL.
+    IF p_apply AND v_n > 0 AND (
+         v_n > v_max
+         OR (v_n > 100 AND v_n * 4 > v_total AND NOT r.tbl = ANY (coalesce(v_release, '{}')))) THEN
+      deleted := NULL;
+    ELSIF p_apply AND v_n > 0 THEN
       IF r.tbl = 'ai_usage' THEN
         EXECUTE format(
           'INSERT INTO public.ai_usage_monthly (sponsorship_id, year_month, calls, tokens_in, tokens_out)
@@ -22567,8 +22581,8 @@ REVOKE ALL ON FUNCTION public.retention_sweep(boolean) FROM PUBLIC, anon, authen
 GRANT EXECUTE ON FUNCTION public.retention_sweep(boolean) TO service_role;
 
 -- The nightly run ('retention-sweep-nightly'): deletes, then leaves its
--- job_heartbeats row with counts per table and the tables held back over
--- the cap. A held table makes the ops heartbeat report the job
+-- job_heartbeats row with counts per table and the tables held back by the
+-- guard (deleted NULL). A held table makes the ops heartbeat report the job
 -- (scripts/sql/heartbeat-stale-artefacts.sql). Counts and names only.
 CREATE OR REPLACE FUNCTION public.retention_sweep_nightly()
 RETURNS jsonb
@@ -22586,7 +22600,7 @@ BEGIN
   FOR r IN SELECT * FROM public.retention_sweep(true) LOOP
     v_tbls := v_tbls || jsonb_build_object(r.table_name,
                 jsonb_build_object('older', r.older_rows, 'deleted', r.deleted));
-    IF r.older_rows > v_max THEN
+    IF r.deleted IS NULL THEN
       v_held := v_held || r.table_name;
     END IF;
   END LOOP;
