@@ -13746,7 +13746,14 @@ AS $$
     -- The "weekly digest" email toggle in notification settings (on unless
     -- the user turned it off, as NotificationPrefsView shows it).
     AND COALESCE(u.notification_prefs #>> '{email,weekly_digest}', 'true') <> 'false'
-    AND u.last_observation_at < now() - interval '7 days'
+    -- Away for a week: they have observed, and saved nothing in the last 7
+    -- days. Read from observations (created_at: when they last used the
+    -- app), not users.last_observation_at, which nothing writes.
+    AND EXISTS (SELECT 1 FROM public.observations o WHERE o.observer_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM public.observations o
+                     WHERE o.observer_id = u.id AND o.created_at >= now() - interval '7 days')
+    -- A suspended account gets no email.
+    AND NOT public.is_user_banned(u.id)
     AND au.email IS NOT NULL
 $$;
 
