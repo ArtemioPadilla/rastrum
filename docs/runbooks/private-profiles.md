@@ -42,6 +42,7 @@ One function in the schema decides, and every reader uses it:
 | Connections | `follows_read`, `follows_public_read` (accepted edges only) |
 | Badges, streak, activity | `user_badges_public_read`, `streaks_public_read`, `activity_public_read`, even if the legacy `profile_public` flag still says public |
 | Profile widgets | `can_see_facet()` closes every facet |
+| Profile fields (bio, region, country, counts, karma, expertise) | `member_profiles(ids)`: blank for a profile closed to the reader; pages read them there, own row included (`src/lib/member-profile.ts`) |
 | Institutional affiliations | `affiliations_public_read` |
 | Public species lists and their items, public trails | `species_lists_public_read` (`species_list_items_read` reads the list under RLS), `trails_public_read` |
 | Lists, rankings and search | `community_observers`, `community_observers_with_centroid` (also behind member search and the chat observer tools), `place_top_observers`, `karma_leaderboard_30d`, `user_expertise_regional`, observer of the month (`featured_observers_public_read`): private profiles are in none, for anyone, followers included |
@@ -79,8 +80,9 @@ Kept as before:
   refreshed every 6 hours, so a member who just went private can stay on it
   until the next refresh (the setting says so). Everything else applies on
   the next request.
-- **Second step.** Some profile columns on `users` move behind a function
-  in the second step.
+- **Second step.** Some profile columns on `users` are still readable
+  directly; the second step moves the remaining database readers and
+  revokes them.
 
 ## Guard
 
