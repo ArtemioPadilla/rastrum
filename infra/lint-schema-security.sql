@@ -194,3 +194,79 @@ BEGIN
   RAISE NOTICE 'check4: % definer functions callable by anon/authenticated, all on the allowlist ✓', n_listed;
 END
 $check4$;
+
+-- ─────────────────────────────────────────────────────────────────────────
+-- Check 5: client-reachable readers of members' data apply the
+--          private-profile rule, or are on
+--          tests/sql/private-profile-reader-allowlist.txt
+-- ─────────────────────────────────────────────────────────────────────────
+-- RLS does not reach inside a SECURITY DEFINER function or a materialized
+-- view, so each one anon/authenticated can call or read that touches a
+-- member table must apply the rule (docs/runbooks/private-profiles.md) or
+-- say why it need not. Plain views are invoker (check 1), so RLS covers
+-- them. The list only shrinks, as in check 4.
+CREATE TEMP TABLE IF NOT EXISTS _private_reader_allowlist (line text);
+TRUNCATE pg_temp._private_reader_allowlist;
+\copy pg_temp._private_reader_allowlist (line) FROM 'tests/sql/private-profile-reader-allowlist.txt' WITH (FORMAT csv, DELIMITER E'\x1f', QUOTE E'\x1e')
+
+DO $check5$
+DECLARE
+  tables   constant text := '\m(public\.)?(observations|media_files|follows|user_badges|user_streaks|activity_events|species_lists)\M';
+  rule     constant text := '(profiles_closed_to|profile_closed_to|can_see_facet|profile_privacy\s*->>\s*''profile''::text|profile_privacy\s*->>\s*''profile'')';
+  unlisted text;
+  stale    text;
+  n_listed int;
+BEGIN
+  PERFORM set_config('search_path', 'pg_catalog', true);
+
+  CREATE TEMP TABLE _private_reader_actual ON COMMIT DROP AS
+  SELECT 'fn ' || p.oid::regprocedure::text AS sig
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname = 'public'
+     AND p.prosecdef
+     AND p.prokind IN ('f', 'p')
+     AND p.prorettype <> 'pg_catalog.trigger'::regtype
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+     AND (has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          OR has_function_privilege('anon', p.oid, 'EXECUTE'))
+     AND p.prosrc ~* tables
+     AND p.prosrc !~* rule
+  UNION
+  SELECT 'mv public.' || quote_ident(c.relname)
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname = 'public'
+     AND c.relkind = 'm'
+     AND (has_table_privilege('authenticated', c.oid, 'SELECT')
+          OR has_table_privilege('anon', c.oid, 'SELECT'))
+     AND pg_get_viewdef(c.oid) ~* tables
+     AND pg_get_viewdef(c.oid) !~* rule;
+
+  CREATE TEMP TABLE _private_reader_listed ON COMMIT DROP AS
+  SELECT DISTINCT btrim(split_part(COALESCE(line, ''), '#', 1)) AS sig
+    FROM pg_temp._private_reader_allowlist
+   WHERE btrim(split_part(COALESCE(line, ''), '#', 1)) <> '';
+
+  SELECT count(*) INTO n_listed FROM pg_temp._private_reader_listed;
+  IF n_listed = 0 THEN
+    RAISE EXCEPTION 'check5: tests/sql/private-profile-reader-allowlist.txt is empty or was not read (run psql from the repo root)';
+  END IF;
+
+  SELECT string_agg(a.sig, E'\n  - ' ORDER BY a.sig) INTO unlisted
+    FROM pg_temp._private_reader_actual a
+   WHERE a.sig NOT IN (SELECT sig FROM pg_temp._private_reader_listed);
+
+  SELECT string_agg(l.sig, E'\n  - ' ORDER BY l.sig) INTO stale
+    FROM pg_temp._private_reader_listed l
+   WHERE l.sig NOT IN (SELECT sig FROM pg_temp._private_reader_actual);
+
+  IF unlisted IS NOT NULL THEN
+    RAISE EXCEPTION E'check5: client-reachable definer functions / materialized views read member data without the private-profile rule:\n  - %\n\nFix: apply profiles_closed_to() / profile_closed_to() (docs/runbooks/private-profiles.md), or add the entry to tests/sql/private-profile-reader-allowlist.txt with a `# reason` (own rows only, unattributed counts, returns nothing).', unlisted;
+  END IF;
+  IF stale IS NOT NULL THEN
+    RAISE EXCEPTION E'check5: stale entries in tests/sql/private-profile-reader-allowlist.txt (gone, no longer client-reachable, or now applies the rule):\n  - %\n\nFix: delete these lines. The list only shrinks.', stale;
+  END IF;
+  RAISE NOTICE 'check5: % member-data readers without the rule, all on the allowlist ✓', n_listed;
+END
+$check5$;
