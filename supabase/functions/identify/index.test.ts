@@ -479,3 +479,118 @@ Deno.test('identify: default race that finds a result answers the single winning
   }
   assertEquals(body.cascade_attempts, [{ provider: 'plantnet', confidence: 0.95 }]);
 });
+
+// A stored Claude subscription token (kind oauth_token) is never used: the
+// personal lookup leaves it out, and a sponsorship or pool that resolves to
+// one is skipped as if absent: its secret is never decrypted.
+Deno.test({
+  name: 'identify: a stored subscription token is never decrypted or used',
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const env = { SUPABASE_URL: 'http://pg.test', SUPABASE_SERVICE_ROLE_KEY: 'svc-role' };
+    const savedEnv = Object.keys(env).map((k) => [k, Deno.env.get(k)] as const);
+    for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
+    const seen: string[] = [];
+    let providerCalls = 0;
+    const originalFetch = globalThis.fetch;
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      const u = new globalThis.URL(req.url);
+      seen.push(`${req.method} ${u.pathname}${u.search}`);
+      if (u.pathname === '/auth/v1/user') return json({ id: 'u-1', aud: 'authenticated', role: 'authenticated' });
+      if (u.pathname === '/rest/v1/rpc/resolve_sponsorship') {
+        return json([{ sponsorship_id: 's-1', sponsor_id: 'p-1', credential_id: 'c-1', vault_secret_id: 'v-sub',
+          kind: 'oauth_token', used_this_month: 0, monthly_call_cap: 100 }]);
+      }
+      if (u.pathname === '/rest/v1/rpc/consume_pool_slot') {
+        return json([{ pool_id: 'pool-1', credential_id: 'c-2', preferred_model: 'claude-haiku-4-5' }]);
+      }
+      if (u.pathname === '/rest/v1/sponsor_credentials') {
+        // The personal lookup (use_personally) finds nothing; the pool's credential is a subscription token.
+        if (u.searchParams.get('use_personally')) return json(null);
+        return json({ kind: 'oauth_token', vault_secret_id: 'v-sub-pool', endpoint: null });
+      }
+      if (u.pathname === '/rest/v1/rpc/read_vault_secret') return json('never-read');
+      if (u.hostname === 'api.anthropic.com') { providerCalls++; return json({}, 500); }
+      return json(null);
+    }) as typeof fetch;
+    let body: Record<string, unknown>;
+    try {
+      const res = await handler(new Request(URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer user-jwt' },
+        body: JSON.stringify({
+          observation_id: 'cascade-only',
+          image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+          force_provider: 'claude_haiku',
+        }),
+      }));
+      body = await res.json();
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const [k, v] of savedEnv) if (v === undefined) Deno.env.delete(k); else Deno.env.set(k, v);
+    }
+    const personal = seen.find((k) => k.startsWith('GET /rest/v1/sponsor_credentials') && k.includes('use_personally'));
+    assert(personal?.includes('kind=neq.oauth_token'), personal);
+    assert(seen.some((k) => k.startsWith('POST /rest/v1/rpc/resolve_sponsorship')), 'sponsorship resolved');
+    assert(seen.some((k) => k.startsWith('POST /rest/v1/rpc/consume_pool_slot')), 'pool consulted');
+    assertEquals(seen.filter((k) => k.includes('read_vault_secret')), []);
+    assertEquals(providerCalls, 0);
+    assertEquals(body.error, 'identification_failed');
+  },
+});
+
+Deno.test('identify: a Claude subscription token sent as a personal key is ignored as if absent', async () => {
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = () => { calls++; return Promise.resolve(new Response('{}', { status: 200 })); };
+  let body: Record<string, unknown>;
+  try {
+    const res = await handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        observation_id: 'cascade-only',
+        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        force_provider: 'claude_haiku',
+        // Built at run time: a fake value that only needs the prefix.
+        client_keys: { anthropic: ['sk', 'ant', 'oat01', 'fake'].join('-') },
+      }),
+    }));
+    body = await res.json();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+  }
+  assertEquals(calls, 0);
+  assertEquals(body.error, 'no_id_engine_available');
+});
+
+Deno.test('identify: a personal key that is not a string is not a crash', async () => {
+  const savedEnv = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY'].map((k) => [k, Deno.env.get(k)] as const);
+  for (const [k] of savedEnv) Deno.env.delete(k);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.resolve(new Response('{}', { status: 401 }));
+  try {
+    const res = await handler(new Request(URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        observation_id: 'cascade-only',
+        image_data: 'data:image/jpeg;base64,/9j/4AAQ',
+        force_provider: 'claude_haiku',
+        client_keys: { anthropic: 123 },
+      }),
+    }));
+    assertEquals(res.status, 200);
+    await res.body?.cancel();
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [k, v] of savedEnv) if (v !== undefined) Deno.env.set(k, v);
+  }
+});

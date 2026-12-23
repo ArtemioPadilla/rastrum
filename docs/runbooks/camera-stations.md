@@ -1,7 +1,7 @@
 # Camera stations (M31) — runbook
 
 > **Spec:** [`docs/specs/modules/31-camera-stations.md`](../specs/modules/31-camera-stations.md).
-> **Status:** schema + create-station UI shipped 2026-04-30 (PRs #141 + #213); period management + per-station detection-rate dashboard remain v1.1 follow-ups.
+> **Status:** frozen: bug fixes only, no new work. Schema + create-station UI shipped 2026-04-30 (PRs #141 + #213); no period management or per-station detection-rate dashboard is planned.
 > **Depends on:** M29 (Projects).
 
 ## Apply schema

@@ -24,6 +24,25 @@ beforeEach(() => {
 });
 
 describe('byo-keys', () => {
+  it('a value that is not a string does not break reading the other keys', () => {
+    _store.set('rastrum.byoKeys', JSON.stringify({ 'claude_haiku.anthropic': 1, 'plantnet.plantnet': '2b10-B' }));
+    expect(getKey('plantnet', 'plantnet')).toBe('2b10-B');
+    _store.set('rastrum.byoKeys', 'null');
+    expect(getKey('plantnet', 'plantnet')).toBeUndefined();
+  });
+
+  it('drops a stored Claude subscription token: no caller takes it for a key', () => {
+    // Fake value built at run time: only the prefix matters.
+    const token = ['sk', 'ant', 'oat01', 'x'].join('-');
+    _store.set('rastrum.byoKeys', JSON.stringify({ 'claude_haiku.anthropic': token, 'claude_sonnet.anthropic': token, 'plantnet.plantnet': '2b10-B' }));
+    expect(getKey('claude_haiku', 'anthropic')).toBeUndefined();
+    expect(getKey('claude_sonnet', 'anthropic')).toBeUndefined();
+    expect(hasKeysForPlugin('claude_haiku')).toBe(false);
+    expect(getAllKeysForPlugin('claude_haiku')).toEqual({});
+    expect(getKey('plantnet', 'plantnet')).toBe('2b10-B');
+    expect(JSON.parse(_store.get('rastrum.byoKeys')!)).toEqual({ 'plantnet.plantnet': '2b10-B' });
+  });
+
   it('round-trips a single key', () => {
     setKey('claude_haiku', 'anthropic', 'sk-ant-test');
     expect(getKey('claude_haiku', 'anthropic')).toBe('sk-ant-test');

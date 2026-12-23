@@ -177,6 +177,8 @@ async function resolvePersonalCredential(
     .eq('user_id', userId)
     .eq('use_personally', true)
     .eq('provider', 'anthropic')
+    // Claude subscription tokens are kept but no longer used.
+    .neq('kind', 'oauth_token')
     .is('revoked_at', null)
     .order('created_at', { ascending: false })
     .limit(1)
@@ -640,7 +642,10 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   const byoPlantnet = body.client_keys?.plantnet;
-  const byoAnthropic = body.client_keys?.anthropic ?? body.client_anthropic_key;
+  const byoAnthropicRaw = body.client_keys?.anthropic ?? body.client_anthropic_key;
+  // A Claude subscription token is not an API key: ignored as if absent.
+  const byoAnthropic = typeof byoAnthropicRaw === 'string' && byoAnthropicRaw.trim().startsWith('sk-ant-oat')
+    ? undefined : byoAnthropicRaw;
 
   // Write gate: decide up front whether a result may be written onto
   // body.observation_id, so a caller who may not write is refused before
@@ -776,7 +781,8 @@ export async function handler(req: Request): Promise<Response> {
         return null;
       }
       const ctx = await resolveSponsorship(db(), beneficiaryId, 'anthropic');
-      if (!ctx) return null;
+      // resolve_sponsorship skips subscription tokens; never use one either way.
+      if (!ctx || ctx.kind === 'oauth_token') return null;
       const secret = await decryptCredential(db(), ctx.vaultSecretId);
       return {
         cred: {
@@ -819,8 +825,10 @@ export async function handler(req: Request): Promise<Response> {
         return null;
       }
       if (!credRow) return null;
-      const secret = await decryptCredential(db(), (credRow as { vault_secret_id: string }).vault_secret_id);
       const kind = (credRow as { kind: CredentialKind }).kind;
+      // consume_pool_slot skips subscription-token pools; never use one either way.
+      if (kind === 'oauth_token') return null;
+      const secret = await decryptCredential(db(), (credRow as { vault_secret_id: string }).vault_secret_id);
       return {
         cred: {
           kind:     kind as ResolvedCredential['kind'],

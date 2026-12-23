@@ -18,7 +18,7 @@ This module bundles three closely-coupled M27 extensions that ship together beca
 | `CredentialKind` | Provider class | Auth | Endpoint |
 |---|---|---|---|
 | `api_key` | AnthropicProvider | `x-api-key` header | `api.anthropic.com` |
-| `oauth_token` | AnthropicProvider | `Authorization: Bearer` | `api.anthropic.com` |
+| `oauth_token` | AnthropicProvider | `Authorization: Bearer` | `api.anthropic.com` (Claude subscription token: no longer accepted or used; stored rows are skipped) |
 | `bedrock` | BedrockProvider | AWS Sig V4 (hand-rolled) | `bedrock-runtime.<region>.amazonaws.com` |
 | `openai_api_key` | OpenAIProvider | `Authorization: Bearer` | `api.openai.com` (or override via `endpoint`) |
 | `azure_openai` | AzureOpenAIProvider | `api-key` header | full deployment URL in `endpoint` column |
