@@ -100,7 +100,6 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
 </div>
 <script>
   import { errorMessage } from '../lib/error-message';
-  import { downloadFailureText, type DownloadFailureText } from '../lib/load-error';
   import {
     detectLocaleFromDoc,
     CHAT_SYSTEM_PROMPT,
@@ -212,11 +211,8 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
   const downloadBtn     = document.getElementById('chat-download-btn') as HTMLButtonElement | null;
   const downloadLabel   = downloadBtn?.querySelector('[data-cdl]') as HTMLElement | null;
   const dlProgress      = document.getElementById('chat-dl-progress');
-  function dlFailed(err: unknown): string {
-    let text: DownloadFailureText = {};
-    try { text = JSON.parse(dlProgress?.dataset.failureText ?? '{}'); } catch { /* keep empty */ }
-    return downloadFailureText('chat model download', err, text);
-  }
+  // Loaded only when a download fails: it is not needed to open the chat.
+  const dlFailed = (err: unknown) => import('../lib/download-failure').then((m) => m.showDownloadFailure(dlProgress, 'chat model download', err));
   const historyEl       = document.getElementById('chat-history');
   const emptyState      = document.getElementById('chat-empty');
   const formEl          = document.getElementById('chat-form') as HTMLFormElement | null;
@@ -837,7 +833,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = dlFailed(err);
+      await dlFailed(err);
     } finally {
       downloadBtn.disabled = false;
       downloadLabel.textContent = DL_DEFAULT;
@@ -863,7 +859,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
       formEl?.classList.remove('hidden');
       paintConversation();
     } catch (err) {
-      if (dlProgress) dlProgress.textContent = dlFailed(err);
+      await dlFailed(err);
     } finally {
       gemmaDownloadBtn.disabled = false;
     }
@@ -1158,7 +1154,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         conversation[placeholderIdx].content = '';
         conversation[placeholderIdx].pending = false;
       } catch (err) {
-        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
+        conversation[placeholderIdx].content = 'Error: ' + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
       }
       paintConversation();
@@ -1268,7 +1264,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           }
         }
       } catch (err) {
-        conversation[placeholderIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
+        conversation[placeholderIdx].content = 'Error: ' + (errorMessage(err));
         conversation[placeholderIdx].pending = false;
         paintConversation();
         persistAssistantTurn(conversation[placeholderIdx]);
@@ -1328,7 +1324,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
           paintConversation();
           persistAssistantTurn(conversation[assistantIdx]);
         } catch (err) {
-          conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
+          conversation[assistantIdx].content = 'Error: ' + (errorMessage(err));
           paintConversation();
           persistAssistantTurn(conversation[assistantIdx]);
         }
@@ -1374,7 +1370,7 @@ const observePath = getLocalizedPath(lang, routes.observe[lang] + '/');
         paintConversation();
         persistAssistantTurn(conversation[assistantIdx]);
       } catch (err) {
-        conversation[assistantIdx].content = (isEs ? 'Error: ' : 'Error: ') + (errorMessage(err));
+        conversation[assistantIdx].content = 'Error: ' + (errorMessage(err));
         paintConversation();
         persistAssistantTurn(conversation[assistantIdx]);
       }

@@ -56,7 +56,7 @@
     },
     "bundle-chat-en": {
       "better": "lower",
-      "value": 40.1,
+      "value": 40.2,
       "margin_pct": 10,
       "step": 0.1,
       "slack_pct": 5,

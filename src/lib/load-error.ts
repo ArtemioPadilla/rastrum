@@ -70,16 +70,3 @@ export function downloadFailureKind(err: unknown): DownloadFailure {
   if (/URL is not configured|model_not_bundled/i.test(msg)) return 'unavailable';
   return 'other';
 }
-
-/** A sentence for each kind of download failure; `other` is the fallback. */
-export type DownloadFailureText = Partial<Record<DownloadFailure, string>>;
-
-/**
- * The sentence to show for a failed download, never the error's own text;
- * the error's code goes to the console.
- */
-export function downloadFailureText(what: string, err: unknown, text: DownloadFailureText): string {
-  const kind = downloadFailureKind(err);
-  if (kind !== 'cancelled') console.warn(`[rastrum] ${what} failed (${errorCode(err)})`);
-  return text[kind] ?? text.other ?? '';
-}
