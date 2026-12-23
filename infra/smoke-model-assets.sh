@@ -89,32 +89,33 @@ check_cdn_image() {
   fi
 
   local path="${url#*://*/}"
-  local probe="https://media.rastrum.org/cdn-cgi/image/width=320,format=avif,fit=cover,quality=80/${path}"
+  local probe="${SMOKE_MEDIA_ORIGIN:-https://media.rastrum.org}/cdn-cgi/image/width=320,format=avif,fit=cover,quality=80/${path}"
 
   checked=$((checked + 1))
-  printf "  ▶     %-22s → %s\n" "$label" "$probe"
+  # The probe's path is an observation's media key: neither it nor curl's
+  # error text is printed (Actions logs are public). Status and type only.
+  printf "  ▶     %-22s → (probe URL not printed)\n" "$label"
 
-  local headers
-  if ! headers=$(curl -fsSI --max-time 30 "$probe" 2>&1); then
-    printf "        ✗ unreachable — transformations disabled or quota exhausted? %s\n" "$headers"
+  local out code ctype
+  out=$(curl -sI -o /dev/null --max-time 30 -w '%{http_code} %{content_type}' "$probe" 2>/dev/null) || true
+  code=${out%% *}
+  ctype=${out#* }
+  ctype=$(printf '%s' "$ctype" | grep -oiE '^[a-z]+/[a-z0-9.+-]+' | head -1 || true)
+  [[ "$code" =~ ^[0-9]{3}$ ]] || code=000
+
+  if [[ "$code" == 000 || "$code" -ge 400 ]]; then
+    printf "        ✗ HTTP %s — transformations disabled or quota exhausted?\n" "$code"
     failed=$((failed + 1))
     return 1
   fi
-
-  headers=${headers//$'\r'/}
-
-  local status_line
-  status_line=$(printf "%s" "$headers" | head -n1)
-  local ctype
-  ctype=$(printf "%s" "$headers" | grep -i '^content-type:' | head -1 | awk '{print $2}')
 
   if [[ "$ctype" != image/* ]]; then
-    printf "        ✗ content-type=%s is not an image — transformation not applied?\n" "${ctype:-<missing>}"
+    printf "        ✗ HTTP %s, content-type=%s is not an image — transformation not applied?\n" "$code" "${ctype:-<missing>}"
     failed=$((failed + 1))
     return 1
   fi
 
-  printf "        ✓ %s, content-type=%s\n" "$status_line" "$ctype"
+  printf "        ✓ HTTP %s, content-type=%s\n" "$code" "$ctype"
 }
 
 echo "Smoke-testing on-device model assets…"

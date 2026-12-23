@@ -15,8 +15,6 @@
 import { test, expect } from '@playwright/test';
 
 const LIST_PAGES = [
-  '/en/explore/pits/',
-  '/es/explorar/pits/',
   '/en/explore/species/',
   '/es/explorar/especies/',
   '/en/explore/places/',
@@ -24,8 +22,6 @@ const LIST_PAGES = [
 ];
 
 const SLUG_PATHS = [
-  '/en/explore/pits/?slug=test',
-  '/es/explorar/pits/?slug=test',
   '/en/explore/species/?slug=test',
   '/es/explorar/especies/?slug=test',
   '/en/explore/places/?slug=test',

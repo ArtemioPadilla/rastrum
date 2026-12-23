@@ -133,7 +133,6 @@ export const routes: Record<string, Record<Locale, string>> = {
   explorePlaces:  { en: '/explore/places',  es: '/explorar/lugares' },
   explorePlacesCompare: { en: '/explore/places/compare', es: '/explorar/lugares/comparar' },
   exploreSpeciesDetail: { en: '/explore/species', es: '/explorar/especies' },
-  explorePits:      { en: '/explore/pits',   es: '/explorar/pits' },
   exploreValidate: { en: '/explore/validate', es: '/explorar/validar' },
   observe: { en: '/observe', es: '/observar' },
   observeClassic: { en: '/observe/classic', es: '/observar/clasico' },
@@ -300,7 +299,6 @@ export const routeTree: Record<string, RouteNode> = {
   exploreSpeciesDetail: { labels: { en: 'Species profile', es: 'Perfil de especie' }, parent: 'exploreSpecies' },
   explorePlaces:     { labels: { en: 'Places',    es: 'Lugares' },      parent: 'explore' },
   explorePlacesCompare: { labels: { en: 'Compare', es: 'Comparar' },  parent: 'explorePlaces' },
-  explorePits:       { labels: { en: 'PIT',       es: 'PIT' },          parent: 'explore' },
   exploreValidate:   { labels: { en: 'Validate',  es: 'Validar' },      parent: 'explore' },
   chat:        { labels: { en: 'Chat',          es: 'Chat' } },
   // Community discovery (M28)
@@ -457,8 +455,8 @@ export const docPageMeta = {
     es: "Política de privacidad de Rastrum. Qué recopilamos, cómo lo almacenamos, y qué nunca registramos — tus claves API, consultas, ubicación precisa.",
   },
   terms: {
-    en: "Rastrum's terms of service. Open-source under MIT (code) and AGPL-3.0 (server). Per-observation Creative Commons licensing — BY, BY-NC, or CC0.",
-    es: "Términos de servicio de Rastrum. Open-source bajo MIT (código) y AGPL-3.0 (servidor). Licencias Creative Commons por observación — BY, BY-NC o CC0.",
+    en: "Rastrum's terms of service. Open-source under the MIT license. Per-observation Creative Commons licensing — BY, BY-NC, or CC0.",
+    es: "Términos de servicio de Rastrum. Open-source bajo licencia MIT. Licencias Creative Commons por observación — BY, BY-NC o CC0.",
   },
   console: {
     en: "Privileged-actions surface for admin, moderator, and expert roles. Role model, audit log, and per-action runbooks.",

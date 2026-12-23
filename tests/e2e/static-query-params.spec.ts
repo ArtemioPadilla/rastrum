@@ -7,10 +7,6 @@ import { dismissConsent } from './fixtures/journey-helpers';
 // showed its "no parameter" state for every link.
 
 const VIEWER = '00000000-0000-4000-8000-0000000000e2';
-const PIT = {
-  id: 'p1', slug: 'ojo-de-agua', name: 'Water Eye', name_es: 'Ojo de Agua', lat: 17.06, lng: -96.72,
-  qr_payload: '', trail_id: '7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee', created_at: '2026-12-01T00:00:00Z',
-};
 const LIST = { id: 'l1', name_en: 'Garden birds', name_es: 'Aves del jardín', description_en: null, description_es: null, visibility: 'public', slug: 'jardin' };
 
 type Backend = { asked: string[]; down: boolean };
@@ -43,7 +39,6 @@ async function backend(page: Page, opts: { signedIn?: boolean } = {}): Promise<B
       if (state.down && url.pathname.startsWith('/rest/v1/')) {
         return route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":"XX000","message":"boom"}' });
       }
-      if (table === 'pits') return one(route, PIT);
       if (table === 'users') return one(route, { id: 'owner-1' });
       if (table === 'species_lists') return one(route, LIST);
       if (url.pathname === '/functions/v1/generate-wrapped') {
@@ -105,30 +100,6 @@ test.describe('wrapped', () => {
     const year = String(new Date().getFullYear());
     await expect(page.locator('h1')).toHaveText(`Tu ${year}`);
     await expect.poll(() => b.asked).toContain(`wrapped year=${year}`);
-  });
-});
-
-test.describe('PIT landing', () => {
-  test('with ?slug= it shows that PIT and links its trail', async ({ page }) => {
-    const b = await backend(page);
-    await page.goto('/es/explorar/pits/?slug=ojo-de-agua');
-    await expect(page.getByRole('heading', { level: 1, name: 'Ojo de Agua' })).toBeVisible();
-    expect(b.asked.filter((a) => a.startsWith('pits?'))).toHaveLength(1);
-    await expect(page.locator('a[href="/es/explorar/senderos/?slug=7b1e0a52-4c1f-4e2a-9d3b-6a8f00c0ffee"]')).toHaveCount(1);
-  });
-
-  test('without one it says so and reads nothing', async ({ page }) => {
-    const b = await backend(page);
-    await page.goto('/en/explore/pits/');
-    await expect(page.locator('#pit-landing-no-slug')).toBeVisible();
-    expect(b.asked.filter((a) => a.startsWith('pits?'))).toEqual([]);
-  });
-
-  test('a failed read is a load error', async ({ page }) => {
-    const b = await backend(page);
-    b.down = true;
-    await page.goto('/en/explore/pits/?slug=ojo-de-agua');
-    await expect(page.locator('#pit-landing-load-error')).toBeVisible();
   });
 });
 

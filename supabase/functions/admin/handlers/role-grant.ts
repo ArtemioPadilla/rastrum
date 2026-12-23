@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Actor, UserRole } from '../_shared/auth.ts';
 import type { AuditOp } from '../_shared/audit.ts';
 import { assertBeforeRead, afterSnapshot } from '../_shared/snapshot.ts';
+import { HttpError } from '../_shared/auth.ts';
 
 export interface ActionResult {
   before: unknown;
@@ -38,38 +39,21 @@ export const roleGrantHandler: ActionHandler<RoleGrantPayload> = {
       .eq('user_id', payload.target_user_id);
     assertBeforeRead('role.grant', beforeErr);
 
-    // Existing row dictates whether this is a fresh grant, a re-grant after
-    // a soft-revoke, or an extension of an active grant. We preserve the
-    // original granted_at / granted_by on every conflict so audit history
-    // is intact. expires_at NULL = permanent; a future timestamp = bounded
-    // grant that auto_revoke_expired_roles() will sweep daily. The grant
-    // also clears revoked_at so a re-grant after a soft-revoke is supported.
-    const existing = (before ?? []).find(r => r.role === payload.role);
-    const expiresAt = payload.expires_at ?? null;
-
-    if (existing) {
-      const { error } = await admin
-        .from('user_roles')
-        .update({
-          expires_at:         expiresAt,
-          revoked_at:         null,
-          auto_revoke_reason: null,
-        })
-        .eq('user_id', payload.target_user_id)
-        .eq('role', payload.role);
-      if (error) throw new Error(`role.grant (extend): ${error.message}`);
-    } else {
-      const { error } = await admin
-        .from('user_roles')
-        .insert({
-          user_id:    payload.target_user_id,
-          role:       payload.role,
-          granted_at: new Date().toISOString(),
-          granted_by: actor.id,
-          expires_at: expiresAt,
-        });
-      if (error) throw new Error(`role.grant (insert): ${error.message}`);
+    // One step in grant_role: a fresh grant, a re-grant after a soft-revoke
+    // (revoked_at cleared) or a change of expiry, keeping the original
+    // granted_at / granted_by. expires_at NULL = permanent. An expiring
+    // admin grant is refused unless another person holds admin without an
+    // expiry, under the admin-roster lock.
+    const { error } = await admin.rpc('grant_role', {
+      p_user: payload.target_user_id,
+      p_role: payload.role,
+      p_expires_at: payload.expires_at ?? null,
+      p_granted_by: actor.id,
+    });
+    if (error?.message === 'last_admin') {
+      throw new HttpError(409, 'This would leave no permanent admin. Give another person the admin role with no expiry date first.');
     }
+    if (error) throw new Error(`role.grant: ${error.message}`);
 
     const { data: afterRow, error: afterErr } = await admin
       .from('user_roles')

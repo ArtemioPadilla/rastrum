@@ -24,11 +24,6 @@ const REPO_ROOT = resolve(__dirname, '..', '..');
 // `foo.astro` (flat) OR `foo/index.astro` (directory) — since both route to
 // the same URL.
 const PAGE_PAIRS: Array<{ en: string[]; es: string[]; description: string }> = [
-  // PITs (Agent B)
-  { description: 'pits landing',
-    en: ['src/pages/en/explore/pits/index.astro'],
-    es: ['src/pages/es/explorar/pits/index.astro'] },
-
   // Species (Agent C) — flat `species.astro` and directory `species/index.astro` both valid
   { description: 'species list/detail (merged)',
     en: ['src/pages/en/explore/species/index.astro',

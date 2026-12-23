@@ -43,10 +43,12 @@ const tree = tr as unknown as {
     nuclear_confirm_cancel: string;
     saved_toast: string;
     save_failed_toast: string;
+    profile_private_lines: string[];
     facet: Record<string, { label: string; description: string }>;
   };
 };
 const pm = tree.privacy;
+const presetDesc = tr.privacy_presets.desc;
 
 const sections: Array<{ key: string; title: string; rows: string[] }> = [
   { key: 'identity',   title: pm.section_identity,   rows: ['profile', 'real_name', 'bio', 'location'] },
@@ -88,6 +90,12 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
       {pm.preset_custom}
     </span>
   </div>
+  <!-- Who sees what under each preset, read before choosing. -->
+  <ul data-preset-descs class="-mt-3 mb-6 space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
+    <li data-preset-desc="open_scientist"><span class="font-semibold text-zinc-800 dark:text-zinc-200">{pm.preset_open_scientist}:</span> {presetDesc.open_scientist}</li>
+    <li data-preset-desc="researcher"><span class="font-semibold text-zinc-800 dark:text-zinc-200">{pm.preset_researcher}:</span> {presetDesc.researcher}</li>
+    <li data-preset-desc="private_observer"><span class="font-semibold text-zinc-800 dark:text-zinc-200">{pm.preset_private}:</span> {presetDesc.private_observer}</li>
+  </ul>
 
   <!-- Live preview (static placeholders for v1.2.0) -->
   <div class="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-3" aria-live="polite">
@@ -131,6 +139,12 @@ const levels: Array<{ key: 'public' | 'signed_in' | 'private'; label: string }> 
               <div class="flex-1 min-w-0">
                 <p class="text-sm font-medium text-zinc-900 dark:text-zinc-100">{pm.facet[facet]?.label ?? facet}</p>
                 <p class="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">{pm.facet[facet]?.description ?? ''}</p>
+                {facet === 'profile' && (
+                  <ul data-profile-private-note class="list-disc pl-4 text-xs text-zinc-700 dark:text-zinc-300 mt-1.5 space-y-0.5">
+                    <li class="list-none -ml-4 font-medium">{pm.level_private}:</li>
+                    {pm.profile_private_lines.map((line) => <li>{line}</li>)}
+                  </ul>
+                )}
               </div>
               <div class="shrink-0 flex flex-col items-start sm:items-end gap-1.5">
                 <div role="radiogroup" aria-label={pm.facet[facet]?.label ?? facet} class="inline-flex rounded-lg border border-zinc-300 dark:border-zinc-700 overflow-hidden text-xs font-medium">

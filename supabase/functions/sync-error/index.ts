@@ -167,7 +167,14 @@ export async function handler(req: Request): Promise<Response> {
   const declared = Number(req.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return reply({ error: 'payload_too_large' }, 413);
   // content-length can be absent or wrong (chunked): stop reading at the cap.
-  const bytes = await readCapped(req, MAX_BODY_BYTES);
+  // A connection that drops mid-body (a beacon sent as the page closes) is
+  // the caller's, not a failure of this function.
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await readCapped(req, MAX_BODY_BYTES);
+  } catch {
+    return reply({ error: 'body_unreadable' }, 400);
+  }
   if (bytes === null) return reply({ error: 'payload_too_large' }, 413);
 
   let raw: unknown;

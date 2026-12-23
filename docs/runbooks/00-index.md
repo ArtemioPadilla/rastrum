@@ -29,6 +29,7 @@ high-level system view.
 | Runbook | Covers |
 |---|---|
 | [`auth.md`](auth.md) | Magic link, Google/GitHub OAuth, email OTP, passkey, sign-out-everywhere — supported methods table + load-bearing invariants (`flowType:'pkce'`, `resolveObserverRef()`, `onAuthChange`) + cross-refs to known pitfalls. |
+| [`account-deletion.md`](account-deletion.md) | "Delete my account": `delete-account` EF, `delete_account()` RPC, the R2/auth queue and its hourly drain, the former-member account, what happens to each kind of row. |
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails (also indexed under Operator hygiene). |
 
 ## Research workflow (Modules 28-32, v1.2)
@@ -39,6 +40,7 @@ high-level system view.
 | [`projects-anp.md`](projects-anp.md) | M29 — ANP polygons, auto-tag trigger, `upsert_project` SECURITY DEFINER. |
 | [`protected-areas.md`](protected-areas.md) | CONANP's official protected areas: source, terms, monthly import. |
 | [`cli-batch-import.md`](cli-batch-import.md) | M30 — `rastrum-import` CLI for camera-trap memory cards. |
+| [`private-profiles.md`](private-profiles.md) | A private profile opens to approved followers and staff only: the rule, every reader it covers, limits (photo addresses, caches), the read-only count. |
 | [`location-precision.md`](location-precision.md) | Approximate public location by default: who decides, who reads what, the one-time backfill and how to revert it. |
 | [`media-location.md`](media-location.md) | Camera position removed from published photos and videos; refused files; read-only sampling of served files. |
 | [`camera-stations.md`](camera-stations.md) | M31 — camera station schema + `station_trap_nights()` for sampling effort. |
@@ -134,7 +136,6 @@ high-level system view.
 | [`resend-smtp.md`](resend-smtp.md) | Custom SMTP setup (Resend) for magic-link + sponsor threshold emails. |
 | [`rotate-secret.md`](rotate-secret.md) | Secret rotation playbook — Supabase, R2, sponsor pool credentials. |
 | [`post-launch-improvements.md`](post-launch-improvements.md) | Post-launch backlog of operational hardening items. |
-| [`stripe-pro-tier.md`](stripe-pro-tier.md) | (Future) Stripe pro tier — design notes, deferred to v2.0. |
 | [`tauri-android.md`](tauri-android.md) | Tauri v2 Android wrapper — local toolchain prereqs, dev/build workflow, signing keystore, Play Store internal-track upload. |
 | [`ux-backlog.md`](ux-backlog.md) | Per-item rationale for v1.1 UX polish items. |
 | [`weekly-validator-thanks.md`](weekly-validator-thanks.md) | Weekly thank-you draw among active validators: the rule, what is written, privacy, how a user or the operator turns it off. |

@@ -36,7 +36,7 @@ function main() {
       dryRun ? 'ROLLBACK;' : 'COMMIT;',
     ].join('\n'));
     // psql's own error lines carry no connection string; geometry is never echoed.
-    const res = spawnSync('psql', [dbUrl, '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-f', load], { encoding: 'utf-8' });
+    const res = spawnSync('psql', [dbUrl, '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-v', 'VERBOSITY=terse', '-f', load], { encoding: 'utf-8' });
     for (const line of (res.stderr ?? '').split('\n').filter((l) => /NOTICE|ERROR|FATAL/.test(l))) {
       console.log(line.slice(0, 300).replace(/^.*?(NOTICE|ERROR|FATAL): */, '[conanp] '));
     }

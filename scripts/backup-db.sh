@@ -24,7 +24,7 @@ AUTH_ROWS="'users','identities'"
 # not work; the same host answers on 5432 in session mode.
 session_url() { sed -E 's#(\.pooler\.supabase\.com):6543/#\1:5432/#' <<<"$1"; }
 
-sql() { psql "$1" -X -At -F $'\t' -v ON_ERROR_STOP=1 "${@:2}"; }
+sql() { psql "$1" -X -At -F $'\t' -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate "${@:2}"; }
 
 # "schema.table <tab> rows" for each table whose rows are in the dump.
 table_counts() {

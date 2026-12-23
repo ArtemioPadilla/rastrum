@@ -15,7 +15,10 @@ done
 
 bash scripts/backup-db.sh dump "$base/backup_src" "$dir/b"
 grep -qx $'backup_fixture.rows\t300' "$dir/b/tables.tsv" || { echo "FAIL: an unlisted schema was left out"; exit 1; }
-grep -qx $'auth.users\t50' "$dir/b/tables.tsv" || { echo "FAIL: accounts were left out"; exit 1; }
+# The fixture's 50 accounts plus any the schema itself adds (the former-member
+# account): compare with the source, not a fixed number.
+accounts=$(psql "$base/backup_src" -X -At -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM auth.users')
+[ "$accounts" -ge 50 ] && grep -qx $'auth.users\t'"$accounts" "$dir/b/tables.tsv" || { echo "FAIL: accounts were left out"; exit 1; }
 # To a file, then grep: piped under pipefail, grep -q's early exit on a match
 # kills pg_restore with SIGPIPE and the check reads as "not found".
 pg_restore -f "$dir/plain.sql" "$dir/b/database.dump"

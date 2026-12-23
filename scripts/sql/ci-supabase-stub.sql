@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS auth.users (
   created_at         timestamptz DEFAULT now(),
   updated_at         timestamptz DEFAULT now()
 );
+-- Supabase has it; delete_account bans the auth account until it is removed.
+ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS banned_until timestamptz;
 
 -- auth.uid() returns the calling user's UUID; null in this validate context.
 CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid

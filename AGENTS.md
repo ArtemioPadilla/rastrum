@@ -18,7 +18,7 @@ Bilingual EN/ES from day one.
 
 - **Public site:** https://rastrum.org
 - **Repo:** https://github.com/ArtemioPadilla/rastrum
-- **License:** MIT (code), AGPL-3.0 (server per README), per-observation CC
+- **License:** MIT (code), per-observation CC
   (BY / BY-NC / CC0)
 
 ---
@@ -105,8 +105,6 @@ src/
 │   ├── taxonomy-synonyms.ts  Lightweight synonym map (Aratinga → Psittacara)
 │   ├── console-tabs.ts     Console tab definitions (admin/mod/expert)
 │   ├── console-keybindings.ts  g-prefix keyboard shortcuts for the console
-│   ├── console-alerts.ts   Operational anomaly checks (stuck webhooks, cron silence)
-│   ├── console-bulk.ts     Bulk selection shared by the entity browsers
 │   ├── identifiers/        Plugin platform — see `13-identifier-registry.md`
 │   │   ├── types.ts        Identifier interface + KeySpec + IdentifyInput
 │   │   ├── registry.ts     Singleton registry (collision-detected)
@@ -205,6 +203,12 @@ const item = map[key];
 - Seed data: `INSERT … ON CONFLICT (key) DO UPDATE SET …`.
 - Cron schedules: `cron.unschedule()` then `cron.schedule()` by name.
 - Migrations: replay-safe so `make db-apply` is callable any time.
+- **Idempotent is not enough: a replay must not undo what a person chose.**
+  `supabase-schema.sql` runs on every deploy, so a "one-shot" `UPDATE` in it
+  is not one-shot. Backfill only where the value is missing, never where it
+  differs from the default. `tests/sql/replay-keeps-data.sh` (db-validate)
+  runs a deploy over non-default data and fails on any changed row; a new
+  member-writable `users` column needs a value in its fixture.
 
 ### RLS and privacy invariants
 - **Every public table has RLS enabled.** No exceptions.
@@ -221,6 +225,15 @@ const item = map[key];
   chosen. The precise point is readable only by its observer
   (`get_own_observation_locations`); there is no researcher path.
   Runbook: [`docs/runbooks/location-precision.md`](docs/runbooks/location-precision.md).
+- **A private profile opens to approved followers and staff only.** Every
+  reader of a member's observations, stats or connections applies
+  `profiles_closed_to()` (policies: `<col> NOT IN (SELECT
+  public.profiles_closed_to((SELECT auth.uid())))`) or its one-member form
+  `profile_closed_to()`; a new list or search leaves private profiles out.
+  A definer function or materialized view clients can reach that reads
+  member tables without it fails db-validate check 5 unless it is on
+  [`tests/sql/private-profile-reader-allowlist.txt`](tests/sql/private-profile-reader-allowlist.txt).
+  Runbook: [`docs/runbooks/private-profiles.md`](docs/runbooks/private-profiles.md).
 
 ### Schema security invariants
 
