@@ -180,8 +180,24 @@ describe('check-plantnet-route.sh', () => {
     expect(r.out).toContain('answered 404');
   });
 
-  it('fails on a 5xx, on no answer, and on a 2xx for a key that cannot be valid', () => {
-    for (const code of ['500', '503', '000', '', '200']) expect(runPn(code).status).toBe(1);
+  it('fails on a 5xx and on a 2xx for a key that cannot be valid', () => {
+    for (const code of ['500', '503', '200']) expect(runPn(code).status).toBe(1);
+  });
+
+  it('warns, and says the route was not checked, when the runner gets no answer', () => {
+    for (const code of ['000', '']) {
+      const r = runPn(code);
+      expect(r.status).toBe(0);
+      expect(r.out).toContain('::warning::');
+      expect(r.out).toContain('was not checked');
+    }
+  });
+
+  it('leaves an outage to what watches it from Supabase: a failed or old reading alerts', () => {
+    const monitor = readFileSync(join(ROOT, 'supabase/functions/plantnet-monitor/index.ts'), 'utf8');
+    expect(monitor).toMatch(/recordFailureOncePerDay\(db, 'plantnet_usage_failed'/);
+    expect(readFileSync(join(ROOT, 'scripts/sql/heartbeat-fn-errors-single.sql'), 'utf8')).toContain("'plantnet_usage_failed'");
+    expect(readFileSync(join(ROOT, 'scripts/sql/heartbeat-stale-artefacts.sql'), 'utf8')).toContain("'plantnet-quota-daily'");
   });
 
   it('prints the status only, never the URL or the key', () => {
