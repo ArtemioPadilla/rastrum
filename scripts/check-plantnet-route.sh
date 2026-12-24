@@ -5,9 +5,16 @@
 # 404 on every run (ops-alert issue 1293). This asks the route it reads
 # now, GET /v2/quota/daily, with a dummy key. A route that exists rejects
 # the key: 401 (or 403), and 429 when rate limited, all pass. 404 means
-# the route is gone or renamed. Anything else is a failure too: no answer,
-# a 5xx, or a 2xx for a key that cannot be valid (after the retries
-# below). Needs no secret.
+# the route is gone or renamed. A 5xx, or a 2xx for a key that cannot be
+# valid, is a failure too (after the retries below). Needs no secret.
+#
+# No answer at all is a warning, not a failure: some GitHub runners cannot
+# connect to PlantNet (4 of 14 runs on 2026-12-22..24, while it answered
+# everywhere else), and that says nothing about the route. PlantNet being
+# down is watched from where the site uses it: plantnet-monitor, on
+# Supabase, records plantnet_usage_failed for a network failure, which the
+# heartbeat alerts on, and a reading older than 2 days alerts too
+# (scripts/sql/heartbeat-stale-artefacts.sql).
 #
 # Usage: check-plantnet-route.sh [API base URL]   (default PlantNet's)
 # Prints the status code only (Actions logs are public).
@@ -33,6 +40,10 @@ case "$code" in
     echo "::error::PlantNet /v2/quota/daily answered 404: the route plantnet-monitor reads is gone or renamed"
     echo "### ❌ PlantNet /v2/quota/daily answered 404" >> "$summary"
     exit 1
+    ;;
+  000)
+    echo "::warning::PlantNet could not be reached from this runner; its quota route was not checked"
+    echo "### ⚠️ PlantNet could not be reached from this runner: quota route not checked" >> "$summary"
     ;;
   *)
     echo "::error::PlantNet /v2/quota/daily answered $code for a dummy key (expected 401)"
