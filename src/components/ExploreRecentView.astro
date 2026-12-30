@@ -227,6 +227,7 @@ const distancePage = page as unknown as Record<string, string>;
   import { getCachedUser } from '../lib/supabase';
   import { showLoadError, hideLoadError, logLoadFailure } from '../lib/load-error';
   import { withMemberNames } from '../lib/member-name';
+  import { memberProfiles, type MemberProfile } from '../lib/member-profile';
   import { pickCardImageUrl } from '../lib/media-url';
   import { blurredImageHtml, blurredOverlayHtml, getSensitiveViewer } from '../lib/sensitive-media-client';
   import type { SensitiveViewer } from '../lib/sensitive-media';
@@ -822,7 +823,7 @@ const distancePage = page as unknown as Record<string, string>;
           id, observed_at, state_province, observer_id, content_sensitive, vital_status, location_public,
           identifications(scientific_name, is_primary, is_research_grade, confidence, taxa(common_name_es, common_name_en)),
           media_files(url, thumbnail_url, is_primary, media_type, deleted_at),
-          users:observer_id(id, username, profile_public, profile_privacy, avatar_url, karma_total)
+          users:observer_id(id, username, profile_public, profile_privacy, avatar_url)
         `)
         .eq('sync_status', 'synced')
         .order('observed_at', { ascending: false })
@@ -831,6 +832,12 @@ const distancePage = page as unknown as Record<string, string>;
       const rows = ((data ?? []) as unknown) as Row[];
       const observers = rows.flatMap((r) => (Array.isArray(r.users) ? r.users : r.users ? [r.users] : []));
       await withMemberNames(observers, (o) => o.id, (o, n) => { o.display_name = n; });
+      // Karma (the avatar ring) through member_profiles(); unknown leaves no ring.
+      const profiles = await memberProfiles(observers.map((o) => o.id)).catch((err) => {
+        logLoadFailure('observer karma', err);
+        return new Map<string, MemberProfile>();
+      });
+      for (const o of observers) o.karma_total = profiles.get(o.id)?.karma_total ?? null;
       return rows;
     }
 

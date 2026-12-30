@@ -1,8 +1,10 @@
 /**
  * The signed-in user's own profile row, public and private columns together.
  *
- * public.users is readable column by column: the public columns through the
- * table (the same list anon gets), the owner's non-public ones (timezone,
+ * public.users is readable column by column: the public columns (the same
+ * list anon gets) through the table, but the profile fields (bio, region,
+ * counts, karma, …), which come through member_profiles(); the owner's
+ * non-public ones (timezone,
  * birthday, notification_prefs, last_observation_defaults, …) only through
  * the SECURITY DEFINER RPC get_my_profile(), which returns the caller's row
  * and nothing else. Every own-row read of a non-public column goes through
@@ -25,10 +27,20 @@ export const MY_PUBLIC_COLUMNS = [
   'hide_from_leaderboards',
 ].join(', ');
 
-/** What load() reads from the table: the public columns. The name is not one
- *  of them: it comes through member_name(), which always gives a member their
- *  own. */
-export const MY_TABLE_COLUMNS = MY_PUBLIC_COLUMNS;
+/** The public columns load() reads through member_profiles() (which always
+ *  opens a member's own row), as every other reader of these fields does. */
+export const MY_PROFILE_FIELDS = [
+  'bio', 'region_primary', 'country_code', 'joined_at', 'is_expert', 'expert_taxa',
+  'karma_total', 'observation_count', 'species_count', 'obs_count_7d', 'obs_count_30d',
+  'last_observation_at', 'follower_count', 'following_count',
+] as const;
+
+/** What load() reads from the table: the other public columns. The name is
+ *  not one of them: it comes through member_name(), which always gives a
+ *  member their own. */
+export const MY_TABLE_COLUMNS = MY_PUBLIC_COLUMNS.split(', ')
+  .filter((c) => !(MY_PROFILE_FIELDS as readonly string[]).includes(c))
+  .join(', ');
 
 /** Columns get_my_profile() returns (besides id). */
 export const MY_PRIVATE_COLUMNS = [
@@ -98,8 +110,9 @@ let cache: { uid: string; promise: Promise<MyProfile | null> } | null = null;
 
 async function load(uid: string): Promise<MyProfile | null> {
   const sb = getSupabase();
-  const [pub, priv, name] = await Promise.all([
+  const [pub, fields, priv, name] = await Promise.all([
     sb.from('users').select(MY_TABLE_COLUMNS).eq('id', uid).maybeSingle(),
+    sb.rpc('member_profiles', { p_ids: [uid] }),
     sb.rpc('get_my_profile').maybeSingle(),
     sb.rpc('member_name', { p_user_id: uid }),
   ]);
@@ -108,10 +121,12 @@ async function load(uid: string): Promise<MyProfile | null> {
   // works in that database).
   // No row yet (a new account) is null too: callers fall back to the
   // username. A failed name read leaves the rest.
-  if (pub.error || !pub.data || priv.error || !priv.data) return null;
+  const fieldRow = (fields.data as Array<Record<string, unknown>> | null)?.find((r) => r.id === uid);
+  if (pub.error || !pub.data || fields.error || !fieldRow || priv.error || !priv.data) return null;
   const privRow = priv.data as Record<string, unknown>;
+  const profileFields = Object.fromEntries(MY_PROFILE_FIELDS.map((c) => [c, fieldRow[c] ?? null]));
   return {
-    ...(pub.data as unknown as Record<string, unknown>), ...privRow,
+    ...(pub.data as unknown as Record<string, unknown>), ...profileFields, ...privRow,
     display_name: name.error ? null : (name.data as string | null) ?? null,
     ...(name.error ? { display_name_unread: true } : {}),
     id: uid,
