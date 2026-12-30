@@ -37,6 +37,7 @@ async function signedIn(page: Page, prefs: { status: number; body: unknown }) {
         notification_prefs: {}, last_observation_defaults: {}, surprises_opt_in: true }]);
     }
     if (url.pathname.endsWith('/rpc/member_name')) return json(r, 'Pat');
+    if (url.pathname.endsWith('/rpc/member_profiles')) return json(r, [{ id: ME, bio: null, region_primary: null }]);
     if (url.pathname.endsWith('/users') && r.request().method() === 'PATCH') return json(r, []);
     if (url.pathname.endsWith('/users')) {
       return json(r, { id: ME, username: 'pat', display_name: null, bio: null, region_primary: null, avatar_url: null,

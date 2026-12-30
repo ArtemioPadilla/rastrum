@@ -27,6 +27,7 @@ async function backend(page: Page, f: { id: string; license: string | null; obsc
     if (path === 'observations' && new URL(req.url()).searchParams.get('select')?.includes('obscure_level')) return json(one ? first : [first]);
     if (path === 'users') return json(one ? { id: ME, observer_license: 'CC BY 4.0' } : [{ id: ME, observer_license: 'CC BY 4.0' }]);
     if (path === 'rpc/get_my_profile') return json(one ? { id: ME } : [{ id: ME }]);
+    if (path === 'rpc/member_profiles') return json([{ id: ME }]);
     return json(one ? null : []);
   });
   await page.route('**/auth/v1/user*', (route) => route.fulfill({
