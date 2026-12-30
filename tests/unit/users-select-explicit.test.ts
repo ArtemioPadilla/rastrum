@@ -12,7 +12,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { MY_PRIVATE_COLUMNS, MY_PUBLIC_COLUMNS } from '../../src/lib/my-profile';
+import { MY_PRIVATE_COLUMNS, MY_PROFILE_FIELDS, MY_PUBLIC_COLUMNS, MY_TABLE_COLUMNS } from '../../src/lib/my-profile';
 import { observationSelect } from '../../src/lib/share-obs/query';
 
 const ROOT = join(__dirname, '../..');
@@ -107,7 +107,8 @@ describe('public.users reads', () => {
 
   it('the parser finds reads (sanity)', () => {
     const all = srcFiles.flatMap((f) => usersReads(readFileSync(f, 'utf8')));
-    expect(all.length).toBeGreaterThan(50);
+    // A floor for the parser, not a count to keep: reads move to RPCs.
+    expect(all.length).toBeGreaterThan(40);
     expect(anonGrant()).toContain('username');
   });
 
@@ -203,6 +204,18 @@ describe('public.users reads', () => {
     const fn = schema.match(/CREATE OR REPLACE FUNCTION public\.get_my_profile\(\)\s*RETURNS TABLE \(([\s\S]*?)\n\)/);
     const outs = [...(fn?.[1] ?? '').matchAll(/^\s+([a-z_]+)\s+[a-z]/gm)].map((m) => m[1]).filter((c) => c !== 'id');
     expect(outs.sort()).toEqual([...priv].sort());
+  });
+
+  it('getMyProfile() reads the profile fields through member_profiles(): exactly the fields it returns besides id, username, avatar and name', () => {
+    const fn = schema.match(/CREATE OR REPLACE FUNCTION public\.member_profiles\(p_ids uuid\[\]\)\s*RETURNS TABLE \(([\s\S]*?)\n\)/);
+    const outs = [...(fn?.[1] ?? '').matchAll(/^\s+([a-z_0-9]+)\s+[a-z]/gm)].map((m) => m[1])
+      .filter((c) => !['id', 'username', 'avatar_url', 'display_name'].includes(c));
+    expect(outs.length).toBeGreaterThan(10);
+    expect([...MY_PROFILE_FIELDS].sort()).toEqual(outs.sort());
+    const table = MY_TABLE_COLUMNS.split(', ');
+    for (const c of MY_PROFILE_FIELDS) expect(table, c).not.toContain(c);
+    const src = readFileSync(join(ROOT, 'src/lib/my-profile.ts'), 'utf8');
+    expect(src).toMatch(/rpc\('member_profiles', \{ p_ids: \[uid\] \}\)/);
   });
 
   it('every users read in src names real users columns', () => {

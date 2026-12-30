@@ -52,6 +52,7 @@ async function backend(page: Page, init: Partial<Backend> = {}): Promise<Backend
       return route.fulfill({ status: 204, body: '' });
     }
     if (path === 'users' || path === 'rpc/get_my_profile') return json(one ? db.me : [db.me]);
+    if (path === 'rpc/member_profiles') return json([db.me]);
     if (path === 'app_feature_flags') return json(one ? { value: false } : [{ value: false }]);
     return json(one ? null : []);
   });

@@ -22,7 +22,10 @@ async function backend(page: Page, down: { re: RegExp | null }, profile: object 
       return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'XX000', message: LEAK }) });
     }
     const one = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object');
-    // The own row: get_my_profile() plus the public columns of users.
+    // The own row: get_my_profile(), member_profiles() and the public columns of users.
+    if (path === 'rpc/member_profiles') {
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify(profile ? [profile] : []) });
+    }
     if (path === 'rpc/get_my_profile' || path === 'users') {
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify(one || path.startsWith('rpc/') ? profile : (profile ? [profile] : [])) });
     }

@@ -108,12 +108,8 @@ export async function loadRecent(
   lang: 'en' | 'es',
   country: string | null,
 ): Promise<{ rows: RecentObs[]; usedLocalScope: boolean }> {
-  // !inner turns the implicit LEFT JOIN into INNER JOIN, which means the
-  // .eq('observer.country_code', country) actually filters parent rows.
-  // Without !inner, PostgREST silently no-ops the embedded-resource filter.
   const select = `
     id, observed_at, state_province,
-    observer:users!observer_id!inner(country_code),
     identifications(scientific_name, is_primary, confidence,
                     taxa(common_name_es, common_name_en)),
     media_files(url, thumbnail_url, is_primary, media_type, deleted_at)
@@ -122,9 +118,16 @@ export async function loadRecent(
   let rows: RecentObs[] = [];
   if (country) {
     try {
-      const { data, error } = await c.from('observations').select(select)
+      // The ids come from the database: observers' countries are read
+      // through member_ids_in_country() (in recent_observation_ids_in_country()),
+      // not the users columns.
+      const ids = await c.rpc('recent_observation_ids_in_country', { p_country: country, p_limit: 3 });
+      const idList = ((ids.data ?? []) as Array<{ id: string }>).map((r) => r.id);
+      // Fewer than 3 (or a failed read) skips the second read: the global
+      // strip below answers either way.
+      const { data, error } = ids.error ? ids : idList.length < 3 ? { data: [], error: null } : await c.from('observations').select(select)
+        .in('id', idList)
         .eq('sync_status', 'synced')
-        .eq('observer.country_code', country)
         .order('observed_at', { ascending: false }).limit(3);
       // The global strip below still answers; only the local scope is lost.
       if (error) logLoadFailure('recent nearby', error);
@@ -151,7 +154,6 @@ export async function loadRecent(
 
 interface RawObs {
   id: string; observed_at: string; state_province: string | null;
-  observer: { country_code: string | null } | null;
   identifications: Array<{ scientific_name: string | null; is_primary: boolean | null; confidence: number | null; taxa: { common_name_en: string | null; common_name_es: string | null } | null }> | null;
   media_files: Array<{ url: string | null; thumbnail_url: string | null; is_primary: boolean | null; media_type: string | null; deleted_at: string | null }> | null;
 }

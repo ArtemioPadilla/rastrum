@@ -175,7 +175,6 @@ const consoleHref = (key: ConsoleRoute) => getLocalizedPath(lang, routes[key][la
 
   async function loadKpis() {
     const now = new Date();
-    const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
     const oneDayAgo = new Date(now.getTime() - 86_400_000).toISOString();
     const todayDate = now.toISOString().slice(0, 10);
 
@@ -192,7 +191,9 @@ const consoleHref = (key: ConsoleRoute) => getLocalizedPath(lang, routes[key][la
     ] = await Promise.all([
       // The former-member account (account deletion) is not a person.
       supabase.from('users').select('id', { count: 'exact', head: true }).neq('id', FORMER_MEMBER_ID),
-      supabase.from('users').select('id', { count: 'exact', head: true }).gte('joined_at', sevenDaysAgo).neq('id', FORMER_MEMBER_ID),
+      // Counted by the database for admins (7 days, the default): joined_at is
+      // not read from users.
+      supabase.rpc('admin_new_member_count').then((r) => ({ count: r.data as number | null, error: r.error })),
       supabase.from('observations').select('id', { count: 'exact', head: true }),
       // Research-grade count: identifications that are primary + research_grade
       supabase.from('identifications').select('id', { count: 'exact', head: true }).eq('is_primary', true).eq('is_research_grade', true),

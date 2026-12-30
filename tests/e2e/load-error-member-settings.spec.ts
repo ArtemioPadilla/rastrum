@@ -76,6 +76,7 @@ test('privacy settings: a change that wasn\'t saved goes back and says so', asyn
 test('privacy intro: "use recommended defaults" that wasn\'t saved says so and keeps the banner', async ({ authedPage: page }) => {
   await mock(page, (path, url, method) => {
     if (path === 'rpc/get_my_profile') return [{ id: ME, dismissed_privacy_intro_at: null }];
+    if (path === 'rpc/member_profiles') return [{ id: ME }];
     if (path === 'users' && method === 'PATCH') return 'fail';
     // getMyProfile reads the public columns as well as the RPC.
     if (path === 'users' && url.searchParams.get('id') === `eq.${ME}`) return [{ id: ME, username: 'e2e' }];

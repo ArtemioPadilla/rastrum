@@ -101,6 +101,19 @@ Pages ask for usernames and then for names (`src/lib/member-name.ts`,
 column for both roles. `tests/unit/member-name.test.ts` fails on a client
 column list that asks for the name.
 
+The profile fields (`bio`, `region_primary`, `country_code`, `joined_at`,
+`is_expert`, `expert_taxa`, `karma_total`, `karma_updated_at`, the counts,
+`last_observation_at`, `follower_count`, `following_count`) are still on both
+lists, but nothing a browser runs reads them from the table any more, in a
+select, an embed, a filter or an ordering: pages through `member_profiles()`
+(`getMyProfile()` for the reader's own, `MY_PROFILE_FIELDS`) and
+`admin_new_member_count()` (console overview), views and functions through
+`member_profiles()`, `member_karma()`, `community_observer_rows()` and
+`member_ids_in_country()`, each of which leaves out a profile closed to the
+reader. `tests/unit/profile-fields-off-users.test.ts` holds the list and
+fails on a direct read. They come off the lists once every open page has
+those reads.
+
 Everything else (birthday, centroid, timezone, notification and opt-in
 preferences, activity timestamps, credential bookkeeping, …) is not
 readable by anon. Client code reads `users` with explicit column lists

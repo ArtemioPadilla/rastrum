@@ -51,7 +51,8 @@ async function setup(page: Page, opts: { signedIn?: boolean; points?: unknown[] 
       if (url.pathname === '/rest/v1/observations') {
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify(points) });
       }
-      if (opts.signedIn && (url.pathname === '/rest/v1/users' || url.pathname === '/rest/v1/rpc/get_my_profile')) {
+      if (opts.signedIn && (url.pathname === '/rest/v1/users' || url.pathname === '/rest/v1/rpc/get_my_profile'
+                            || url.pathname === '/rest/v1/rpc/member_profiles')) {
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify([ME_PROFILE]) });
       }
       return route.fulfill({ contentType: 'application/json', body: '[]' });
