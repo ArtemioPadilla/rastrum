@@ -119,7 +119,8 @@ export async function loadRecent(
   if (country) {
     try {
       // The ids come from the database: observers' countries are read
-      // through member_profile_rows(), not the users columns.
+      // through member_ids_in_country() (in recent_observation_ids_in_country()),
+      // not the users columns.
       const ids = await c.rpc('recent_observation_ids_in_country', { p_country: country, p_limit: 3 });
       const idList = ((ids.data ?? []) as Array<{ id: string }>).map((r) => r.id);
       // Fewer than 3 (or a failed read) skips the second read: the global
