@@ -42,9 +42,19 @@ describe('authenticated-only views are closed to anon', () => {
     expect(revoke, `add REVOKE SELECT ON public.${v} FROM anon; to the anon block at the end`).toBeGreaterThan(blanket);
   });
 
-  it('the only one read column by column is the 30-day leaderboard', () => {
-    expect(found.filter(byColumn)).toEqual(['karma_leaderboard_30d']);
+  it('none is read column by column by anon only', () => {
+    expect(found.filter(byColumn)).toEqual([]);
+  });
+
+  it('the 30-day leaderboard is read column by column by both roles, without names', () => {
+    expect(found).not.toContain('karma_leaderboard_30d');
+    for (const role of ['anon', 'authenticated']) {
+      const grants = [...schema.matchAll(new RegExp(`GRANT\\s+SELECT\\s*\\(([^)]*)\\)\\s+ON\\s+public\\.karma_leaderboard_30d\\s+TO\\s+${role};`, 'gi'))];
+      expect(grants.length, role).toBeGreaterThan(0);
+      for (const g of grants) expect(g[1], role).not.toMatch(/display_name/);
+    }
     expect(rls.split('Test anon-users-3')[1]?.split('END $$;')[0]).toContain('PERFORM display_name FROM public.karma_leaderboard_30d');
+    expect(rls.split('Test auth-users-2')[1]?.split('END $$;')[0]).toContain('PERFORM display_name FROM public.karma_leaderboard_30d');
   });
 
   it.each(found.filter((v) => !byColumn(v)))('%s: asserted in tests/sql/rls.sql (anon-users-2)', (v) => {
