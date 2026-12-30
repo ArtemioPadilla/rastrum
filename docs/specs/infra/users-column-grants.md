@@ -101,6 +101,15 @@ Pages ask for usernames and then for names (`src/lib/member-name.ts`,
 column for both roles. `tests/unit/member-name.test.ts` fails on a client
 column list that asks for the name.
 
+The profile fields (`bio`, `region_primary`, `country_code`, `joined_at`,
+`is_expert`, `expert_taxa`, `karma_total`, the counts, `last_observation_at`,
+`follower_count`, `following_count`) are still on both lists, but nothing
+reads them from the table any more: pages through `member_profiles()`
+(`getMyProfile()` for the reader's own, `MY_PROFILE_FIELDS`), views and
+functions through `member_profile_rows()`, both of which leave out a
+profile closed to the reader. They come off the lists once every open page
+has those reads.
+
 Everything else (birthday, centroid, timezone, notification and opt-in
 preferences, activity timestamps, credential bookkeeping, …) is not
 readable by anon. Client code reads `users` with explicit column lists
