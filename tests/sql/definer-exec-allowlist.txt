@@ -21,6 +21,8 @@ public.member_names(uuid[])  # member_name() for a list: a name only where its o
 public.member_profiles(uuid[])  # members' profile fields; for a profile closed to the caller (profiles_closed_to) only id, username and avatar, and the name as member_name() gives it
 public.community_observer_rows()  # the community_observers rows (no private profiles, no hide_from_leaderboards opt-outs, no names): what that view already shows
 public.member_ids_in_country(text)  # ids of members in one country whose profile is open to the caller (profiles_closed_to), for the per-country counts and the home strip
+public.member_karma(uuid)  # one member's karma and its date, nothing for a profile closed to the caller (profile_closed_to); profile_karma reads it
+public.admin_new_member_count(integer)  # an unattributed count of new members; raises for anyone but an admin (has_role)
 public.find_members(text,integer)  # console search; returns ids only, and only to admins and moderators (has_role), none to anyone else
 public.accepted_follower_of(uuid,uuid)  # whether the caller follows the member named, accepted; false for any viewer other than the caller, so it reveals no one else's follows
 public.profiles_closed_to(uuid)  # the private profiles closed to the caller; for any viewer other than the caller every private profile, so it reveals no one else's follows or roles (which profiles are private is public)

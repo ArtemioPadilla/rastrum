@@ -7251,6 +7251,7 @@ BEGIN
     karma_total = EXCLUDED.karma_total, observation_count = EXCLUDED.observation_count,
     follower_count = EXCLUDED.follower_count, hide_from_leaderboards = EXCLUDED.hide_from_leaderboards,
     profile_privacy = EXCLUDED.profile_privacy, expert_taxa = EXCLUDED.expert_taxa;
+  UPDATE public.users SET karma_updated_at = now() - interval '1 day' WHERE id = ANY (ARRAY[pr, si, pu, hd]);
   INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES
     (mo, 'moderator', now(), mo), (pr, 'expert', now(), mo)
   ON CONFLICT DO NOTHING;
@@ -7299,7 +7300,7 @@ DECLARE
                           'a9200000-0000-4000-8000-0000000000b3', 'a9200000-0000-4000-8000-0000000000b9']::uuid[];
   c record;
   got_rows uuid[]; got_fields uuid[]; got_direct uuid[]; got_co uuid[]; got_coc uuid[]; got_pk uuid[];
-  got_pool int; got_active int; got_recent int; bad_bio int;
+  got_pool int; got_active int; got_recent int; bad_bio int; got_mk int;
   coc_denied boolean;
   pass int;
 BEGIN
@@ -7308,7 +7309,7 @@ BEGIN
   -- without them.
   FOR pass IN 1..2 LOOP
   IF pass = 2 THEN
-    REVOKE SELECT (bio, region_primary, country_code, joined_at, is_expert, expert_taxa, karma_total,
+    REVOKE SELECT (bio, region_primary, country_code, joined_at, is_expert, expert_taxa, karma_total, karma_updated_at,
                    observation_count, species_count, obs_count_7d, obs_count_30d, last_observation_at,
                    follower_count, following_count)
       ON public.users FROM anon, authenticated;
@@ -7344,7 +7345,10 @@ BEGIN
      WHERE v.id = ANY (targets) AND to_jsonb(v) ->> 'country_code' = 'AQ' AND to_jsonb(v) ->> 'karma_total' IS NOT NULL
        AND (to_jsonb(v) ->> 'observation_count')::int = 1;
     SELECT coalesce(array_agg(v.user_id ORDER BY v.user_id), '{}') INTO got_pk FROM public.profile_karma v
-     WHERE v.user_id = ANY (targets) AND (to_jsonb(v) ->> 'karma_total')::numeric > 0;
+     WHERE v.user_id = ANY (targets) AND (to_jsonb(v) ->> 'karma_total')::numeric > 0
+       AND to_jsonb(v) ->> 'karma_updated_at' IS NOT NULL;
+    -- member_karma() called directly: the private profile's karma only where it is open.
+    SELECT count(*) INTO got_mk FROM public.member_karma(pr) WHERE karma_total >= 30 AND karma_updated_at IS NOT NULL;
     got_pool := public.region_species_pool_size('AQ');
     got_active := public.community_active_observers_today('AQ');
     SELECT count(*) INTO got_recent FROM public.recent_observation_ids_in_country('AQ', 10);
@@ -7364,6 +7368,9 @@ BEGIN
       RAISE EXCEPTION 'FAIL [profile-readers] pass %: member_profiles() for the % gave fields for % (expected %)', pass, c.reader, got_fields, c.open_to;
     END IF;
     -- Lists: never the private profile, even for its owner and followers.
+    IF got_mk <> (CASE WHEN pr = ANY (c.open_to) THEN 1 ELSE 0 END) THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: member_karma() of the private profile for the % gave % rows', c.reader, got_mk;
+    END IF;
     IF got_direct IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(ARRAY[si, pu]) x) THEN
       RAISE EXCEPTION 'FAIL [profile-readers]: community_observer_rows() for the % returned %', c.reader, got_direct;
     END IF;
@@ -7390,7 +7397,7 @@ END $$;
 -- The reader's own row: the chat card, the falta-dex region and the
 -- expert queue read the owner's fields through member_profiles(), with the
 -- profile fields off the column grant as above.
-REVOKE SELECT (bio, region_primary, country_code, joined_at, is_expert, expert_taxa, karma_total,
+REVOKE SELECT (bio, region_primary, country_code, joined_at, is_expert, expert_taxa, karma_total, karma_updated_at,
                observation_count, species_count, obs_count_7d, obs_count_30d, last_observation_at,
                follower_count, following_count)
   ON public.users FROM anon, authenticated;
@@ -7451,6 +7458,43 @@ BEGIN
   END;
   IF NOT refused THEN
     RAISE EXCEPTION 'FAIL [profile-readers]: a member upserted the users row';
+  END IF;
+END $$;
+RESET ROLE;
+
+-- The console's new-member count: admins only. An admin joined today.
+INSERT INTO public.user_roles (user_id, role, granted_at, granted_by)
+VALUES ('a9200000-0000-4000-8000-0000000000b4', 'admin', now(), 'a9200000-0000-4000-8000-0000000000b4')
+ON CONFLICT DO NOTHING;
+SET LOCAL "request.jwt.claim.sub" = 'a9200000-0000-4000-8000-0000000000b4';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF coalesce(public.admin_new_member_count(7), 0) < 9 THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: admin_new_member_count(7) is % for an admin (9 joined today)', public.admin_new_member_count(7);
+  END IF;
+END $$;
+RESET ROLE;
+SET LOCAL "request.jwt.claim.sub" = 'a9200000-0000-4000-8000-0000000000b8';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+DO $$
+DECLARE refused boolean := false;
+BEGIN
+  BEGIN PERFORM public.admin_new_member_count(7);
+  EXCEPTION WHEN insufficient_privilege THEN refused := true;
+  END;
+  IF NOT refused THEN RAISE EXCEPTION 'FAIL [profile-readers]: a moderator reads admin_new_member_count()'; END IF;
+END $$;
+RESET ROLE;
+SET LOCAL "request.jwt.claim.sub" = '';
+SET LOCAL ROLE anon;
+DO $$ BEGIN IF current_user <> 'anon' THEN RAISE EXCEPTION 'ROLE GUARD: expected anon, running as %', current_user; END IF; END $$;
+DO $$
+BEGIN
+  IF has_function_privilege('anon', 'public.admin_new_member_count(integer)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: signed out may call admin_new_member_count()';
   END IF;
 END $$;
 RESET ROLE;

@@ -3528,6 +3528,23 @@ AS $$
 $$;
 REVOKE EXECUTE ON FUNCTION public.member_ids_in_country(text) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_ids_in_country(text) TO anon, authenticated, service_role;
+
+-- One member's karma and when it last changed, as far as the caller may see
+-- them: nothing for a profile closed to the caller (profile_closed_to()).
+-- profile_karma reads both here, one member per row, not from the users
+-- columns.
+CREATE OR REPLACE FUNCTION public.member_karma(p_user_id uuid)
+RETURNS TABLE (karma_total numeric, karma_updated_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT u.karma_total, u.karma_updated_at
+    FROM public.users u
+   WHERE u.id = p_user_id
+     AND NOT public.profile_closed_to(u.id, (SELECT auth.uid()));
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_karma(uuid) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_karma(uuid) TO anon, authenticated, service_role;
 RESET check_function_bodies;
 
 -- Console search by username or name, for staff only (an empty result for
@@ -3856,7 +3873,7 @@ SELECT
   u.id               AS user_id,
   u.username,
   m.karma_total,
-  u.karma_updated_at,
+  m.karma_updated_at,
   CASE
     WHEN public.can_see_facet(u.id, 'expertise', (SELECT auth.uid()))
       THEN (
@@ -3875,10 +3892,10 @@ SELECT
       )
     ELSE '[]'::jsonb
   END AS top_expertise
--- Karma comes through member_profiles(), one member at a time, not the
--- users column: a lookup by user_id reads one row.
+-- Karma comes through member_karma(), one member at a time, not the users
+-- columns: a lookup by user_id reads one row.
 FROM public.users u
-CROSS JOIN LATERAL public.member_profiles(ARRAY[u.id]) m
+CROSS JOIN LATERAL public.member_karma(u.id) m
 WHERE public.can_see_facet(u.id, 'karma_total', (SELECT auth.uid()));
 
 GRANT SELECT ON public.profile_karma TO anon, authenticated;
@@ -8626,6 +8643,26 @@ AS $$
 $$;
 REVOKE ALL ON FUNCTION public.admin_platform_metrics() FROM public;
 GRANT EXECUTE ON FUNCTION public.admin_platform_metrics() TO service_role;
+
+-- New members in the last p_days days (the former-member account is not
+-- one), for the console overview: admins only, anyone else is refused. An
+-- unattributed count: the overview no longer filters users on joined_at.
+CREATE OR REPLACE FUNCTION public.admin_new_member_count(p_days int DEFAULT 7)
+RETURNS integer
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.has_role(auth.uid(), 'admin') THEN
+    RAISE EXCEPTION 'admin_new_member_count: admins only' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  RETURN (SELECT count(*)::int FROM public.users
+           WHERE joined_at >= now() - make_interval(days => greatest(coalesce(p_days, 7), 0))
+             AND id <> public.former_member_id());
+END
+$$;
+REVOKE EXECUTE ON FUNCTION public.admin_new_member_count(int) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.admin_new_member_count(int) TO authenticated, service_role;
 
 -- ════════════════════════════════════════════════════════════════════════
 -- PR16 — Hot-path indexes for admin entity browsers (Identifications,
