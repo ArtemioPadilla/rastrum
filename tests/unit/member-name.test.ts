@@ -96,10 +96,10 @@ describe('client code reads names through member_name(s)()', () => {
   });
 
   it("getMyProfile()'s table read leaves the name out", async () => {
-    const { MY_TABLE_COLUMNS, MY_PUBLIC_COLUMNS, MY_PROFILE_FIELDS } = await import('../../src/lib/my-profile');
-    const fields: readonly string[] = MY_PROFILE_FIELDS;
+    const { MY_TABLE_COLUMNS, MY_PUBLIC_COLUMNS, MY_PROFILE_FIELDS, MY_UNREAD_COLUMNS } = await import('../../src/lib/my-profile');
+    const notFromTable: readonly string[] = [...MY_PROFILE_FIELDS, ...MY_UNREAD_COLUMNS];
     expect(MY_TABLE_COLUMNS.split(', ')).not.toContain('display_name');
-    expect(MY_TABLE_COLUMNS.split(', ')).toEqual(MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name' && !fields.includes(c)));
+    expect(MY_TABLE_COLUMNS.split(', ')).toEqual(MY_PUBLIC_COLUMNS.split(', ').filter((c) => c !== 'display_name' && !notFromTable.includes(c)));
   });
 
   it('the profile forms do not save when the name could not be read (saving would blank it)', () => {
