@@ -421,35 +421,65 @@ BEGIN
 END $$;
 
 -- digest_recipients(): email on, the weekly-digest email toggle not off,
--- inactive for 7 days; returns last_digest_sent_at for the schedule.
+-- away for a week (has observed, saved nothing in the last 7 days, read from
+-- observations.created_at), not suspended. It returns last_digest_sent_at,
+-- which the function's claim compares against.
 DO $$
 DECLARE
   n int;
   sent timestamptz;
+  ids uuid[];
 BEGIN
   INSERT INTO auth.users (id, email) VALUES
     ('dddddddd-0000-0000-0000-000000000001', 'digest1@test.rastrum'),
     ('dddddddd-0000-0000-0000-000000000002', 'digest2@test.rastrum'),
     ('dddddddd-0000-0000-0000-000000000003', 'digest3@test.rastrum'),
-    ('dddddddd-0000-0000-0000-000000000004', 'digest4@test.rastrum')
+    ('dddddddd-0000-0000-0000-000000000004', 'digest4@test.rastrum'),
+    ('dddddddd-0000-0000-0000-000000000005', 'digest5@test.rastrum'),
+    ('dddddddd-0000-0000-0000-000000000006', 'digest6@test.rastrum'),
+    ('dddddddd-0000-0000-0000-000000000007', 'digest7@test.rastrum')
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.users (id, username) VALUES
-    ('dddddddd-0000-0000-0000-000000000001', 'digest_default'),
+    ('dddddddd-0000-0000-0000-000000000001', 'digest_away'),
     ('dddddddd-0000-0000-0000-000000000002', 'digest_toggled_off'),
     ('dddddddd-0000-0000-0000-000000000003', 'digest_email_off'),
-    ('dddddddd-0000-0000-0000-000000000004', 'digest_active')
+    ('dddddddd-0000-0000-0000-000000000004', 'digest_active'),
+    ('dddddddd-0000-0000-0000-000000000005', 'digest_suspended'),
+    ('dddddddd-0000-0000-0000-000000000006', 'digest_never_observed'),
+    ('dddddddd-0000-0000-0000-000000000007', 'digest_old_photo_today')
   ON CONFLICT (id) DO NOTHING;
-  UPDATE public.users SET last_observation_at = now() - interval '10 days', email_notifications_enabled = true,
-         notification_prefs = '{}'::jsonb, last_digest_sent_at = '2026-12-14 20:00+00'
+  UPDATE public.users SET email_notifications_enabled = true,
+         notification_prefs = '{}'::jsonb, last_digest_sent_at = '2026-12-14 20:00+00',
+         -- Nothing writes this column: the function must not need it.
+         last_observation_at = NULL
    WHERE id::text LIKE 'dddddddd-%';
+  -- Everyone but the one who never observed saved an observation 8 days ago.
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  SELECT gen_random_uuid(), u.id, now() - interval '8 days', now() - interval '8 days', 'synced'
+    FROM public.users u
+   WHERE u.id::text LIKE 'dddddddd-%' AND u.id <> 'dddddddd-0000-0000-0000-000000000006';
+  -- Opted out: the weekly-digest toggle off, or email off altogether.
   UPDATE public.users SET notification_prefs = '{"email":{"weekly_digest":false}}'::jsonb WHERE id = 'dddddddd-0000-0000-0000-000000000002';
   UPDATE public.users SET email_notifications_enabled = false WHERE id = 'dddddddd-0000-0000-0000-000000000003';
-  UPDATE public.users SET last_observation_at = now() - interval '1 day' WHERE id = 'dddddddd-0000-0000-0000-000000000004';
+  -- Active: saved one yesterday.
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  VALUES (gen_random_uuid(), 'dddddddd-0000-0000-0000-000000000004', now() - interval '1 day', now() - interval '1 day', 'synced');
+  -- Active too: uploaded an old photo today (taken a year ago).
+  INSERT INTO public.observations (id, observer_id, observed_at, created_at, sync_status)
+  VALUES (gen_random_uuid(), 'dddddddd-0000-0000-0000-000000000007', now() - interval '1 year', now(), 'synced');
+  -- Suspended.
+  INSERT INTO public.user_bans (user_id, reason) VALUES ('dddddddd-0000-0000-0000-000000000005', 'test');
 
-  SELECT count(*) INTO n FROM public.digest_recipients() WHERE id::text LIKE 'dddddddd-%';
-  ASSERT n = 1, format('digest_recipients: expected only the default-on inactive user, got %s', n);
+  SELECT array_agg(id ORDER BY id) INTO ids FROM public.digest_recipients() WHERE id::text LIKE 'dddddddd-%';
+  ASSERT ids = ARRAY['dddddddd-0000-0000-0000-000000000001'::uuid],
+    format('digest_recipients: expected only the member away for 8 days, got %s', ids);
   SELECT last_digest_sent_at INTO sent FROM public.digest_recipients() WHERE id = 'dddddddd-0000-0000-0000-000000000001';
   ASSERT sent = '2026-12-14 20:00+00'::timestamptz, 'digest_recipients returns last_digest_sent_at';
+
+  -- A lifted suspension (revoked) or one that expired no longer holds the email back.
+  UPDATE public.user_bans SET revoked_at = now() WHERE user_id = 'dddddddd-0000-0000-0000-000000000005';
+  SELECT count(*) INTO n FROM public.digest_recipients() WHERE id = 'dddddddd-0000-0000-0000-000000000005';
+  ASSERT n = 1, 'digest_recipients: a lifted suspension still excluded the member';
 
   -- It returns email addresses: never callable by signed-in users or anon
   -- (the CI stub sets Supabase's default EXECUTE grants to both).
@@ -459,8 +489,8 @@ BEGIN
 
   -- An explicit true is on too.
   UPDATE public.users SET notification_prefs = '{"email":{"weekly_digest":true}}'::jsonb WHERE id = 'dddddddd-0000-0000-0000-000000000002';
-  SELECT count(*) INTO n FROM public.digest_recipients() WHERE id::text LIKE 'dddddddd-%';
-  ASSERT n = 2, format('digest_recipients: weekly_digest=true should be included, got %s', n);
+  SELECT count(*) INTO n FROM public.digest_recipients() WHERE id = 'dddddddd-0000-0000-0000-000000000002';
+  ASSERT n = 1, 'digest_recipients: weekly_digest=true should be included';
 END $$;
 
 -- digest_unsubscribe(): turns off only the weekly-digest email toggle,
