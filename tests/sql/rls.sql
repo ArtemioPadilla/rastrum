@@ -7199,3 +7199,244 @@ BEGIN
 END $$;
 RESET ROLE;
 ROLLBACK;
+
+-- ────────────────────────────────────────────────────────────────────────────
+-- [profile-readers] Every view and function that lists, ranks or counts
+-- members reads their profile fields through member_profile_rows(), which
+-- returns a member only when their profile is open to the caller: a
+-- private profile (pr) to its owner, approved followers and staff; the
+-- default signed-in profile (si) and a public one (pu) to everyone. Read as
+-- the owner, a signed-in stranger, an approved follower, a pending
+-- follower, a blocked follower, a moderator and signed out. Community lists
+-- leave out private profiles for everyone; profile_karma keeps its karma
+-- setting (signed-in by default, public for pu).
+-- ────────────────────────────────────────────────────────────────────────────
+BEGIN;
+SET LOCAL "request.jwt.claim.sub" = '';
+DO $$
+DECLARE
+  pr uuid := 'a9200000-0000-4000-8000-0000000000b1';
+  si uuid := 'a9200000-0000-4000-8000-0000000000b2';
+  pu uuid := 'a9200000-0000-4000-8000-0000000000b3';
+  st uuid := 'a9200000-0000-4000-8000-0000000000b4';
+  fa uuid := 'a9200000-0000-4000-8000-0000000000b5';
+  fp uuid := 'a9200000-0000-4000-8000-0000000000b6';
+  bl uuid := 'a9200000-0000-4000-8000-0000000000b7';
+  mo uuid := 'a9200000-0000-4000-8000-0000000000b8';
+  t_plant uuid;
+  t_animal uuid;
+  o uuid;
+  i int := 0;
+  m uuid;
+BEGIN
+  INSERT INTO auth.users (id, email)
+  SELECT x, 'pread-' || right(x::text, 2) || '@test.rastrum' FROM unnest(ARRAY[pr, si, pu, st, fa, fp, bl, mo]) x
+  ON CONFLICT (id) DO NOTHING;
+  INSERT INTO public.users (id, username, bio, region_primary, country_code, karma_total, observation_count,
+                            follower_count, hide_from_leaderboards, profile_privacy, expert_taxa) VALUES
+    (pr, 'pread_pr', 'bio pread_pr', 'Ross Sea', 'AQ', 30, 1, 2, false, '{"profile":"private"}', ARRAY['Plantae']),
+    (si, 'pread_si', 'bio pread_si', 'Ross Sea', 'AQ', 20, 1, 0, false, '{}', NULL),
+    (pu, 'pread_pu', 'bio pread_pu', 'Ross Sea', 'AQ', 10, 1, 0, false, '{"profile":"public","karma_total":"public"}', NULL),
+    (st, 'pread_st', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
+    (fa, 'pread_fa', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
+    (fp, 'pread_fp', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
+    (bl, 'pread_bl', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
+    (mo, 'pread_mo', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL)
+  -- auth.users already created each row (with a generated username).
+  ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, bio = EXCLUDED.bio,
+    region_primary = EXCLUDED.region_primary, country_code = EXCLUDED.country_code,
+    karma_total = EXCLUDED.karma_total, observation_count = EXCLUDED.observation_count,
+    follower_count = EXCLUDED.follower_count, hide_from_leaderboards = EXCLUDED.hide_from_leaderboards,
+    profile_privacy = EXCLUDED.profile_privacy, expert_taxa = EXCLUDED.expert_taxa;
+  INSERT INTO public.user_roles (user_id, role, granted_at, granted_by) VALUES
+    (mo, 'moderator', now(), mo), (pr, 'expert', now(), mo)
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.follows (follower_id, followee_id, status) VALUES
+    (fa, pr, 'accepted'), (fp, pr, 'pending'), (bl, pr, 'accepted')
+  ON CONFLICT DO NOTHING;
+  INSERT INTO public.blocks (blocker_id, blocked_id) VALUES (pr, bl);
+
+  INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia plantae', 'Plantae') RETURNING id INTO t_plant;
+  INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia animalis', 'Animalia') RETURNING id INTO t_animal;
+  INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia tertia', 'Fungi');
+  -- One research-grade observation an hour ago per profile, each of its
+  -- own taxon, so counts show who was counted.
+  FOREACH m IN ARRAY ARRAY[pr, si, pu] LOOP
+    i := i + 1;
+    INSERT INTO public.observations (observer_id, observed_at, location, sync_status)
+    VALUES (m, now() - interval '1 hour', ST_SetSRID(ST_MakePoint(166.67, -77.85), 4326)::geography, 'synced')
+    RETURNING id INTO o;
+    INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
+    SELECT o, t.id, t.scientific_name, 0.95, 'human', true, true
+      FROM public.taxa t
+     WHERE t.scientific_name = (ARRAY['Preadia plantae', 'Preadia animalis', 'Preadia tertia'])[i];
+  END LOOP;
+  -- Two pending identifications on the stranger's observation, for the
+  -- expert's queue: one in the expert's kingdom (Plantae), one not.
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status)
+  VALUES (st, now() - interval '2 days', ST_SetSRID(ST_MakePoint(-99.1, 19.4), 4326)::geography, 'synced')
+  RETURNING id INTO o;
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary)
+  VALUES (o, t_plant, 'Preadia plantae', 0.6, 'human', true);
+  INSERT INTO public.observations (observer_id, observed_at, location, sync_status)
+  VALUES (st, now() - interval '2 days', ST_SetSRID(ST_MakePoint(-99.1, 19.4), 4326)::geography, 'synced')
+  RETURNING id INTO o;
+  INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary)
+  VALUES (o, (SELECT id FROM public.taxa WHERE scientific_name = 'Preadia animalis'), 'Preadia animalis', 0.6, 'human', true);
+END $$;
+
+DO $$
+DECLARE
+  pr uuid := 'a9200000-0000-4000-8000-0000000000b1';
+  si uuid := 'a9200000-0000-4000-8000-0000000000b2';
+  pu uuid := 'a9200000-0000-4000-8000-0000000000b3';
+  targets uuid[] := ARRAY['a9200000-0000-4000-8000-0000000000b1', 'a9200000-0000-4000-8000-0000000000b2',
+                          'a9200000-0000-4000-8000-0000000000b3']::uuid[];
+  c record;
+  got_rows uuid[]; got_co uuid[]; got_coc uuid[]; got_pk uuid[];
+  got_pool int; got_active int; got_recent int; bad_bio int;
+  coc_denied boolean;
+  pass int;
+BEGIN
+  -- Pass 2 takes the profile fields off the client roles' column grant on
+  -- users (rolled back with the rest): the readers must answer the same
+  -- without them.
+  FOR pass IN 1..2 LOOP
+  IF pass = 2 THEN
+    REVOKE SELECT (bio, region_primary, country_code, joined_at, is_expert, expert_taxa, karma_total,
+                   observation_count, species_count, obs_count_7d, obs_count_30d, last_observation_at,
+                   follower_count, following_count)
+      ON public.users FROM anon, authenticated;
+  END IF;
+  FOR c IN SELECT * FROM (VALUES
+      -- reader, role, uid, profiles open to them, profile_karma rows, counted in the AQ totals
+      ('owner',            'authenticated', pr, ARRAY[pr, si, pu], ARRAY[pr, si, pu], 3),
+      ('stranger',         'authenticated', 'a9200000-0000-4000-8000-0000000000b4'::uuid, ARRAY[si, pu], ARRAY[si, pu], 2),
+      ('approved follower','authenticated', 'a9200000-0000-4000-8000-0000000000b5'::uuid, ARRAY[pr, si, pu], ARRAY[pr, si, pu], 3),
+      ('pending follower', 'authenticated', 'a9200000-0000-4000-8000-0000000000b6'::uuid, ARRAY[si, pu], ARRAY[si, pu], 2),
+      ('blocked follower', 'authenticated', 'a9200000-0000-4000-8000-0000000000b7'::uuid, ARRAY[si, pu], ARRAY[si, pu], 2),
+      ('moderator',        'authenticated', 'a9200000-0000-4000-8000-0000000000b8'::uuid, ARRAY[pr, si, pu], ARRAY[pr, si, pu], 3),
+      ('signed out',       'anon',          NULL::uuid, ARRAY[si, pu], ARRAY[pu], 2)
+    ) AS t(reader, role, uid, open_to, karma_rows, counted) LOOP
+    PERFORM set_config('request.jwt.claim.sub', coalesce(c.uid::text, ''), true);
+    EXECUTE format('SET LOCAL ROLE %I', c.role);
+    IF current_user <> c.role THEN RAISE EXCEPTION 'ROLE GUARD: expected %, running as %', c.role, current_user; END IF;
+
+    SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO got_rows FROM public.member_profile_rows() r
+     WHERE r.id = ANY (targets) AND to_jsonb(r) IS NOT NULL;
+    SELECT count(*) INTO bad_bio FROM public.member_profile_rows()
+     WHERE id = ANY (targets) AND (bio IS DISTINCT FROM 'bio ' || username OR country_code IS DISTINCT FROM 'AQ');
+    -- Whole rows (to_jsonb), so every column is read under the reader's
+    -- privileges, and the fields are checked.
+    SELECT coalesce(array_agg(v.id ORDER BY v.id), '{}') INTO got_co FROM public.community_observers v
+     WHERE v.id = ANY (targets) AND to_jsonb(v) ->> 'country_code' = 'AQ' AND to_jsonb(v) ->> 'karma_total' IS NOT NULL
+       AND (to_jsonb(v) ->> 'observation_count')::int = 1;
+    SELECT coalesce(array_agg(v.user_id ORDER BY v.user_id), '{}') INTO got_pk FROM public.profile_karma v
+     WHERE v.user_id = ANY (targets) AND (to_jsonb(v) ->> 'karma_total')::numeric > 0;
+    got_pool := public.region_species_pool_size('AQ');
+    got_active := public.community_active_observers_today('AQ');
+    SELECT count(*) INTO got_recent FROM public.recent_observation_ids_in_country('AQ', 10);
+    coc_denied := false;
+    got_coc := NULL;
+    BEGIN
+      SELECT coalesce(array_agg(v.id ORDER BY v.id), '{}') INTO got_coc FROM public.community_observers_with_centroid v
+       WHERE v.id = ANY (targets) AND to_jsonb(v) ->> 'country_code' = 'AQ' AND to_jsonb(v) ->> 'karma_total' IS NOT NULL;
+    EXCEPTION WHEN insufficient_privilege THEN coc_denied := true;
+    END;
+    EXECUTE 'RESET ROLE';
+
+    IF got_rows IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(c.open_to) x) THEN
+      RAISE EXCEPTION 'FAIL [profile-readers] pass %: member_profile_rows() for the % returned % (expected %)', pass, c.reader, got_rows, c.open_to;
+    END IF;
+    IF bad_bio <> 0 THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: member_profile_rows() for the % returned wrong fields', c.reader;
+    END IF;
+    -- Lists: never the private profile, even for its owner and followers.
+    IF got_co IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(ARRAY[si, pu]) x) THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: community_observers for the % returned %', c.reader, got_co;
+    END IF;
+    IF c.role = 'anon' AND NOT coc_denied THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: signed out reads community_observers_with_centroid';
+    END IF;
+    IF c.role = 'authenticated' AND (coc_denied OR got_coc IS DISTINCT FROM got_co) THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: community_observers_with_centroid for the % returned %', c.reader, got_coc;
+    END IF;
+    IF got_pk IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(c.karma_rows) x) THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: profile_karma for the % returned % (expected %)', c.reader, got_pk, c.karma_rows;
+    END IF;
+    IF got_pool <> c.counted OR got_active <> c.counted OR got_recent <> c.counted THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: the AQ totals for the % are pool %, active %, recent % (expected %)',
+        c.reader, got_pool, got_active, got_recent, c.counted;
+    END IF;
+  END LOOP;
+  END LOOP;
+END $$;
+
+-- The reader's own row: the chat card, the falta-dex region and the
+-- expert queue read the owner's fields through member_profiles(), with the
+-- profile fields off the column grant as above.
+REVOKE SELECT (bio, region_primary, country_code, joined_at, is_expert, expert_taxa, karma_total,
+               observation_count, species_count, obs_count_7d, obs_count_30d, last_observation_at,
+               follower_count, following_count)
+  ON public.users FROM anon, authenticated;
+SET LOCAL "request.jwt.claim.sub" = 'a9200000-0000-4000-8000-0000000000b1';
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN IF current_user <> 'authenticated' THEN RAISE EXCEPTION 'ROLE GUARD: expected authenticated, running as %', current_user; END IF; END $$;
+DO $$
+DECLARE
+  card jsonb;
+BEGIN
+  card := public.chat_self_profile_card('a9200000-0000-4000-8000-0000000000b1');
+  IF card -> 'fields' ->> 'region_primary' IS DISTINCT FROM 'Ross Sea' OR card ->> 'summary_text' NOT LIKE '%bio pread_pr%' THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: chat_self_profile_card misses the owner''s fields: %', card;
+  END IF;
+  IF public.chat_self_profile_card('a9200000-0000-4000-8000-0000000000b2') IS NOT NULL THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: chat_self_profile_card answers for another member';
+  END IF;
+  IF (SELECT region FROM public.falta_dex_summary()) IS DISTINCT FROM 'Ross Sea' THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: falta_dex_summary() does not read the owner''s region';
+  END IF;
+  -- expert_taxa = {Plantae}: the Plantae identification only.
+  IF public.pending_validation_count() <> 1 THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: pending_validation_count() is % (expected 1, the expert''s kingdom)', public.pending_validation_count();
+  END IF;
+END $$;
+
+-- Editing one's own profile and reading it back; an UPDATE ... RETURNING
+-- of the row; another member's row is not changed; an upsert is refused
+-- (no INSERT policy), with or without ON CONFLICT.
+DO $$
+DECLARE
+  r record;
+  n int;
+  refused boolean := false;
+BEGIN
+  UPDATE public.users SET bio = 'edited bio', region_primary = 'Weddell Sea'
+   WHERE id = 'a9200000-0000-4000-8000-0000000000b1'
+  RETURNING id, username INTO r;
+  IF r.id IS DISTINCT FROM 'a9200000-0000-4000-8000-0000000000b1' OR r.username IS DISTINCT FROM 'pread_pr' THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: UPDATE ... RETURNING of the own row returned %', r;
+  END IF;
+  SELECT * INTO r FROM public.member_profiles(ARRAY['a9200000-0000-4000-8000-0000000000b1'::uuid]);
+  IF r.bio IS DISTINCT FROM 'edited bio' OR r.region_primary IS DISTINCT FROM 'Weddell Sea' THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: the edited profile does not read back through member_profiles()';
+  END IF;
+  IF (SELECT bio FROM public.member_profile_rows() WHERE id = 'a9200000-0000-4000-8000-0000000000b1') IS DISTINCT FROM 'edited bio' THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: the edited profile does not read back through member_profile_rows()';
+  END IF;
+  UPDATE public.users SET bio = 'not mine' WHERE id = 'a9200000-0000-4000-8000-0000000000b2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: a member updated another member''s row';
+  END IF;
+  BEGIN
+    INSERT INTO public.users (id, username, bio) VALUES ('a9200000-0000-4000-8000-0000000000b1', 'pread_pr', 'upserted')
+    ON CONFLICT (id) DO UPDATE SET bio = EXCLUDED.bio;
+  EXCEPTION WHEN insufficient_privilege THEN refused := true;
+  END;
+  IF NOT refused THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: a member upserted the users row';
+  END IF;
+END $$;
+RESET ROLE;
+ROLLBACK;
