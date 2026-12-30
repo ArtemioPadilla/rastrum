@@ -7202,8 +7202,9 @@ ROLLBACK;
 
 -- ────────────────────────────────────────────────────────────────────────────
 -- [profile-readers] Every view and function that lists, ranks or counts
--- members reads their profile fields through member_profile_rows(), which
--- returns a member only when their profile is open to the caller: a
+-- members reads their profile fields through member_profiles(),
+-- community_observer_rows() or member_ids_in_country(), which return a
+-- member only when their profile is open to the caller: a
 -- private profile (pr) to its owner, approved followers and staff; the
 -- default signed-in profile (si) and a public one (pu) to everyone. Read as
 -- the owner, a signed-in stranger, an approved follower, a pending
@@ -7223,6 +7224,7 @@ DECLARE
   fp uuid := 'a9200000-0000-4000-8000-0000000000b6';
   bl uuid := 'a9200000-0000-4000-8000-0000000000b7';
   mo uuid := 'a9200000-0000-4000-8000-0000000000b8';
+  hd uuid := 'a9200000-0000-4000-8000-0000000000b9';  -- opted out of lists (hide_from_leaderboards)
   t_plant uuid;
   t_animal uuid;
   o uuid;
@@ -7230,7 +7232,7 @@ DECLARE
   m uuid;
 BEGIN
   INSERT INTO auth.users (id, email)
-  SELECT x, 'pread-' || right(x::text, 2) || '@test.rastrum' FROM unnest(ARRAY[pr, si, pu, st, fa, fp, bl, mo]) x
+  SELECT x, 'pread-' || right(x::text, 2) || '@test.rastrum' FROM unnest(ARRAY[pr, si, pu, st, fa, fp, bl, mo, hd]) x
   ON CONFLICT (id) DO NOTHING;
   INSERT INTO public.users (id, username, bio, region_primary, country_code, karma_total, observation_count,
                             follower_count, hide_from_leaderboards, profile_privacy, expert_taxa) VALUES
@@ -7241,7 +7243,8 @@ BEGIN
     (fa, 'pread_fa', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
     (fp, 'pread_fp', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
     (bl, 'pread_bl', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
-    (mo, 'pread_mo', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL)
+    (mo, 'pread_mo', NULL, NULL, NULL, 0, 0, 0, false, '{}', NULL),
+    (hd, 'pread_hd', 'bio pread_hd', 'Ross Sea', 'AQ', 5, 1, 0, true, '{"profile":"public"}', NULL)
   -- auth.users already created each row (with a generated username).
   ON CONFLICT (id) DO UPDATE SET username = EXCLUDED.username, bio = EXCLUDED.bio,
     region_primary = EXCLUDED.region_primary, country_code = EXCLUDED.country_code,
@@ -7259,9 +7262,10 @@ BEGIN
   INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia plantae', 'Plantae') RETURNING id INTO t_plant;
   INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia animalis', 'Animalia') RETURNING id INTO t_animal;
   INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia tertia', 'Fungi');
+  INSERT INTO public.taxa (scientific_name, kingdom) VALUES ('Preadia quarta', 'Fungi');
   -- One research-grade observation an hour ago per profile, each of its
   -- own taxon, so counts show who was counted.
-  FOREACH m IN ARRAY ARRAY[pr, si, pu] LOOP
+  FOREACH m IN ARRAY ARRAY[pr, si, pu, hd] LOOP
     i := i + 1;
     INSERT INTO public.observations (observer_id, observed_at, location, sync_status)
     VALUES (m, now() - interval '1 hour', ST_SetSRID(ST_MakePoint(166.67, -77.85), 4326)::geography, 'synced')
@@ -7269,7 +7273,7 @@ BEGIN
     INSERT INTO public.identifications (observation_id, taxon_id, scientific_name, confidence, source, is_primary, is_research_grade)
     SELECT o, t.id, t.scientific_name, 0.95, 'human', true, true
       FROM public.taxa t
-     WHERE t.scientific_name = (ARRAY['Preadia plantae', 'Preadia animalis', 'Preadia tertia'])[i];
+     WHERE t.scientific_name = (ARRAY['Preadia plantae', 'Preadia animalis', 'Preadia tertia', 'Preadia quarta'])[i];
   END LOOP;
   -- Two pending identifications on the stranger's observation, for the
   -- expert's queue: one in the expert's kingdom (Plantae), one not.
@@ -7290,10 +7294,11 @@ DECLARE
   pr uuid := 'a9200000-0000-4000-8000-0000000000b1';
   si uuid := 'a9200000-0000-4000-8000-0000000000b2';
   pu uuid := 'a9200000-0000-4000-8000-0000000000b3';
+  hd uuid := 'a9200000-0000-4000-8000-0000000000b9';
   targets uuid[] := ARRAY['a9200000-0000-4000-8000-0000000000b1', 'a9200000-0000-4000-8000-0000000000b2',
-                          'a9200000-0000-4000-8000-0000000000b3']::uuid[];
+                          'a9200000-0000-4000-8000-0000000000b3', 'a9200000-0000-4000-8000-0000000000b9']::uuid[];
   c record;
-  got_rows uuid[]; got_co uuid[]; got_coc uuid[]; got_pk uuid[];
+  got_rows uuid[]; got_fields uuid[]; got_direct uuid[]; got_co uuid[]; got_coc uuid[]; got_pk uuid[];
   got_pool int; got_active int; got_recent int; bad_bio int;
   coc_denied boolean;
   pass int;
@@ -7310,22 +7315,29 @@ BEGIN
   END IF;
   FOR c IN SELECT * FROM (VALUES
       -- reader, role, uid, profiles open to them, profile_karma rows, counted in the AQ totals
-      ('owner',            'authenticated', pr, ARRAY[pr, si, pu], ARRAY[pr, si, pu], 3),
-      ('stranger',         'authenticated', 'a9200000-0000-4000-8000-0000000000b4'::uuid, ARRAY[si, pu], ARRAY[si, pu], 2),
-      ('approved follower','authenticated', 'a9200000-0000-4000-8000-0000000000b5'::uuid, ARRAY[pr, si, pu], ARRAY[pr, si, pu], 3),
-      ('pending follower', 'authenticated', 'a9200000-0000-4000-8000-0000000000b6'::uuid, ARRAY[si, pu], ARRAY[si, pu], 2),
-      ('blocked follower', 'authenticated', 'a9200000-0000-4000-8000-0000000000b7'::uuid, ARRAY[si, pu], ARRAY[si, pu], 2),
-      ('moderator',        'authenticated', 'a9200000-0000-4000-8000-0000000000b8'::uuid, ARRAY[pr, si, pu], ARRAY[pr, si, pu], 3),
-      ('signed out',       'anon',          NULL::uuid, ARRAY[si, pu], ARRAY[pu], 2)
+      -- (the opted-out member hd counts in the species pool and the home strip, not
+      -- among active observers, and is in no list)
+      ('owner',            'authenticated', pr, ARRAY[pr, si, pu, hd], ARRAY[pr, si, pu, hd], 3),
+      ('stranger',         'authenticated', 'a9200000-0000-4000-8000-0000000000b4'::uuid, ARRAY[si, pu, hd], ARRAY[si, pu, hd], 2),
+      ('approved follower','authenticated', 'a9200000-0000-4000-8000-0000000000b5'::uuid, ARRAY[pr, si, pu, hd], ARRAY[pr, si, pu, hd], 3),
+      ('pending follower', 'authenticated', 'a9200000-0000-4000-8000-0000000000b6'::uuid, ARRAY[si, pu, hd], ARRAY[si, pu, hd], 2),
+      ('blocked follower', 'authenticated', 'a9200000-0000-4000-8000-0000000000b7'::uuid, ARRAY[si, pu, hd], ARRAY[si, pu, hd], 2),
+      ('moderator',        'authenticated', 'a9200000-0000-4000-8000-0000000000b8'::uuid, ARRAY[pr, si, pu, hd], ARRAY[pr, si, pu, hd], 3),
+      ('signed out',       'anon',          NULL::uuid, ARRAY[si, pu, hd], ARRAY[pu], 2)
     ) AS t(reader, role, uid, open_to, karma_rows, counted) LOOP
     PERFORM set_config('request.jwt.claim.sub', coalesce(c.uid::text, ''), true);
     EXECUTE format('SET LOCAL ROLE %I', c.role);
     IF current_user <> c.role THEN RAISE EXCEPTION 'ROLE GUARD: expected %, running as %', c.role, current_user; END IF;
 
-    SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO got_rows FROM public.member_profile_rows() r
+    SELECT coalesce(array_agg(x ORDER BY x), '{}') INTO got_rows FROM public.member_ids_in_country('AQ') x WHERE x = ANY (targets);
+    -- member_profiles(): the fields for exactly the open profiles.
+    SELECT coalesce(array_agg(r.id ORDER BY r.id), '{}') INTO got_fields FROM public.member_profiles(targets) r
+     WHERE r.bio = 'bio ' || r.username AND r.country_code = 'AQ' AND r.karma_total > 0;
+    SELECT count(*) INTO bad_bio FROM public.member_profiles(targets) r
+     WHERE NOT (r.id = ANY (got_fields)) AND (r.bio IS NOT NULL OR r.country_code IS NOT NULL OR r.karma_total IS NOT NULL);
+    -- Called directly, the list's rows are the list's rows.
+    SELECT coalesce(array_agg(r.id ORDER BY r.id), '{}') INTO got_direct FROM public.community_observer_rows() r
      WHERE r.id = ANY (targets) AND to_jsonb(r) IS NOT NULL;
-    SELECT count(*) INTO bad_bio FROM public.member_profile_rows()
-     WHERE id = ANY (targets) AND (bio IS DISTINCT FROM 'bio ' || username OR country_code IS DISTINCT FROM 'AQ');
     -- Whole rows (to_jsonb), so every column is read under the reader's
     -- privileges, and the fields are checked.
     SELECT coalesce(array_agg(v.id ORDER BY v.id), '{}') INTO got_co FROM public.community_observers v
@@ -7346,12 +7358,15 @@ BEGIN
     EXECUTE 'RESET ROLE';
 
     IF got_rows IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(c.open_to) x) THEN
-      RAISE EXCEPTION 'FAIL [profile-readers] pass %: member_profile_rows() for the % returned % (expected %)', pass, c.reader, got_rows, c.open_to;
+      RAISE EXCEPTION 'FAIL [profile-readers] pass %: member_ids_in_country() for the % returned % (expected %)', pass, c.reader, got_rows, c.open_to;
     END IF;
-    IF bad_bio <> 0 THEN
-      RAISE EXCEPTION 'FAIL [profile-readers]: member_profile_rows() for the % returned wrong fields', c.reader;
+    IF got_fields IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(c.open_to) x) OR bad_bio <> 0 THEN
+      RAISE EXCEPTION 'FAIL [profile-readers] pass %: member_profiles() for the % gave fields for % (expected %)', pass, c.reader, got_fields, c.open_to;
     END IF;
     -- Lists: never the private profile, even for its owner and followers.
+    IF got_direct IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(ARRAY[si, pu]) x) THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: community_observer_rows() for the % returned %', c.reader, got_direct;
+    END IF;
     IF got_co IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(ARRAY[si, pu]) x) THEN
       RAISE EXCEPTION 'FAIL [profile-readers]: community_observers for the % returned %', c.reader, got_co;
     END IF;
@@ -7364,9 +7379,9 @@ BEGIN
     IF got_pk IS DISTINCT FROM (SELECT array_agg(x ORDER BY x) FROM unnest(c.karma_rows) x) THEN
       RAISE EXCEPTION 'FAIL [profile-readers]: profile_karma for the % returned % (expected %)', c.reader, got_pk, c.karma_rows;
     END IF;
-    IF got_pool <> c.counted OR got_active <> c.counted OR got_recent <> c.counted THEN
-      RAISE EXCEPTION 'FAIL [profile-readers]: the AQ totals for the % are pool %, active %, recent % (expected %)',
-        c.reader, got_pool, got_active, got_recent, c.counted;
+    IF got_pool <> c.counted + 1 OR got_active <> c.counted OR got_recent <> c.counted + 1 THEN
+      RAISE EXCEPTION 'FAIL [profile-readers]: the AQ totals for the % are pool %, active %, recent % (expected %, %, %)',
+        c.reader, got_pool, got_active, got_recent, c.counted + 1, c.counted, c.counted + 1;
     END IF;
   END LOOP;
   END LOOP;
@@ -7421,8 +7436,8 @@ BEGIN
   IF r.bio IS DISTINCT FROM 'edited bio' OR r.region_primary IS DISTINCT FROM 'Weddell Sea' THEN
     RAISE EXCEPTION 'FAIL [profile-readers]: the edited profile does not read back through member_profiles()';
   END IF;
-  IF (SELECT bio FROM public.member_profile_rows() WHERE id = 'a9200000-0000-4000-8000-0000000000b1') IS DISTINCT FROM 'edited bio' THEN
-    RAISE EXCEPTION 'FAIL [profile-readers]: the edited profile does not read back through member_profile_rows()';
+  IF (SELECT x FROM public.member_ids_in_country('AQ') x WHERE x = 'a9200000-0000-4000-8000-0000000000b1') IS NULL THEN
+    RAISE EXCEPTION 'FAIL [profile-readers]: the owner is not in their own country''s members';
   END IF;
   UPDATE public.users SET bio = 'not mine' WHERE id = 'a9200000-0000-4000-8000-0000000000b2';
   GET DIAGNOSTICS n = ROW_COUNT;

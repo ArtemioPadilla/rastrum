@@ -106,8 +106,9 @@ The profile fields (`bio`, `region_primary`, `country_code`, `joined_at`,
 `follower_count`, `following_count`) are still on both lists, but nothing
 reads them from the table any more: pages through `member_profiles()`
 (`getMyProfile()` for the reader's own, `MY_PROFILE_FIELDS`), views and
-functions through `member_profile_rows()`, both of which leave out a
-profile closed to the reader. They come off the lists once every open page
+functions through `member_profiles()`, `community_observer_rows()` and
+`member_ids_in_country()`, each of which leaves out a profile closed to the
+reader. They come off the lists once every open page
 has those reads.
 
 Everything else (birthday, centroid, timezone, notification and opt-in

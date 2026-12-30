@@ -3473,51 +3473,61 @@ $$;
 REVOKE EXECUTE ON FUNCTION public.member_profiles(uuid[]) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.member_profiles(uuid[]) TO anon, authenticated, service_role;
 
--- The same fields for every member whose profile is open to the caller
--- (profiles_closed_to(): a private profile only for its owner, approved
--- followers and staff), for the views and functions that list, rank or
--- count members: community_observers(_with_centroid), profile_karma,
--- region_species_pool_size(), recent_observation_ids_in_country(). They read
--- these fields here rather than from the users columns. No names (those
--- come through member_name(s)()). Each reader keeps its own rules on top
--- (community lists leave out every private profile and
--- hide_from_leaderboards, which is why both are returned).
-CREATE OR REPLACE FUNCTION public.member_profile_rows()
+-- The community lists' rows (community_observers and its centroid
+-- companion read them here, not from the users columns): members who did
+-- not opt out (hide_from_leaderboards) and whose profile is not private,
+-- with the fields member_profiles() gives for an open profile but the name
+-- (member_name() applies that). Exactly what community_observers shows;
+-- profiles_closed_to() is redundant with the private filter and stays as
+-- the rule's marker.
+CREATE OR REPLACE FUNCTION public.community_observer_rows()
 RETURNS TABLE (
-  id                     uuid,
-  username               text,
-  avatar_url             text,
-  bio                    text,
-  region_primary         text,
-  country_code           text,
-  joined_at              timestamptz,
-  is_expert              boolean,
-  expert_taxa            text[],
-  karma_total            numeric,
-  karma_updated_at       timestamptz,
-  observation_count      integer,
-  species_count          integer,
-  obs_count_7d           integer,
-  obs_count_30d          integer,
-  last_observation_at    timestamptz,
-  follower_count         integer,
-  following_count        integer,
-  hide_from_leaderboards boolean,
-  profile_privacy        jsonb
+  id                  uuid,
+  username            text,
+  avatar_url          text,
+  country_code        text,
+  expert_taxa         text[],
+  is_expert           boolean,
+  observation_count   integer,
+  species_count       integer,
+  obs_count_7d        integer,
+  obs_count_30d       integer,
+  last_observation_at timestamptz,
+  joined_at           timestamptz,
+  karma_total         numeric
 )
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = public, extensions, pg_temp
 AS $$
-  SELECT u.id, u.username, u.avatar_url, u.bio, u.region_primary, u.country_code,
-         u.joined_at, u.is_expert, u.expert_taxa, u.karma_total, u.karma_updated_at,
+  SELECT u.id, u.username, u.avatar_url, u.country_code, u.expert_taxa, u.is_expert,
          u.observation_count, u.species_count, u.obs_count_7d, u.obs_count_30d,
-         u.last_observation_at, u.follower_count, u.following_count,
-         u.hide_from_leaderboards, u.profile_privacy
+         u.last_observation_at, u.joined_at, u.karma_total
     FROM public.users u
-   WHERE u.id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())));
+   WHERE u.hide_from_leaderboards = false
+     -- Private profiles are in no list or search, for anyone.
+     AND coalesce(u.profile_privacy ->> 'profile', '') <> 'private'
+     AND u.id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())));
 $$;
-REVOKE EXECUTE ON FUNCTION public.member_profile_rows() FROM PUBLIC;
-GRANT  EXECUTE ON FUNCTION public.member_profile_rows() TO anon, authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION public.community_observer_rows() FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.community_observer_rows() TO anon, authenticated, service_role;
+
+-- The members in one country whose profile is open to the caller
+-- (profiles_closed_to()), ids only: the per-country counts and the home
+-- page's "near you" strip filter observers with it rather than the
+-- users.country_code column.
+CREATE OR REPLACE FUNCTION public.member_ids_in_country(p_country text)
+RETURNS SETOF uuid
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+  SELECT u.id
+    FROM public.users u
+   WHERE p_country IS NOT NULL
+     AND u.country_code = p_country
+     AND u.id NOT IN (SELECT public.profiles_closed_to((SELECT auth.uid())));
+$$;
+REVOKE EXECUTE ON FUNCTION public.member_ids_in_country(text) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.member_ids_in_country(text) TO anon, authenticated, service_role;
 RESET check_function_bodies;
 
 -- Console search by username or name, for staff only (an empty result for
@@ -3845,7 +3855,7 @@ CREATE OR REPLACE VIEW public.profile_karma AS
 SELECT
   u.id               AS user_id,
   u.username,
-  u.karma_total,
+  m.karma_total,
   u.karma_updated_at,
   CASE
     WHEN public.can_see_facet(u.id, 'expertise', (SELECT auth.uid()))
@@ -3865,8 +3875,10 @@ SELECT
       )
     ELSE '[]'::jsonb
   END AS top_expertise
--- Karma comes through member_profile_rows(), not the users columns.
-FROM public.member_profile_rows() u
+-- Karma comes through member_profiles(), one member at a time, not the
+-- users column: a lookup by user_id reads one row.
+FROM public.users u
+CROSS JOIN LATERAL public.member_profiles(ARRAY[u.id]) m
 WHERE public.can_see_facet(u.id, 'karma_total', (SELECT auth.uid()));
 
 GRANT SELECT ON public.profile_karma TO anon, authenticated;
@@ -6107,7 +6119,8 @@ GRANT EXECUTE ON FUNCTION public.normalize_country_code(text) TO anon, authentic
 -- CREATE OR REPLACE VIEW only allows adding columns at the end.
 -- Inserting karma_total mid-list is treated as a column rename and
 -- breaks db-apply on databases with the previous view definition.
--- The fields come through member_profile_rows(), not the users columns.
+-- The rows and their rule come from community_observer_rows(), not the
+-- users columns.
 CREATE OR REPLACE VIEW public.community_observers AS
 SELECT
   id, username, public.member_name(id) AS display_name, avatar_url, country_code,
@@ -6115,10 +6128,7 @@ SELECT
   observation_count, species_count, obs_count_7d, obs_count_30d,
   last_observation_at, joined_at,
   karma_total
-FROM public.member_profile_rows()
-WHERE hide_from_leaderboards = false
-  -- Private profiles are in no list or search, for anyone.
-  AND coalesce(profile_privacy ->> 'profile', '') <> 'private';
+FROM public.community_observer_rows();
 -- 2026-04-30: dropped `profile_public = true AND` — M28 visibility is now
 -- governed solely by its dedicated opt-out (hide_from_leaderboards). The
 -- belt-and-suspenders gate on profile_public was inherited from the M08
@@ -6151,25 +6161,22 @@ SELECT
   ST_Y(centroid_geog::geometry) AS centroid_lat,
   ST_X(centroid_geog::geometry) AS centroid_lng,
   karma_total
--- The fields come through member_profile_rows(); the centroid, which only
--- authenticated may read, from the table.
+-- The rows and their rule come from community_observer_rows(); the
+-- centroid, which only authenticated may read, from the table.
 FROM (SELECT r.id, r.username, r.avatar_url, r.country_code, r.expert_taxa, r.is_expert,
              r.observation_count, r.species_count, r.obs_count_7d, r.obs_count_30d,
-             u.centroid_geog, r.last_observation_at, r.joined_at, r.karma_total,
-             r.hide_from_leaderboards, r.profile_privacy
-        FROM public.member_profile_rows() r
-        JOIN public.users u ON u.id = r.id) m
-WHERE hide_from_leaderboards = false
-  AND coalesce(profile_privacy ->> 'profile', '') <> 'private';
+             u.centroid_geog, r.last_observation_at, r.joined_at, r.karma_total
+        FROM public.community_observer_rows() r
+        JOIN public.users u ON u.id = r.id) m;
 -- 2026-04-30: same change as community_observers above — M28-only opt-out.
 
 GRANT SELECT ON public.community_observers_with_centroid TO authenticated;
 -- Explicitly NO grant to anon. Lack of grant is the security gate.
 
 -- The home page's "near you" strip: the newest synced observations the
--- caller may read (RLS on observations applies: invoker) by members whose
--- country, as member_profile_rows() gives it, is p_country. Ids only; the
--- page reads the observations as usual.
+-- caller may read (RLS on observations applies: invoker) by members in
+-- p_country (member_ids_in_country()). Ids only; the page reads the
+-- observations as usual.
 CREATE OR REPLACE FUNCTION public.recent_observation_ids_in_country(
   p_country text,
   p_limit   int DEFAULT 3
@@ -6180,9 +6187,8 @@ SET search_path = public, extensions, pg_temp
 AS $$
   SELECT o.id
     FROM public.observations o
-    JOIN public.member_profile_rows() m ON m.id = o.observer_id
    WHERE p_country IS NOT NULL
-     AND m.country_code = p_country
+     AND o.observer_id IN (SELECT public.member_ids_in_country(p_country))
      AND o.sync_status = 'synced'
    ORDER BY o.observed_at DESC
    LIMIT greatest(1, least(coalesce(p_limit, 3), 50));
@@ -6235,7 +6241,7 @@ CREATE OR REPLACE FUNCTION public.community_observers_nearby(
   p_experts  boolean  DEFAULT false
 )
 RETURNS SETOF public.community_observers_with_centroid
--- Not PARALLEL SAFE: the view reads member_profile_rows(), which is not.
+-- Not PARALLEL SAFE: the view reads community_observer_rows(), which is not.
 LANGUAGE sql STABLE AS $$
   -- The viewer's own centroid comes through get_my_profile(): it is not a
   -- public column.
@@ -6274,7 +6280,7 @@ CREATE OR REPLACE FUNCTION public.community_observers_nearby_at(
   p_experts  boolean  DEFAULT false
 )
 RETURNS SETOF public.community_observers_with_centroid
--- Not PARALLEL SAFE: the view reads member_profile_rows(), which is not.
+-- Not PARALLEL SAFE: the view reads community_observer_rows(), which is not.
 LANGUAGE sql STABLE AS $$
   SELECT v.*
     FROM public.community_observers_with_centroid v
@@ -10691,18 +10697,18 @@ CREATE OR REPLACE FUNCTION public.community_active_observers_today(
   p_country text DEFAULT NULL
 )
 RETURNS integer
--- Not PARALLEL SAFE: member_profile_rows() (the observer's country) is not.
+-- Not PARALLEL SAFE: member_ids_in_country() (the observer's country) is not.
 LANGUAGE sql STABLE AS $$
   SELECT COUNT(DISTINCT o.observer_id)::int
     FROM public.observations o
-    JOIN public.member_profile_rows() u ON u.id = o.observer_id
+    JOIN public.users u ON u.id = o.observer_id
    WHERE o.sync_status = 'synced'
      -- The last 24 hours: one window for everyone, whatever their zone
      -- (a country can span several); "today" would differ per reader.
      AND o.observed_at > now() - interval '24 hours'
      AND o.observed_at <= now()
      AND u.hide_from_leaderboards = false
-     AND (p_country IS NULL OR u.country_code = p_country);
+     AND (p_country IS NULL OR o.observer_id IN (SELECT public.member_ids_in_country(p_country)));
 $$;
 
 REVOKE ALL ON FUNCTION public.community_active_observers_today(text) FROM PUBLIC;
@@ -10877,16 +10883,14 @@ CREATE OR REPLACE FUNCTION public.region_species_pool_size(
 RETURNS integer
 LANGUAGE sql
 STABLE
--- Not PARALLEL SAFE: member_profile_rows() (the observer's country) is not.
+-- Not PARALLEL SAFE: member_ids_in_country() (the observer's country) is not.
 AS $$
   SELECT COUNT(DISTINCT i.taxon_id)::int
     FROM public.observations o
     JOIN public.identifications i
       ON i.observation_id = o.id AND i.is_primary = true
-    JOIN public.member_profile_rows() u
-      ON u.id = o.observer_id
    WHERE p_region_country IS NOT NULL
-     AND u.country_code = upper(p_region_country)
+     AND o.observer_id IN (SELECT public.member_ids_in_country(upper(p_region_country)))
      AND o.sync_status = 'synced'
      AND o.obscure_level <> 'private'
      AND i.is_research_grade = true
